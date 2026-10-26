@@ -1,0 +1,96 @@
+package org.research.amhifi;
+import android.app.Application;
+import android.content.Context;
+import android.os.Bundle;
+import java.lang.reflect.*;
+import de.robv.android.xposed.*;
+import de.robv.android.xposed.callbacks.XC_LoadPackage;
+
+public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygoteInit {
+    private static String apkPath;
+    public void initZygote(StartupParam p){apkPath=p.modulePath;}
+    public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam p)throws Throwable{
+        if(!ConfigProvider.HOST.equals(p.packageName))return;
+        HostRuntime.moduleApk=apkPath;
+        HostRuntime.log("HOOK_LOADED","0.1.0 process="+p.processName);
+        XposedHelpers.findAndHookMethod(Application.class,"attach",Context.class,new XC_MethodHook(){
+            protected void afterHookedMethod(MethodHookParam q){
+                if(q.hasThrowable())return;HostRuntime.context=(Context)q.args[0];
+                UsbVolumeController.initialize(HostRuntime.context,(Application)q.thisObject);
+                try{HostRuntime.config=HostRuntime.read();PlaybackSafety.restore(HostRuntime.config);UsbVolumeController.onConfig(HostRuntime.config);HostRuntime.startConfigPolling();HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
+                catch(Throwable e){HostRuntime.log("CONFIG_UNAVAILABLE","请从模块设置页保存配置并打开 Apple Music："+e.getClass().getSimpleName());}
+            }
+        });
+        XposedHelpers.findAndHookMethod(android.app.Activity.class,"dispatchKeyEvent",android.view.KeyEvent.class,new XC_MethodHook(){
+            protected void beforeHookedMethod(MethodHookParam q){if(UsbVolumeKeys.handle((android.app.Activity)q.thisObject,(android.view.KeyEvent)q.args[0]))q.setResult(true);}
+        });
+        XposedHelpers.findAndHookMethod(android.app.Dialog.class,"dispatchKeyEvent",android.view.KeyEvent.class,new XC_MethodHook(){
+            protected void beforeHookedMethod(MethodHookParam q){android.app.Activity a=((android.app.Dialog)q.thisObject).getOwnerActivity();if(a==null)a=UsbVolumeHud.foregroundActivity();if(a!=null&&UsbVolumeKeys.handle(a,(android.view.KeyEvent)q.args[0]))q.setResult(true);}
+        });
+        XposedHelpers.findAndHookMethod(android.media.session.MediaSession.class,"setPlaybackToLocal",android.media.AudioAttributes.class,new XC_MethodHook(){
+            protected void beforeHookedMethod(MethodHookParam q){if(UsbVolumeSessions.beforeLocal((android.media.session.MediaSession)q.thisObject,(android.media.AudioAttributes)q.args[0]))q.setResult(null);}
+            protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())UsbVolumeSessions.changed((android.media.session.MediaSession)q.thisObject);}
+        });
+        XposedHelpers.findAndHookMethod(android.media.session.MediaSession.class,"setPlaybackToRemote",android.media.VolumeProvider.class,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){UsbVolumeSessions.beforeRemote((android.media.session.MediaSession)q.thisObject,(android.media.VolumeProvider)q.args[0]);}});
+        for(String method:new String[]{"setActive","setPlaybackState"})XposedBridge.hookAllMethods(android.media.session.MediaSession.class,method,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())UsbVolumeSessions.changed((android.media.session.MediaSession)q.thisObject);}});
+        XposedBridge.hookAllMethods(android.media.session.MediaSession.class,"release",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){UsbVolumeSessions.releasing((android.media.session.MediaSession)q.thisObject);}});
+        try{
+            Class<?> settings=Class.forName("com.apple.android.music.settings.fragment.SettingsFragment",false,p.classLoader);
+            XposedBridge.hookAllMethods(settings,"onResume",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())AppleSettings.opened(q.thisObject);}});
+            XposedBridge.hookAllMethods(settings,"onPause",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.paused(q.thisObject);}});
+            XposedBridge.hookAllMethods(settings,"onStop",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.closed(q.thisObject);}});
+        }catch(Throwable error){HostRuntime.log("HOST_SETTINGS_HOOK_UNAVAILABLE",error.getClass().getSimpleName()+": "+error.getMessage());}
+        // Block an unadapted Java media AudioTrack while strict USB mode is armed.
+        XposedBridge.hookAllMethods(android.media.AudioTrack.class,"play",new XC_MethodHook(){
+            protected void beforeHookedMethod(MethodHookParam q){
+                Bundle b=HostRuntime.config;
+                if(!HostRuntime.strictAdapterReady)return; // Latch until process restart: stopping USB must not trigger speaker retry.
+                android.media.AudioTrack track=(android.media.AudioTrack)q.thisObject;
+                if(track.getAudioAttributes().getUsage()==android.media.AudioAttributes.USAGE_MEDIA){
+                    HostRuntime.log("UNADAPTED_MEDIA_BLOCKED","No automatic Java AudioTrack fallback in strict USB mode");
+                    PlaybackSafety.trip("unexpected_system_audio",new IllegalStateException("An unadapted AudioTrack attempted playback while USB mode owned the output"),"Java media route blocked; no speaker fallback");
+                    q.setResult(null);
+                }
+            }
+        });
+        // Apple music uses ExoPlayerImpl; ExoSimplePlayer is a separate wrapper, not a subclass.
+        for(String className:new String[]{"com.google.android.exoplayer2.ExoPlayerImpl","com.google.android.exoplayer2.SimpleExoPlayer"}){
+            try {
+                Class<?> player=Class.forName(className,false,p.classLoader);
+                XposedBridge.hookAllConstructors(player,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())PlaybackSafety.registerPlayer(q.thisObject);}});
+                XposedBridge.hookAllMethods(player,"setPlayWhenReady",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){
+                    PlaybackSafety.registerPlayer(q.thisObject);
+                    if(PlaybackSafety.blocked()&&q.args.length>=1&&q.args[0] instanceof Boolean)q.args[0]=false;
+                }});
+            }catch(Throwable e){HostRuntime.log("PLAYER_PAUSE_HOOK_UNAVAILABLE",className+" "+e.getClass().getSimpleName());}
+        }
+        try{
+            Class<?> wrapper=Class.forName("com.apple.android.music.playback.player.ExoMediaPlayer",false,p.classLoader);
+            XposedBridge.hookAllConstructors(wrapper,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){
+                if(q.hasThrowable())return;
+                try{Field f=q.thisObject.getClass().getDeclaredField("player");f.setAccessible(true);PlaybackSafety.registerPlayer(f.get(q.thisObject));}catch(Throwable e){HostRuntime.log("APPLE_PLAYER_CAPTURE_FAILED",e.getClass().getSimpleName());}
+            }});
+        }catch(Throwable e){HostRuntime.log("APPLE_PLAYER_WRAPPER_UNAVAILABLE",e.getClass().getSimpleName());}
+        XposedBridge.hookAllConstructors(android.media.session.MediaSession.class,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable()){PlaybackSafety.registerSession((android.media.session.MediaSession)q.thisObject);String tag=q.args.length>1&&q.args[1] instanceof String?(String)q.args[1]:"";UsbVolumeSessions.register((android.media.session.MediaSession)q.thisObject,tag);}}});
+        Class<?> renderer;
+        try{renderer=Class.forName("com.apple.android.music.playback.renderer.SVAudioRendererV2",false,p.classLoader);}
+        catch(ClassNotFoundException e){HostRuntime.log("UNSUPPORTED_APP","Apple renderer class not found; no audio takeover");return;}
+        XposedBridge.hookAllConstructors(renderer,new XC_MethodHook(){
+            protected void afterHookedMethod(MethodHookParam q){
+                if(q.hasThrowable()||HostRuntime.context==null)return;
+                try{
+                    Bundle b=HostRuntime.read();HostRuntime.config=b;
+                    PlaybackSafety.restore(b);
+                    if(!PlaybackSafety.blocked()&&(!"usb".equals(b.getString("mode"))||!b.getBoolean("armed")||!b.getBoolean("hardwareConfirmed")))return;
+                    android.content.pm.PackageInfo app=HostApp.requireCompatible(HostRuntime.context,b.getBoolean("compatibleOptIn"));
+                    long v=app.getLongVersionCode();
+                    Field f=q.thisObject.getClass().getDeclaredField("audioSink");f.setAccessible(true);Object old=f.get(q.thisObject);
+                    if(old!=null&&MemoryBridge.NAME.equals(old.getClass().getName()))return;
+                    if(old==null||!old.getClass().getName().equals("com.google.android.exoplayer2.audio.DefaultAudioSink"))throw new IllegalStateException("Unexpected/already-hooked sink");
+                    Object replacement=AppleSinkAdapter.create(q.thisObject,f.getType());f.set(q.thisObject,replacement);HostRuntime.strictAdapterReady=true;
+                    HostRuntime.report("已替换 Apple SVAudioRendererV2.audioSink；versionCode="+v+"。等待 PCM/USB 权限，未宣称硬件验证成功。");
+                }catch(Throwable e){HostRuntime.report("没有接管输出："+e.getMessage()+"。请停止播放并检查设置；未启用 USB 接管；原版输出未被此检查强制阻断。");}
+            }
+        });
+    }
+}

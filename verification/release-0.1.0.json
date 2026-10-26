@@ -1,0 +1,49 @@
+{
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "version_pinned": true,
+  "apk_sha256": "241859955eab8c44d5b5555548cd5f3cb92d1245725ce027230e5a1772f7d337",
+  "apk_bytes": 3634017,
+  "same_update_signer": true,
+  "no_standalone_launcher_or_settings_activity": true,
+  "nonexported_system_handoff_only": true,
+  "native": {
+    "arm64-v8a": {
+      "sha256": "d424597be51b344fce3c020709d0b0a3a4baf972247aaecb5961eb8419d4e7d4",
+      "jni_exports_verified": 24,
+      "alignment_16k_verified": true
+    },
+    "armeabi-v7a": {
+      "sha256": "ea8e06af6463f6079bf183af33ecf541f1f4bf455e574d647e21c61f8327a4c6",
+      "jni_exports_verified": 24,
+      "alignment_16k_verified": true
+    },
+    "x86_64": {
+      "sha256": "6cd11efa884abaab2640cefa10c37f5ecce97ca8cef94e1821b2a1c9659b27ee",
+      "jni_exports_verified": 24,
+      "alignment_16k_verified": true
+    }
+  },
+  "tests": {
+    "host-settings-api37": 46,
+    "android-api37-fourversions": 98,
+    "soundcheck-output-api37": 38521,
+    "diagnostics-api37": 462,
+    "diagnostics-reopen-api37": 1,
+    "usb-volume-backend-api37": 25,
+    "java_playback": 12468,
+    "pcm_output_policy": 15,
+    "usb_volume_scale": 1983,
+    "exact_pcm_bytes_compared": 286720,
+    "native_gain_checks": 288681
+  },
+  "verified_utc_server": "2026-10-26T19:28:51.590224+00:00",
+  "apple_native_settings_classes_resources_tested": "6.5.3 / 1599",
+  "api37_runtime_tested": true,
+  "system_zip_picker_export_verified": true,
+  "target_package_uid_settings_authorization": true,
+  "output_policy": "source rate; prefer 32 then 24 bit integer output, fallback without source truncation",
+  "pcm_to_dsd_conversion": false,
+  "physical_dac_or_real_lsposed_injection_verified": false,
+  "native_apple_settings_test_container": "synthetic host Activity using original Apple classes/resources; not an actual logged-in Apple app"
+}

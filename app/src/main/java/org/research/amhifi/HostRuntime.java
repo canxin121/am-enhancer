@@ -1,0 +1,79 @@
+package org.research.amhifi;
+import android.content.Context;
+import android.os.*;
+import android.util.Log;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.ArrayList;
+
+final class HostRuntime {
+    static volatile Context context;
+    static volatile boolean strictAdapterReady;
+    static volatile Bundle config=Bundle.EMPTY;
+    static volatile String moduleApk;
+    static final AtomicBoolean nativeLoaded=new AtomicBoolean();
+    private static final HandlerThread reportThread=new HandlerThread("AMHiFi-control");
+    static {reportThread.start();}
+    static final Handler control=new Handler(reportThread.getLooper());
+    private static final ArrayBlockingQueue<Bundle> events=new ArrayBlockingQueue<>(256);
+    private static final AtomicBoolean eventDrain=new AtomicBoolean(),processingDrain=new AtomicBoolean();
+    private static final AtomicLong lostEvents=new AtomicLong(),processingRevision=new AtomicLong();
+    static volatile boolean soundCheckEnabled,soundCheckKnown;
+    static volatile float requestedGain=1f,appliedGain=1f;
+    static void log(String event,String text){
+        String name=LogPrivacy.event(event),detail=LogPrivacy.clean(text,3072);
+        String level=name.contains("FAIL")||name.contains("ERROR")?"E":"I";
+        Log.println("E".equals(level)?Log.ERROR:Log.INFO,"AMHiFi","event="+name+" "+detail);
+        Bundle b=new Bundle();b.putString("event",name);b.putString("detail",detail);b.putString("level",level);b.putLong("hostElapsed",SystemClock.elapsedRealtime());
+        if(!events.offer(b))lostEvents.incrementAndGet();scheduleEventDrain();
+    }
+    private static void scheduleEventDrain(){if(eventDrain.compareAndSet(false,true))control.postDelayed(HostRuntime::flushEvents,250);}
+    private static void flushEvents(){
+        if(context==null){eventDrain.set(false);if(!events.isEmpty())control.postDelayed(HostRuntime::scheduleEventDrain,1000);return;}
+        ArrayList<Bundle> batch=new ArrayList<>();long dropped=lostEvents.getAndSet(0);
+        if(dropped>0){Bundle x=new Bundle();x.putString("event","HOST_EVENTS_DROPPED");x.putString("detail","bounded host queue dropped "+dropped+" events");x.putString("level","W");batch.add(x);}
+        events.drainTo(batch,31);
+        try{if(!batch.isEmpty()){Bundle e=new Bundle();e.putParcelableArrayList("events",batch);context.getContentResolver().call(ConfigProvider.URI,"events",null,e);}}
+        catch(Throwable ignored){lostEvents.addAndGet(batch.size());}
+        finally{eventDrain.set(false);if(!events.isEmpty())scheduleEventDrain();}
+    }
+    static void noteSoundCheck(boolean enabled){
+        if(!soundCheckKnown||soundCheckEnabled!=enabled){soundCheckKnown=true;soundCheckEnabled=enabled;log("SOUND_CHECK_STATE","enabled="+enabled+" accepted=true no_bitperfect_claim_when_enabled=true");processingRevision.incrementAndGet();scheduleProcessing();}
+    }
+    static void noteGain(float requested,float applied){
+        if(requestedGain!=requested||appliedGain!=applied){requestedGain=requested;appliedGain=applied;log("HOST_GAIN","requested="+requested+" applied="+applied+" capped="+(requested>applied)+" soundCheck="+soundCheckEnabled);processingRevision.incrementAndGet();scheduleProcessing();}
+    }
+    private static void scheduleProcessing(){
+        if(!processingDrain.compareAndSet(false,true))return;
+        control.postDelayed(()->{long revision=processingRevision.get();try{
+            if(context!=null){Bundle b=new Bundle();b.putBoolean("soundCheck",soundCheckEnabled);b.putFloat("requestedGain",requestedGain);b.putFloat("appliedGain",appliedGain);context.getContentResolver().call(ConfigProvider.URI,"processing",null,b);}
+        }catch(Throwable ignored){}finally{processingDrain.set(false);if(revision!=processingRevision.get())scheduleProcessing();}},100);
+    }
+
+    private static boolean pollStarted;
+    static synchronized void startConfigPolling(){
+        if(pollStarted)return;
+        pollStarted=true;
+        control.post(new Runnable(){
+            public void run(){
+                try { config=read();PlaybackSafety.restore(config);UsbVolumeController.onConfig(config); } catch(Throwable ignored) {}
+                // Do not clear the safety latch: restoring normal output requires a host restart.
+                control.postDelayed(this,2000);
+            }
+        });
+    }
+    static Bundle read(){Context c=context;if(c==null)return Bundle.EMPTY;Bundle b=c.getContentResolver().call(ConfigProvider.URI,"read",null,null);return b==null?Bundle.EMPTY:b;}
+    static void report(String text){log("STATUS",text);control.post(()->{try{Bundle b=new Bundle();b.putString("status",text);context.getContentResolver().call(ConfigProvider.URI,"report",null,b);}catch(Throwable ignored){}});}
+    static void reportAudio(Bundle audio){
+        control.post(()->{try{context.getContentResolver().call(ConfigProvider.URI,"audio",null,audio);}catch(Throwable ignored){}});
+    }
+    static synchronized void loadNative(){
+        if(nativeLoaded.get())return;
+        String[] abis=android.os.Process.is64Bit()?Build.SUPPORTED_64_BIT_ABIS:Build.SUPPORTED_32_BIT_ABIS;
+        String abi=null;for(String a:abis)if(a.equals("arm64-v8a")||a.equals("armeabi-v7a")||a.equals("x86_64")){abi=a;break;}
+        if(abi==null)throw new UnsupportedOperationException("This APK contains ARM64, ARMv7 and x86_64 USB libraries");
+        if(moduleApk==null)throw new IllegalStateException("LSPosed did not provide module path");
+        System.load(moduleApk+"!/lib/"+abi+"/libamhifi_usb.so");nativeLoaded.set(true);
+    }
+}

@@ -1,0 +1,1 @@
+Older named-version notes and experimental scripts are historical development evidence only. Current entrypoint, version and quality policy are README.md, AGENTS.md and release-policy.json. Do not use old artifact paths to verify a new build.

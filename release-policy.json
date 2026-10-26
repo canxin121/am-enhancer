@@ -1,0 +1,7 @@
+{
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "locked": true,
+  "change_requires": "explicit user request",
+  "note": "Display version rolled back at user request. Existing Android versionCode stays 4008 to allow signed overwrite without downgrade and is frozen too."
+}

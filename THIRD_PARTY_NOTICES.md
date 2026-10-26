@@ -1,0 +1,65 @@
+# Third-party notices and modifications
+
+The combined APK and this corresponding-source distribution are GPL-3.0-only. New integration code is also offered under GPL-3.0-only. The copyright and license notices in third-party files continue to apply. This is an independent project, not affiliated with Apple.
+
+## NeriPlayer
+
+Upstream: https://github.com/cwuom/NeriPlayer
+Revision: `4b2ad7bf4b724aa43e78895deba99b8e9a9a7d3c`
+Vendored: `third_party/NeriPlayer/modules/native/src/main/cpp/`, selected upstream build/test tools, upstream README and LICENSE.
+License: GNU GPL version 3; see `third_party/NeriPlayer/LICENSE` and file headers.
+
+Changes made October 26, 2026:
+
+1. Rename the USB JNI binding prefix to `org.research.amhifi.NativeUsb`.
+2. Permit the exact-integer repacking path for little-endian integer PCM as well as big-endian PCM; add sample-by-sample tests for widening/container changes.
+3. Do not invoke upstream automatic Feature Unit unmute/unity-gain initialization. Preserve the user's existing hardware volume and mute.
+4. Reject input/output sample-rate or channel mismatches, float input and precision reduction in native player preparation.
+5. Add independent strict-format and sample-rate verification JNI guards in `native/strict_bridge.cpp`.
+6. Build only the USB component and libusb into `libamhifi_usb.so`; do not include NeriPlayer's UI, account integrations or DSP component in the APK.
+
+## libusb
+
+Source is included under `third_party/NeriPlayer/modules/native/src/main/cpp/third_party/libusb/` with existing copyright notices. libusb is LGPL-2.1-or-later; a full license text is included as `COPYING` in that directory. It is statically linked into this GPL-distributed module; corresponding source and complete build configuration are supplied. No license is replaced by the module's notice.
+
+## Xposed API 82
+
+Compile-time dependency only, not packaged in the APK. Obtain the API from https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar and validate against `deps/SHA256SUMS`. API implementation is provided by the user's installed LSPosed/Vector framework. This source package does not redistribute the API JAR.
+
+## Toolchains
+
+Android SDK/NDK, Java and Python retain their own licenses and are not included in this source archive. No Apple binaries or decompiled code are redistributed here.
+
+## Version 0.3 interface bridge and UI
+
+The responsive UI, vector glyphs, permission-result receiver, and concrete in-memory AudioSink bridge are new GPL-3.0-only code. `bridge/stubs` contains compile-only API-shape declarations, not Apple implementation code. The stub classes are not included in either runtime DEX. `assets/legacy-sink.dex` contains only our concrete bridge class, built from corresponding source. No runtime executable code is downloaded.
+
+Three Apple Music packages (4.9.7/1464, 5.1.1/1514, 6.5.2/1586) were used privately for signature, DEX-shape and ART interoperability tests. They and their decompiled code are not redistributed in the module or source archive.
+
+## Version 0.3.1 host admission policy
+
+Removed fixed host signing-certificate pinning from UI setup, Xposed admission and the USB broker. Exact Android package/UID identity, explicit USB authorization and complete live audio interface validation remain. VersionName is preferred for known release labels so distribution-specific versionCode values do not create a false mismatch. These are compatibility rules, not proof of publisher authenticity.
+
+## 0.3.2 output-failure circuit and 6.5.3 compatibility
+
+Added a first-fault latch, owning-looper player/session pause requests, no-consumption/non-EOS fault responses, and persistent local first-error diagnostics. Version 6.5.3/1599 was checked using a signed base APK; its class declarations and encoding constants are inspected privately, never redistributed. Tests use the real interface with synthetic PCM/control objects and injected output errors, without playing subscription media. Fixed host certificate pinning remains disabled.
+
+## 0.3.3 playback/gain clock repair
+
+Corrected host AudioSink volume semantics: positive attenuation no longer becomes a focus/pause gate; zero gain consumes PCM while outputting silence. The native PCM pipeline adds a bounded 64-bit fixed-point gain path, with a byte-exact bypass at unity. USB stream start state is reset after native flush; outstanding PCM without completed frames triggers a watchdog regardless of gain/queue emptiness. Hardware mute and gain are queried read-only, never raised automatically. Native output counters and gain mode are presented separately from hardware/analog verification. The separate PCM JNI test library is not included in the module APK.
+
+## 0.3.4 Sound Check and local diagnostics
+
+The existing host normalization gain is accepted rather than rejecting the Sound Check flag. Gain remains capped at unity for safety, with normalized/capped state explicitly reported. Added new GPL-3.0-only bounded asynchronous diagnostics, private rotating JSONL files, redaction, first-error correlation and user-selected SAF ZIP export. No global logcat capture, raw PCM, subscription data or account tokens are collected. Four 256 KiB segments and a bounded 256-entry writer queue limit retention; optional detailed counters expire after fifteen minutes.
+
+## 0.3.5 minimal interface
+
+Replaced decorative multi-page UI with a monochrome single page. USB selection, connection/stop, concise status and user-initiated ZIP export are visible; diagnostics controls, appearance and compatibility options are in the menu. Playback, PCM, USB protocol, permission, error protection and diagnostic storage implementations are unchanged from 0.3.4.
+
+## 0.4.0 USB media-session volume control
+
+Added independent 0–100 USB output level, authenticated cross-process observer/command IPC, active local MediaSession VolumeProvider routing, foreground Activity/Dialog volume keys and a transient host-window volume HUD. Native output combines the existing host normalization/focus gain with a bounded user gain. No system_server hook, accessibility service, global overlay, microphone or network permission is added. Per-device levels use existing local descriptor identity; new/reconfirmed connections start at a limited value. Other remote/Cast sessions are not overwritten.
+
+## User-pinned version 0.1.0, host-integrated settings
+
+At the user's explicit request, versionName is 0.1.0 and frozen; Android versionCode remains 4008 for signed overwrite compatibility and is frozen too. Historical change headings above are provenance, not new version increments. Added native Apple preference bindings, a same-UID/installed-host-authorized settings broker and a non-exported one-shot system USB/SAF helper. No Apple implementation/resource is redistributed: the host's own preference classes and resources are used at runtime. Native-rate output now prefers the highest available supported integer precision for digital attenuation, falling back without source-bit truncation. No DSD source or PCM-to-DSD quality claims are made.

@@ -1,0 +1,37 @@
+# AM HiFi · 0.1.0
+
+**Private LSPosed module for Apple Music Android.** 界面全部在 Apple Music 自己的设置中；模块没有单独的启动器或设置页。
+
+## 版本策略
+
+用户明确要求版本回到并固定在 **0.1.0**。`VERSION`、`release-policy.json`、Android manifest与构建检查共同锁定。为允许覆盖已有模块而不降级安装，内部`versionCode`保持4008并同时冻结。未得到用户明确要求，不调整任一版本号；后续修订使用Git commit和APK SHA-256识别。见[AGENTS.md](AGENTS.md)。
+
+## 控制入口
+
+Apple Music → 设置 → **USB HiFi**，使用宿主自己的PreferenceCategory、Preference、主题、布局和字体资源，不打包Apple UI实现。四项入口：USB独占播放、USB音量、音质与信号路径、诊断与日志。
+
+USB授权与文件保存由非导出的一次性系统交接Activity完成；它没有设置页，不在启动器出现。日志仍支持ZIP、首个错误、详细记录15分钟和清理。固件/ROM正常USB权限弹窗保留。
+
+## 安装与使用
+
+从本私有仓库Release下载模块APK后覆盖安装，LSPosed作用域仅选`com.apple.android.music`，重启手机以清掉旧注入类。新的设置架构首次迁移会关闭旧USB会话，需要在Apple设置内重新选择设备并确认安全音量。
+
+先摘下耳机、调低已有硬件音量，再授权DAC。开始播放后在Apple Music内按音量键；后台/熄屏路由仍使用Apple已有的MediaSession。无需打开模块App。
+
+版本6.5.3/1599的真实设置类、资源和生命周期已做API37测试。旧版音频接口检查覆盖4.9.7、5.1.1、6.5.2；它们的新设置入口没有同等的完整UI验证，结构不匹配时只放弃设置注入并记录原因，不能声称所有版本通用。
+
+## 音质策略
+
+Apple公开无损流为ALAC，解码输出PCM；未发现Apple Music原生DSD选项。保持源采样率、不降位深、不强制升频、不加入PCM转DSD。支持的DAC优先选择更宽整数输出（32/24位），给数字音量保留更多舍入精度；缺少该格式则回退到不低于源精度的原生格式，不改采样率。
+
+Sound Check保留，实际增益是Apple增益乘USB用户增益。数字衰减不标为位完美。设备格式与源PCM格式分开记录；DAC显示更大位数不代表音源信息增加。详见[音质分析](docs/AUDIO_QUALITY.md)。
+
+## 验证边界
+
+真实6.5.3偏好控件及资源在测试宿主中渲染；验证了实际SettingsFragment字段发现、设置回调、跨UID操作和实际系统ZIP保存。还完成API37的四版本音频接口、Sound Check/整数PCM、日志持久化、无启动器下后台/熄屏音量键回归。见[测试记录](docs/VERIFICATION.md)。
+
+这些不等于在用户手机上做了真实LSPosed注入、USB DAC声音或物理位完美验收。API34后台音量路由仍有此前记录的框架限制；不通过系统全局Hook抢夺音量键。
+
+## 构建
+
+参见[BUILD.md](docs/BUILD.md)。GPL-3.0与第三方LGPL等许可保留。仓库不含Apple APK/反编译实现、签名私钥、账号令牌、工具链/模拟器磁盘或字体文件。

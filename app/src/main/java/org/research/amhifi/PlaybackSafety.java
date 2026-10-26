@@ -1,0 +1,65 @@
+package org.research.amhifi;
+import android.media.session.MediaSession;
+import android.os.*;
+import android.widget.Toast;
+import java.lang.reflect.*;
+import java.util.*;
+/** Stops an output fault at the adapter boundary; never turns it into repeated track errors. */
+final class PlaybackSafety {
+    private static final FailureLatch latch=new FailureLatch();
+    private static final Map<Object,PlayerRef> players=Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<MediaSession,Boolean> sessions=Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Handler main=new Handler(Looper.getMainLooper());
+    private static final class PlayerRef {final Method ready;final Handler handler;PlayerRef(Method m,Looper l){ready=m;handler=new Handler(l);}}
+    private PlaybackSafety(){}
+    static boolean blocked(){return latch.blocked();}
+    static FailureLatch.Fault first(){return latch.first();}
+    static void registerPlayer(Object player){
+        if(player==null)return;
+        synchronized(players){
+            if(players.containsKey(player))return;
+            try{Method setter=player.getClass().getMethod("setPlayWhenReady",boolean.class);Method looper=player.getClass().getMethod("getApplicationLooper");setter.setAccessible(true);looper.setAccessible(true);Object l=looper.invoke(player);if(!(l instanceof Looper))return;
+                PlayerRef ref=new PlayerRef(setter,(Looper)l);players.put(player,ref);if(blocked())pausePlayer(player,ref);
+            }catch(Throwable e){HostRuntime.log("PAUSE_TARGET_UNAVAILABLE",e.getClass().getSimpleName());}
+        }
+    }
+    static void registerSession(MediaSession session){if(session==null)return;sessions.put(session,Boolean.TRUE);if(blocked())pauseSession(session);}
+    private static void pausePlayer(Object p,PlayerRef ref){ref.handler.post(()->{try{ref.ready.invoke(p,false);HostRuntime.log("OUTPUT_FAULT_PAUSE","player pause requested on owning looper");}catch(Throwable e){HostRuntime.log("PAUSE_REQUEST_FAILED",e.getClass().getSimpleName());}});}
+    private static void pauseSession(MediaSession s){main.post(()->{try{s.getController().getTransportControls().pause();HostRuntime.log("OUTPUT_FAULT_PAUSE","own media-session pause requested");}catch(Throwable e){HostRuntime.log("PAUSE_SESSION_FAILED",e.getClass().getSimpleName());}});}
+    private static void pauseAll(){
+        synchronized(players){for(Map.Entry<Object,PlayerRef> e:players.entrySet())if(e.getKey()!=null)pausePlayer(e.getKey(),e.getValue());}
+        synchronized(sessions){for(MediaSession s:sessions.keySet())if(s!=null)pauseSession(s);}
+    }
+    static void restore(Bundle b){
+        if(b==null||!b.getBoolean("faultBlocking",false))return;
+        if(latch.trip(b.getString("faultStage","previous_failure"),b.getString("faultSummary","上次 USB 输出失败，请重新连接后重启 Apple Music。"),b.getString("faultDetail",""))){HostRuntime.strictAdapterReady=true;pauseAll();}
+    }
+    static void trip(String stage,Throwable error,String extra){
+        StringBuilder detail=new StringBuilder("phase=").append(stage).append("\n");
+        Throwable current=error;Set<Throwable> seen=Collections.newSetFromMap(new IdentityHashMap<>());
+        for(int n=0;current!=null&&n<5&&seen.add(current);n++,current=current.getCause()){
+            detail.append(current.getClass().getSimpleName()).append(": ").append(safe(current.getMessage())).append('\n');
+            StackTraceElement[] trace=current.getStackTrace();for(int k=0;k<Math.min(trace.length,6);k++)detail.append("  at ").append(trace[k].toString()).append('\n');
+        }
+        detail.append("context=").append(safe(extra));
+        String summary="USB 输出已暂停："+friendly(stage,error);
+        if(!latch.trip(stage,summary,detail.toString()))return;
+        HostRuntime.strictAdapterReady=true;pauseAll();
+        HostRuntime.log("FIRST_OUTPUT_FAILURE",latch.first().detail);
+        HostRuntime.control.post(()->{
+            try{Bundle b=new Bundle();b.putString("stage",latch.first().stage);b.putString("summary",latch.first().summary);b.putString("detail",latch.first().detail);HostRuntime.context.getContentResolver().call(ConfigProvider.URI,"fault",null,b);}catch(Throwable e){HostRuntime.log("FAULT_PERSIST_FAILED",e.getClass().getSimpleName());}
+        });
+        if(HostRuntime.context!=null)main.post(()->Toast.makeText(HostRuntime.context,"USB 输出失败，已请求暂停。请在 AM HiFi 查看首个错误，不要连续切歌。",Toast.LENGTH_LONG).show());
+    }
+    private static String safe(String value){if(value==null)return "";return LogPrivacy.clean(value,3500);}
+    private static String friendly(String stage,Throwable error){
+        String message=error==null?"unknown":String.valueOf(error.getMessage());
+        
+        if(message.contains("Sing")||message.contains("vocal"))return "请关闭 Sing / 人声削弱后重新连接。";
+        if(message.contains("Dolby")||message.contains("Atmos"))return "当前是空间音频路径，请改用立体声无损。";
+        if(message.contains("not armed")||message.contains("permission")||message.contains("lease"))return "USB 授权或设备会话不可用，请重新连接 DAC。";
+        if(message.contains("clock")||message.contains("rate/precision"))return "DAC 格式或时钟确认失败，请查看诊断中的协商详情。";
+        if(error instanceof LinkageError||message.contains("dlopen"))return "原生 USB 库未能加载，请查看诊断中的架构和加载错误。";
+        return FailureLatch.clip(safe(message),160)+"（"+stage+"）";
+    }
+}
