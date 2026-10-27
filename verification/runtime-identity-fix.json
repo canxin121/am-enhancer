@@ -1,0 +1,35 @@
+{
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "apkSha256": "7a31667a07d71823180b7093b2ec8b34a5124aa170b1301baf9c07ec99bfa9f3",
+  "apkBytes": 3650469,
+  "build": {
+    "schema": 1,
+    "buildId": "016207f58a06ecba561f463c3d650d8ece06b727b7a04939c87aced5e9ba5345",
+    "buildEpoch": 1793087143,
+    "sourceCommit": "8f19e0aace7a8beaf4c395005124cc7984bba4d0",
+    "versionName": "0.1.0",
+    "versionCode": 4008
+  },
+  "sameSigningIdentity": true,
+  "buildIdEmbeddedInExecutingDex": true,
+  "currentCodeMarkersPresent": true,
+  "tests": {
+    "live-route-api37.txt": 56,
+    "background-api37.txt": 80,
+    "host-settings-api37.txt": 55,
+    "interfaces-api37.txt": 114,
+    "pcm-api37.txt": 38521,
+    "diagnostics-api37.txt": 463,
+    "diagnostics-reopen-api37.txt": 1
+  },
+  "backgroundIntervalMs": 66032,
+  "foregroundReadyBeforePCM": true,
+  "actualConfigNotificationHotSwitch": true,
+  "staleInjectionExplicitlyRejected": true,
+  "userLogOldImplementationObserved": true,
+  "distinguishesInstalledAndExecutingCode": true,
+  "physicalUserROMOrLSPosedInjectionTested": false,
+  "realPhysicalDacTested": false,
+  "standaloneUpdaterChangesIncluded": false
+}

@@ -1,3 +1,17 @@
+# Current runtime-identity repair
+
+Current signed cloud APK: `7a31667a07d71823180b7093b2ec8b34a5124aa170b1301baf9c07ec99bfa9f3`.
+
+Build identity: `016207f58a06ecba561f463c3d650d8ece06b727b7a04939c87aced5e9ba5345`; actual compiled source commit `8f19e0aace7a8beaf4c395005124cc7984bba4d0`, Actions run `40469039088`. Version stays0.1.0/4008. The source commit is not inferred from the version name.
+
+Exact signed-APK runtime checks: live config notification/router56, foreground-before-PCM and background/screen-off80 (66.032seconds), actual Apple native settings/stale-build/ZIP55, four-version ABI114, native PCM38521, diagnostics463 plus reopen1. Previous fault protection scenarios were rerun against this APK. The exported diagnostic ZIP was independently checked to contain this exact installed APK hash and matching executing build ID.
+
+See [runtime-identity-fix.json](../verification/runtime-identity-fix.json). Tests use synthetic host service/USB endpoints; they do not claim the user's actual LSPosed/ROM/DAC has been measured. The new uploaded log demonstrated the older injection code path, but cannot by itself distinguish an old installation from a stale framework module cache. Raw user logs are not included.
+
+The receipts below are historical, not the current build.
+
+---
+
 # Verified 0.1.0 live-route/background revision
 
 VersionName and versionCode remain fixed at **0.1.0 / 4008**. This revision is identified by commit and artifact digest.
