@@ -1,0 +1,33 @@
+name: Build APK
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: main or an exact commit already on main
+        default: main
+        required: false
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'native/**'
+      - 'bridge/**'
+      - 'third_party/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'build.sh'
+      - 'VERSION'
+      - 'release-policy.json'
+      - '.github/workflows/android-build.yml'
+permissions:
+  contents: read
+concurrency:
+  group: private-android-build
+  cancel-in-progress: false
+jobs:
+  compile:
+    uses: canxin121/amhifi-releases/.github/workflows/build.yml@af1253cc969537af3732eafb0d512067d162e582
+    with:
+      source_ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
+      pipeline_commit: af1253cc969537af3732eafb0d512067d162e582

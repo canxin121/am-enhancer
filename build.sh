@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 python3 tools/check_version.py
+python3 tools/write_build_info.py
 SDK="${ANDROID_SDK_ROOT:-/home/canxin/Programs/Android}"
 NDK="${ANDROID_NDK_HOME:-/home/canxin/Git/android_research/tools/android-ndk-r30}"
 BT="$SDK/build-tools/34.0.0"
@@ -32,11 +33,11 @@ java -cp build/test-java org.research.amhifi.CompatibilityTests
 javac -parameters --release 8 -d build/test-java app/src/main/java/org/research/amhifi/FailureLatch.java tests/FailureLatchTests.java
 java -cp build/test-java org.research.amhifi.FailureLatchTests
 cmake -S native -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/host -j 8
+cmake --build build/host -j "${AMHIFI_BUILD_JOBS:-4}"
 ctest --test-dir build/host --output-on-failure
 for ABI in arm64-v8a armeabi-v7a x86_64; do
  cmake -S native -B "build/native-$ABI" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-30 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
- cmake --build "build/native-$ABI" -j 8
+ cmake --build "build/native-$ABI" -j "${AMHIFI_BUILD_JOBS:-4}"
  mkdir -p "build/libs/$ABI"
  "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "build/native-$ABI/libamhifi_usb.so" -o "build/libs/$ABI/libamhifi_usb.so"
 done
@@ -65,6 +66,13 @@ with zipfile.ZipFile('build/unsigned.apk','a') as z:
 INNER
 # 16K-align all uncompressed entries; works with build-tools 34 and supports direct ZIP dlopen.
 "$BT/zipalign" -f 16384 build/unsigned.apk build/aligned.apk
+if [[ "${AMHIFI_UNSIGNED_ONLY:-0}" == 1 ]]; then
+ cp build/aligned.apk dist/applemusic-usb-hifi-0.1.0-unsigned.apk
+ "$BT/zipalign" -c 16384 dist/applemusic-usb-hifi-0.1.0-unsigned.apk
+ sha256sum dist/applemusic-usb-hifi-0.1.0-unsigned.apk
+ printf '\nCloud compilation complete: unsigned APK only; no signing key accessed.\n'
+ exit 0
+fi
 mkdir -p signing
 chmod 700 signing
 if ! test -f signing/lab-development.jks; then
