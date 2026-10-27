@@ -18,6 +18,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 if(q.hasThrowable())return;HostRuntime.context=(Context)q.args[0];
                 UsbVolumeController.initialize(HostRuntime.context,(Application)q.thisObject);
                 HostForegroundPlayback.initialize((Application)q.thisObject);
+                QualityBadgeUi.initialize((Application)q.thisObject);
                 HostRuntime.startConfigPolling(); // Must keep retrying even if first lookup is hidden by package visibility.
                 try{HostRuntime.config=HostRuntime.read();LiveRouteState.update(HostRuntime.config);PlaybackSafety.restore(HostRuntime.config);UsbVolumeController.onConfig(HostRuntime.config);HostRuntime.startConfigPolling();HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
                 catch(Throwable e){HostRuntime.log("CONFIG_UNAVAILABLE","请在 Apple Music 设置 → USB HiFi 中连接模块服务："+e.getClass().getSimpleName());}
@@ -57,6 +58,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
             XposedBridge.hookAllMethods(controller,"onAudioFocusChange",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){int change=(Integer)q.args[0];HostRuntime.log("HOST_AUDIO_FOCUS","change="+change+" appVisible="+HostForegroundPlayback.visible()+" foregroundService="+HostForegroundPlayback.foreground()+" respected=true");if(change==-1||change==-2)HostForegroundPlayback.playerIntent(false);}});
             RuntimeIdentity.focusHook=true;
         }catch(Throwable e){HostRuntime.log("FOCUS_TRACE_UNAVAILABLE",e.getClass().getSimpleName());}
+        XposedBridge.hookAllMethods(android.view.View.class,"performClick",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){if(QualityBadgeUi.clicked((android.view.View)q.thisObject))q.setResult(true);}});
         // Block an unadapted Java media AudioTrack while strict USB mode is armed.
         XposedBridge.hookAllMethods(android.media.AudioTrack.class,"play",new XC_MethodHook(){
             protected void beforeHookedMethod(MethodHookParam q){

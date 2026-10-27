@@ -37,6 +37,21 @@ final class ApplePreferences {
             action.run();return true;
         });click.set(p,handler);return p;
     }
+    Object switchItem(Context c,Object root,String id,String label,int position,java.util.function.Consumer<Boolean> change)throws Exception{
+        Class<?> switchType=Class.forName("androidx.preference.SwitchPreferenceCompat",false,preference.getClassLoader());Object template=null;
+        int templateKey=c.getResources().getIdentifier("KEY_SOUND_CHECK","string",HostApp.PACKAGE);
+        if(templateKey!=0){template=find.invoke(root,c.getString(templateKey));if(template!=null&&Class.forName("androidx.preference.TwoStatePreference",false,preference.getClassLoader()).isInstance(template))switchType=template.getClass();}
+        Object p=switchType.getConstructor(Context.class,AttributeSet.class).newInstance(c,null);key.set(p,id);order.setInt(p,position);title.invoke(p,label);
+        Field persistent=preference.getDeclaredField("O");persistent.setAccessible(true);persistent.setBoolean(p,false); // State belongs to module broker, never host preference storage.
+        if(template!=null){for(String name:new String[]{"b0","c0"}){Field f=preference.getDeclaredField(name);f.setAccessible(true);f.setInt(p,f.getInt(template));}}
+        Field changeField=preference.getDeclaredField("e");changeField.setAccessible(true);Class<?> contract=changeField.getType();
+        Object callback=Proxy.newProxyInstance(contract.getClassLoader(),new Class<?>[]{contract},(proxy,method,args)->{
+            if(method.getDeclaringClass()==Object.class){if(method.getName().equals("hashCode"))return System.identityHashCode(proxy);if(method.getName().equals("equals"))return proxy==args[0];return "AMHiFi confirmed USB switch";}
+            if(args==null||args.length!=2||!(args[1] instanceof Boolean))return false;change.accept((Boolean)args[1]);return false; // No optimistic/persisted success before USB permission/stop completes.
+        });changeField.set(p,callback);return p;
+    }
+    void checked(Object p,boolean enabled)throws Exception{Class.forName("androidx.preference.TwoStatePreference",false,preference.getClassLoader()).getMethod("P",boolean.class).invoke(p,enabled);}
+    void enabled(Object p,boolean value){try{enabled.invoke(p,value);}catch(Exception ignored){}}
     int insertionOrder(Object root,Context c){
         try{int id=c.getResources().getIdentifier("KEY_CATEGORY_AUDIO","string",HostApp.PACKAGE);if(id!=0){Object audio=find.invoke(root,c.getString(id));if(audio!=null)return order.getInt(audio)+1;}}catch(Exception ignored){}
         return Integer.MAX_VALUE-100;

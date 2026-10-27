@@ -28,9 +28,13 @@ USB独占播放现在按真实生命周期登记到Android AudioService的extern
 
 当前修订修复退出后原版sink被held阻断、无法预填缓冲导致的无声等待。Apple设置点击一次“关闭USB独占”即释放设备并恢复本地媒体音量；暂停一次避免外放，点原播放键即可走系统当前输出，无需重开Apple Music。详见[复现与修复](docs/USB_DISABLE_RECOVERY.md)。
 
+## 当前界面
+
+点击播放页原有音质标签，查看简洁的“音源 → 处理 → 输出”面板。Apple设置中的USB独占改为与音量平衡相同的原生开关；音频信息使用同一面板。日志可筛选、搜索、展开详情和直接导出。播放/USB退出/后台逻辑未修改。详见[UI改版](docs/NATIVE_UI_REDESIGN.md)。
+
 ## 控制入口
 
-Apple Music → 设置 → **USB HiFi**，使用宿主自己的PreferenceCategory、Preference、主题、布局和字体资源，不打包Apple UI实现。四项入口：USB独占播放、USB音量、音质与信号路径、诊断与日志。
+Apple Music → 设置 → **USB HiFi**，使用宿主自己的PreferenceCategory、Preference、主题、布局和字体资源，不打包Apple UI实现。四项入口：USB独占开关、输出设备、音频信息、日志。
 
 首次服务可见性由一个仅接受系统确认Apple调用身份的显式握手Activity完成；它无启动器、不展示设置。USB授权与文件保存仍由非导出的一次性系统交接Activity完成；它没有设置页，不在启动器出现。日志仍支持ZIP、首个错误、详细记录15分钟和清理。固件/ROM正常USB权限弹窗保留。
 
