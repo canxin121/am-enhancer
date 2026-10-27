@@ -21,3 +21,11 @@ Public APK publication is a separate action and does not gate compilation. The v
 Updater/UI changes currently being developed in the server worktree are separate from this CI enablement commit and are not assumed tested or released by the CI success.
 
 Actions Artifact storage was already full. Build delivery therefore uses a uniquely named ZIP on the existing private Release. No unrelated artifacts, previous signed APKs, tags, spending limits or quota settings are changed.
+
+## Verified run
+
+GitHub-hosted run [40464093668](https://github.com/canxin121/apple-music-usb-hifi/actions/runs/40464093668) completed successfully using private source commit `169a9e7aed0fc2b598103f78b3809309c8072372` and public pipeline commit `60d50a3708364ab181c583c15bf1e9738ca7a0f6`. All three ABIs and Java/native tests passed.
+
+The private Release ZIP was downloaded and checked against GitHub’s asset SHA-256. Local signing used the existing certificate, and all APK ZIP payload entries were compared before/after signing. The signature step did not recompile application code. Signed APK SHA-256: `81110b5aa2929cafea2c99d1df94c447f8e7a69d633cec61c4641adfd4ba9211`. A public-repository Release draft holds the signed test deliverable; it is not a public update feed entry.
+
+See `verification/ci-build-40464093668.json` for the source/run/artifact identities. Application runtime changes still in the local worktree were deliberately not included in this infrastructure-only build.
