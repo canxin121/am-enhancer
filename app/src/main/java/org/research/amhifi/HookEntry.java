@@ -61,7 +61,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         XposedBridge.hookAllMethods(android.media.AudioTrack.class,"play",new XC_MethodHook(){
             protected void beforeHookedMethod(MethodHookParam q){
                 Bundle b=HostRuntime.config;
-                if(!HostRuntime.strictAdapterReady)return; // Latch until process restart: stopping USB must not trigger speaker retry.
+                if(!LiveRouteState.blockSystemAudio())return; // Explicit local output must never be blocked by a stale USB latch.
                 android.media.AudioTrack track=(android.media.AudioTrack)q.thisObject;
                 if(track.getAudioAttributes().getUsage()==android.media.AudioAttributes.USAGE_MEDIA){
                     HostRuntime.log("UNADAPTED_MEDIA_BLOCKED","No automatic Java AudioTrack fallback in strict USB mode");
@@ -77,7 +77,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 XposedBridge.hookAllConstructors(player,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())PlaybackSafety.registerPlayer(q.thisObject);}});
                 XposedBridge.hookAllMethods(player,"setPlayWhenReady",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){
                     PlaybackSafety.registerPlayer(q.thisObject);
-                    if(q.args.length>=1&&q.args[0] instanceof Boolean){PlaybackSafety.tracePlayerIntent((Boolean)q.args[0]);if(PlaybackSafety.blocked())q.args[0]=false;}
+                    if(q.args.length>=1&&q.args[0] instanceof Boolean){PlaybackSafety.tracePlayerIntent((Boolean)q.args[0]);if(PlaybackSafety.blocked()&&!LiveRouteState.get().local)q.args[0]=false;}
                 }});
                 RuntimeIdentity.playerHook=true;
             }catch(Throwable e){HostRuntime.log("PLAYER_PAUSE_HOOK_UNAVAILABLE",className+" "+e.getClass().getSimpleName());}

@@ -53,7 +53,7 @@ final class HostRuntime {
     }
 
     private static boolean pollStarted,observerRegistered;private static long lastConfigError;
-    private static final Runnable reload=()->{try{config=read();LiveRouteState.update(config);PlaybackSafety.restore(config);UsbVolumeController.onConfig(config);}catch(Throwable error){long now=SystemClock.elapsedRealtime();if(now-lastConfigError>30000){lastConfigError=now;log("CONFIG_REFRESH_FAILED",error.getClass().getSimpleName()+": "+error.getMessage());}}};
+    private static final Runnable reload=()->{try{applyConfiguration(read());}catch(Throwable error){long now=SystemClock.elapsedRealtime();if(now-lastConfigError>30000){lastConfigError=now;log("CONFIG_REFRESH_FAILED",error.getClass().getSimpleName()+": "+error.getMessage());}}};
     private static final ContentObserver configObserver=new ContentObserver(control){public void onChange(boolean self){control.removeCallbacks(reload);control.post(reload);}};
     static synchronized void startConfigPolling(){
         if(pollStarted)return;pollStarted=true;
@@ -62,6 +62,7 @@ final class HostRuntime {
             reload.run();control.postDelayed(this,2000);
         }});
     }
+    static synchronized void applyConfiguration(Bundle next){if(next==null)return;if(next.containsKey("revision")&&next.getLong("revision")<LiveRouteState.get().revision)return;config=next;LiveRouteState.update(next);PlaybackSafety.restore(next);UsbVolumeController.onConfig(next);}
     static Bundle read(){Context c=context;if(c==null)return Bundle.EMPTY;Bundle b=ModuleAccess.call(c,"runtimeHello",RuntimeIdentity.hello());if(!b.getBoolean("runtimeMatches")){
         log("RUNTIME_RELOAD_REQUIRED","loaded="+BuildStamp.ID+" installed="+(b.getBundle("runtime")==null?"unknown":b.getBundle("runtime").getString("installedBuildId")));
         Bundle safe=new Bundle(b);safe.putString("mode","off");safe.putBoolean("armed",false);return safe;

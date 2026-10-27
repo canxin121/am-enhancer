@@ -21,6 +21,7 @@ final class UsbVolumeSessions {
         VolumeProvider provider;volatile boolean remoteOwned,foreign;long activity;
         Entry(MediaSession s,String t){session=new WeakReference<>(s);tag=t;activity=++order;}
     }
+    static int ownedCount(){int count=0;synchronized(sessions){for(Entry e:sessions.values())if(e.remoteOwned)count++;}return count;}
     static boolean internalCall(){return internal.get();}
     static void register(MediaSession s,String tag){
         if(s==null)return;
@@ -41,7 +42,7 @@ final class UsbVolumeSessions {
     }
     static void synchronize(){
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post(UsbVolumeSessions::synchronize);return;}
-        if(!UsbVolumeController.available()){if(current!=null)restore(current);current=null;state("inactive; system/local routing retained");return;}
+        if(!UsbVolumeController.available()){restoreAllLocal();state("inactive; system/local routing retained");return;}
         Entry chosen=null;int best=-1;long latest=-1;
         synchronized(sessions){for(Entry e:sessions.values()){
             MediaSession session=e.session.get();if(session==null||e.foreign||e.tag.toLowerCase(Locale.ROOT).contains("cast"))continue;
@@ -67,10 +68,11 @@ final class UsbVolumeSessions {
             }
         }catch(Throwable e){selected.remoteOwned=false;HostRuntime.log("USB_MEDIA_VOLUME_FAILED",e.getClass().getSimpleName()+": "+e.getMessage());}
     }
+    static void restoreAllLocal(){if(Looper.myLooper()!=Looper.getMainLooper()){main.post(UsbVolumeSessions::restoreAllLocal);return;}ArrayList<Entry> all;synchronized(sessions){all=new ArrayList<>(sessions.values());}for(Entry entry:all)if(entry.remoteOwned)restore(entry);current=null;}
     private static void restore(Entry e){
         MediaSession session=e.session.get();if(!e.remoteOwned||session==null){e.remoteOwned=false;return;}
-        try{internal.set(true);session.setPlaybackToLocal(e.local==null?new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build():e.local);HostRuntime.log("USB_MEDIA_VOLUME_RESTORED","original local volume routing restored; no stream-volume write");}
+        try{internal.set(true);session.setPlaybackToLocal(e.local==null?new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build():e.local);e.remoteOwned=false;HostRuntime.log("USB_MEDIA_VOLUME_RESTORED","original local volume routing restored; no stream-volume write");}
         catch(Throwable error){HostRuntime.log("USB_MEDIA_VOLUME_RESTORE_FAILED",error.getClass().getSimpleName());}
-        finally{internal.set(false);e.remoteOwned=false;}
+        finally{internal.set(false);}
     }
 }

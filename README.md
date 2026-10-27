@@ -24,6 +24,10 @@
 
 USB独占播放现在按真实生命周期登记到Android AudioService的external-player活动列表，暂停/停止/卡流时撤销。无需识别或修改具体冻结模块；不使用静音AudioTrack或全局保活。音频仍直接输出USB。API34/37真实系统记录、原生PCM和退出清理已检查；强制忽略播放状态的root冻结不属于应用可保证阻止的范围。见[说明与验证边界](docs/EXTERNAL_PLAYBACK_ACTIVITY.md)。
 
+## 关闭USB独占恢复系统输出
+
+当前修订修复退出后原版sink被held阻断、无法预填缓冲导致的无声等待。Apple设置点击一次“关闭USB独占”即释放设备并恢复本地媒体音量；暂停一次避免外放，点原播放键即可走系统当前输出，无需重开Apple Music。详见[复现与修复](docs/USB_DISABLE_RECOVERY.md)。
+
 ## 控制入口
 
 Apple Music → 设置 → **USB HiFi**，使用宿主自己的PreferenceCategory、Preference、主题、布局和字体资源，不打包Apple UI实现。四项入口：USB独占播放、USB音量、音质与信号路径、诊断与日志。

@@ -93,7 +93,7 @@ public final class ConfigProvider extends ContentProvider {
     private void stopOwner(String reason){
         logs.record("USB_STOP",reason,"I","module",android.os.Process.myUid(),android.os.Process.myPid());
         status=reason;statusAt=SystemClock.elapsedRealtime();
-        if(owner!=null){Parcel data=Parcel.obtain();try{data.writeInterfaceToken("org.research.amhifi.Lease");data.writeString(reason);owner.transact(IBinder.FIRST_CALL_TRANSACTION,data,null,IBinder.FLAG_ONEWAY);}catch(Exception ignored){}finally{data.recycle();}}
+        if(owner!=null){Parcel data=Parcel.obtain();try{data.writeInterfaceToken("org.research.amhifi.Lease");data.writeString(reason);data.writeLong(prefs(getContext()).getLong("revision",0));owner.transact(IBinder.FIRST_CALL_TRANSACTION,data,null,IBinder.FLAG_ONEWAY);}catch(Exception ignored){}finally{data.recycle();}}
         drop();
     }
     public synchronized Bundle call(String method,String arg,Bundle extras){
@@ -144,11 +144,12 @@ public final class ConfigProvider extends ContentProvider {
 
         if("stop".equals(method)){
             if(caller!=android.os.Process.myUid())throw new SecurityException("UI only");
-            prefs(c).edit().putString("mode","off").putBoolean("armed",false).putBoolean("faultBlocking",false).putLong("revision",prefs(c).getLong("revision",0)+1).commit();stopOwner("USER_ROUTE_STOP");return settings();
+            prefs(c).edit().putString("mode","off").putBoolean("armed",false).putBoolean("hardwareConfirmed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",prefs(c).getLong("revision",0)+1).commit();stopOwner("USER_ROUTE_STOP");status="USB 已关闭，跟随系统输出";return settings();
         }
         if("fault".equals(method)){
             if(extras==null)throw new IllegalArgumentException("Missing output-fault detail");
             SharedPreferences p=prefs(c);
+            if("off".equals(p.getString("mode","off"))){logs.record("DISABLED_USB_FAULT_IGNORED","late output error cannot relock normal playback","I","module",caller,Binder.getCallingPid());return settings();}
             if(extras.containsKey("expectedRevision")&&extras.getLong("expectedRevision")!=p.getLong("revision",0)){
                 logs.record("STALE_OUTPUT_FAULT_IGNORED","failedRevision="+extras.getLong("expectedRevision")+" currentRevision="+p.getLong("revision",0)+" new user configuration retained","I","module",caller,Binder.getCallingPid());return settings();
             }

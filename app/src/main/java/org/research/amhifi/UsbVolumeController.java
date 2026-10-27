@@ -17,6 +17,7 @@ final class UsbVolumeController {
     private static volatile Context context;
     private static volatile Bundle current=new Bundle();
     private static volatile int providerUid=-1;
+    private static volatile boolean systemVolumeOnly;private static volatile long stoppedRevision=-1,requestedUsbRevision=-1,stoppedConnection=-1,stoppedEpoch=-1;
     private static boolean subscribed;private static long lastSubscribeAt;private static long subscribedEpoch;
     private static volatile WeakReference<Output> output=new WeakReference<>(null);
     private static volatile int outputLevel=UsbVolumeScale.DEFAULT;
@@ -42,8 +43,9 @@ final class UsbVolumeController {
         catch(Throwable e){subscribed=false;HostRuntime.log("USB_VOLUME_SUBSCRIBE_FAILED",e.getClass().getSimpleName());}
     }
     static void acceptSnapshot(Bundle b){if(b!=null)worker.post(()->apply(b));}
-    static void onConfig(Bundle b){if(b==null)return;Bundle volume=b.getBundle("usbVolume");if(volume!=null)worker.post(()->{if((!subscribed||subscribedEpoch!=volume.getLong("serverEpoch"))&&SystemClock.elapsedRealtime()-lastSubscribeAt>=1000)subscribe();apply(volume);});}
-    static boolean available(){return current.getBoolean("ready",false)&&!PlaybackSafety.blocked();}
+    static synchronized void onConfig(Bundle b){if(b==null)return;if("usb".equals(b.getString("mode"))&&b.getBoolean("armed")&&b.getLong("revision",-1)>stoppedRevision)requestedUsbRevision=b.getLong("revision");Bundle volume=b.getBundle("usbVolume");if(volume!=null)worker.post(()->{if((!subscribed||subscribedEpoch!=volume.getLong("serverEpoch"))&&SystemClock.elapsedRealtime()-lastSubscribeAt>=1000)subscribe();apply(volume);});}
+    static synchronized void restoreSystemVolume(long revision){systemVolumeOnly=true;stoppedConnection=current.getLong("connection",-1);stoppedEpoch=current.getLong("serverEpoch",-1);stoppedRevision=Math.max(stoppedRevision,revision);Bundle local=new Bundle(current);local.putBoolean("ready",false);local.putString("origin","explicit_usb_stop");current=local;output=new WeakReference<>(null);main.post(()->{UsbVolumeSessions.restoreAllLocal();UsbVolumeHud.dismiss();UsbVolumeKeys.clear();});}
+    static boolean available(){return !systemVolumeOnly&&current.getBoolean("ready",false)&&!PlaybackSafety.blocked();}
     static int level(){return UsbVolumeScale.clamp(current.getInt("level",UsbVolumeScale.DEFAULT));}
     static float userGain(){return UsbVolumeScale.gain(level());}
     static Bundle state(){return new Bundle(current);}
@@ -54,12 +56,13 @@ final class UsbVolumeController {
         worker.post(()->{apply(snapshot);subscribe();});
     }
     static void detach(Output target){if(output.get()==target)output=new WeakReference<>(null);}
-    private static void apply(Bundle b){
+    private static synchronized void apply(Bundle b){
         Bundle old=current;long epoch=b.getLong("serverEpoch"),seq=b.getLong("sequence");
         if(epoch==old.getLong("serverEpoch")&&seq<old.getLong("sequence"))return;
         boolean changed=epoch!=old.getLong("serverEpoch")||seq!=old.getLong("sequence")||old.isEmpty();
-        current=new Bundle(b);Output sink=output.get();int next=level();
-        if(sink!=null&&b.getBoolean("ready")&&(next!=outputLevel||changed)){outputLevel=next;try{sink.applyUsbUserLevel(next);}catch(Throwable e){PlaybackSafety.trip("usb_volume_apply",e,"level="+next);}}
+        if(systemVolumeOnly&&b.getBoolean("ready")&&requestedUsbRevision>stoppedRevision&&(b.getLong("serverEpoch")!=stoppedEpoch||b.getLong("connection")>stoppedConnection))systemVolumeOnly=false;
+        current=new Bundle(b);if(systemVolumeOnly)current.putBoolean("ready",false);Output sink=output.get();int next=level();
+        if(sink!=null&&!systemVolumeOnly&&b.getBoolean("ready")&&(next!=outputLevel||changed)){outputLevel=next;try{sink.applyUsbUserLevel(next);}catch(Throwable e){PlaybackSafety.trip("usb_volume_apply",e,"level="+next);}}
         main.post(()->{UsbVolumeSessions.synchronize();UsbVolumeHud.stateChanged(changed,b.getString("origin",""));});
     }
     static void adjust(int direction,String source){if(!available())return;Bundle b=new Bundle();b.putString("action","adjust");b.putInt("direction",direction);b.putString("origin",source);b.putLong("connection",current.getLong("connection"));b.putLong("serverEpoch",current.getLong("serverEpoch"));worker.post(()->command(b));}

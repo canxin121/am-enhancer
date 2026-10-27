@@ -18,9 +18,11 @@ final class PlaybackSafety {
         if(latch.clearAfterExplicitUserConfiguration())HostRuntime.log("FAULT_CLEARED_BY_USER_CONFIGURATION","revision="+revision+" no_auto_resume=true");
     }
     static void applyRouteChange(boolean usb){
+        final long requestedRevision=LiveRouteState.get().revision;
         synchronized(players){for(Map.Entry<Object,PlayerRef> entry:players.entrySet()){
             Object player=entry.getKey();PlayerRef ref=entry.getValue();if(player==null)continue;
             ref.handler.post(()->{try{
+                LiveRouteState.State now=LiveRouteState.get();if(now.revision!=requestedRevision||now.usb!=usb)return;
                 Method ready=player.getClass().getMethod("getPlayWhenReady");ready.setAccessible(true);boolean isPlaying=(Boolean)ready.invoke(player);
                 if(!usb)ref.ready.invoke(player,false);
                 if(usb&&!isPlaying)return;
@@ -43,23 +45,24 @@ final class PlaybackSafety {
         synchronized(players){
             if(players.containsKey(player))return;
             try{Method setter=player.getClass().getMethod("setPlayWhenReady",boolean.class);Method looper=player.getClass().getMethod("getApplicationLooper");setter.setAccessible(true);looper.setAccessible(true);Object l=looper.invoke(player);if(!(l instanceof Looper))return;
-                PlayerRef ref=new PlayerRef(setter,(Looper)l);players.put(player,ref);if(blocked())pausePlayer(player,ref);
+                PlayerRef ref=new PlayerRef(setter,(Looper)l);players.put(player,ref);if(blocked()&&!LiveRouteState.get().local)pausePlayer(player,ref);
             }catch(Throwable e){HostRuntime.log("PAUSE_TARGET_UNAVAILABLE",e.getClass().getSimpleName());}
         }
     }
-    static void registerSession(MediaSession session){if(session==null)return;sessions.put(session,Boolean.TRUE);if(blocked())pauseSession(session);}
-    private static void pausePlayer(Object p,PlayerRef ref){ref.handler.post(()->{try{ref.ready.invoke(p,false);HostRuntime.log("OUTPUT_FAULT_PAUSE","player pause requested on owning looper");}catch(Throwable e){HostRuntime.log("PAUSE_REQUEST_FAILED",e.getClass().getSimpleName());}});}
-    private static void pauseSession(MediaSession s){main.post(()->{try{s.getController().getTransportControls().pause();HostRuntime.log("OUTPUT_FAULT_PAUSE","own media-session pause requested");}catch(Throwable e){HostRuntime.log("PAUSE_SESSION_FAILED",e.getClass().getSimpleName());}});}
+    static void registerSession(MediaSession session){if(session==null)return;sessions.put(session,Boolean.TRUE);if(blocked()&&!LiveRouteState.get().local)pauseSession(session);}
+    private static void pausePlayer(Object p,PlayerRef ref){final long revision=LiveRouteState.get().revision;ref.handler.post(()->{try{if(LiveRouteState.get().local||LiveRouteState.get().revision!=revision)return;ref.ready.invoke(p,false);HostRuntime.log("OUTPUT_FAULT_PAUSE","player pause requested on owning looper");}catch(Throwable e){HostRuntime.log("PAUSE_REQUEST_FAILED",e.getClass().getSimpleName());}});}
+    private static void pauseSession(MediaSession s){final long revision=LiveRouteState.get().revision;main.post(()->{try{if(LiveRouteState.get().local||LiveRouteState.get().revision!=revision)return;s.getController().getTransportControls().pause();HostRuntime.log("OUTPUT_FAULT_PAUSE","own media-session pause requested");}catch(Throwable e){HostRuntime.log("PAUSE_SESSION_FAILED",e.getClass().getSimpleName());}});}
     private static void pauseAll(){
         synchronized(players){for(Map.Entry<Object,PlayerRef> e:players.entrySet())if(e.getKey()!=null)pausePlayer(e.getKey(),e.getValue());}
         synchronized(sessions){for(MediaSession s:sessions.keySet())if(s!=null)pauseSession(s);}
     }
     static void pauseFromAudioService(String reason){HostForegroundPlayback.playerIntent(false);HostRuntime.log("PLATFORM_PAUSE_RESPECTED",reason+"; no auto-resume/no fault latch");pauseAll();}
     static void restore(Bundle b){
-        if(b==null||!b.getBoolean("faultBlocking",false))return;
+        if(b==null||!b.getBoolean("faultBlocking",false)||("off".equals(b.getString("mode"))&&b.getLong("revision",-1)>=0)||b.getLong("revision",Long.MAX_VALUE)<LiveRouteState.get().revision)return;
         if(latch.trip(b.getString("faultStage","previous_failure"),b.getString("faultSummary","上次 USB 输出失败，请重新确认并连接 DAC。"),b.getString("faultDetail",""))){HostRuntime.strictAdapterReady=true;pauseAll();}
     }
     static void trip(String stage,Throwable error,String extra){
+        if(LiveRouteState.get().local&&LiveRouteState.get().revision>=0){HostRuntime.log("LATE_USB_FAULT_IGNORED","stage="+stage+" normal_output_remains_available=true");return;}
         StringBuilder detail=new StringBuilder("phase=").append(stage).append("\n");
         Throwable current=error;Set<Throwable> seen=Collections.newSetFromMap(new IdentityHashMap<>());
         for(int n=0;current!=null&&n<5&&seen.add(current);n++,current=current.getCause()){

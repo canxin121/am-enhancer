@@ -1,20 +1,26 @@
 package org.research.amhifi;
 import android.os.Bundle;
-/** Immutable revision snapshot: updated off the render thread, consumed only at sink method boundaries. */
+/** Monotonic, explicit ownership. User disable defeats stale USB guards but never auto-plays a speaker. */
 final class LiveRouteState {
-    static final class State {final boolean usb;final long revision;State(boolean u,long r){usb=u;revision=r;}}
-    private static volatile State state=new State(false,-1);
+    static final class State {final boolean usb,local;final long revision;State(boolean u,long r,boolean l){usb=u;revision=r;local=l;}}
+    private static volatile State state=new State(false,-1,true);
     private LiveRouteState(){}
     static State get(){return state;}
-    static void explicitStopNow(){State old=state;state=new State(false,old.revision);PlaybackSafety.applyRouteChange(false);}
+    static boolean blockSystemAudio(){State current=state;return !current.local&&HostRuntime.strictAdapterReady;}
+    static void explicitStopNow(long revision){Bundle b=new Bundle();b.putString("mode","off");b.putBoolean("armed",false);b.putBoolean("faultBlocking",false);b.putLong("revision",revision);update(b);}
     static void update(Bundle b){
         if(b==null||!b.containsKey("revision"))return;
-        State old=state;long revision=b.getLong("revision");boolean enabled="usb".equals(b.getString("mode"))&&b.getBoolean("armed")&&b.getBoolean("hardwareConfirmed")&&!b.getBoolean("faultBlocking");
-        if(old.revision==revision&&old.usb==enabled)return;
-        state=new State(enabled,revision);
-        if(!b.getBoolean("faultBlocking")&&revision!=old.revision&&(enabled||"off".equals(b.getString("mode"))))PlaybackSafety.clearForExplicitConfiguration(revision);
-        HostRuntime.log("LIVE_ROUTE_REQUEST","usb="+enabled+" revision="+revision+" previousUsb="+old.usb+" process_restart=false");
-        // Only a real config transition requests a same-position seek. Initial player construction needs none.
-        if(old.revision>=0&&(enabled!=old.usb||enabled&&revision!=old.revision))PlaybackSafety.applyRouteChange(enabled);
+        long revision=b.getLong("revision");String mode=b.getString("mode","off");boolean enabled="usb".equals(mode)&&b.getBoolean("armed")&&b.getBoolean("hardwareConfirmed")&&!b.getBoolean("faultBlocking");boolean local="off".equals(mode)&&!b.getBoolean("faultBlocking");State old;
+        synchronized(LiveRouteState.class){old=state;if(revision<old.revision){HostRuntime.log("STALE_ROUTE_CONFIG_IGNORED","received="+revision+" current="+old.revision);return;}if(old.revision==revision&&old.usb==enabled&&old.local==local)return;state=new State(enabled,revision,local);}
+        if(!b.getBoolean("faultBlocking")&&(revision!=old.revision||local&&!old.local)&&(enabled||local))PlaybackSafety.clearForExplicitConfiguration(revision);
+        if(local){
+            UsbSession.releaseForLocalOutput(revision);
+            HostRuntime.strictAdapterReady=false;
+            UsbVolumeController.restoreSystemVolume(revision);
+            LiveAudioSink.restoreLocalOnOwnerThreads(revision);
+            HostRuntime.log("USB_EXIT_RESTORED","revision="+revision+" ownedSessions="+UsbSession.activeCount()+" ordinaryBufferingAllowed=true systemRoute=default");
+        }
+        HostRuntime.log("LIVE_ROUTE_REQUEST","usb="+enabled+" local="+local+" revision="+revision+" previousUsb="+old.usb+" process_restart=false");
+        if(old.revision>=0&&(enabled!=old.usb||local&&!old.local||enabled&&revision!=old.revision))PlaybackSafety.applyRouteChange(enabled);
     }
 }

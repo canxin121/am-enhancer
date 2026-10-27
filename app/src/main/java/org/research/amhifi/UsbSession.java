@@ -7,12 +7,16 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** Owns one native USB stream and its authenticated permissioned-FD lease. */
 final class UsbSession implements Transport,UsbVolumeController.Output,ExternalPlaybackActivity.Output {
+    private static final java.util.Set<UsbSession> active=java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    static int activeCount(){synchronized(active){return active.size();}}
+    static void releaseForLocalOutput(long revision){java.util.ArrayList<UsbSession> copy;synchronized(active){copy=new java.util.ArrayList<>(active);}for(UsbSession session:copy)if(session.revision<=revision){session.controlledStop=true;session.close();}}
     final PcmFormat format;
     final AtomicLong handle=new AtomicLong();
     private final StreamState stream=new StreamState();
     private final ProgressGuard progress=new ProgressGuard();
     volatile String fault;
     private volatile boolean controlledStop;
+    private boolean closed;
     private String lease="";
     private android.content.ContentProviderClient broker;
     private long revision;
@@ -30,7 +34,7 @@ final class UsbSession implements Transport,UsbVolumeController.Output,ExternalP
             if(code!=IBinder.FIRST_CALL_TRANSACTION)return false;
             if(Binder.getCallingUid()!=providerUid)return false;
             data.enforceInterface("org.research.amhifi.Lease");String reason=data.readString();
-            if("USER_ROUTE_STOP".equals(reason)){controlledStop=true;HostForegroundPlayback.playerIntent(false);LiveRouteState.explicitStopNow();HostRuntime.control.post(()->{close();try{Bundle b=HostRuntime.read();HostRuntime.config=b;LiveRouteState.update(b);}catch(Throwable ignored){}});}
+            if("USER_ROUTE_STOP".equals(reason)){controlledStop=true;long stopRevision=data.dataAvail()>=8?data.readLong():revision+1;HostRuntime.control.post(()->{HostForegroundPlayback.playerIntent(false);LiveRouteState.explicitStopNow(stopRevision);close();try{HostRuntime.applyConfiguration(HostRuntime.read());}catch(Throwable ignored){}});}
             else fail(reason);return true;
         }
     };
@@ -41,6 +45,7 @@ final class UsbSession implements Transport,UsbVolumeController.Output,ExternalP
             android.content.ContentProviderClient currentBroker=broker;
             if(currentBroker==null)return;
             Bundle b=currentBroker.call("read",null,null);
+            if(b!=null&&"off".equals(b.getString("mode"))&&b.getLong("revision")>=revision&&!b.getBoolean("faultBlocking")){controlledStop=true;HostRuntime.applyConfiguration(b);close();return;}
             if(b==null||!lease.equals(b.getString("lease"))){fail("USB broker lease lost");return;}
             HostRuntime.config=b;HostForegroundPlayback.monitor();
             if(!"usb".equals(b.getString("mode"))||!b.getBoolean("armed")||b.getLong("revision")!=revision){
@@ -102,6 +107,8 @@ final class UsbSession implements Transport,UsbVolumeController.Output,ExternalP
             Bundle ready=new Bundle();ready.putString("lease",lease);Bundle volumeReady=broker.call("volumeReady",null,ready);
             if(volumeReady==null||!volumeReady.getBoolean("ready"))throw new IllegalStateException("USB volume controls could not be activated");
             UsbVolumeController.acceptSnapshot(volumeReady);
+            synchronized(active){active.add(this);}
+            LiveRouteState.State now=LiveRouteState.get();if(now.local&&now.revision>=revision){controlledStop=true;throw new IllegalStateException("USB opening cancelled by explicit stop");}
             HostRuntime.control.postDelayed(monitor,1000);
         }catch(Throwable e){try{close();}catch(Throwable cleanup){e.addSuppressed(cleanup);}if(e instanceof VirtualMachineError)throw (VirtualMachineError)e;throw new OutputSetupException(phase,"USB initialization failed ["+phase+"]: "+e.getMessage(),e);}
         finally{if(descriptor!=null)try{descriptor.close();}catch(Exception ignored){}}
@@ -132,7 +139,7 @@ final class UsbSession implements Transport,UsbVolumeController.Output,ExternalP
         stream.flushed();if(platformActivity!=null)platformActivity.paused();progress.reset();lastReportedCompleted=0;
     }
     private float effectiveVolume(){return UsbVolumeScale.combine(volume,usbLevel)*platformGain;}
-    public void systemPause(String why){pause();PlaybackSafety.pauseFromAudioService(why);}
+    public void systemPause(String why){if(controlledStop||handle.get()==0||LiveRouteState.get().local)return;pause();PlaybackSafety.pauseFromAudioService(why);}
     public synchronized void systemGain(float gain){if(!Float.isFinite(gain)||gain<0||gain>1){systemPause("invalid_system_gain");return;}platformGain=gain;long h=handle.get();if(h!=0&&!NativeUsb.nativeSetPlayerVolume(h,effectiveVolume()))fail("System volume update rejected");}
     public synchronized void applyUsbUserLevel(int level){
         usbLevel=UsbVolumeScale.clamp(level);long h=handle.get();
@@ -148,12 +155,21 @@ final class UsbSession implements Transport,UsbVolumeController.Output,ExternalP
     public synchronized void drain(){long h=require();if(!NativeUsb.nativeDrainPlayerPcm(h))throw new IllegalStateException("Cannot drain PCM pipeline");}
     public long accepted(){return stream.accepted();}
     public String failure(){return fault;}
-    void fail(String why){if(fault!=null)return;fault=why;ExternalPlaybackActivity registry=platformActivity;if(registry!=null)registry.paused();PlaybackSafety.trip("usb_transport",new IllegalStateException(why),"format="+format+" gain="+volume+" accepted="+stream.accepted());long h=handle.get();if(h!=0)NativeUsb.nativeStop(h);HostRuntime.control.post(this::close);}
+    void fail(String why){if(controlledStop||LiveRouteState.get().local){HostRuntime.log("LATE_USB_ERROR_IGNORED",why);HostRuntime.control.post(this::close);return;}if(fault!=null)return;fault=why;ExternalPlaybackActivity registry=platformActivity;if(registry!=null)registry.paused();PlaybackSafety.trip("usb_transport",new IllegalStateException(why),"format="+format+" gain="+volume+" accepted="+stream.accepted());long h=handle.get();if(h!=0)NativeUsb.nativeStop(h);HostRuntime.control.post(this::close);}
     public synchronized void close(){
-        ExternalPlaybackActivity registry=platformActivity;platformActivity=null;if(registry!=null)registry.close();HostForegroundPlayback.leaseState(false);UsbVolumeController.detach(this);HostRuntime.control.removeCallbacks(monitor);long h=handle.getAndSet(0);stream.close();progress.reset();
-        if(h!=0){NativeUsb.nativeStop(h);NativeUsb.nativeClose(h);}
-        if(wake!=null&&wake.isHeld())wake.release();
-        if(!lease.isEmpty()){String token=lease;lease="";try{Bundle b=new Bundle();b.putString("lease",token);if(broker!=null)broker.call("release",null,b);}catch(Throwable ignored){}}
-        if(broker!=null){broker.close();broker=null;}
+        if(closed)return;closed=true;controlledStop=true;
+        HostRuntime.control.removeCallbacks(monitor);long h=handle.getAndSet(0);stream.close();progress.reset();
+        ExternalPlaybackActivity registry=platformActivity;platformActivity=null;
+        try{if(registry!=null)registry.close();}catch(Throwable e){HostRuntime.log("USB_CLOSE_REGISTRY",e.getClass().getSimpleName());}
+        HostForegroundPlayback.leaseState(false);UsbVolumeController.detach(this);
+        try{if(h!=0){try{NativeUsb.nativeStop(h);}finally{NativeUsb.nativeClose(h);}}}
+        catch(Throwable e){HostRuntime.log("USB_CLOSE_NATIVE_ERROR",e.getClass().getSimpleName()+": "+e.getMessage());}
+        finally{
+            try{if(wake!=null&&wake.isHeld())wake.release();}catch(Throwable ignored){}
+            if(!lease.isEmpty()){String token=lease;lease="";try{Bundle b=new Bundle();b.putString("lease",token);if(broker!=null)broker.call("release",null,b);}catch(Throwable ignored){}}
+            if(broker!=null){try{broker.close();}catch(Throwable ignored){}broker=null;}
+            synchronized(active){active.remove(this);}
+            HostRuntime.log("USB_CLOSE_COMPLETE","nativeHandleCleared=true wakeReleased=true brokerClosed=true revision="+revision);
+        }
     }
 }

@@ -29,10 +29,10 @@ final class AppleSettings {
     }
     static void paused(Object fragment){Page p=pages.get(fragment);if(p!=null)p.pause();}
     static void closed(Object fragment){Page p=pages.remove(fragment);if(p!=null)p.close();}
-    static Bundle request(Context context,String op,Bundle input){Bundle command=input==null?new Bundle():new Bundle(input);command.putString("op",op);ModuleAccess.call(context,"runtimeHello",RuntimeIdentity.hello());return ModuleAccess.call(context,"hostSettings",command);}
+    static Bundle request(Context context,String op,Bundle input){Bundle command=input==null?new Bundle():new Bundle(input);command.putString("op",op);ModuleAccess.call(context,"runtimeHello",RuntimeIdentity.hello());Bundle next=ModuleAccess.call(context,"hostSettings",command);if("stop".equals(op))HostRuntime.applyConfiguration(next);return next;}
     static final class Page {
         final WeakReference<Activity> activity;final ApplePreferences api;final Object root,section,device,volume,quality,logs;final AtomicBoolean loading=new AtomicBoolean();
-        WeakReference<Object> fragment=new WeakReference<>(null);Bundle state=Bundle.EMPTY;Dialog visibleDialog;boolean resumed,closed,needsAccess;final Runnable poll=new Runnable(){public void run(){if(!resumed||closed)return;Object owner=fragment.get();if(owner!=null&&!attached(owner)){closed(owner);opened(owner);return;}refresh();main.postDelayed(this,2000);}};
+        WeakReference<Object> fragment=new WeakReference<>(null);Bundle state=Bundle.EMPTY;Dialog visibleDialog;boolean resumed,closed,needsAccess,stopping;final Runnable poll=new Runnable(){public void run(){if(!resumed||closed)return;Object owner=fragment.get();if(owner!=null&&!attached(owner)){closed(owner);opened(owner);return;}refresh();main.postDelayed(this,2000);}};
         Page(Activity a,ApplePreferences api,Object root)throws Exception{
             activity=new WeakReference<>(a);this.api=api;this.root=root;Context c=api.context(root);
             Object previous=api.find.invoke(root,CATEGORY);if(previous!=null)api.remove.invoke(root,previous);
@@ -52,18 +52,20 @@ final class AppleSettings {
         void close(){closed=true;pause();if(visibleDialog!=null){visibleDialog.dismiss();visibleDialog=null;}try{api.remove.invoke(root,section);}catch(Exception ignored){}}
         void refresh(){Activity a=alive();if(a==null||!loading.compareAndSet(false,true))return;Context context=a.getApplicationContext();io.execute(()->{try{Bundle next=request(context,"state",null);main.post(()->{loading.set(false);if(closed||alive()==null)return;state=next;needsAccess=false;render();});}catch(Throwable e){main.post(()->{loading.set(false);if(!closed){needsAccess=ModuleAccess.unavailable(e);api.summary(device,needsAccess?"点击连接模块服务（首次使用或系统可见性限制）":"读取模块服务失败，点此重试或查看诊断");if(needsAccess)api.summary(logs,"先连接模块服务，再导出诊断日志");}});}});}
         void render(){boolean fault=state.getBoolean("faultBlocking"),armed=state.getBoolean("armed"),leased=state.getBoolean("leased");ArrayList<Bundle> list=state.getParcelableArrayList("usbDevices");
-            String status=fault?state.getString("faultSummary","输出已暂停"):leased?"独占输出已连接":armed?"已授权，将在当前播放中切换至 USB":list==null||list.isEmpty()?"连接 DAC 后选择并授权":"发现 "+list.size()+" 个 USB 音频设备";api.summary(device,LogPrivacy.clean(status,180));
+            try{api.title.invoke(device,armed||leased||fault?"关闭 USB 独占":"USB 独占播放");}catch(Exception ignored){}
+            String status=stopping?"正在关闭…":fault?state.getString("faultSummary","输出已暂停"):leased?"独占输出已连接":armed?"已授权，等待播放":"已关闭，跟随系统输出";api.summary(device,LogPrivacy.clean(status,180));
             Bundle v=state.getBundle("usbVolume");api.summary(volume,v!=null&&v.getBoolean("ready")?v.getInt("level")+" / 100 · 按音量键或点此调整":"连接后可在 Apple Music 内使用音量键");
             Bundle audio=state.getBundle("audio");Bundle process=state.getBundle("processing");boolean processing=process!=null&&process.getBoolean("soundCheck");float gain=audio==null?1:audio.getFloat("gain",1);api.summary(quality,leased?(processing||gain!=1f?"PCM 原采样率 · 当前有数字增益处理":"PCM 原采样率 · 单位增益不等于物理位完美证明"):"Apple 无损解码为 PCM · 不进行格式升频包装");
             api.summary(logs,(state.getLong("logsBytes")/1024)+" KiB · 构建 "+BuildStamp.ID.substring(0,8));
         }
-        void task(String op,Bundle extras,java.util.function.Consumer<Bundle> done){Activity a=alive();if(a==null)return;Context c=a.getApplicationContext();io.execute(()->{try{Bundle result=request(c,op,extras);main.post(()->{if(alive()==null||closed)return;if(done!=null)done.accept(result);refresh();});}catch(Throwable e){main.post(()->{if(ModuleAccess.unavailable(e)){needsAccess=true;connectService();}else message("操作未完成",LogPrivacy.clean(e.getMessage(),800));});}});}
+        void task(String op,Bundle extras,java.util.function.Consumer<Bundle> done){Activity a=alive();if(a==null)return;Context c=a.getApplicationContext();io.execute(()->{try{Bundle result=request(c,op,extras);main.post(()->{if(alive()==null||closed)return;if(done!=null)done.accept(result);refresh();});}catch(Throwable e){main.post(()->{if("stop".equals(op))stopping=false;if(ModuleAccess.unavailable(e)){needsAccess=true;connectService();}else message("操作未完成",LogPrivacy.clean(e.getMessage(),800));});}});}
         void message(String title,String text){Activity a=alive();if(a!=null)new AlertDialog.Builder(a).setTitle(title).setMessage(text).setPositiveButton("知道了",null).show();}
         void text(String title,String value){Activity a=alive();if(a==null)return;ScrollView scroll=new ScrollView(a);TextView t=new TextView(a);t.setText(value);t.setTextSize(13);t.setTextIsSelectable(true);t.setPadding(dp(a,20),dp(a,12),dp(a,20),dp(a,12));scroll.addView(t);visibleDialog=new AlertDialog.Builder(a).setTitle(title).setView(scroll).setPositiveButton("关闭",null).show();}
-        void devices(){Activity a=alive();if(a==null)return;if(needsAccess){connectService();return;}
+        void devices(){Activity a=alive();if(a==null||stopping)return;if(needsAccess){connectService();return;}
             if(state.getBoolean("armed")||state.getBoolean("leased")||state.getBoolean("faultBlocking")){
-                new AlertDialog.Builder(a).setTitle("USB 独占播放").setItems(new String[]{"停止并释放设备","查看当前错误 / 状态"},(d,index)->{if(index==0)new AlertDialog.Builder(a).setTitle("停止 USB 输出？").setMessage("会暂停当前播放并释放 USB。随后手动点播放即可使用普通输出，无需重启应用。").setNegativeButton("取消",null).setPositiveButton("停止",(x,w)->task("stop",null,b->message("已停止","已暂停并恢复普通输出路由，手动点播放即可。"))).show();else task("summary",null,b->text("输出诊断",b.getString("text","")));}).setNegativeButton("取消",null).show();return;
+                stopping=true;api.summary(device,"正在关闭…");task("stop",null,b->{stopping=false;state=b;render();Activity alive=alive();if(alive!=null)Toast.makeText(alive,"USB 已关闭，点播放使用系统输出",Toast.LENGTH_SHORT).show();});return;
             }
+
             task("state",null,b->{state=b;ArrayList<Bundle> list=b.getParcelableArrayList("usbDevices");Activity current=alive();if(current==null)return;if(list==null||list.isEmpty()){message("未找到 USB DAC","连接 USB 音频设备后再试。无需打开单独的模块设置应用。");return;}
                 String[] names=new String[list.size()];for(int i=0;i<names.length;i++)names[i]=list.get(i).getString("name","USB DAC");new AlertDialog.Builder(current).setTitle("选择 USB DAC").setItems(names,(dialog,index)->confirmDevice(list.get(index))).setNegativeButton("取消",null).show();});
         }
