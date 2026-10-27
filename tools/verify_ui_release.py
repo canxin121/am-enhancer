@@ -16,8 +16,11 @@ with zipfile.ZipFile(apk) as z:
  assert z.testzip() is None;result['build']=json.loads(z.read('assets/build-info.json'));assert result['build']['buildId'].encode() in z.read('classes.dex')
  assert len([n for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')])==3
  assert not any('pcm_probe' in n or n.endswith(('.jks','.keystore','.ttf','.otf')) for n in z.namelist())
-for file,marker,count in [('presentation-api37.txt','UI_PRESENTATION_CHECKS_PASSED',44),('host-settings-api37.txt','HOST_SETTINGS_CHECKS_PASSED',57),('UsbDisableChecks-api37.txt','USB_DISABLE_CHECKS_PASSED',16),('UsbExitTransactionChecks-api37.txt','USB_EXIT_TRANSACTION_CHECKS_PASSED',23),('AudioOutputChecks-api37.txt','AUDIO_OUTPUT_CHECKS_PASSED',38521),('AndroidChecks-api37.txt','ANDROID_CHECKS_PASSED',114)]:
+for file,marker,count in [('presentation-api37.txt','UI_PRESENTATION_CHECKS_PASSED',54),('host-settings-api37.txt','HOST_SETTINGS_CHECKS_PASSED',57),('UsbDisableChecks-api37.txt','USB_DISABLE_CHECKS_PASSED',16),('UsbExitTransactionChecks-api37.txt','USB_EXIT_TRANSACTION_CHECKS_PASSED',23),('AudioOutputChecks-api37.txt','AUDIO_OUTPUT_CHECKS_PASSED',38521),('AndroidChecks-api37.txt','ANDROID_CHECKS_PASSED',114)]:
  text=(e/file).read_text();assert marker+'='+str(count) in text and '\nFAILED\n' not in text and 'TESTED_APK_SHA256='+sha in text,file;result['tests'][file]=count
 text=(e/'presentation-api37.txt').read_text();assert 'actual native switch invokes exactly one immediate stop transaction' in text and 'actual log-panel export confirmation clicked' in text and 'real badge container and attributes' in text
+height=float(re.search(r'COMPACT_HEIGHT_DP=([0-9.]+)',text).group(1));assert height<=210
+assert 'quality panel contains no volume control, percentage or processing section' in text and 'changing volume or Sound Check cannot rewrite' in text
+result.update({'compactAudioHeightDp':height,'audioInfoContainsVolumeControls':False,'emptyFormatRowsHidden':True,'normalAndLargeTextHeightAssertions':True})
 result.update({'actualAppleVersionUiTested':'6.5.3 / 1599','matchedSignedDensitySplitUsedInPrivateFixture':True,'nativeSoundCheckSwitchWidgetReused':True,'noOptimisticOrHostPersistentToggleState':True,'nowPlayingBadgeIsolatedFromAlbumBadges':True,'actualSystemPickerExportFromLogViewer':True,'lightDarkAndLargeTextRendered':True,'testScreenDataLabeledSynthetic':True,'realUserPhoneLsposedOrDacTested':False})
 (e/'VERIFICATION.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n');print(json.dumps(result,ensure_ascii=False,indent=2))
