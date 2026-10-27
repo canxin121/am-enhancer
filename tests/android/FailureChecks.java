@@ -70,9 +70,16 @@ public final class FailureChecks extends Instrumentation {
    iface.getMethod("play").invoke(sink);
    ByteBuffer input=ByteBuffer.allocateDirect(68);input.position(4);int start=input.position();ByteBuffer immutable=input.asReadOnlyBuffer();
    Object answer=iface.getMethod("handleBuffer",ByteBuffer.class,long.class).invoke(sink,immutable,1000000L);
-   ok(Boolean.FALSE.equals(answer),"first failure reports backpressure, not success or exception");ok(immutable.position()==start,"failed opening consumes no PCM");ok(blocked(),"first fault latched");
+   if(scenario.equals("broker")){
+    ok(answer instanceof Boolean,"asynchronous physical-open path returns a normal buffering result, not a track exception");
+    ok(immutable.position()==start||immutable.position()==immutable.limit(),"initial priming is bounded to the submitted input and never invents partial progress");
+    for(int retry=0;retry<150&&!blocked();retry++){iface.getMethod("hasPendingData").invoke(sink);if(!blocked())Thread.sleep(20);}
+    Object stoppedPosition=iface.getMethod("getCurrentPositionUs",boolean.class).invoke(sink,false);ok((Long)stoppedPosition<=1000000L,"missing authorization cannot advance the hardware-completion media clock");
+   }else{ok(Boolean.FALSE.equals(answer),"first failure reports backpressure, not success or exception");ok(immutable.position()==start,"failed opening consumes no PCM");}
+   ok(blocked(),"first fault latched");
    ok(player.latch.await(3,TimeUnit.SECONDS),"pause requested on player looper");ok(!player.wrongThread,"pause uses owning thread");ok(workerPlayer.latch.await(3,TimeUnit.SECONDS),"pause reaches non-main player looper");ok(!workerPlayer.wrongThread,"non-main player is never paused on UI thread");ok(mediaPaused.await(3,TimeUnit.SECONDS),"own media-session pause reaches callback");
    int attempts=opens.get();ok(attempts==(scenario.equals("open")?1:0),"expected output-open attempts");
+   immutable.position(start); // Start retries with non-empty source, after optional queued priming.
    for(int i=0;i<200;i++){
     if(i%10==0){iface.getMethod("reset").invoke(sink);sink=make(new Renderer(),true);configure(sink);iface.getMethod("play").invoke(sink);}
     if(i%3==0)iface.getMethod("flush").invoke(sink);
@@ -87,7 +94,7 @@ public final class FailureChecks extends Instrumentation {
     ok(before!=null&&before.getBoolean("faultBlocking"),"first fault persisted to broker");String first=before.getString("faultDetail");
     Bundle report=new Bundle();report.putString("status","later success must not hide the error");c.getContentResolver().call(android.net.Uri.parse("content://org.research.amhifi.config/control"),"report",null,report);
     Bundle after=state();ok(first.equals(after.getString("faultDetail")),"later status cannot overwrite first cause");ok(!after.getBoolean("armed"),"fault prevents new USB acquisition");
-    if(scenario.equals("broker"))ok("usb_permission_lease".equals(after.getString("faultStage")),"missing USB authorization retains exact setup phase");
+    if(scenario.equals("broker"))ok(after.getString("faultDetail","").contains("usb_permission_lease"),"asynchronous missing-authorization error preserves its original setup phase in diagnostic detail");
    }
    MessageDigest digest=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(c.getApplicationInfo().sourceDir)){byte[] b=new byte[65536];int k;while((k=in.read(b))!=-1)digest.update(b,0,k);}StringBuilder h=new StringBuilder();for(byte b:digest.digest())h.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
    result.putString("stream",report+"\nFAILURE_CHECKS_PASSED="+n+"\nSCENARIO="+scenario+"\nRETRIES_WITHOUT_TRACK_ERROR=200\nTESTED_APK_SHA256="+h+"\nReal DAC and real LSPosed injection NOT tested.\n");finish(Activity.RESULT_OK,result);

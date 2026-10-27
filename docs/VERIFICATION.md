@@ -1,3 +1,25 @@
+# Current five-part automatic DAC / handoff release
+
+Fixed version **0.1.0 / 4008**; original certificate. Final signed APK SHA-256: `f8d6031b95ff3d93704d38f157257edf9e1f32ebdaa72c821305193e7c4f03a4`.
+
+Build ID: `a8b354f42aa2be044b591efc15f78e3924be2af5c9e731821a270246d9da445e`; actual cloud source `4abaa0fa2f4c2cb17e2f360fd0cc6a1299701307`; successful Actions run `40533518363`. Local original-key signing preserved the cloud APK payload.
+
+All five requested behaviors are implemented: persistent automatic USB policy/attach/pause-and-restore detach; Settings before Close; compact54.1dp HUD with original vector speaker; explicit rate/precision/buffer targets with native readback and true resampling; serialized physical ownership and bounded renderer prefetch instead of fatal competing leases.
+
+Exact-APK evidence: API34/API37 renderer handoff250 each, including real production SinkEngine/native PCM and41 tracks with40 compatible reconfigurations and one physical-output object; automatic-policy/manual-output168 each, including production resampler pitch/duration/amplitude and actual normal AudioTrack route. API37 UI68, actual host settings60, normal-output recovery16, exit transaction23, live-route56, PCM38521, four-version interface114, diagnostic463. Four genuine-fault scenarios each retain200 no-next-track retries. The old synchronous-open test was updated to admit bounded queued priming but still checks real failure, no hardware-clock advancement, pause and refusal of subsequent nonempty buffers.
+
+Sustained actual Android foreground/focus/registry/desktop/screen-off test: **318315ms**,323 assertions. The persistent automatic preference remains enabled; genuine competing focus still pauses and never auto-resumes. USB endpoint/completion and host service are test fixtures; this is not physical DAC or user-ROM/LSPosed validation.
+
+Pure policy tests:1235 assertions,300 successive track transitions; native precision/gain passed AddressSanitizer/UndefinedBehaviorSanitizer. Manual sample-rate conversion is explicit opt-in, not a claim of better source fidelity or bit-perfect output. All three ABI ELF/APK alignments remain16KB-compatible.
+
+Uploaded ZIP integrity and9 manifest hashes were checked; its latest actual fault was competing DAC ownership during a16/24bit renderer transition, not proof of unplug. Raw user diagnostic and device identifiers are not committed or released.
+
+Receipt: [automatic-dac-and-playback.json](../verification/automatic-dac-and-playback.json). Design, behavior, limitations and source references: [AUTOMATIC_USB_AND_OUTPUT.md](AUTOMATIC_USB_AND_OUTPUT.md).
+
+Previous sections below are historical.
+
+---
+
 # Current compact audio-information popup
 
 Fixed version **0.1.0 / 4008**, original signing identity. Exact signed APK SHA-256: `45edf243541bde26aadc82c7d341cacb444bcf3fef17c60021a385a23bfb467f`.

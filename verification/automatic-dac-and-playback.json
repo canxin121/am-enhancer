@@ -1,0 +1,67 @@
+{
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "apkSha256": "f8d6031b95ff3d93704d38f157257edf9e1f32ebdaa72c821305193e7c4f03a4",
+  "apkBytes": 3716096,
+  "sameOriginalSignature": true,
+  "tests": {
+    "RendererHandoffChecks-api37": 250,
+    "AutomaticDacChecks-api37": 168,
+    "UiPresentationChecks-api37": 68,
+    "HostSettingsChecks-api37": 60,
+    "UsbDisableChecks-api37": 16,
+    "UsbExitTransactionChecks-api37": 23,
+    "LiveRouteChecks-api37": 56,
+    "AudioOutputChecks-api37": 38521,
+    "AndroidChecks-api37": 114,
+    "DiagnosticChecks-api37": 463,
+    "RendererHandoffChecks-api34": 250,
+    "AutomaticDacChecks-api34": 168,
+    "backgroundIntervalMs": 318315,
+    "backgroundChecks": 323
+  },
+  "native": {
+    "arm64-v8a": {
+      "sha256": "c4c028fc5fb54d8e24891d048cd85bc44561849162043351a2b334aec0298f3f",
+      "alignment16k": true
+    },
+    "armeabi-v7a": {
+      "sha256": "511d9a50cd69ee73e763544d27edf044a2655d244bfa0e3f819c7dc10b758dda",
+      "alignment16k": true
+    },
+    "x86_64": {
+      "sha256": "2a6fe00f1e450d9098035fe4dea471e2937c62c34d436857a7164680a4508efe",
+      "alignment16k": true
+    }
+  },
+  "build": {
+    "schema": 1,
+    "buildId": "a8b354f42aa2be044b591efc15f78e3924be2af5c9e731821a270246d9da445e",
+    "buildEpoch": 1793115725,
+    "sourceCommit": "4abaa0fa2f4c2cb17e2f360fd0cc6a1299701307",
+    "versionName": "0.1.0",
+    "versionCode": 4008
+  },
+  "persistentSwitchIndependentOfDevice": true,
+  "unplugPausesAndRestoresPreviousOutput": true,
+  "osPermissionStillRequired": true,
+  "settingsLeftOfClose": true,
+  "volumeHudHeightDp": 54.095238,
+  "singlePhysicalOwnerAndBoundedPrefetch": true,
+  "completedFramesNotFabricated": true,
+  "manualTargetValidatedByNativeClock": true,
+  "nativeRateDefault": true,
+  "manualRateUsesRealSincResampler": true,
+  "sourcePrecisionNotTruncated": true,
+  "manualOutputAppliesNextConnection": true,
+  "controlRestartRecoveryDoesNotStealLiveOwner": true,
+  "rawUploadedDiagnosticPublished": false,
+  "physicalUserDacBluetoothRomLsposedValidated": false,
+  "cloudActionsRun": "40533518363",
+  "pureRendererPolicyAssertions": 1235,
+  "scriptedTrackTransitions": 300,
+  "nativePrecisionGainASanUBSanPassed": true,
+  "inputDiagnosticZipSha256": "54cdb0b408a00ef63cbe3444c4097d7af1865920a7329b588c2ae8c308216857",
+  "observedUserLogCause": "second renderer DAC lease contention while preceding stream was progressing",
+  "testHarnessAdjustments": "async open may accept bounded priming before an actual permission error; all later non-empty retries remain blocked without next-track errors"
+}
