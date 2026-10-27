@@ -14,6 +14,7 @@ public final class ConfigProvider extends ContentProvider {
     static final String HOST=HostApp.PACKAGE, AUTH="org.research.amhifi.config";
     static final Uri URI=Uri.parse("content://"+AUTH+"/control");
     private UsbManager usb;
+    private AutomaticUsb automatic;
     private UsbDeviceConnection connection;
     private ParcelFileDescriptor exportedFd;
     private IBinder owner;
@@ -47,16 +48,55 @@ public final class ConfigProvider extends ContentProvider {
         }
         configListener=(preferences,key)->{if("revision".equals(key)||"armed".equals(key)||"mode".equals(key)||"faultBlocking".equals(key))getContext().getContentResolver().notifyChange(URI,null);};
         prefs(getContext()).registerOnSharedPreferenceChangeListener(configListener);
-        BroadcastReceiver receiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
-            UsbDevice d=i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-            if(d!=null&&d.getDeviceName().equals(prefs(c).getString("device",""))){
-                prefs(c).edit().putBoolean("armed",false).apply();
-                synchronized(ConfigProvider.this){stopOwner("USB detached; re-arm required");}
-            }
-        }};
-        IntentFilter f=new IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        if(!migration.contains("usbAutoEnabled")){migration.edit().putBoolean("usbAutoEnabled","usb".equals(migration.getString("mode","off"))).putBoolean("autoSafetyApproved",migration.getBoolean("hardwareConfirmed",false)).commit();}
+        if(migration.getInt("rendererHandoffSchema",0)<1){String detail=migration.getString("faultDetail","");SharedPreferences.Editor upgrade=migration.edit().putInt("rendererHandoffSchema",1);if(migration.getBoolean("faultBlocking",false)&&(detail.contains("Another renderer/process already owns the DAC")||detail.contains("USB detached; re-arm required"))){upgrade.putString("mode","off").putBoolean("armed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",migration.getLong("revision",0)+1);logs.record("RECOVERABLE_USB_FAULT_MIGRATED","old renderer-contention/detach latch cleared; desired automatic policy retained","I","module",android.os.Process.myUid(),android.os.Process.myPid());}upgrade.commit();}
+        automatic=new AutomaticUsb(this,getContext(),usb);
+        BroadcastReceiver receiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){UsbDevice d=i.getParcelableExtra(UsbManager.EXTRA_DEVICE);if(d!=null)automatic.event(d,UsbManager.ACTION_USB_DEVICE_DETACHED.equals(i.getAction()));}};
+        IntentFilter f=new IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED);f.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
         if(Build.VERSION.SDK_INT>=33)getContext().registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else getContext().registerReceiver(receiver,f);
+        automatic.schedule(false);
         return true;
+    }
+    synchronized boolean outputProgressing(){return owner!=null&&lastAudio.getBoolean("running")&&lastAudio.getBoolean("playing")&&lastAudio.getLong("delta")>0&&SystemClock.elapsedRealtime()-audioAt<2500;}
+    synchronized void presenceNote(String event,String detail){logs.record(event,detail,"I","module",android.os.Process.myUid(),android.os.Process.myPid());}
+    private Bundle restoreLease(int caller,Bundle request){
+        if(request==null||request.getBinder("client")==null)throw new IllegalArgumentException("Missing owner identity");
+        SharedPreferences p=prefs(getContext());String requested=request.getString("lease","");if(requested.length()<8||requested.length()>80)throw new SecurityException("Invalid lease token");
+        if(caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,Binder.getCallingPid());
+        if(owner!=null){if(caller==ownerUid&&owner.equals(request.getBinder("client"))&&lease.equals(requested))return settings();Bundle busy=settings();busy.putBoolean("leaseBusy",true);return busy;}
+        if(!p.getBoolean("armed",false)||!"usb".equals(p.getString("mode","off"))||p.getBoolean("faultBlocking",false)||p.getLong("revision",0)!=request.getLong("revision",-1))return settings();
+        UsbDevice device=usb.getDeviceList().get(p.getString("device",""));if(device==null||!usb.hasPermission(device))return settings();
+        UsbDeviceConnection probe=usb.openDevice(device);if(probe==null)throw new IllegalStateException("Cannot verify live USB ownership");
+        try{if(!digest(probe.getRawDescriptors()).equals(p.getString("identity","")))throw new SecurityException("USB identity changed");}finally{probe.close();}
+        owner=request.getBinder("client");ownerUid=caller;lease=requested;final IBinder token=owner;death=()->{synchronized(ConfigProvider.this){if(owner==token)drop();}};
+        try{owner.linkToDeath(death,0);}catch(RemoteException error){drop();throw new IllegalStateException("Playback owner died",error);}usbVolume.opened();
+        logs.record("USB_LEASE_REBOUND","healthy native stream retained across control-plane restart","I","module",caller,Binder.getCallingPid());return settings();
+    }
+    void scanAutomatic(boolean retry){if(automatic!=null)automatic.schedule(retry);}
+    synchronized void detachedAutomatically(String path){
+        SharedPreferences p=prefs(getContext());if(!path.equals(p.getString("device","")))return;
+        if(!p.getBoolean("armed",false)&&!"usb".equals(p.getString("mode","off"))&&lease.isEmpty())return;
+        synchronized(ConnectionActions.CONFIG_LOCK){p.edit().putString("mode","off").putBoolean("armed",false).putBoolean("hardwareConfirmed",false).putBoolean("faultBlocking",false)
+            .remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt")
+            .remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").remove("pendingAutomatic")
+            .putString("autoUsbState",p.getBoolean("usbAutoEnabled",false)?"waiting":"off").putLong("lastUsbDetachRevision",p.getLong("revision",0)+1)
+            .putLong("revision",p.getLong("revision",0)+1).commit();}
+        stopOwner("USB_AUTO_DETACHED");status="DAC 已断开，已暂停并恢复系统输出";
+        logs.record("AUTO_USB_DETACHED","policyRetained="+p.getBoolean("usbAutoEnabled",false)+" pause_then_restore=true","I","module",android.os.Process.myUid(),android.os.Process.myPid());
+    }
+    synchronized Bundle retryAutomatic(){
+        SharedPreferences p=prefs(getContext());if(!p.getBoolean("usbAutoEnabled",false))return settings();
+        if(p.getBoolean("faultBlocking",false)){synchronized(ConnectionActions.CONFIG_LOCK){p.edit().putString("mode","off").putBoolean("armed",false).putBoolean("hardwareConfirmed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").remove("pendingAutomatic").putString("autoUsbState","waiting").putLong("revision",p.getLong("revision",0)+1).commit();}stopOwner("USER_ROUTE_STOP");logs.record("AUTO_USB_USER_RETRY","desired switch stays enabled; explicit retry clears only prior session fault; no automatic playback","I","module",android.os.Process.myUid(),android.os.Process.myPid());}
+        scanAutomatic(true);return settings();
+    }
+    synchronized Bundle configureOutput(Bundle command){OutputPreferences value=OutputPreferences.from(command);SharedPreferences.Editor edit=prefs(getContext()).edit();value.save(edit);edit.commit();logs.record("OUTPUT_PREFERENCES","rate="+value.rate+" preferredBits="+value.bits+" bufferMs="+value.bufferMs+" applies_next_session=true","I","module",android.os.Process.myUid(),android.os.Process.myPid());return settings();}
+    synchronized Bundle configureAutomatic(Bundle command){
+        SharedPreferences p=prefs(getContext());boolean enabled=command.getBoolean("enabled");
+        if(!enabled)return call("stop",null,null);
+        if(p.getBoolean("usbAutoEnabled",false)){scanAutomatic(true);return settings();}
+        if(!p.getBoolean("autoSafetyApproved",false)&&!command.getBoolean("safetyConfirmed"))throw new SecurityException("请先确认从低音量开始");
+        synchronized(ConnectionActions.CONFIG_LOCK){p.edit().putBoolean("usbAutoEnabled",true).putBoolean("autoSafetyApproved",true).putString("autoUsbState","waiting").putLong("revision",p.getLong("revision",0)+1).commit();}
+        logs.record("AUTO_USB_POLICY","enabled=true presenceIndependent=true","I","module",android.os.Process.myUid(),android.os.Process.myPid());scanAutomatic(true);return settings();
     }
     static String digest(byte[] bytes){try{byte[] h=MessageDigest.getInstance("SHA-256").digest(bytes);StringBuilder s=new StringBuilder();for(byte b:h)s.append(String.format(Locale.ROOT,"%02x",b&255));return s.toString();}catch(Exception e){throw new IllegalStateException(e);}}
     private void authorize(){
@@ -66,11 +106,13 @@ public final class ConfigProvider extends ContentProvider {
     }
     private Bundle settings(){
         SharedPreferences p=prefs(getContext());Bundle b=new Bundle();
+        b.putBundle("outputPreferences",OutputPreferences.read(p).bundle());
+        b.putBoolean("usbAutoEnabled",p.getBoolean("usbAutoEnabled",false));b.putBoolean("autoSafetyApproved",p.getBoolean("autoSafetyApproved",false));b.putString("autoUsbState",p.getString("autoUsbState","off"));
         b.putString("mode",p.getString("mode","off"));b.putBoolean("armed",p.getBoolean("armed",false));
         b.putBoolean("hardwareConfirmed",p.getBoolean("hardwareConfirmed",false));
         b.putBoolean("compatibleOptIn",p.getBoolean("compatibleOptIn",false));
         b.putString("device",p.getString("device",""));b.putString("identity",p.getString("identity",""));
-        b.putLong("revision",p.getLong("revision",0));
+        b.putLong("revision",p.getLong("revision",0));b.putLong("lastUsbDetachRevision",p.getLong("lastUsbDetachRevision",-1));
         boolean fault=p.getBoolean("faultBlocking",false);b.putBoolean("faultBlocking",fault);
         b.putString("faultStage",p.getString("faultStage",""));b.putString("faultSummary",p.getString("faultSummary",""));b.putString("faultDetail",p.getString("faultDetail",""));b.putLong("faultAt",p.getLong("faultAt",0));
         b.putString("status",fault?p.getString("faultSummary","")+"\n"+p.getString("faultDetail",""):status);b.putLong("statusAgeMs",SystemClock.elapsedRealtime()-statusAt);
@@ -99,11 +141,14 @@ public final class ConfigProvider extends ContentProvider {
     public synchronized Bundle call(String method,String arg,Bundle extras){
         authorize();Context c=getContext();int caller=Binder.getCallingUid();
         if("read".equals(method))return settings();
-        if("runtimeHello".equals(method)){runtimeIdentity.hello(caller,Binder.getCallingPid(),extras);Bundle result=settings();result.putBoolean("runtimeMatches",runtimeIdentity.current(Binder.getCallingPid()));return result;}
+        if("resumeLease".equals(method))return restoreLease(caller,extras);
+        if("transportMissing".equals(method)){if(caller==ownerUid&&extras!=null&&lease.equals(extras.getString("lease"))&&!usb.getDeviceList().containsKey(prefs(c).getString("device","")))detachedAutomatically(prefs(c).getString("device",""));return settings();}
+        if("scanUsb".equals(method)){scanAutomatic(false);return settings();}
+        if("runtimeHello".equals(method)){scanAutomatic(false);runtimeIdentity.hello(caller,Binder.getCallingPid(),extras);Bundle result=settings();result.putBoolean("runtimeMatches",runtimeIdentity.current(Binder.getCallingPid()));return result;}
 
         if("hostSettings".equals(method)){
             // authorize() above already scopes this to module/installed Apple UID. Never use a caller-supplied package.
-            if(extras!=null&&"prepareUsb".equals(extras.getString("op"))&&caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,Binder.getCallingPid());
+            if(extras!=null&&("prepareUsb".equals(extras.getString("op"))||("automaticUsb".equals(extras.getString("op"))&&extras.getBoolean("enabled")))&&caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,Binder.getCallingPid());
             long identity=Binder.clearCallingIdentity();try{return HostSettingsService.dispatch(this,c,extras);}finally{Binder.restoreCallingIdentity(identity);}
         }
 
@@ -144,7 +189,7 @@ public final class ConfigProvider extends ContentProvider {
 
         if("stop".equals(method)){
             if(caller!=android.os.Process.myUid())throw new SecurityException("UI only");
-            synchronized(ConnectionActions.CONFIG_LOCK){prefs(c).edit().remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").putString("mode","off").putBoolean("armed",false).putBoolean("hardwareConfirmed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",prefs(c).getLong("revision",0)+1).commit();}stopOwner("USER_ROUTE_STOP");status="USB 已关闭，跟随系统输出";return settings();
+            synchronized(ConnectionActions.CONFIG_LOCK){prefs(c).edit().remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").putBoolean("usbAutoEnabled",false).putString("autoUsbState","off").remove("pendingAutomatic").putString("mode","off").putBoolean("armed",false).putBoolean("hardwareConfirmed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",prefs(c).getLong("revision",0)+1).commit();}stopOwner("USER_ROUTE_STOP");status="USB 已关闭，跟随系统输出";return settings();
         }
         if("fault".equals(method)){
             if(extras==null)throw new IllegalArgumentException("Missing output-fault detail");
@@ -164,8 +209,8 @@ public final class ConfigProvider extends ContentProvider {
         if("audio".equals(method)){
             if(extras==null||caller!=ownerUid||!lease.equals(extras.getString("lease")))throw new SecurityException("Audio counters require the active USB lease");
             if(!prefs(c).getBoolean("faultBlocking",false)){
-                Bundle a=new Bundle();for(String key:new String[]{"accepted","completed","delta","queued","signalFrames","silenceFrames","peakPpm","sourceRate","sourceBits","outputRate","outputBits","outputSlotBytes"})a.putLong(key,extras.getLong(key));
-                a.putBoolean("playing",extras.getBoolean("playing"));a.putBoolean("running",extras.getBoolean("running"));a.putFloat("gain",extras.getFloat("gain",1f));
+                Bundle a=new Bundle();for(String key:new String[]{"accepted","completed","delta","queued","signalFrames","silenceFrames","peakPpm","sourceRate","sourceBits","outputRate","outputBits","outputSlotBytes","requestedOutputRate"})a.putLong(key,extras.getLong(key));
+                a.putBoolean("resampled",extras.getBoolean("resampled"));a.putBoolean("outputRateFallback",extras.getBoolean("outputRateFallback"));a.putBoolean("playing",extras.getBoolean("playing"));a.putBoolean("running",extras.getBoolean("running"));a.putFloat("gain",extras.getFloat("gain",1f));
                 a.putString("gainMode",FailureLatch.clip(extras.getString("gainMode",""),40));a.putString("hardwareState",FailureLatch.clip(extras.getString("hardwareState",""),1500));
                 lastAudio=a;audioAt=SystemClock.elapsedRealtime();
                 long interval=prefs(c).getLong("detailedUntil",0)>System.currentTimeMillis()?1000:10000;
@@ -188,7 +233,7 @@ public final class ConfigProvider extends ContentProvider {
         HostApp.requireCompatible(c,p.getBoolean("compatibleOptIn",false));
         if(caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,Binder.getCallingPid());
         if(extras==null||extras.getBinder("client")==null)throw new IllegalArgumentException("Missing death token");
-        if(owner!=null)throw new IllegalStateException("Another renderer/process already owns the DAC; crossfade is not supported");
+        if(owner!=null){Bundle busy=settings();busy.putBoolean("leaseBusy",true);logs.record("USB_LEASE_BUSY","request queued; live owner retained","I","module",caller,Binder.getCallingPid());return busy;}
         UsbDevice d=usb.getDeviceList().get(p.getString("device",""));
         if(d==null||!usb.hasPermission(d))throw new SecurityException("Selected USB device absent or permission expired");
         UsbDeviceConnection con=usb.openDevice(d);if(con==null)throw new IllegalStateException("Cannot open USB device");

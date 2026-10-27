@@ -19,6 +19,9 @@ final class HostSettingsService {
             }
             result.putParcelableArrayList("usbDevices",devices);result.putString("moduleVersion",Compatibility.VERSION);return result;
         }
+        if("outputPreferences".equals(op))return provider.configureOutput(input);
+        if("automaticUsb".equals(op))return provider.configureAutomatic(input);
+        if("retryUsb".equals(op))return provider.retryAutomatic();
         if("stop".equals(op))return provider.call("stop",null,null);
         if("prepareUsb".equals(op)){
             if(!input.getBoolean("safetyConfirmed"))throw new SecurityException("Confirm low output volume first");

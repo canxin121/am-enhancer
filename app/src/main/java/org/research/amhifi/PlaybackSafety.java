@@ -17,6 +17,13 @@ final class PlaybackSafety {
         if(revision==clearedRevision)return;clearedRevision=revision;
         if(latch.clearAfterExplicitUserConfiguration())HostRuntime.log("FAULT_CLEARED_BY_USER_CONFIGURATION","revision="+revision+" no_auto_resume=true");
     }
+    static void pauseForDeviceRemoval(){
+        HostForegroundPlayback.playerIntent(false);
+        java.util.ArrayList<java.util.Map.Entry<Object,PlayerRef>> copy;
+        synchronized(players){copy=new java.util.ArrayList<>(players.entrySet());}
+        for(java.util.Map.Entry<Object,PlayerRef> entry:copy){Object player=entry.getKey();PlayerRef ref=entry.getValue();if(player!=null)ref.handler.post(()->{try{ref.ready.invoke(player,false);HostRuntime.log("USB_REMOVAL_PAUSE_APPLIED","physical unplug pause is not canceled by a quick reconnect");}catch(Throwable ignored){}});}
+        java.util.ArrayList<MediaSession> activeSessions;synchronized(sessions){activeSessions=new java.util.ArrayList<>(sessions.keySet());}for(MediaSession session:activeSessions)if(session!=null)main.post(()->{try{session.getController().getTransportControls().pause();}catch(Throwable ignored){}});
+    }
     static void applyRouteChange(boolean usb){
         final long requestedRevision=LiveRouteState.get().revision;
         synchronized(players){for(Map.Entry<Object,PlayerRef> entry:players.entrySet()){

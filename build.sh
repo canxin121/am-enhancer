@@ -23,6 +23,8 @@ javac -parameters --release 8 -d build/test-java app/src/main/java/org/research/
 java -cp build/test-java org.research.amhifi.CoreTests
 javac -parameters --release 8 -cp build/test-java -d build/test-java tests/PlaybackProgressTests.java
 java -cp build/test-java org.research.amhifi.PlaybackProgressTests
+javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/org/research/amhifi/PcmArbiter.java app/src/main/java/org/research/amhifi/UsbLeaseBusyException.java app/src/main/java/org/research/amhifi/UsbDrainPendingException.java app/src/main/java/org/research/amhifi/UsbPresenceGuard.java tests/RendererArbitrationTests.java
+java -cp build/test-java org.research.amhifi.RendererArbitrationTests
 javac -parameters --release 8 -cp build/test-java -d build/test-java app/src/main/java/org/research/amhifi/UsbVolumeScale.java tests/UsbVolumeScaleTests.java
 java -cp build/test-java org.research.amhifi.UsbVolumeScaleTests
 javac --release 8 -d build/test-java app/src/main/java/org/research/amhifi/AudioActivityState.java app/src/main/java/org/research/amhifi/SystemGainEnvelope.java tests/AudioActivityPolicyTests.java

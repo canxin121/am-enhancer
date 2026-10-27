@@ -37,6 +37,7 @@ final class HostPanel {
   LinearLayout header=new LinearLayout(activity);header.setGravity(Gravity.CENTER_VERTICAL);
   TextView heading=style.text(title,18,true);heading.setAccessibilityHeading(true);
   header.addView(heading,new LinearLayout.LayoutParams(0,style.dp(44),1));
+  if("音频信息".equals(title)){TextView settings=style.action("设置",()->{dialog.dismiss();UsbSettingsPanel.show(activity);});settings.setTag("amhifi.audio.settings");settings.setTextSize(14);header.addView(settings);}
   TextView close=style.action("关闭",dialog::dismiss);close.setTextSize(14);
   close.setTextColor(style.secondary);close.setContentDescription("关闭"+title);
   close.setTag("amhifi.audio.close");header.addView(close);

@@ -20,7 +20,7 @@ final class AudioInfoModel {
         long outputBits = audio == null ? 0 : audio.getLong("outputBits");
         hasSource = usb && sourceRate > 0 && sourceBits > 0;
         hasOutput = usb && outputRate > 0 && outputBits > 0;
-        mode = fault ? "输出已暂停" : usb ? "USB 独占"
+        mode = fault ? "输出已暂停" : usb ? (audio!=null&&audio.getBoolean("resampled")?"USB 独占 · 重采样":"USB 独占")
                 : requestedUsb ? "等待 USB 播放" : "系统输出";
         source = hasSource ? format(sourceBits, sourceRate) : "由 Apple Music 管理";
         output = hasOutput ? format(outputBits, outputRate)

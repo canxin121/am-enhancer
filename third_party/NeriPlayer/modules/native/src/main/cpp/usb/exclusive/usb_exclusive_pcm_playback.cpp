@@ -269,9 +269,9 @@ Java_org_research_amhifi_NativeUsb_nativePreparePlayerPcm(
             return JNI_FALSE;
         }
     }
-    // AMHiFi strict output: never resample, downmix, convert float or truncate.
+    // AMHiFi: native-rate by default. Explicit per-handle manual rate may resample; never downmix, accept float or truncate source precision.
     const int sourceBits = neri::usb::integerPcmBitsForEncoding(inputEncoding);
-    if (inputSampleRate != holder->device.sampleRate ||
+    if ((!holder->player.manualResamplingAllowed.load() && inputSampleRate != holder->device.sampleRate) ||
         inputChannelCount != holder->device.channelCount || sourceBits <= 0 ||
         sourceBits > holder->device.bitsPerSample ||
         !neri::usb::isLittleEndianIntegerPcmEncoding(inputEncoding)) {

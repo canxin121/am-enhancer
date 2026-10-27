@@ -23,7 +23,7 @@ final class AppleSinkAdapter implements InvocationHandler {
     private boolean firstPcmLogged;
     static Object create(Object renderer,Class<?> iface) throws Exception {
         validate(iface);
-        AppleSinkAdapter a=new AppleSinkAdapter(renderer,iface.getClassLoader(),f->{UsbSession session=new UsbSession(f);session.open();return session;});
+        AppleSinkAdapter a=new AppleSinkAdapter(renderer,iface.getClassLoader(),UsbRenderCoordinator::open);
         return MemoryBridge.create(a,iface.getClassLoader());
     }
     static void validate(Class<?> c)throws Exception{

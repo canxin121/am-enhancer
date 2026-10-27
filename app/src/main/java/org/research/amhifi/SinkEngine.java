@@ -32,7 +32,7 @@ final class SinkEngine {
     private boolean applyNext(){
         if(next==null)return true;pump();if(gate.hasOutput())return false;
         boolean same=format.sameTransport(next);
-        if(!same&&transport!=null&&transport.pending())return false;
+        if(!same&&transport!=null){transport.drain();if(transport.pending())return false;}
         if(!same&&transport!=null){transport.close();transport=null;clock.reset();}
         format=next;next=null;gate=new PcmGate(format,true);seenInput=false;eos=false;needAnchor=true;currentInput=null;return true;
     }
@@ -50,7 +50,7 @@ final class SinkEngine {
         pump();boolean done=!b.hasRemaining();if(done)currentInput=null;return done;
     }
     void end(){checkFault();if(gate==null){eos=true;return;}gate.finish();eos=true;pump();if(!gate.hasOutput()&&transport!=null)transport.drain();}
-    boolean pending(){checkFault();if(eos||next!=null)pump();return (gate!=null&&(gate.hasOutput()||(!eos&&gate.heldTailFrames()>0)))||(transport!=null&&transport.pending());}
+    boolean pending(){checkFault();if(eos||next!=null)pump();if(eos&&gate!=null&&!gate.hasOutput()&&transport!=null)transport.drain();return (gate!=null&&(gate.hasOutput()||(!eos&&gate.heldTailFrames()>0)))||(transport!=null&&transport.pending());}
     boolean ended(){return eos&&!pending();}
     long position(){checkFault();return transport==null?Long.MIN_VALUE:clock.position(transport.completed(),transport.accepted());}
     void discontinuity(){needAnchor=true;currentInput=null;}

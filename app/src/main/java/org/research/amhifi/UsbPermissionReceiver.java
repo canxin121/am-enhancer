@@ -9,7 +9,7 @@ public final class UsbPermissionReceiver extends BroadcastReceiver {
             if(d==null||n==null||!n.equals(ConfigProvider.prefs(c).getString("pendingNonce","")))return;
             if(!i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED,false)||!((UsbManager)c.getSystemService(Context.USB_SERVICE)).hasPermission(d)){
                 ConfigProvider.prefs(c).edit().remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").apply();
-                ConnectionActions.note(c,"USB 授权未完成，输出保持关闭。");return;
+                ConfigProvider.prefs(c).edit().putString("autoUsbState","permission_denied").apply();ConnectionActions.note(c,"USB 未授权；自动连接开关保留，当前输出不变。");return;
             }
             armLater(c,d,n);
         }catch(Exception e){ConnectionActions.note(c,"USB 配置未启用："+e.getMessage());}

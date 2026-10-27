@@ -13,7 +13,11 @@ final class LiveRouteState {
         long revision=b.getLong("revision");String mode=b.getString("mode","off");boolean enabled="usb".equals(mode)&&b.getBoolean("armed")&&b.getBoolean("hardwareConfirmed")&&!b.getBoolean("faultBlocking");boolean local="off".equals(mode)&&!b.getBoolean("faultBlocking");State old;
         synchronized(LiveRouteState.class){old=state;if(revision<old.revision){HostRuntime.log("STALE_ROUTE_CONFIG_IGNORED","received="+revision+" current="+old.revision);return;}if(old.revision==revision&&old.usb==enabled&&old.local==local)return;state=new State(enabled,revision,local);}
         if(!b.getBoolean("faultBlocking")&&(revision!=old.revision||local&&!old.local)&&(enabled||local))PlaybackSafety.clearForExplicitConfiguration(revision);
+        if(local&&old.usb&&b.getLong("lastUsbDetachRevision",-1)==revision)PlaybackSafety.pauseForDeviceRemoval();
+        if(enabled&&!old.usb)HostOutputRoute.begin();
+        if(local&&!old.local)HostOutputRoute.restore();
         if(local){
+            UsbRenderCoordinator.closeAll();
             UsbSession.releaseForLocalOutput(revision);
             HostRuntime.strictAdapterReady=false;
             UsbVolumeController.restoreSystemVolume(revision);

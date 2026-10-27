@@ -22,3 +22,10 @@ extern "C" JNIEXPORT void JNICALL Java_org_research_amhifi_tests_NativePcmProbe_
 extern "C" JNIEXPORT void JNICALL Java_org_research_amhifi_tests_NativePcmProbe_flush(JNIEnv*,jclass,jlong h){if(h!=0){pipe(h)->pcm.clear();pipe(h)->pcm.resetCounters();}}
 extern "C" JNIEXPORT jlong JNICALL Java_org_research_amhifi_tests_NativePcmProbe_queued(JNIEnv*,jclass,jlong h){return h==0?0:static_cast<jlong>(pipe(h)->pcm.queuedFrames());}
 extern "C" JNIEXPORT void JNICALL Java_org_research_amhifi_tests_NativePcmProbe_close(JNIEnv*,jclass,jlong h){delete pipe(h);}
+
+extern "C" JNIEXPORT jlong JNICALL Java_org_research_amhifi_tests_NativePcmProbe_createConverted(JNIEnv*,jclass,jint inRate,jint outRate){
+ auto p=std::make_unique<Pipe>();std::string error;
+ if(!p->pcm.configure({{outRate,2,4,32,8},{inRate,2,2},200,256,8},&error))return 0;
+ p->pcm.setBitPerfect(false);p->pcm.setHostVolume(1.f);return static_cast<jlong>(reinterpret_cast<intptr_t>(p.release()));
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_org_research_amhifi_tests_NativePcmProbe_drain(JNIEnv*,jclass,jlong h){if(!h)return JNI_FALSE;std::string error;return pipe(h)->pcm.drainResampler(&error)?JNI_TRUE:JNI_FALSE;}

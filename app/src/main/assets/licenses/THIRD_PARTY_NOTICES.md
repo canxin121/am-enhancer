@@ -77,3 +77,11 @@ AndroidHiddenApiBypass 6.1, LSPosed, Apache-2.0: https://github.com/LSPosed/Andr
 ## Same-version immediate USB exit repair
 
 Allow the original Apple AudioSink to prebuffer and report readiness while paused after USB disable; the previous global hold caused a circular wait for play-before-ready. Explicit stop now revokes live USB resources and localizes media-session volume, ignores older route snapshots and late USB controls, and restores the original sink on its render Looper. The normal AudioTrack guard is scoped to active/faulted USB ownership, not a process-lifetime latch. No Bluetooth routing is forced, no system volume index changed, and no native PCM processing rewritten. Native Apple settings provides a single stop action; user playback remains paused to avoid surprise speaker output.
+
+## Fixed-version automatic USB and manual output revision
+
+The application now separates the user's persistent automatic-USB preference from transient device presence and a renderer lease. A serial, bounded PCM arbitration layer prevents overlapping host renderers from acquiring the same physical DAC concurrently; compatible source transitions can reuse the verified physical handle. No source mixing, fabricated completed frames or freezer-specific policy is introduced.
+
+The vendored NeriPlayer native PCM guard now has an explicit per-handle opt-in for the existing Kaiser-windowed sinc resampler when the user selects a fixed output rate. Native-rate integer PCM remains the default; channel downmix and source-bit truncation remain rejected. Requested device rates are accepted only after existing clock/readback verification; failed targets fall back to native-source negotiation. Existing resampler source/license stays in the private corresponding source archive. Native signatures/API declarations and tests are updated; no Apple implementation, raw diagnostic upload or signing secret is included.
+
+The volume HUD speaker silhouette and curved wave paths are original vector geometry, not a bundled Apple font/SF Symbol asset.

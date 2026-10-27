@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 final class NativeUsb {
     private NativeUsb(){}
     static native long nativeOpen(int fd,int rate,int channels,int bits,int subslot);
+    static native boolean nativeAllowManualResampling(long h,boolean enabled);
     static native boolean nativePreparePlayerPcm(long h,int rate,int channels,int encoding);
     static native int nativeWritePlayerPcm(long h,ByteBuffer b,int offset,int bytes,float gain);
     static native boolean nativeDrainPlayerPcm(long h);

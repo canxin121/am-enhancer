@@ -46,3 +46,11 @@ Java_org_research_amhifi_NativeUsb_nativeOutputStats(JNIEnv* env,jclass,jlong va
         static_cast<jlong>(pcm.lastOutputPeak*1000000.0f),static_cast<jlong>(pcm.targetGain*1000000.0f)};
     jlongArray out=env->NewLongArray(11);if(out)env->SetLongArrayRegion(out,0,11,data);return out;
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_research_amhifi_NativeUsb_nativeAllowManualResampling(JNIEnv*,jclass,jlong value,jboolean enabled) {
+    const auto h=acquireHandle(value);if(!h)return JNI_FALSE;
+    std::lock_guard<std::mutex> lock(h->apiLock);
+    if(h->recovery.closing.load() || h->transfer.running.load())return JNI_FALSE;
+    h->player.manualResamplingAllowed.store(enabled==JNI_TRUE);return JNI_TRUE;
+}

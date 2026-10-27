@@ -133,6 +133,7 @@ struct UsbTransferState {
 };
 
 struct UsbPlayerState {
+    std::atomic<bool> manualResamplingAllowed { false }; // AMHiFi explicit user choice; strict source-rate default.
     std::atomic<bool> playbackEnabled { false };
     std::atomic<bool> playerPaused { false };
     std::atomic<bool> focusMuted { false };
