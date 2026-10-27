@@ -41,11 +41,20 @@ for name,(key,number) in expected.items():
  path=e/(name+'-api37.txt');value=path.read_text()
  assert key+'='+str(number) in value and 'TESTED_APK_SHA256='+sha in value and '\nFAILED\n' not in value,name
  checks[name+'-api37']=number
+for name,mark,count in (
+ ('AutomaticDacChecks','AUTOMATIC_DAC_CHECKS_PASSED',174),
+ ('UiPresentationChecks','UI_PRESENTATION_CHECKS_PASSED',74),
+ ('RendererHandoffChecks','RENDERER_HANDOFF_CHECKS_PASSED',250),
+ ('UsbDisableChecks','USB_DISABLE_CHECKS_PASSED',16),
+):
+ text=(e/(name+'-api34.txt')).read_text()
+ assert mark+'='+str(count) in text and 'TESTED_APK_SHA256='+sha in text and '\nFAILED\n' not in text,(name,34)
+ checks[name+'-api34']=count
 ui=(e/'UiPresentationChecks-api37.txt').read_text()
 for claim in ('audio information Settings invokes the real Apple menu settings action','USB-off quality click creates no replacement dialog','native bit-depth picker displays selectable priority options','preferred 24-bit selection is genuinely saved','output settings do not show redundant tiny current-output or fixed-rate instructions'):
  assert claim in ui,claim
 auto=(e/'AutomaticDacChecks-api37.txt').read_text()
-for claim in ('active USB owner is notified immediately','live authorization and route revision','identical preferences are idempotent','bit-depth-only changes notify'):
+for claim in ('active USB owner is notified immediately','save response records that a live handover was queued','live authorization and route revision','identical preferences are idempotent','bit-depth-only changes notify'):
  assert claim in auto,claim
 buildLog=(e/'pure-and-native-build.log').read_text()
 assert 'Renderer handoff and presence: 1246 assertions passed' in buildLog

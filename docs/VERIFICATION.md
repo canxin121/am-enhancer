@@ -1,3 +1,19 @@
+# Current native-settings and immediate output-format release
+
+Version **0.1.0 / 4008**, original signing certificate. Exact signed APK SHA-256: `bacbd87aef06f6c69c219b14877e5adebc05bd90fae16084446f4d79b8814879`.
+
+Source `2ff0a05eb4dc7d58cdf25ecf65f1dc25b5fbfd55`; GitHub Actions run `40551506911`; build ID `42abbe2ffddba11fb49a25e5e760326ce6530bdcb8fa0bb2e2fe0f2841650951`. The three native USB libraries were byte-for-byte compared with prior release and are identical. Manifest, permissions and version policy unchanged.
+
+Four requested changes: (1) audio popup Settings dispatches Apple Music's own BaseActivity settings menu rather than a nested module dialog; (2) saving during current USB playback increments an independent output-format generation, notifies the owner and reopens only the physical DAC while preserving all not-yet-completed source frames; (3) working Auto/16/24/32bit priority selection and no redundant output notes; (4) quality badge click is unmodified when the automatic USB switch, live USB route or actual physical owner is absent.
+
+The **same signed APK** passed Android 17: auto/manual/provider174, native UI/real bit selection74, host settings60, real AudioTrack USB exit16, media-session exit23, live route56, production PCM38521, diagnostics463, four Apple version interface checks114, renderer handoff250 and78,698ms background/lockscreen95 assertions. Android14: auto/manual/provider174, UI74, renderer handoff250, normal AudioTrack exit16. Pure arbitration tested1246 assertions over300 track transitions. Both platforms used synthetic USB endpoints/Apple6.5.3 host resources; no physical DAC, personal ROM, real LSPosed injection or zero-noise hardware transition is asserted.
+
+Verified receipt: [live-output.json](../verification/live-output.json); behavior notes: [LIVE_OUTPUT_AND_NATIVE_QUALITY.md](LIVE_OUTPUT_AND_NATIVE_QUALITY.md).
+
+Older verification sections below are historical.
+
+---
+
 # Current five-part automatic DAC / handoff release
 
 Fixed version **0.1.0 / 4008**; original certificate. Final signed APK SHA-256: `f8d6031b95ff3d93704d38f157257edf9e1f32ebdaa72c821305193e7c4f03a4`.
