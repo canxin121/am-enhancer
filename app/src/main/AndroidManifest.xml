@@ -8,6 +8,7 @@
   <meta-data android:name="xposeddescription" android:value="Apple renderer AudioSink replacement with a native UAC USB backend. Experimental: device validation required."/>
   <meta-data android:name="xposedminversion" android:value="82"/>
   <meta-data android:name="xposedscope" android:resource="@array/xposed_scope"/>
+  <activity android:name=".HostBootstrapActivity" android:exported="true" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <activity android:name=".SettingsBridgeActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <receiver android:name=".UsbPermissionReceiver" android:exported="false"/>
   <provider android:name=".ConfigProvider" android:authorities="org.research.amhifi.config" android:exported="true" android:grantUriPermissions="true"/>

@@ -17,6 +17,7 @@ final class UsbVolumeController {
     private static volatile Context context;
     private static volatile Bundle current=new Bundle();
     private static volatile int providerUid=-1;
+    private static boolean subscribed;private static long lastSubscribeAt;private static long subscribedEpoch;
     private static volatile WeakReference<Output> output=new WeakReference<>(null);
     private static volatile int outputLevel=UsbVolumeScale.DEFAULT;
     private static int wantedAbsolute=-1;private static boolean absoluteQueued;private static long wantedConnection,wantedEpoch;
@@ -36,12 +37,12 @@ final class UsbVolumeController {
         }
     }
     private static void subscribe(){
-        if(context==null)return;
-        try{providerUid=context.getPackageManager().getPackageUid("org.research.amhifi",0);Bundle b=new Bundle();b.putBinder("observer",observer);Bundle value=context.getContentResolver().call(ConfigProvider.URI,"volumeSubscribe",null,b);if(value!=null)apply(value);}
-        catch(Throwable e){HostRuntime.log("USB_VOLUME_SUBSCRIBE_FAILED",e.getClass().getSimpleName());}
+        if(context==null)return;lastSubscribeAt=SystemClock.elapsedRealtime();
+        try{providerUid=context.getPackageManager().getPackageUid("org.research.amhifi",0);Bundle b=new Bundle();b.putBinder("observer",observer);Bundle value=ModuleAccess.call(context,"volumeSubscribe",b);subscribed=true;subscribedEpoch=value.getLong("serverEpoch");apply(value);}
+        catch(Throwable e){subscribed=false;HostRuntime.log("USB_VOLUME_SUBSCRIBE_FAILED",e.getClass().getSimpleName());}
     }
     static void acceptSnapshot(Bundle b){if(b!=null)worker.post(()->apply(b));}
-    static void onConfig(Bundle b){if(b==null)return;Bundle volume=b.getBundle("usbVolume");if(volume!=null)worker.post(()->apply(volume));}
+    static void onConfig(Bundle b){if(b==null)return;Bundle volume=b.getBundle("usbVolume");if(volume!=null)worker.post(()->{if((!subscribed||subscribedEpoch!=volume.getLong("serverEpoch"))&&SystemClock.elapsedRealtime()-lastSubscribeAt>=1000)subscribe();apply(volume);});}
     static boolean available(){return current.getBoolean("ready",false)&&!PlaybackSafety.blocked();}
     static int level(){return UsbVolumeScale.clamp(current.getInt("level",UsbVolumeScale.DEFAULT));}
     static float userGain(){return UsbVolumeScale.gain(level());}

@@ -6,11 +6,15 @@
 
 用户明确要求版本回到并固定在 **0.1.0**。`VERSION`、`release-policy.json`、Android manifest与构建检查共同锁定。为允许覆盖已有模块而不降级安装，内部`versionCode`保持4008并同时冻结。未得到用户明确要求，不调整任一版本号；后续修订使用Git commit和APK SHA-256识别。见[AGENTS.md](AGENTS.md)。
 
+## 同版本服务连接修复
+
+当前0.1.0修订修复`Unknown authority org.research.amhifi.config`。真实Apple不声明模块查询权限；首次进入USB HiFi时点“USB独占播放”完成受限服务连接，返回后正常选择DAC。连接权持久保存，USB设备授权仍独立进行。没有重建单独设置页。详见[修复与复现](docs/PROVIDER_VISIBILITY_FIX.md)。
+
 ## 控制入口
 
 Apple Music → 设置 → **USB HiFi**，使用宿主自己的PreferenceCategory、Preference、主题、布局和字体资源，不打包Apple UI实现。四项入口：USB独占播放、USB音量、音质与信号路径、诊断与日志。
 
-USB授权与文件保存由非导出的一次性系统交接Activity完成；它没有设置页，不在启动器出现。日志仍支持ZIP、首个错误、详细记录15分钟和清理。固件/ROM正常USB权限弹窗保留。
+首次服务可见性由一个仅接受系统确认Apple调用身份的显式握手Activity完成；它无启动器、不展示设置。USB授权与文件保存仍由非导出的一次性系统交接Activity完成；它没有设置页，不在启动器出现。日志仍支持ZIP、首个错误、详细记录15分钟和清理。固件/ROM正常USB权限弹窗保留。
 
 ## 安装与使用
 

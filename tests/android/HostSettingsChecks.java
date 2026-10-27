@@ -20,6 +20,11 @@ public final class HostSettingsChecks extends Instrumentation {
   host=getTargetContext();ok(host.getPackageName().equals("com.apple.android.music"),"test executes with installed host UID, not module UID");module=host.createPackageContext("org.research.amhifi",Context.CONTEXT_INCLUDE_CODE|Context.CONTEXT_IGNORE_SECURITY);moduleLoader=module.getClassLoader();
   ok(host.getPackageManager().getLaunchIntentForPackage("org.research.amhifi")==null,"release module has no launcher/settings Activity");
   ActivityInfo helper=host.getPackageManager().getActivityInfo(new ComponentName("org.research.amhifi","org.research.amhifi.SettingsBridgeActivity"),0);ok(!helper.exported,"module UI handoff helper is non-exported");
+  ok(host.getContentResolver().getPersistedUriPermissions().stream().anyMatch(p->p.getUri().toString().equals("content://org.research.amhifi.config/control")&&p.isReadPermission()),"host uses the persisted exact-URI bootstrap grant, not a queries declaration");
+  Class<?> access=Class.forName("org.research.amhifi.ModuleAccess",true,moduleLoader);
+  ok((Boolean)call(access,null,"unavailable",new Class<?>[]{Throwable.class},new IllegalArgumentException("Unknown authority org.research.amhifi.config")),"original authority failure is classified as reconnectable visibility issue");
+  ok(!((Boolean)call(access,null,"unavailable",new Class<?>[]{Throwable.class},new IllegalArgumentException("Invalid PCM precision"))),"unrelated audio errors are not misclassified as visibility problems");
+  ActivityInfo connector=host.getPackageManager().getActivityInfo(new ComponentName("org.research.amhifi","org.research.amhifi.HostBootstrapActivity"),0);ok(connector.exported,"explicit host-only bootstrap exists without launcher entry");
   Class<?> runtime=Class.forName("org.research.amhifi.HostRuntime",true,moduleLoader);Field c=runtime.getDeclaredField("context");c.setAccessible(true);c.set(null,host);
   Bundle state=request("state",null);ok(state!=null&&state.getString("moduleVersion").equals("0.1.0"),"host can read pinned-version settings through authenticated broker");ok(!state.getBoolean("armed"),"UI architecture migration defaults to no output");
   boolean directDenied=false;try{host.getContentResolver().call(android.net.Uri.parse("content://org.research.amhifi.config/control"),"diagnosticTail",null,null);}catch(SecurityException e){directDenied=true;}ok(directDenied,"old raw history endpoint remains module-only");
@@ -51,6 +56,11 @@ public final class HostSettingsChecks extends Instrumentation {
    for(Object row:rows){int resource=layout.getInt(row);View view=LayoutInflater.from(activity).cloneInContext(activity).inflate(resource,body,false);Object h=holder.getConstructor(View.class).newInstance(view);pref.getMethod("x",holder).invoke(row,h);body.addView(view);}
    ScrollView scroll=new ScrollView(activity);scroll.addView(body);activity.setContentView(scroll);
   });Thread.sleep(200);File screenshots=host.getExternalFilesDir("native-settings-test");screenshots.mkdirs();Bitmap bitmap=getUiAutomation().takeScreenshot();try(FileOutputStream out=new FileOutputStream(new File(screenshots,"apple-preferences-rendered.png"))){bitmap.compress(Bitmap.CompressFormat.PNG,100,out);}ok(true,"real host layout and view-holder binding rendered without copied Apple code");
+  ui(()->{Field needs=page.getClass().getDeclaredField("needsAccess");needs.setAccessible(true);needs.setBoolean(page,true);call(page.getClass(),page,"devices",new Class<?>[0]);});
+  Thread.sleep(350);ui(()->call(page.getClass(),page,"refresh",new Class<?>[0]));
+  for(int retry=0;retry<25;retry++){if(((Bundle)get(page,"state")).getString("moduleVersion","").equals("0.1.0"))break;Thread.sleep(100);}
+  ok(((Bundle)get(page,"state")).getString("moduleVersion","").equals("0.1.0"),"actual native settings reconnect action returns to a working provider state");
+  ok(!((Boolean)get(page,"needsAccess")),"settings reconnect hint clears after successful refresh");
   ui(()->call(page.getClass(),page,"quality",new Class<?>[0]));ok(true,"signal path dialog is hosted by Apple Activity");ui(()->((Dialog)get(page,"visibleDialog")).dismiss());Thread.sleep(180);
   ui(()->call(page.getClass(),page,"logs",new Class<?>[0]));ok(true,"log controls open in host settings Activity");ui(()->((Dialog)get(page,"visibleDialog")).dismiss());Thread.sleep(180);
   ui(()->call(page.getClass(),page,"close",new Class<?>[0]));ok(find.invoke(root,"org.research.amhifi.settings")==null,"lifecycle cleanup removes only module section");

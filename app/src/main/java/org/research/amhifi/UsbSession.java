@@ -67,7 +67,7 @@ final class UsbSession implements Transport,UsbVolumeController.Output {
         try{
             HostRuntime.log("USB_OPEN_PHASE","phase=native_load format="+format);HostRuntime.loadNative();phase="usb_permission_lease";HostRuntime.log("USB_OPEN_PHASE","phase="+phase);
             Bundle q=new Bundle();q.putBinder("client",callback);
-            broker=HostRuntime.context.getContentResolver().acquireUnstableContentProviderClient(ConfigProvider.URI);
+            broker=ModuleAccess.acquire(HostRuntime.context);
             if(broker==null)throw new IllegalStateException("USB permission broker unavailable");
             Bundle a=broker.call("acquire",null,q);
             if(a==null)throw new IllegalStateException("USB broker returned no lease");

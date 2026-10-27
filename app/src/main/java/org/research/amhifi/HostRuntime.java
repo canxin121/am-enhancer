@@ -63,7 +63,7 @@ final class HostRuntime {
             }
         });
     }
-    static Bundle read(){Context c=context;if(c==null)return Bundle.EMPTY;Bundle b=c.getContentResolver().call(ConfigProvider.URI,"read",null,null);return b==null?Bundle.EMPTY:b;}
+    static Bundle read(){Context c=context;if(c==null)return Bundle.EMPTY;return ModuleAccess.call(c,"read",null);}
     static void report(String text){log("STATUS",text);control.post(()->{try{Bundle b=new Bundle();b.putString("status",text);context.getContentResolver().call(ConfigProvider.URI,"report",null,b);}catch(Throwable ignored){}});}
     static void reportAudio(Bundle audio){
         control.post(()->{try{context.getContentResolver().call(ConfigProvider.URI,"audio",null,audio);}catch(Throwable ignored){}});

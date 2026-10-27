@@ -12,7 +12,7 @@ require(fingerprint==re.search(r'certificate SHA-256 digest: ([a-f0-9]+)',old).g
 badging=run(BT/'aapt','dump','badging',APK);require("versionName='0.1.0'" in badging and "versionCode='4008'" in badging,'Frozen version changed');require('launchable-activity:' not in badging,'Standalone launcher remains')
 manifest=(R/'app/src/main/AndroidManifest.xml').read_text();require('.MainActivity' not in manifest and 'category.LAUNCHER' not in manifest and 'android:name=".SettingsBridgeActivity" android:exported="false"' in manifest,'Invalid settings helper export policy')
 perms=run(BT/'aapt','dump','permissions',APK)
-for p in ('SYSTEM_ALERT_WINDOW','MANAGE_EXTERNAL_STORAGE','BIND_ACCESSIBILITY_SERVICE','RECORD_AUDIO','INTERNET'):require(p not in perms,'Unexpected permission '+p)
+for p in ('SYSTEM_ALERT_WINDOW','MANAGE_EXTERNAL_STORAGE','BIND_ACCESSIBILITY_SERVICE','RECORD_AUDIO','INTERNET','QUERY_ALL_PACKAGES'):require(p not in perms,'Unexpected permission '+p)
 result={'versionName':'0.1.0','versionCode':4008,'version_pinned':True,'apk_sha256':sha,'apk_bytes':APK.stat().st_size,'same_update_signer':True,'no_standalone_launcher_or_settings_activity':True,'nonexported_system_handoff_only':True,'native':{},'tests':{}}
 methods=set(re.findall(r'static native [\w\[\]]+ (native\w+)\(', (R/'app/src/main/java/org/research/amhifi/NativeUsb.java').read_text()))
 with APK.open('rb') as raw,zipfile.ZipFile(APK) as z:
@@ -28,7 +28,7 @@ with APK.open('rb') as raw,zipfile.ZipFile(APK) as z:
   for m in methods:require('Java_org_research_amhifi_NativeUsb_'+m in nm,'JNI missing '+m)
   result['native'][abi]={'sha256':hashlib.sha256(data).hexdigest(),'jni_exports_verified':len(methods),'alignment_16k_verified':True}
  require(len([n for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')])==3,'Test JNI library leaked into release')
-for file,marker,count in [('host-settings-api37.txt','HOST_SETTINGS_CHECKS_PASSED',46),('android-api37-fourversions.txt','ANDROID_CHECKS_PASSED',98),('soundcheck-output-api37.txt','AUDIO_OUTPUT_CHECKS_PASSED',38521),('diagnostics-api37.txt','DIAGNOSTIC_CHECKS_PASSED',462),('diagnostics-reopen-api37.txt','DIAGNOSTIC_CHECKS_PASSED',1),('usb-volume-backend-api37.txt','USB_VOLUME_BACKEND_CHECKS_PASSED',25)]:
+for file,marker,count in [('host-settings-api37.txt','HOST_SETTINGS_CHECKS_PASSED',52),('android-api37-fourversions.txt','ANDROID_CHECKS_PASSED',98),('soundcheck-output-api37.txt','AUDIO_OUTPUT_CHECKS_PASSED',38521),('diagnostics-api37.txt','DIAGNOSTIC_CHECKS_PASSED',462),('diagnostics-reopen-api37.txt','DIAGNOSTIC_CHECKS_PASSED',1),('usb-volume-backend-api37.txt','USB_VOLUME_BACKEND_CHECKS_PASSED',25)]:
  text=(R/'evidence'/file).read_text();require(marker+'='+str(count) in text and '\nFAILED\n' not in text and 'TESTED_APK_SHA256='+sha in text,'Test failed or used different APK: '+file);result['tests'][file.removesuffix('.txt')]=count
 v=(R/'evidence/usb-volume-backend-api37.txt').read_text();require('BACKGROUND_SYSTEM_KEYEVENT_WORKED=true' in v and 'SCREEN_OFF_SYSTEM_KEYEVENT_WORKED=true' in v,'Background volume regression')
 log=(R/'evidence/build-verified.log').read_text();require('100% tests passed, 0 tests failed out of 2' in log,'Native test failed')
@@ -36,4 +36,6 @@ for name,pattern in [('java_playback',r'AMHiFi core: (\d+) assertions passed'),(
 require('100% tests passed, 0 tests failed out of 2' in (R/'evidence/precision-asan-tests.txt').read_text(),'Native sanitizer tests missing')
 result['tests']['exact_pcm_bytes_compared']=int(re.search(r'(\d+) bytes passed',run(R/'build/host/amhifi_precision_test')).group(1));result['tests']['native_gain_checks']=int(re.search(r'(\d+) checks passed',run(R/'build/host/amhifi_gain_test')).group(1))
 result.update({'verified_utc_server':datetime.datetime.now(datetime.timezone.utc).isoformat(),'apple_native_settings_classes_resources_tested':'6.5.3 / 1599','api37_runtime_tested':True,'system_zip_picker_export_verified':True,'target_package_uid_settings_authorization':True,'output_policy':'source rate; prefer 32 then 24 bit integer output, fallback without source truncation','pcm_to_dsd_conversion':False,'physical_dac_or_real_lsposed_injection_verified':False,'native_apple_settings_test_container':'synthetic host Activity using original Apple classes/resources; not an actual logged-in Apple app'})
+run('python3',R/'tools/verify_visibility.py')
+visibility=json.loads((R/'evidence/PROVIDER_VISIBILITY_VERIFICATION.json').read_text());require(visibility['apk_sha256']==sha,'Visibility proof refers to another APK');result['provider_visibility_repair']=visibility
 (R/'evidence/VERIFICATION.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n');(R/'evidence/apk-signature.txt').write_text(cert);print(json.dumps(result,ensure_ascii=False,indent=2))

@@ -1,0 +1,17 @@
+{
+  "apk_sha256": "366b52446baf17f266006971e4d8ce90c9f0f08fa3e68be7079c8aa69bdc9a66",
+  "old_apk_sha256": "241859955eab8c44d5b5555548cd5f3cb92d1245725ce027230e5a1772f7d337",
+  "api": 37,
+  "standalone_no_queries_no_instrumentation_reproduction": true,
+  "same_reported_unknown_authority_reproduced": true,
+  "exact_uri_persistent_host_grant": true,
+  "secondary_host_process": true,
+  "module_process_restart": true,
+  "real_emulator_reboot": true,
+  "unrelated_spoofed_package_denied": true,
+  "production_poll_and_volume_subscription_recovered": true,
+  "bootstrap_does_not_arm_usb_or_create_lease": true,
+  "host_native_settings_fixture_queries_removed": true,
+  "runtime_scenarios_verified": 7,
+  "real_user_phone_or_usb_dac_tested": false
+}

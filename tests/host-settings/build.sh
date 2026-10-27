@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 SDK="${ANDROID_SDK_ROOT:-/home/canxin/Programs/Android}"; BT="$SDK/build-tools/34.0.0"; ANDROID="$SDK/platforms/android-34/android.jar"
 mkdir -p build/host-settings/{classes,dex}
-javac --release 8 -cp "$ANDROID" -d build/host-settings/classes tests/host-settings/SettingsFixtureActivity.java
+javac --release 8 -cp "$ANDROID" -d build/host-settings/classes tests/host-settings/SettingsFixtureActivity.java tests/visibility/VisibilityProbeActivity.java tests/visibility/SecondaryProbeActivity.java
 jar cf build/host-settings/classes.jar -C build/host-settings/classes .
 "$BT/d8" --min-api 30 --lib "$ANDROID" --output build/host-settings/dex build/host-settings/classes.jar
 "$BT/aapt2" link -o build/host-settings/resources.apk -I "$ANDROID" --manifest tests/host-settings/AndroidManifest.xml

@@ -2,7 +2,7 @@
   "versionName": "0.1.0",
   "versionCode": 4008,
   "version_pinned": true,
-  "apk_sha256": "241859955eab8c44d5b5555548cd5f3cb92d1245725ce027230e5a1772f7d337",
+  "apk_sha256": "366b52446baf17f266006971e4d8ce90c9f0f08fa3e68be7079c8aa69bdc9a66",
   "apk_bytes": 3634017,
   "same_update_signer": true,
   "no_standalone_launcher_or_settings_activity": true,
@@ -25,7 +25,7 @@
     }
   },
   "tests": {
-    "host-settings-api37": 46,
+    "host-settings-api37": 52,
     "android-api37-fourversions": 98,
     "soundcheck-output-api37": 38521,
     "diagnostics-api37": 462,
@@ -37,7 +37,7 @@
     "exact_pcm_bytes_compared": 286720,
     "native_gain_checks": 288681
   },
-  "verified_utc_server": "2026-10-26T19:28:51.590224+00:00",
+  "verified_utc_server": "2026-10-27T03:23:54.266817+00:00",
   "apple_native_settings_classes_resources_tested": "6.5.3 / 1599",
   "api37_runtime_tested": true,
   "system_zip_picker_export_verified": true,
@@ -45,5 +45,22 @@
   "output_policy": "source rate; prefer 32 then 24 bit integer output, fallback without source truncation",
   "pcm_to_dsd_conversion": false,
   "physical_dac_or_real_lsposed_injection_verified": false,
-  "native_apple_settings_test_container": "synthetic host Activity using original Apple classes/resources; not an actual logged-in Apple app"
+  "native_apple_settings_test_container": "synthetic host Activity using original Apple classes/resources; not an actual logged-in Apple app",
+  "provider_visibility_repair": {
+    "apk_sha256": "366b52446baf17f266006971e4d8ce90c9f0f08fa3e68be7079c8aa69bdc9a66",
+    "old_apk_sha256": "241859955eab8c44d5b5555548cd5f3cb92d1245725ce027230e5a1772f7d337",
+    "api": 37,
+    "standalone_no_queries_no_instrumentation_reproduction": true,
+    "same_reported_unknown_authority_reproduced": true,
+    "exact_uri_persistent_host_grant": true,
+    "secondary_host_process": true,
+    "module_process_restart": true,
+    "real_emulator_reboot": true,
+    "unrelated_spoofed_package_denied": true,
+    "production_poll_and_volume_subscription_recovered": true,
+    "bootstrap_does_not_arm_usb_or_create_lease": true,
+    "host_native_settings_fixture_queries_removed": true,
+    "runtime_scenarios_verified": 7,
+    "real_user_phone_or_usb_dac_tested": false
+  }
 }
