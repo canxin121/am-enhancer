@@ -8,8 +8,15 @@ final class PcmArbiter {
  interface Events {void event(String name,String detail);}
  private final Factory factory;private final Events events;private final ArrayList<Slot> slots=new ArrayList<>();
  private final ByteBuffer scratch=ByteBuffer.allocateDirect(65536);
- private Slot active;private long serial;private boolean pumping;
+ private Slot active;private long serial;private boolean pumping;private long requestedOutputRevision,releasedOutputRevision,appliedOutputRevision;
  PcmArbiter(Factory factory,Events events){this.factory=factory;this.events=events;}
+ synchronized void requestOutputRevision(long revision){
+  if(revision<=requestedOutputRevision)return;
+  requestedOutputRevision=revision;
+  events.event("USB_OUTPUT_CHANGE_REQUESTED","revision="+revision+" keep_source_queue=true");
+ }
+ synchronized long appliedOutputRevision(){return appliedOutputRevision;}
+ synchronized long requestedOutputRevision(){return requestedOutputRevision;}
  synchronized Transport open(PcmFormat f){cleanup();if(slots.size()>=4)throw new IllegalStateException("More than four simultaneous USB renderers");Slot s=new Slot(f,++serial);slots.add(s);events.event("USB_RENDERER_QUEUED","id="+s.id+" source="+f+" bounded_priming=true");return s;}
  private void cleanup(){slots.removeIf(s->s!=active&&(s.closed||s.ended));}
  private void register(Slot s){if(!slots.contains(s)&&!s.closed)slots.add(s);}
@@ -26,6 +33,16 @@ final class PcmArbiter {
    try{poll(s,backend);String error=backend.failure();if(error!=null)throw new IllegalStateException(error);}
    catch(Throwable error){failed(s,error);s=null;backend=null;}
   }
+  // Live output settings change: on the USB owner thread, withdraw only the physical
+  // stream. Source buffers, playback intent, completed clocks and renderer identity survive.
+  Slot changeOwner;long changeRevision;
+  synchronized(this){changeRevision=requestedOutputRevision;changeOwner=active!=null&&changeRevision>releasedOutputRevision?active:null;
+   if(changeOwner==null&&active==null&&changeRevision>releasedOutputRevision)releasedOutputRevision=changeRevision;}
+  if(changeOwner!=null){
+   events.event("USB_OUTPUT_CHANGE_BEGIN","revision="+changeRevision+" renderer="+changeOwner.id+" source_completed_retained=true");
+   release(changeOwner,false);
+   synchronized(this){releasedOutputRevision=Math.max(releasedOutputRevision,changeRevision);}
+  }
   Slot next;boolean handoff;
   synchronized(this){next=nextReady();s=active;handoff=s!=null&&next!=null&&next.playing&&next.gain>0&&(!s.playing||s.gain==0f);if(handoff)s.suspended=true;}
   if(handoff){events.event("USB_RENDERER_HANDOFF","from="+s.id+" to="+next.id+" reason=paused_or_muted source_queue_preserved=true");if(!reuse(s,next))release(s,false);}
@@ -34,8 +51,9 @@ final class PcmArbiter {
    Transport opened=null;float gain;boolean selected;
    synchronized(this){gain=next.gain;selected=!next.closed&&!next.suspended;}
    if(selected){try{
+     long openRevision; synchronized(this){openRevision=releasedOutputRevision;}
      opened=factory.open(next.format,gain);if(opened==null)throw new IllegalStateException("Missing physical transport");
-     synchronized(this){if(!next.closed&&!next.suspended&&active==null){next.backend=opened;next.base=next.completed;next.sent=next.completed;next.backendEpoch=next.epoch;next.lastGain=gain;next.lastPlaying=false;next.drained=false;active=next;opened=null;events.event("USB_RENDERER_ACTIVE","id="+next.id+" physical_owner_count=1");}}
+     synchronized(this){if(!next.closed&&!next.suspended&&active==null){next.backend=opened;next.base=next.completed;next.sent=next.completed;next.backendEpoch=next.epoch;next.lastGain=gain;next.lastPlaying=false;next.drained=false;active=next;appliedOutputRevision=Math.max(appliedOutputRevision,openRevision);opened=null;events.event("USB_RENDERER_ACTIVE","id="+next.id+" physical_owner_count=1 applied_output_revision="+appliedOutputRevision);}}
     }catch(UsbLeaseBusyException busy){synchronized(this){next.retryAt=now+250;if(!next.busyReported){next.busyReported=true;events.event("USB_RENDERER_WAITING","id="+next.id+" live owner retained; no global fault");}}}
     catch(Throwable error){failed(next,error);}
     finally{if(opened!=null)opened.close();}

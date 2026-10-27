@@ -27,7 +27,7 @@ final class UsbSession implements ReconfigurableTransport,UsbVolumeController.Ou
     private volatile ExternalPlaybackActivity platformActivity;
     private volatile long outputRate,outputBits,outputSlot;
     private volatile String hardwareState="hardware_state=not_read";
-    private long lastReportedCompleted,volumeLogAt,controlLostSince;
+    private long lastReportedCompleted,volumeLogAt,controlLostSince;private volatile long outputConfigRevision;
     private PowerManager.WakeLock wake;
     private final Binder callback=new Binder(){
         protected boolean onTransact(int code,Parcel data,Parcel reply,int flags){
@@ -35,7 +35,13 @@ final class UsbSession implements ReconfigurableTransport,UsbVolumeController.Ou
             if(Binder.getCallingUid()!=providerUid)return false;
             data.enforceInterface("org.research.amhifi.Lease");String reason=data.readString();
             if("USER_ROUTE_STOP".equals(reason)||"USB_AUTO_DETACHED".equals(reason)){controlledStop=true;if("USB_AUTO_DETACHED".equals(reason)){PlaybackSafety.pauseForDeviceRemoval();long h=handle.get();if(h!=0)NativeUsb.nativeMarkDeviceDetached(h);}long stopRevision=data.dataAvail()>=8?data.readLong():revision+1;HostRuntime.control.post(()->{HostForegroundPlayback.playerIntent(false);LiveRouteState.explicitStopNow(stopRevision);close();try{HostRuntime.applyConfiguration(HostRuntime.read());}catch(Throwable ignored){}});}
-            else fail(reason);return true;
+            else if("OUTPUT_PREFERENCES_CHANGED".equals(reason)){
+                long generation=data.dataAvail()>=8?data.readLong():-1;
+                if(generation>outputConfigRevision&&!controlledStop&&handle.get()!=0){
+                    HostRuntime.log("USB_LIVE_FORMAT_REQUEST","revision="+generation+" route_kept=true");
+                    UsbRenderCoordinator.requestOutputChange(generation);
+                }
+            }else fail(reason);return true;
         }
     };
     private final Runnable monitor=new Runnable(){public void run(){
@@ -45,6 +51,10 @@ final class UsbSession implements ReconfigurableTransport,UsbVolumeController.Ou
             android.content.ContentProviderClient currentBroker=broker;
             if(currentBroker==null)return;
             Bundle b=currentBroker.call("read",null,null);
+            if(b!=null&&b.getLong("outputConfigRevision",0)>outputConfigRevision&&
+                    "usb".equals(b.getString("mode"))&&!controlledStop){
+                UsbRenderCoordinator.requestOutputChange(b.getLong("outputConfigRevision"));
+            }
             if(b!=null&&"off".equals(b.getString("mode"))&&b.getLong("revision")>=revision&&!b.getBoolean("faultBlocking")){controlledStop=true;HostRuntime.applyConfiguration(b);close();return;}
             if(b==null||!lease.equals(b.getString("lease"))){if(reconnectControl()){HostRuntime.control.postDelayed(this,700);return;}fail("USB control ownership could not be recovered");return;}
             HostRuntime.config=b;HostForegroundPlayback.monitor();
@@ -69,7 +79,7 @@ final class UsbSession implements ReconfigurableTransport,UsbVolumeController.Ou
                 "\n"+hardwareState+"\nDAC analog output verified=false";
             Bundle audio=new Bundle();audio.putString("lease",lease);audio.putString("status",status);audio.putFloat("gain",effectiveVolume());audio.putString("gainMode",mode);
             audio.putLong("sourceRate",format.rate);audio.putLong("sourceBits",format.bits);audio.putLong("outputRate",outputRate);audio.putLong("outputBits",outputBits);audio.putLong("outputSlotBytes",outputSlot);audio.putLong("accepted",accepted);audio.putLong("completed",completed);audio.putLong("delta",delta);audio.putLong("queued",stats[4]);
-            audio.putLong("requestedOutputRate",manualTargetRate);audio.putBoolean("outputRateFallback",manualTargetRate!=0&&manualTargetRate!=outputRate);audio.putBoolean("resampled",resampled);audio.putBoolean("playing",playing);audio.putBoolean("running",stats[0]!=0);audio.putLong("signalFrames",stats[6]);audio.putLong("silenceFrames",stats[7]);audio.putLong("peakPpm",stats[9]);audio.putString("hardwareState",hardwareState);
+            audio.putLong("outputConfigRevision",outputConfigRevision);audio.putLong("requestedOutputRate",manualTargetRate);audio.putBoolean("outputRateFallback",manualTargetRate!=0&&manualTargetRate!=outputRate);audio.putBoolean("resampled",resampled);audio.putBoolean("playing",playing);audio.putBoolean("running",stats[0]!=0);audio.putLong("signalFrames",stats[6]);audio.putLong("silenceFrames",stats[7]);audio.putLong("peakPpm",stats[9]);audio.putString("hardwareState",hardwareState);
             HostRuntime.reportAudio(audio);
         }catch(Throwable e){if(handle.get()==0)return;if(NativeUsb.nativeHealthy(h)&&reconnectControl()){HostRuntime.control.postDelayed(this,700);return;}fail("USB control/health check failed: "+e.getClass().getSimpleName()+" "+String.valueOf(e.getMessage()));return;}
         if(handle.get()!=0)HostRuntime.control.postDelayed(this,1000);
@@ -100,7 +110,7 @@ final class UsbSession implements ReconfigurableTransport,UsbVolumeController.Ou
             if(descriptor==null||lease.isEmpty())throw new IllegalStateException("USB broker returned no FD");
             Bundle initialVolume=a.getBundle("usbVolume");if(initialVolume==null)throw new IllegalStateException("USB volume state missing from permission broker");usbLevel=UsbVolumeScale.clamp(initialVolume.getInt("level",UsbVolumeScale.DEFAULT));
             Bundle preferenceBundle=a.getBundle("outputPreferences");if(preferenceBundle==null)preferenceBundle=HostRuntime.config.getBundle("outputPreferences");
-            OutputPreferences preferences=preferenceBundle==null?new OutputPreferences(0,0,200):OutputPreferences.from(preferenceBundle);
+            OutputPreferences preferences=preferenceBundle==null?new OutputPreferences(0,0,200):OutputPreferences.from(preferenceBundle);outputConfigRevision=a.getLong("outputConfigRevision",0);
             manualTargetRate=preferences.rate;
             int[][] modes=preferences.candidates(format.bits);
             phase="dac_open";HostRuntime.log("USB_OPEN_PHASE","phase="+phase+" format="+format);long h=0;int openedRate=format.rate;StringBuilder attempts=new StringBuilder();

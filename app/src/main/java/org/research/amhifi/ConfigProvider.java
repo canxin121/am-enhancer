@@ -89,7 +89,27 @@ public final class ConfigProvider extends ContentProvider {
         if(p.getBoolean("faultBlocking",false)){synchronized(ConnectionActions.CONFIG_LOCK){p.edit().putString("mode","off").putBoolean("armed",false).putBoolean("hardwareConfirmed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").remove("pendingAutomatic").putString("autoUsbState","waiting").putLong("revision",p.getLong("revision",0)+1).commit();}stopOwner("USER_ROUTE_STOP");logs.record("AUTO_USB_USER_RETRY","desired switch stays enabled; explicit retry clears only prior session fault; no automatic playback","I","module",android.os.Process.myUid(),android.os.Process.myPid());}
         scanAutomatic(true);return settings();
     }
-    synchronized Bundle configureOutput(Bundle command){OutputPreferences value=OutputPreferences.from(command);SharedPreferences.Editor edit=prefs(getContext()).edit();value.save(edit);edit.commit();logs.record("OUTPUT_PREFERENCES","rate="+value.rate+" preferredBits="+value.bits+" bufferMs="+value.bufferMs+" applies_next_session=true","I","module",android.os.Process.myUid(),android.os.Process.myPid());return settings();}
+    synchronized Bundle configureOutput(Bundle command){
+        OutputPreferences value=OutputPreferences.from(command);
+        SharedPreferences p=prefs(getContext());OutputPreferences before=OutputPreferences.read(p);
+        if(value.rate==before.rate&&value.bits==before.bits&&value.bufferMs==before.bufferMs)return settings();
+        long generation=p.getLong("outputConfigRevision",0)+1;
+        if(generation<=0)throw new IllegalStateException("Output configuration revision exhausted");
+        SharedPreferences.Editor edit=p.edit();value.save(edit);
+        if(!edit.putLong("outputConfigRevision",generation).commit())throw new IllegalStateException("Output preferences were not persisted");
+        boolean active=owner!=null&&"usb".equals(p.getString("mode","off"))&&p.getBoolean("armed",false);
+        logs.record("OUTPUT_PREFERENCES","rate="+value.rate+" preferredBits="+value.bits+" bufferMs="+value.bufferMs+" revision="+generation+" active="+active+" live_worker_handoff="+active,"I","module",android.os.Process.myUid(),android.os.Process.myPid());
+        if(active){
+            Parcel parcel=Parcel.obtain();
+            try{parcel.writeInterfaceToken("org.research.amhifi.Lease");parcel.writeString("OUTPUT_PREFERENCES_CHANGED");parcel.writeLong(generation);
+                if(!owner.transact(IBinder.FIRST_CALL_TRANSACTION,parcel,null,IBinder.FLAG_ONEWAY))
+                    logs.record("OUTPUT_CHANGE_CALLBACK_UNAVAILABLE","revision="+generation+" monitor will retry","W","module",android.os.Process.myUid(),android.os.Process.myPid());
+            }catch(Throwable error){logs.record("OUTPUT_CHANGE_CALLBACK_RETRY","revision="+generation+" "+error.getClass().getSimpleName()+"; monitor will retry","W","module",android.os.Process.myUid(),android.os.Process.myPid());}
+            finally{parcel.recycle();}
+        }
+        Bundle response=settings();response.putBoolean("outputChangeQueued",active);
+        return response;
+    }
     synchronized Bundle configureAutomatic(Bundle command){
         SharedPreferences p=prefs(getContext());boolean enabled=command.getBoolean("enabled");
         if(!enabled)return call("stop",null,null);
@@ -106,7 +126,7 @@ public final class ConfigProvider extends ContentProvider {
     }
     private Bundle settings(){
         SharedPreferences p=prefs(getContext());Bundle b=new Bundle();
-        b.putBundle("outputPreferences",OutputPreferences.read(p).bundle());
+        b.putBundle("outputPreferences",OutputPreferences.read(p).bundle());b.putLong("outputConfigRevision",p.getLong("outputConfigRevision",0));
         b.putBoolean("usbAutoEnabled",p.getBoolean("usbAutoEnabled",false));b.putBoolean("autoSafetyApproved",p.getBoolean("autoSafetyApproved",false));b.putString("autoUsbState",p.getString("autoUsbState","off"));
         b.putString("mode",p.getString("mode","off"));b.putBoolean("armed",p.getBoolean("armed",false));
         b.putBoolean("hardwareConfirmed",p.getBoolean("hardwareConfirmed",false));
@@ -209,7 +229,7 @@ public final class ConfigProvider extends ContentProvider {
         if("audio".equals(method)){
             if(extras==null||caller!=ownerUid||!lease.equals(extras.getString("lease")))throw new SecurityException("Audio counters require the active USB lease");
             if(!prefs(c).getBoolean("faultBlocking",false)){
-                Bundle a=new Bundle();for(String key:new String[]{"accepted","completed","delta","queued","signalFrames","silenceFrames","peakPpm","sourceRate","sourceBits","outputRate","outputBits","outputSlotBytes","requestedOutputRate"})a.putLong(key,extras.getLong(key));
+                Bundle a=new Bundle();for(String key:new String[]{"accepted","completed","delta","queued","signalFrames","silenceFrames","peakPpm","sourceRate","sourceBits","outputRate","outputBits","outputSlotBytes","requestedOutputRate","outputConfigRevision"})a.putLong(key,extras.getLong(key));
                 a.putBoolean("resampled",extras.getBoolean("resampled"));a.putBoolean("outputRateFallback",extras.getBoolean("outputRateFallback"));a.putBoolean("playing",extras.getBoolean("playing"));a.putBoolean("running",extras.getBoolean("running"));a.putFloat("gain",extras.getFloat("gain",1f));
                 a.putString("gainMode",FailureLatch.clip(extras.getString("gainMode",""),40));a.putString("hardwareState",FailureLatch.clip(extras.getString("hardwareState",""),1500));
                 lastAudio=a;audioAt=SystemClock.elapsedRealtime();
