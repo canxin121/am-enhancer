@@ -67,3 +67,9 @@ At the user's explicit request, versionName is 0.1.0 and frozen; Android version
 ## Fixed-version live route and background lifecycle repair
 
 Added transparent AudioSink routing installed before DAC authorization, render-thread route transitions and explicit-configuration fault recovery. Added real host mediaPlayback foreground-service retention while actual USB output is playing, and pause/focus/service lifecycle provenance; no AudioTrack keepalive, focus-loss bypass or system policy disabling is used in production. Foreground-service tests use a synthetic host service and actual API37 focus/lifecycle rules. The uploaded user diagnostic is analyzed locally only and is not included in source or releases. Public version remains 0.1.0 / versionCode4008.
+
+## Fixed-version framework external-audio activity
+
+Added truthful registration with Android AudioService as PLAYER_TYPE_EXTERNAL_PROXY (not an AudioTrack type), tied to actual USB start, completed-frame progress, pause, flush and release. No dummy audio stream, freezer package hooks, whitelist edits, kernel/cgroup changes, or system_server scope is introduced. Framework volume/duck and pause controls are respected; unsupported commands fail conservatively. Activity metadata does not transport music PCM.
+
+AndroidHiddenApiBypass 6.1, LSPosed, Apache-2.0: https://github.com/LSPosed/AndroidHiddenApiBypass . The exact Maven artifact and extracted classes are SHA-256 pinned in third_party/AndroidHiddenApiBypass/ORIGIN.json, and matching source plus license is retained. Only individually requested audio-interface members are accessed. Production code does not call setHiddenApiExemptions or change global hidden-api settings. Runtime ABI failure leaves existing USB/FGS behavior intact with explicit diagnostics.

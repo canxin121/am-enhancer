@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 python3 tools/check_version.py
+python3 tools/bootstrap-platform-audio.py
 SDK="${ANDROID_SDK_ROOT:-/home/canxin/Programs/Android}"
 NDK="${ANDROID_NDK_HOME:-/home/canxin/Git/android_research/tools/android-ndk-r30}"
 BT="$SDK/build-tools/34.0.0"
@@ -24,6 +25,8 @@ javac -parameters --release 8 -cp build/test-java -d build/test-java tests/Playb
 java -cp build/test-java org.research.amhifi.PlaybackProgressTests
 javac -parameters --release 8 -cp build/test-java -d build/test-java app/src/main/java/org/research/amhifi/UsbVolumeScale.java tests/UsbVolumeScaleTests.java
 java -cp build/test-java org.research.amhifi.UsbVolumeScaleTests
+javac --release 8 -d build/test-java app/src/main/java/org/research/amhifi/AudioActivityState.java app/src/main/java/org/research/amhifi/SystemGainEnvelope.java tests/AudioActivityPolicyTests.java
+java -cp build/test-java org.research.amhifi.AudioActivityPolicyTests
 javac --release 8 -d build/test-java app/src/main/java/org/research/amhifi/PcmOutputPolicy.java tests/PcmOutputPolicyTests.java
 java -cp build/test-java org.research.amhifi.PcmOutputPolicyTests
 javac -parameters --release 8 -d build/test-java app/src/main/java/org/research/amhifi/LogPrivacy.java tests/LogPrivacyTests.java
@@ -53,9 +56,9 @@ cp build/bridge/dex/classes.dex app/src/main/assets/legacy-sink.dex
 "$BT/aapt2" compile --dir app/src/main/res -o build/resources.zip
 "$BT/aapt2" link -o build/resources.apk -I "$ANDROID" --manifest app/src/main/AndroidManifest.xml build/resources.zip -A app/src/main/assets --java build/generated
 mapfile -t SOURCES < <(find app/src/main/java build/generated -name '*.java' -type f | sort)
-javac -parameters --release 8 -cp "$ANDROID:$API" -d build/classes "${SOURCES[@]}"
+javac -parameters --release 8 -cp "$ANDROID:$API:deps/hiddenapibypass-6.1.jar" -d build/classes "${SOURCES[@]}"
 jar cf build/classes.jar -C build/classes .
-"$BT/d8" --min-api 30 --lib "$ANDROID" --classpath "$API" --output build/dex build/classes.jar
+"$BT/d8" --min-api 30 --lib "$ANDROID" --classpath "$API" --output build/dex build/classes.jar deps/hiddenapibypass-6.1.jar
 python3 - <<'INNER'
 import shutil,zipfile
 from pathlib import Path

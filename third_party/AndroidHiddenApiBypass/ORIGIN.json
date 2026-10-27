@@ -1,0 +1,13 @@
+{
+  "hiddenapibypass-6.1.aar": {
+    "url": "https://repo.maven.apache.org/maven2/org/lsposed/hiddenapibypass/hiddenapibypass/6.1/hiddenapibypass-6.1.aar",
+    "sha256": "e3161dd21c97a4540b1698a33f7062aeaa1450008e1e2176070e5380f7a6324c",
+    "bytes": 15041
+  },
+  "runtime_jar_sha256": "6f50c4d202acb8152901716df3a1f94b2181e33aa0d14c9bdb2579cbc21c0832",
+  "hiddenapibypass-6.1-sources.jar": {
+    "url": "https://repo.maven.apache.org/maven2/org/lsposed/hiddenapibypass/hiddenapibypass/6.1/hiddenapibypass-6.1-sources.jar",
+    "sha256": "3da76de7a8a84f2b078461770e9804681c2e25e3a2c482ed84f819530340a801",
+    "bytes": 9361
+  }
+}

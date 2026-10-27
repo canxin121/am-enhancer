@@ -54,6 +54,7 @@ final class PlaybackSafety {
         synchronized(players){for(Map.Entry<Object,PlayerRef> e:players.entrySet())if(e.getKey()!=null)pausePlayer(e.getKey(),e.getValue());}
         synchronized(sessions){for(MediaSession s:sessions.keySet())if(s!=null)pauseSession(s);}
     }
+    static void pauseFromAudioService(String reason){HostForegroundPlayback.playerIntent(false);HostRuntime.log("PLATFORM_PAUSE_RESPECTED",reason+"; no auto-resume/no fault latch");pauseAll();}
     static void restore(Bundle b){
         if(b==null||!b.getBoolean("faultBlocking",false))return;
         if(latch.trip(b.getString("faultStage","previous_failure"),b.getString("faultSummary","上次 USB 输出失败，请重新确认并连接 DAC。"),b.getString("faultDetail",""))){HostRuntime.strictAdapterReady=true;pauseAll();}

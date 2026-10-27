@@ -20,6 +20,10 @@
 
 0.1.0不再只靠版本标签判断修复是否生效：执行DEX构建指纹与已安装APK核对，旧注入明确提示；诊断显示短构建指纹。配置变化即时通知现有播放器，USB播放服务在可见播放操作时提前建立。详见[实际注入核对与测试](docs/RUNTIME_IDENTITY_FIX.md)。
 
+## 通用外部音频登记
+
+USB独占播放现在按真实生命周期登记到Android AudioService的external-player活动列表，暂停/停止/卡流时撤销。无需识别或修改具体冻结模块；不使用静音AudioTrack或全局保活。音频仍直接输出USB。API34/37真实系统记录、原生PCM和退出清理已检查；强制忽略播放状态的root冻结不属于应用可保证阻止的范围。见[说明与验证边界](docs/EXTERNAL_PLAYBACK_ACTIVITY.md)。
+
 ## 控制入口
 
 Apple Music → 设置 → **USB HiFi**，使用宿主自己的PreferenceCategory、Preference、主题、布局和字体资源，不打包Apple UI实现。四项入口：USB独占播放、USB音量、音质与信号路径、诊断与日志。

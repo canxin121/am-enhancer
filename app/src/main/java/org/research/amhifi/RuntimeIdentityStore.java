@@ -9,7 +9,7 @@ final class RuntimeIdentityStore {
         if(input==null)throw new IllegalArgumentException("Missing runtime identity");
         Bundle b=new Bundle();b.putString("buildId",LogPrivacy.clean(input.getString("buildId",""),80));b.putString("commit",LogPrivacy.clean(input.getString("commit",""),48));b.putInt("protocol",input.getInt("protocol",-1));b.putLong("buildEpoch",input.getLong("buildEpoch"));b.putString("process",LogPrivacy.clean(input.getString("process",""),100));b.putInt("pid",pid);b.putInt("uid",uid);b.putLong("seenElapsedMs",SystemClock.elapsedRealtime());
         for(String key:new String[]{"liveRouteHook","playerHook","foregroundHook","focusHook"})b.putBoolean(key,input.getBoolean(key));b.putBoolean("matchesInstalled",RuntimeIdentity.matches(b));
-        Bundle f=input.getBundle("foregroundState");if(f!=null)b.putBundle("foregroundState",new Bundle(f));
+        Bundle f=input.getBundle("foregroundState");if(f!=null)b.putBundle("foregroundState",new Bundle(f));Bundle audio=input.getBundle("platformAudio");if(audio!=null)b.putBundle("platformAudio",new Bundle(audio));
         Bundle previous=peers.get(pid);boolean changed=previous==null||!previous.getString("buildId","").equals(b.getString("buildId"))||previous.getBoolean("matchesInstalled")!=b.getBoolean("matchesInstalled");
         peers.put(pid,b);while(peers.size()>8)peers.remove(peers.keySet().iterator().next());
         if(changed)log.record(b.getBoolean("matchesInstalled")?"RUNTIME_BOUND":"RUNTIME_MISMATCH","loaded="+b.getString("buildId")+" installed="+BuildStamp.ID+" protocol="+b.getInt("protocol")+" pid="+pid,"I","host",uid,pid);

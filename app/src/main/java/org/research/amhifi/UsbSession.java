@@ -6,7 +6,7 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Owns one native USB stream and its authenticated permissioned-FD lease. */
-final class UsbSession implements Transport,UsbVolumeController.Output {
+final class UsbSession implements Transport,UsbVolumeController.Output,ExternalPlaybackActivity.Output {
     final PcmFormat format;
     final AtomicLong handle=new AtomicLong();
     private final StreamState stream=new StreamState();
@@ -19,6 +19,8 @@ final class UsbSession implements Transport,UsbVolumeController.Output {
     private int providerUid=-1;
     private volatile float volume=1f;
     private volatile int usbLevel=UsbVolumeScale.DEFAULT;
+    private volatile float platformGain=1f;
+    private volatile ExternalPlaybackActivity platformActivity;
     private volatile long outputRate,outputBits,outputSlot;
     private volatile String hardwareState="hardware_state=not_read";
     private long lastReportedCompleted,volumeLogAt;
@@ -48,6 +50,7 @@ final class UsbSession implements Transport,UsbVolumeController.Output {
             if(stats==null||stats.length!=11){fail("USB output counters unavailable");return;}
             final long accepted=stream.accepted(),completed=Math.min(accepted,stats[3]);
             final boolean playing=stream.playing();
+            ExternalPlaybackActivity registry=platformActivity;if(registry!=null)registry.progress(playing,stats[0]!=0,completed);
             if(progress.stalled(SystemClock.elapsedRealtime(),playing,accepted,completed,5000)){
                 fail("USB has accepted PCM but completed no frames for 5s; accepted="+accepted+" completed="+completed+" queued="+stats[4]+" nativeRunning="+stats[0]+" playbackEnabled="+stats[1]+" focusMuted="+stats[2]+" hostGain="+volume);return;
             }
@@ -94,6 +97,7 @@ final class UsbSession implements Transport,UsbVolumeController.Output {
             if(actual==null||actual.length!=4)throw new IllegalStateException("DAC format report unavailable");outputRate=actual[0];outputBits=actual[2];outputSlot=actual[3];HostRuntime.report("USB 已取得接口；源 "+format+"；DAC "+java.util.Arrays.toString(actual)+"。只做无损容器适配，不重采样。");
             PowerManager pm=(PowerManager)HostRuntime.context.getSystemService(Context.POWER_SERVICE);
             if(HostRuntime.context.checkSelfPermission("android.permission.WAKE_LOCK")==android.content.pm.PackageManager.PERMISSION_GRANTED){wake=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"AMHiFi:USB");wake.setReferenceCounted(false);}
+            platformActivity=new ExternalPlaybackActivity(HostRuntime.context,this);
             HostForegroundPlayback.leaseState(true);UsbVolumeController.attach(this,initialVolume);
             Bundle ready=new Bundle();ready.putString("lease",lease);Bundle volumeReady=broker.call("volumeReady",null,ready);
             if(volumeReady==null||!volumeReady.getBoolean("ready"))throw new IllegalStateException("USB volume controls could not be activated");
@@ -113,11 +117,11 @@ final class UsbSession implements Transport,UsbVolumeController.Output {
     private void startIfNeeded(){
         if(!stream.needsStart())return;
         long h=require();if(!NativeUsb.nativePlayPlayerPcm(h)){fail("Cannot start USB PCM stream: "+NativeUsb.nativeRuntimeReport(h));throw new IllegalStateException(fault);}
-        stream.started();HostForegroundPlayback.nativeState(true);progress.reset();if(wake!=null&&!wake.isHeld())wake.acquire(600000);
+        stream.started();if(platformActivity!=null)platformActivity.started();HostForegroundPlayback.nativeState(true);progress.reset();if(wake!=null&&!wake.isHeld())wake.acquire(600000);
     }
     public synchronized void play(){require();stream.play();progress.reset();startIfNeeded();}
     public synchronized void pause(){
-        boolean wasRunning=stream.running();stream.pause();HostForegroundPlayback.nativeState(false);progress.reset();
+        boolean wasRunning=stream.running();stream.pause();if(platformActivity!=null)platformActivity.paused();HostForegroundPlayback.nativeState(false);progress.reset();
         long h=handle.get();if(h!=0&&wasRunning&&!NativeUsb.nativePausePlayerPcm(h))fail("USB pause failed");
         if(wake!=null&&wake.isHeld())wake.release();
     }
@@ -125,9 +129,11 @@ final class UsbSession implements Transport,UsbVolumeController.Output {
         long h=require();if(!NativeUsb.nativeFlushPlayerPcm(h)){fail("USB flush failed");throw new IllegalStateException(fault);}
         // nativeFlushPlayerPcm stops the USB engine. Preserve requested playback, but clear started.
         // The first accepted post-seek frame starts the native engine again without an extra play().
-        stream.flushed();progress.reset();lastReportedCompleted=0;
+        stream.flushed();if(platformActivity!=null)platformActivity.paused();progress.reset();lastReportedCompleted=0;
     }
-    private float effectiveVolume(){return UsbVolumeScale.combine(volume,usbLevel);}
+    private float effectiveVolume(){return UsbVolumeScale.combine(volume,usbLevel)*platformGain;}
+    public void systemPause(String why){pause();PlaybackSafety.pauseFromAudioService(why);}
+    public synchronized void systemGain(float gain){if(!Float.isFinite(gain)||gain<0||gain>1){systemPause("invalid_system_gain");return;}platformGain=gain;long h=handle.get();if(h!=0&&!NativeUsb.nativeSetPlayerVolume(h,effectiveVolume()))fail("System volume update rejected");}
     public synchronized void applyUsbUserLevel(int level){
         usbLevel=UsbVolumeScale.clamp(level);long h=handle.get();
         if(h!=0&&!NativeUsb.nativeSetPlayerVolume(h,effectiveVolume()))fail("USB user-volume update rejected by native stream");
@@ -142,9 +148,9 @@ final class UsbSession implements Transport,UsbVolumeController.Output {
     public synchronized void drain(){long h=require();if(!NativeUsb.nativeDrainPlayerPcm(h))throw new IllegalStateException("Cannot drain PCM pipeline");}
     public long accepted(){return stream.accepted();}
     public String failure(){return fault;}
-    void fail(String why){if(fault!=null)return;fault=why;PlaybackSafety.trip("usb_transport",new IllegalStateException(why),"format="+format+" gain="+volume+" accepted="+stream.accepted());long h=handle.get();if(h!=0)NativeUsb.nativeStop(h);HostRuntime.control.post(this::close);}
+    void fail(String why){if(fault!=null)return;fault=why;ExternalPlaybackActivity registry=platformActivity;if(registry!=null)registry.paused();PlaybackSafety.trip("usb_transport",new IllegalStateException(why),"format="+format+" gain="+volume+" accepted="+stream.accepted());long h=handle.get();if(h!=0)NativeUsb.nativeStop(h);HostRuntime.control.post(this::close);}
     public synchronized void close(){
-        HostForegroundPlayback.leaseState(false);UsbVolumeController.detach(this);HostRuntime.control.removeCallbacks(monitor);long h=handle.getAndSet(0);stream.close();progress.reset();
+        ExternalPlaybackActivity registry=platformActivity;platformActivity=null;if(registry!=null)registry.close();HostForegroundPlayback.leaseState(false);UsbVolumeController.detach(this);HostRuntime.control.removeCallbacks(monitor);long h=handle.getAndSet(0);stream.close();progress.reset();
         if(h!=0){NativeUsb.nativeStop(h);NativeUsb.nativeClose(h);}
         if(wake!=null&&wake.isHeld())wake.release();
         if(!lease.isEmpty()){String token=lease;lease="";try{Bundle b=new Bundle();b.putString("lease",token);if(broker!=null)broker.call("release",null,b);}catch(Throwable ignored){}}
