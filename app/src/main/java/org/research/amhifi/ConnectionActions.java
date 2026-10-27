@@ -6,6 +6,7 @@ import android.os.Build;
 import java.util.UUID;
 /** Permission setup shared by the UI and an explicit, non-exported result receiver. */
 final class ConnectionActions {
+    static final Object CONFIG_LOCK=new Object();
     static final String ACTION="org.research.amhifi.USB_PERMISSION";
     static void request(Context c,UsbDevice device,boolean physicalVolumeConfirmed){
         if(!physicalVolumeConfirmed)throw new SecurityException("请先确认从低音量开始并完成听力保护提示。");
@@ -32,10 +33,13 @@ final class ConnectionActions {
         if(!nonce.equals(p.getString("pendingNonce",""))||!d.getDeviceName().equals(p.getString("pendingDevice",""))||age<0||age>300000||!p.getBoolean("pendingHardwareConfirmed",false)||!u.hasPermission(d))throw new SecurityException("USB 授权已失效，请重新选择设备。");
         UsbDeviceConnection con=u.openDevice(d);if(con==null)throw new IllegalStateException("USB 设备无法打开。");
         String fingerprint;try{byte[] bytes=con.getRawDescriptors();if(bytes==null||bytes.length<18)throw new IllegalStateException("USB 描述符不完整。");fingerprint=ConfigProvider.digest(bytes);}finally{con.close();}
+        synchronized(CONFIG_LOCK){
+            if(!nonce.equals(p.getString("pendingNonce",""))||!p.getBoolean("pendingHardwareConfirmed",false))throw new SecurityException("授权请求已取消，请重新选择设备。");
         SharedPreferences.Editor configuration=p.edit();UsbVolumeBroker.armPreferences(configuration,p,fingerprint);
         configuration.putString("mode","usb").putBoolean("armed",true).putBoolean("hardwareConfirmed",true).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt")
             .putString("device",d.getDeviceName()).putString("identity",fingerprint)
             .putLong("revision",p.getLong("revision",0)+1).remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").apply();
+        }
         c.grantUriPermission(ConfigProvider.HOST,ConfigProvider.URI,Intent.FLAG_GRANT_READ_URI_PERMISSION);
         note(c,"USB 已授权。正在切换当前播放输出，无需重启 Apple Music，等待输出接管。");
     }

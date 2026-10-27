@@ -144,7 +144,7 @@ public final class ConfigProvider extends ContentProvider {
 
         if("stop".equals(method)){
             if(caller!=android.os.Process.myUid())throw new SecurityException("UI only");
-            prefs(c).edit().putString("mode","off").putBoolean("armed",false).putBoolean("hardwareConfirmed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",prefs(c).getLong("revision",0)+1).commit();stopOwner("USER_ROUTE_STOP");status="USB 已关闭，跟随系统输出";return settings();
+            synchronized(ConnectionActions.CONFIG_LOCK){prefs(c).edit().remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").putString("mode","off").putBoolean("armed",false).putBoolean("hardwareConfirmed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",prefs(c).getLong("revision",0)+1).commit();}stopOwner("USER_ROUTE_STOP");status="USB 已关闭，跟随系统输出";return settings();
         }
         if("fault".equals(method)){
             if(extras==null)throw new IllegalArgumentException("Missing output-fault detail");

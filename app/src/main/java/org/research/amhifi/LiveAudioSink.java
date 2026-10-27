@@ -8,11 +8,11 @@ final class LiveAudioSink implements InvocationHandler {
     interface Factory {Object create()throws Exception;}
     private static final Set<LiveAudioSink> routers=Collections.newSetFromMap(new WeakHashMap<>());
     private Handler ownerHandler;
-    static void restoreLocalOnOwnerThreads(long revision){ArrayList<LiveAudioSink> list;synchronized(routers){list=new ArrayList<>(routers);}for(LiveAudioSink sink:list){Handler handler; synchronized(sink){handler=sink.ownerHandler;}if(handler!=null)handler.post(()->{synchronized(sink){LiveRouteState.State now=LiveRouteState.get();if(!now.local||now.revision<revision||!sink.usb)return;try{sink.playing=false;sink.transition(now,"pause");sink.method(sink.current,"pause");}catch(Throwable e){sink.restoreError=e.getClass().getSimpleName()+": "+e.getMessage();HostRuntime.log("LOCAL_SINK_RESTORE_FAILED",sink.restoreError);}}});}}
+    static void restoreLocalOnOwnerThreads(long revision){ArrayList<LiveAudioSink> list;synchronized(routers){list=new ArrayList<>(routers);}for(LiveAudioSink sink:list){Handler handler; synchronized(sink){handler=sink.ownerHandler;}if(handler!=null)handler.post(()->{synchronized(sink){LiveRouteState.State now=LiveRouteState.get();if(!now.local||now.revision<revision||(!sink.usb&&!sink.ordinaryNeedsConfiguration))return;try{sink.playing=false;sink.transition(now,"pause");sink.method(sink.current,"pause");}catch(Throwable e){sink.restoreError=e.getClass().getSimpleName()+": "+e.getMessage();HostRuntime.log("LOCAL_SINK_RESTORE_FAILED",sink.restoreError);}}});}}
 
     static Bundle outputState(){Bundle b=new Bundle();ArrayList<LiveAudioSink> all;synchronized(routers){all=new ArrayList<>(routers);}int owned=0;String error="";for(LiveAudioSink s:all){if(s.usb)owned++;if(!s.restoreError.isEmpty())error=s.restoreError;}b.putBoolean("localRequested",LiveRouteState.get().local);b.putLong("revision",LiveRouteState.get().revision);b.putInt("usbSinkCount",owned);b.putInt("usbSessionCount",UsbSession.activeCount());b.putBoolean("systemAudioBlocked",LiveRouteState.blockSystemAudio());b.putBoolean("usbVolumeActive",UsbVolumeController.available());b.putInt("usbVolumeSessionCount",UsbVolumeSessions.ownedCount());b.putString("restoreError",LogPrivacy.clean(error,240));return b;}
     private final Object renderer,ordinary;private final Class<?> iface;private final Factory factory;
-    private Object current;private volatile boolean usb;private boolean playing,held,seenPcm;private volatile long revision=-1;private volatile String restoreError="";
+    private Object current;private volatile boolean usb;private boolean playing,held,seenPcm;private volatile long revision=-1;private volatile String restoreError="";private boolean ordinaryNeedsConfiguration;
     private Object[] configuration;private final LinkedHashMap<String,Saved> setters=new LinkedHashMap<>();
     private static final class Saved {final Method method;final Object[] args;Saved(Method m,Object[] a){method=m;args=a;}}
     private LiveAudioSink(Object renderer,Object ordinary,Class<?> iface,Factory factory){this.renderer=renderer;this.ordinary=ordinary;this.current=ordinary;this.iface=iface;this.factory=factory;synchronized(routers){routers.add(this);}}
@@ -25,7 +25,8 @@ final class LiveAudioSink implements InvocationHandler {
     private void method(Object target,String name)throws Throwable{invokeTarget(target,iface.getMethod(name),new Object[0]);}
     private static Object[] copy(Object[] args){Object[] a=args==null?new Object[0]:args.clone();for(int i=0;i<a.length;i++)if(a[i] instanceof int[])a[i]=((int[])a[i]).clone();return a;}
     private void transition(LiveRouteState.State desired,String method)throws Throwable{
-        if(usb==desired.usb&&(!usb||revision==desired.revision)){revision=desired.revision;return;}
+        if(usb==desired.usb&&(!usb||revision==desired.revision)&&(usb||!ordinaryNeedsConfiguration)){revision=desired.revision;return;}
+        if(current==ordinary)ordinaryNeedsConfiguration=true;
         // Close old output on the SAME renderer thread before preparing the replacement. Never overlap routes.
         if(desired.local){try{method(current,"pause");}catch(Throwable e){HostRuntime.log("USB_EXIT_PAUSE_CLEANUP",e.getClass().getSimpleName());}try{method(current,"reset");}catch(Throwable e){HostRuntime.log("USB_EXIT_RESET_CLEANUP",e.getClass().getSimpleName());}}
         else {method(current,"pause");method(current,"reset");}
@@ -38,6 +39,7 @@ final class LiveAudioSink implements InvocationHandler {
             if(seenPcm)config[5]=0; // A mid-stream route switch must not trim encoder delay a second time.
             invokeTarget(current,iface.getMethod("configure",int.class,int.class,int.class,int.class,int[].class,int.class,int.class),config);
         }
+        if(!usb)ordinaryNeedsConfiguration=false;
         if(playing&&!held&&!"play".equals(method)&&!"pause".equals(method)&&!"reset".equals(method))method(current,"play");
         restoreError="";
         HostRuntime.report("实时输出切换完成："+(usb?"USB 独占":"系统输出已恢复，点播放继续")+"；无需重启 Apple Music。");
