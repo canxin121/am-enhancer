@@ -52,8 +52,8 @@ final class AppleSettings {
         void close(){closed=true;pause();if(visibleDialog!=null){visibleDialog.dismiss();visibleDialog=null;}try{api.remove.invoke(root,section);}catch(Exception ignored){}}
         void refresh(){Activity a=alive();if(a==null||!loading.compareAndSet(false,true))return;Context context=a.getApplicationContext();io.execute(()->{try{Bundle next=request(context,"state",null);main.post(()->{loading.set(false);if(closed||alive()==null)return;state=next;needsAccess=false;render();});}catch(Throwable e){main.post(()->{loading.set(false);if(!closed){needsAccess=ModuleAccess.unavailable(e);api.summary(device,needsAccess?"点击连接模块服务（首次使用或系统可见性限制）":"读取模块服务失败，点此重试或查看诊断");if(needsAccess)api.summary(logs,"先连接模块服务，再导出诊断日志");}});}});}
         void render(){boolean fault=state.getBoolean("faultBlocking"),armed=state.getBoolean("armed"),leased=state.getBoolean("leased");ArrayList<Bundle> list=state.getParcelableArrayList("usbDevices");
-            try{api.title.invoke(device,armed||leased||fault?"关闭 USB 独占":"USB 独占播放");}catch(Exception ignored){}
-            String status=stopping?"正在关闭…":fault?state.getString("faultSummary","输出已暂停"):leased?"独占输出已连接":armed?"已授权，等待播放":"已关闭，跟随系统输出";api.summary(device,LogPrivacy.clean(status,180));
+            try{api.title.invoke(device,"usb".equals(state.getString("mode"))||armed||leased||fault?"关闭 USB 独占":"USB 独占播放");}catch(Exception ignored){}
+            String status=stopping?"正在关闭…":fault?state.getString("faultSummary","输出已暂停"):leased?"独占输出已连接":armed?"已授权，等待播放":"usb".equals(state.getString("mode"))?"设备已断开，点此关闭独占":"已关闭，跟随系统输出";api.summary(device,LogPrivacy.clean(status,180));
             Bundle v=state.getBundle("usbVolume");api.summary(volume,v!=null&&v.getBoolean("ready")?v.getInt("level")+" / 100 · 按音量键或点此调整":"连接后可在 Apple Music 内使用音量键");
             Bundle audio=state.getBundle("audio");Bundle process=state.getBundle("processing");boolean processing=process!=null&&process.getBoolean("soundCheck");float gain=audio==null?1:audio.getFloat("gain",1);api.summary(quality,leased?(processing||gain!=1f?"PCM 原采样率 · 当前有数字增益处理":"PCM 原采样率 · 单位增益不等于物理位完美证明"):"Apple 无损解码为 PCM · 不进行格式升频包装");
             api.summary(logs,(state.getLong("logsBytes")/1024)+" KiB · 构建 "+BuildStamp.ID.substring(0,8));
@@ -62,7 +62,7 @@ final class AppleSettings {
         void message(String title,String text){Activity a=alive();if(a!=null)new AlertDialog.Builder(a).setTitle(title).setMessage(text).setPositiveButton("知道了",null).show();}
         void text(String title,String value){Activity a=alive();if(a==null)return;ScrollView scroll=new ScrollView(a);TextView t=new TextView(a);t.setText(value);t.setTextSize(13);t.setTextIsSelectable(true);t.setPadding(dp(a,20),dp(a,12),dp(a,20),dp(a,12));scroll.addView(t);visibleDialog=new AlertDialog.Builder(a).setTitle(title).setView(scroll).setPositiveButton("关闭",null).show();}
         void devices(){Activity a=alive();if(a==null||stopping)return;if(needsAccess){connectService();return;}
-            if(state.getBoolean("armed")||state.getBoolean("leased")||state.getBoolean("faultBlocking")){
+            if("usb".equals(state.getString("mode"))||state.getBoolean("armed")||state.getBoolean("leased")||state.getBoolean("faultBlocking")){
                 stopping=true;api.summary(device,"正在关闭…");task("stop",null,b->{stopping=false;state=b;render();Activity alive=alive();if(alive!=null)Toast.makeText(alive,"USB 已关闭，点播放使用系统输出",Toast.LENGTH_SHORT).show();});return;
             }
 

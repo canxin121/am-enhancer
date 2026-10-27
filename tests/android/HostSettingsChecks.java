@@ -66,7 +66,7 @@ public final class HostSettingsChecks extends Instrumentation {
   for(int retry=0;retry<25;retry++){if(((Bundle)get(page,"state")).getString("moduleVersion","").equals("0.1.0"))break;Thread.sleep(100);}
   ok(((Bundle)get(page,"state")).getString("moduleVersion","").equals("0.1.0"),"actual native settings reconnect action returns to a working provider state");
   ok(!((Boolean)get(page,"needsAccess")),"settings reconnect hint clears after successful refresh");
-  Bundle beforeStop=request("state",null),shownActive=new Bundle(beforeStop);shownActive.putBoolean("armed",true);Field pageState=page.getClass().getDeclaredField("state");pageState.setAccessible(true);pageState.set(page,shownActive);
+  Bundle beforeStop=request("state",null),shownActive=new Bundle(beforeStop);shownActive.putString("mode","usb");shownActive.putBoolean("armed",false);shownActive.putBoolean("leased",false);shownActive.putBoolean("faultBlocking",false);Field pageState=page.getClass().getDeclaredField("state");pageState.setAccessible(true);pageState.set(page,shownActive);
   ui(()->{call(page.getClass(),page,"render",new Class<?>[0]);call(page.getClass(),page,"devices",new Class<?>[0]);});
   Bundle afterStop=null;for(int wait=0;wait<40;wait++){afterStop=request("state",null);if(afterStop.getLong("revision")>beforeStop.getLong("revision"))break;Thread.sleep(50);}
   ok(afterStop!=null&&afterStop.getLong("revision")>beforeStop.getLong("revision")&&!afterStop.getBoolean("armed"),"one native settings click immediately disables USB, without submenu or confirmation loop");

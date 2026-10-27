@@ -11,7 +11,7 @@ with zipfile.ZipFile(apk) as z:
  assert len([n for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')])==3
  assert not any('pcm_probe' in n or n.endswith(('.jks','.keystore')) for n in z.namelist())
 for api in (34,37):
- for name,marker,count in [('UsbDisableChecks','USB_DISABLE_CHECKS_PASSED',16),('UsbExitTransactionChecks','USB_EXIT_TRANSACTION_CHECKS_PASSED',19)]:
+ for name,marker,count in [('UsbDisableChecks','USB_DISABLE_CHECKS_PASSED',16),('UsbExitTransactionChecks','USB_EXIT_TRANSACTION_CHECKS_PASSED',23)]:
   text=(e/(name+'-api'+str(api)+'.txt')).read_text();assert marker+'='+str(count) in text and '\nFAILED\n' not in text and 'TESTED_APK_SHA256='+sha in text,(api,name);result['tests'][name+'-api'+str(api)]=count
 for name,marker,count in [('LiveRouteChecks','LIVE_ROUTE_CHECKS_PASSED',56),('HostSettingsChecks','HOST_SETTINGS_CHECKS_PASSED',57),('AndroidChecks','ANDROID_CHECKS_PASSED',114),('AudioOutputChecks','AUDIO_OUTPUT_CHECKS_PASSED',38521),('DiagnosticChecks','DIAGNOSTIC_CHECKS_PASSED',463),('HostBackgroundChecks','HOST_BACKGROUND_CHECKS_PASSED',82),('ExternalAudioChecks','EXTERNAL_AUDIO_CHECKS_PASSED',45)]:
  text=(e/(name+'-api37.txt')).read_text();assert marker+'='+str(count) in text and '\nFAILED\n' not in text and 'TESTED_APK_SHA256='+sha in text,name;result['tests'][name]=count
