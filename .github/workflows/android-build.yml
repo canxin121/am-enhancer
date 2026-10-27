@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   compile:
-    uses: canxin121/amhifi-releases/.github/workflows/build.yml@af1253cc969537af3732eafb0d512067d162e582
+    uses: canxin121/amhifi-releases/.github/workflows/build.yml@22dc4c8aa25aac2e32e3d5b2f911d1dc61eff328
     with:
       source_ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
-      pipeline_commit: af1253cc969537af3732eafb0d512067d162e582
+      pipeline_commit: 22dc4c8aa25aac2e32e3d5b2f911d1dc61eff328
