@@ -1,3 +1,21 @@
+# Current generic external-playback repair
+
+VersionName/Code remain **0.1.0 / 4008**. Current exact signed APK SHA-256: `970d35c795ae81963c27a3117dfb9d7256545a2ec4198d03c083f7dcec50625d`.
+
+Build: `847985f836865d1c3072af7ec43daaca7df59c7f8d7194b11973ff7e022f11d1`; source `7516460d55a67f0e1fd574801010f1a7b5449e6f`; GitHub Actions run `40476283068`. Original-key local signing verified that cloud-compiled ZIP payload was unchanged.
+
+API34 and API37 each passed 7 actual AudioService lifecycle checks and 45 host UID/native-PCM/callback checks. Real process-death cleanup was separately observed on both. The default hidden API policy stayed unchanged. A temporary test-only routing permission allowed control through the actual AudioService-issued PlayerProxy; it was dropped afterward, and is not a production permission.
+
+The exact APK also passed API37 actual Apple interface114, production PCM38521, diagnostics463, existing-renderer route56, native Apple settings/actual ZIP save55, four failure cases ×200 retries, and82 actual Android foreground/focus/background checks over66.087seconds. Pure bounded activity/gain policy tests:2022.
+
+No NoActive-specific code, whitelist changes, silent AudioTrack or native sample-pipeline rewrite is included. External audio registration is truthful and withdraws when idle/paused/released/stalled. It is not a promise to overrule a root freezer that ignores active playback, nor a claim of physical DAC or real LSPosed/user-ROM validation.
+
+Receipt: [external-platform-playback.json](../verification/external-platform-playback.json). Implementation: [EXTERNAL_PLAYBACK_ACTIVITY.md](EXTERNAL_PLAYBACK_ACTIVITY.md).
+
+The earlier sections below are historical, not the current build.
+
+---
+
 # Current runtime-identity repair
 
 Current signed cloud APK: `7a31667a07d71823180b7093b2ec8b34a5124aa170b1301baf9c07ec99bfa9f3`.

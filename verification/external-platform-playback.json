@@ -1,0 +1,46 @@
+{
+  "apkSha256": "970d35c795ae81963c27a3117dfb9d7256545a2ec4198d03c083f7dcec50625d",
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "sameSigner": true,
+  "freezerSpecificCode": false,
+  "silentAudioTrack": false,
+  "globalHiddenApiPolicyChanged": false,
+  "tests": {
+    "platform-registry-api34.txt": 7,
+    "external-audio-api34.txt": 45,
+    "actualProcessDeath34": true,
+    "platform-registry-api37.txt": 7,
+    "external-audio-api37.txt": 45,
+    "actualProcessDeath37": true,
+    "AndroidChecks-api37.txt": 114,
+    "AudioOutputChecks-api37.txt": 38521,
+    "DiagnosticChecks-api37.txt": 463,
+    "LiveRouteChecks-api37.txt": 56,
+    "background-api37.txt": 82,
+    "activityAndEnvelopePolicy": 2022,
+    "settings-api37.txt": 55,
+    "faultRetries": 800
+  },
+  "build": {
+    "schema": 1,
+    "buildId": "847985f836865d1c3072af7ec43daaca7df59c7f8d7194b11973ff7e022f11d1",
+    "buildEpoch": 1793091021,
+    "sourceCommit": "7516460d55a67f0e1fd574801010f1a7b5449e6f",
+    "versionName": "0.1.0",
+    "versionCode": 4008
+  },
+  "backgroundIntervalMs": 66087,
+  "actualHostUidPidRegisteredByAudioService": true,
+  "playerType": "external_proxy",
+  "platformPauseDuckVolumeRespected": true,
+  "boundedProgressTracking": true,
+  "nativeMusicPipelineUnchanged": true,
+  "physicalDacOrSpecificFreezerTested": false,
+  "internalPlatformApiCompatibilityTested": [
+    34,
+    37
+  ],
+  "cloudActionsRun": "40476283068",
+  "testedHarnessAsyncWaitFixOnly": true
+}
