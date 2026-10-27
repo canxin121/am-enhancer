@@ -21,13 +21,13 @@ on:
       - 'release-policy.json'
       - '.github/workflows/android-build.yml'
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: private-android-build
   cancel-in-progress: false
 jobs:
   compile:
-    uses: canxin121/amhifi-releases/.github/workflows/build.yml@22dc4c8aa25aac2e32e3d5b2f911d1dc61eff328
+    uses: canxin121/amhifi-releases/.github/workflows/build.yml@60d50a3708364ab181c583c15bf1e9738ca7a0f6
     with:
       source_ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
-      pipeline_commit: 22dc4c8aa25aac2e32e3d5b2f911d1dc61eff328
+      pipeline_commit: 60d50a3708364ab181c583c15bf1e9738ca7a0f6
