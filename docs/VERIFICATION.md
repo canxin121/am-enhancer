@@ -1,3 +1,21 @@
+# Current compact audio-information popup
+
+Fixed version **0.1.0 / 4008**, original signing identity. Exact signed APK SHA-256: `45edf243541bde26aadc82c7d341cacb444bcf3fef17c60021a385a23bfb467f`.
+
+Build ID: `93415ece79f67fd297cb7663f024715a7ce85ab234e569c07f922eb6e48270fb`; source `d06830ff19f7e2c80ad3191fd5563a4a260eef33`; successful GitHub Actions run `40513097922`.
+
+Only AudioInfoPanel, AudioInfoModel and a separate compact HostPanel constructor changed in production. Existing log-panel implementation, native switch, volume controls and all audio/backend files are unchanged. The three compiled native USB libraries were compared byte-for-byte with the previous signed release and are identical.
+
+The exact final APK passed 54 actual-host UI checks, including measured187.05dp normal popup height (limit210dp), no volume percentage/button/processing section, hidden unknown rows and shrinking normal-output state, unchanged quality text when volume/Sound Check changes, dark mode and1.4× text. Native switch and log ZIP export remain covered. Retained settings57, normal AudioTrack USB exit16, stop/local-volume23, PCM38521 and four-version interfaces114 all matched the final APK hash.
+
+Screenshots are actual production UI rendered in a synthetic Apple-resource test Activity with sample audio data, not a user's phone/DAC measurement. No real physical LSPosed injection claim is made.
+
+Receipt: [compact-audio-info.json](../verification/compact-audio-info.json). Layout notes: [COMPACT_AUDIO_INFO.md](COMPACT_AUDIO_INFO.md).
+
+Earlier sections below describe historical builds.
+
+---
+
 # Current UI-only redesign
 
 Version **0.1.0 / 4008** and the original signing identity remain fixed. Exact signed APK SHA-256: `f217b9e44144c5fcbac6f34b660a1e4e8b55337ee0387f05edf3a0ff6905e2fe`.
