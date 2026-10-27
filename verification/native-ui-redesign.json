@@ -1,0 +1,37 @@
+{
+  "apkSha256": "f217b9e44144c5fcbac6f34b660a1e4e8b55337ee0387f05edf3a0ff6905e2fe",
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "sameOriginalSigner": true,
+  "uiOnlyAudioBackendFilesUnchanged": 17,
+  "permissionsAndManifestUnchanged": true,
+  "tests": {
+    "presentation-api37.txt": 44,
+    "host-settings-api37.txt": 57,
+    "UsbDisableChecks-api37.txt": 16,
+    "UsbExitTransactionChecks-api37.txt": 23,
+    "AudioOutputChecks-api37.txt": 38521,
+    "AndroidChecks-api37.txt": 114
+  },
+  "build": {
+    "schema": 1,
+    "buildId": "bb6370ec4eb0c8f02fe80888bc53a23b8678a9106b7caacc0a2feae08466857a",
+    "buildEpoch": 1793106665,
+    "sourceCommit": "c1ae2cc91181f6b2c66ed016064ffea28045a88d",
+    "versionName": "0.1.0",
+    "versionCode": 4008
+  },
+  "actualAppleVersionUiTested": "6.5.3 / 1599",
+  "matchedSignedDensitySplitUsedInPrivateFixture": true,
+  "nativeSoundCheckSwitchWidgetReused": true,
+  "noOptimisticOrHostPersistentToggleState": true,
+  "nowPlayingBadgeIsolatedFromAlbumBadges": true,
+  "actualSystemPickerExportFromLogViewer": true,
+  "lightDarkAndLargeTextRendered": true,
+  "testScreenDataLabeledSynthetic": true,
+  "realUserPhoneLsposedOrDacTested": false,
+  "cloudActionsRun": "40509772622",
+  "cloudSourceCommit": "c1ae2cc91181f6b2c66ed016064ffea28045a88d",
+  "sameVersionAndInstallationCode": true,
+  "originalAudioAndUsbExitBehaviorUnchanged": true
+}

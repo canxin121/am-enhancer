@@ -1,3 +1,23 @@
+# Current UI-only redesign
+
+Version **0.1.0 / 4008** and the original signing identity remain fixed. Exact signed APK SHA-256: `f217b9e44144c5fcbac6f34b660a1e4e8b55337ee0387f05edf3a0ff6905e2fe`.
+
+Build: `bb6370ec4eb0c8f02fe80888bc53a23b8678a9106b7caacc0a2feae08466857a`; compiled source `c1ae2cc91181f6b2c66ed016064ffea28045a88d`; GitHub Actions run `40509772622`. Original local signing preserved all cloud-compiled ZIP payload entries.
+
+The exact final APK passed 44 presentation checks using actual Apple Music6.5.3/1599 preference classes, Sound Check switch XML/widget, matching signed density resources and the original now-playing quality badge container/attributes. This includes confirmed on/off, no false success without a DAC, exactly one stop operation, separate source/DAC format, no stale USB format after exit, light/dark and1.4× text, real log search/severity filtering/detail, and actual log-viewer export through Android’s picker with every ZIP-entry checksum verified.
+
+Retained host settings/authorization/export checks57, actual original-Apple/Android AudioTrack USB exit16, stop/local-volume transaction23, native PCM38521, and four-version interfaces114 all matched this same signed APK hash.
+
+Seventeen existing audio/backend source files are byte-identical to base611cc21. Native, bridge, dependencies, permissions, manifest and version policy are unchanged. Only visual components/settings presentation and two UI hook lines were added. No Apple code/resource files, font files, private keys or raw personal logs are included in deliverables.
+
+Rendered pictures are labeled synthetic-host test screenshots with sample audio data. They are not screenshots of a user's actual Apple account/DAC or proof of real LSPosed injection on a physical phone.
+
+Receipt: [native-ui-redesign.json](../verification/native-ui-redesign.json). UI behavior and boundaries: [NATIVE_UI_REDESIGN.md](NATIVE_UI_REDESIGN.md).
+
+Older sections below are historical, not the current build.
+
+---
+
 # Current USB-disable recovery build
 
 Version **0.1.0 / 4008** remains unchanged. Current signed cloud APK SHA-256: `067403d65cb059ac67ba6f8194a49f0525a0e8e00287170ba41c10af226a7652`.
