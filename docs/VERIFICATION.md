@@ -1,3 +1,21 @@
+# Current USB-disable recovery build
+
+Version **0.1.0 / 4008** remains unchanged. Current signed cloud APK SHA-256: `067403d65cb059ac67ba6f8194a49f0525a0e8e00287170ba41c10af226a7652`.
+
+Build ID: `b297141471a89857572cacbe8a34e9bc796abd9180a2b8746522ea4232ead532`; compiled source `71da516b53cbc9af3e410c399f55cf247a9ef29d`; successful GitHub Actions run `40490488482`. Signing used the existing local key and preserved every ZIP payload entry from the cloud build.
+
+The delivered older APK reproduced the actual Apple DefaultAudioSink readiness deadlock. The fixed APK passes on API34 and API37:16 real original-sink/AudioTrack checks and23 provider/MediaSession exit-transaction checks each. It primes a paused normal track before play, restores actual frame consumption after a single play, retains system-selected routing, allows later AudioTrack recreation, restores system volume from USB mute, and rejects late armed/ready/fault/permission results.
+
+The same exact APK passes native Apple settings59 (including single-click stop after DAC detach), live-route56, four-version interfaces114, native PCM38521, diagnostics463, generic external audio45, background/screen-off82, and four retained-fault scenarios ×200 retries. All final receipts are bound to this exact SHA-256, not an intermediate local build.
+
+Stopping does not auto-play through the speaker; the user can resume ordinary output with the existing play control. Tests do not include a physical Bluetooth headset, USB DAC, or the user's actual LSPosed/ROM. They verify original framework output recovery, not a wireless or analog endpoint measurement.
+
+Receipt: [usb-disable-recovery.json](../verification/usb-disable-recovery.json). Design and reproduced cause: [USB_DISABLE_RECOVERY.md](USB_DISABLE_RECOVERY.md).
+
+Older verification sections below are historical.
+
+---
+
 # Current generic external-playback repair
 
 VersionName/Code remain **0.1.0 / 4008**. Current exact signed APK SHA-256: `970d35c795ae81963c27a3117dfb9d7256545a2ec4198d03c083f7dcec50625d`.

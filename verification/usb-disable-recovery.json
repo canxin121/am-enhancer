@@ -1,0 +1,43 @@
+{
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "apkSha256": "067403d65cb059ac67ba6f8194a49f0525a0e8e00287170ba41c10af226a7652",
+  "sameOriginalSigner": true,
+  "oldApkDeadlockReproducedOnActualAppleSink": true,
+  "tests": {
+    "UsbDisableChecks-api34": 16,
+    "UsbExitTransactionChecks-api34": 23,
+    "UsbDisableChecks-api37": 16,
+    "UsbExitTransactionChecks-api37": 23,
+    "LiveRouteChecks": 56,
+    "HostSettingsChecks": 59,
+    "AndroidChecks": 114,
+    "AudioOutputChecks": 38521,
+    "DiagnosticChecks": 463,
+    "HostBackgroundChecks": 82,
+    "ExternalAudioChecks": 45
+  },
+  "build": {
+    "schema": 1,
+    "buildId": "b297141471a89857572cacbe8a34e9bc796abd9180a2b8746522ea4232ead532",
+    "buildEpoch": 1793097733,
+    "sourceCommit": "71da516b53cbc9af3e410c399f55cf247a9ef29d",
+    "versionName": "0.1.0",
+    "versionCode": 4008
+  },
+  "actualSystemAudioTrackPlaybackAfterExit": true,
+  "sameProcessNoAppRestart": true,
+  "pausedPrimingAllowed": true,
+  "stopIsSingleNativeSettingsAction": true,
+  "usbVolumeZeroDoesNotChangeSystemStream": true,
+  "staleUsbSnapshotsAndFaultsRejected": true,
+  "ordinaryOutputFollowsSystemDeviceSelection": true,
+  "autoSpeakerPlaybackOnStop": false,
+  "physicalBluetoothOrUsbHardwareTested": false,
+  "realLsposedInjectedUserRomTested": false,
+  "nativePcmDriverChanged": false,
+  "cloudActionsRun": "40490488482",
+  "sameVersionCodeAndSigningIdentity": true,
+  "pendingUsbPermissionCanceledOnStop": true,
+  "stopAvailableAfterPhysicalDetach": true
+}
