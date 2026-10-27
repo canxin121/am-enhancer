@@ -45,8 +45,10 @@ public final class FailureChecks extends Instrumentation {
   Bundle result=new Bundle();File target=null;
   try{
    c=getTargetContext();module=c.getClassLoader();String scenario=args==null?"open":args.getString("scenario","open");
+   state(); // Ensure provider migration completes before this genuine-USB-fault scenario is armed.
    c.getSharedPreferences("hifi_v2",Context.MODE_PRIVATE).edit().putString("mode","usb").putBoolean("armed",true).putBoolean("hardwareConfirmed",true).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").commit();
    Class<?> runtime=Class.forName("org.research.amhifi.HostRuntime",true,module);Field context=runtime.getDeclaredField("context");context.setAccessible(true);context.set(null,c);Field path=runtime.getDeclaredField("moduleApk");path.setAccessible(true);path.set(null,c.getApplicationInfo().sourceDir);
+   call(runtime,"applyConfiguration",new Class<?>[]{Bundle.class},null,state());
    safety=Class.forName("org.research.amhifi.PlaybackSafety",true,module);ok(!blocked(),"new process has no fault latch");
    Player player=new Player();call(safety,"registerPlayer",new Class<?>[]{Object.class},null,player);
    worker=new HandlerThread("TestApplePlaybackOwner");worker.start();Player workerPlayer=new Player(worker.getLooper());call(safety,"registerPlayer",new Class<?>[]{Object.class},null,workerPlayer);
