@@ -23,12 +23,14 @@ public final class ConfigProvider extends ContentProvider {
     private Bundle lastAudio=Bundle.EMPTY,lastProcessing=Bundle.EMPTY;private long audioAt,lastAudioLogAt;
     private DiagnosticLog logs;
     private UsbVolumeBroker usbVolume;
+    private RuntimeIdentityStore runtimeIdentity;
+    private SharedPreferences.OnSharedPreferenceChangeListener configListener;
     private boolean hookObserved,sinkObserved;
     private int ownerUid=-1;
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("hifi_v2",Context.MODE_PRIVATE);}
     public boolean onCreate(){
         usb=(UsbManager)getContext().getSystemService(Context.USB_SERVICE);
-        logs=DiagnosticLog.get(getContext());usbVolume=new UsbVolumeBroker(getContext(),logs);
+        logs=DiagnosticLog.get(getContext());usbVolume=new UsbVolumeBroker(getContext(),logs);runtimeIdentity=new RuntimeIdentityStore(getContext(),logs);
         SharedPreferences migration=prefs(getContext());
         if(migration.getInt("configuredBuild",0)!=Compatibility.MODULE_VERSION_CODE){
             logs.record("MODULE_UPGRADE","from="+migration.getInt("configuredBuild",0)+" to="+Compatibility.MODULE_VERSION_CODE+" prior_fault="+migration.getString("faultDetail",""),"I","module",android.os.Process.myUid(),android.os.Process.myPid());
@@ -43,6 +45,8 @@ public final class ConfigProvider extends ContentProvider {
             migration.edit().putInt("hostSettingsSchema",1).putString("mode","off").putBoolean("armed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",migration.getLong("revision",0)+1).commit();
             logs.record("HOST_SETTINGS_MIGRATION","settings moved into Apple Music; previous output safely disarmed; public version pinned 0.1.0","I","module",android.os.Process.myUid(),android.os.Process.myPid());
         }
+        configListener=(preferences,key)->{if("revision".equals(key)||"armed".equals(key)||"mode".equals(key)||"faultBlocking".equals(key))getContext().getContentResolver().notifyChange(URI,null);};
+        prefs(getContext()).registerOnSharedPreferenceChangeListener(configListener);
         BroadcastReceiver receiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
             UsbDevice d=i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
             if(d!=null&&d.getDeviceName().equals(prefs(c).getString("device",""))){
@@ -70,6 +74,7 @@ public final class ConfigProvider extends ContentProvider {
         boolean fault=p.getBoolean("faultBlocking",false);b.putBoolean("faultBlocking",fault);
         b.putString("faultStage",p.getString("faultStage",""));b.putString("faultSummary",p.getString("faultSummary",""));b.putString("faultDetail",p.getString("faultDetail",""));b.putLong("faultAt",p.getLong("faultAt",0));
         b.putString("status",fault?p.getString("faultSummary","")+"\n"+p.getString("faultDetail",""):status);b.putLong("statusAgeMs",SystemClock.elapsedRealtime()-statusAt);
+        b.putBundle("runtime",runtimeIdentity.snapshot());
         b.putInt("api",Build.VERSION.SDK_INT);b.putString("hostSignaturePolicy","not_pinned");
         try{PackageInfo app=HostApp.requireInstalled(getContext());b.putBoolean("appleInstalled",true);b.putString("appleVersion",app.versionName);b.putLong("appleCode",app.getLongVersionCode());b.putString("versionMatchBasis",Compatibility.matchBasis(app.versionName,app.getLongVersionCode()));}
         catch(IllegalStateException e){b.putBoolean("appleInstalled",false);b.putString("appleLookupError",e.getMessage());}
@@ -94,8 +99,11 @@ public final class ConfigProvider extends ContentProvider {
     public synchronized Bundle call(String method,String arg,Bundle extras){
         authorize();Context c=getContext();int caller=Binder.getCallingUid();
         if("read".equals(method))return settings();
+        if("runtimeHello".equals(method)){runtimeIdentity.hello(caller,Binder.getCallingPid(),extras);Bundle result=settings();result.putBoolean("runtimeMatches",runtimeIdentity.current(Binder.getCallingPid()));return result;}
+
         if("hostSettings".equals(method)){
             // authorize() above already scopes this to module/installed Apple UID. Never use a caller-supplied package.
+            if(extras!=null&&"prepareUsb".equals(extras.getString("op"))&&caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,Binder.getCallingPid());
             long identity=Binder.clearCallingIdentity();try{return HostSettingsService.dispatch(this,c,extras);}finally{Binder.restoreCallingIdentity(identity);}
         }
 
@@ -113,7 +121,7 @@ public final class ConfigProvider extends ContentProvider {
         if("events".equals(method)){
             ArrayList<Bundle> batch=extras==null?null:extras.getParcelableArrayList("events");
             if(batch==null||batch.size()>32)throw new IllegalArgumentException("Expected at most 32 diagnostic events");
-            for(Bundle event:batch)if(event!=null)logs.record(event.getString("event","UNKNOWN"),"origin_elapsed_ms="+event.getLong("hostElapsed",-1)+" "+event.getString("detail",""),event.getString("level","I"),caller==android.os.Process.myUid()?"module":"host",caller,Binder.getCallingPid());
+            for(Bundle event:batch)if(event!=null){if(caller!=android.os.Process.myUid())runtimeIdentity.noteLegacy(caller,Binder.getCallingPid(),event.getString("event","UNKNOWN"),event.getString("detail",""));logs.record(event.getString("event","UNKNOWN"),"origin_elapsed_ms="+event.getLong("hostElapsed",-1)+" "+event.getString("detail",""),event.getString("level","I"),caller==android.os.Process.myUid()?"module":"host",caller,Binder.getCallingPid());}
             return Bundle.EMPTY;
         }
         if("diagnosticOptions".equals(method)||"diagnosticClear".equals(method)||"diagnosticTail".equals(method)){
@@ -177,6 +185,7 @@ public final class ConfigProvider extends ContentProvider {
         if(p.getBoolean("faultBlocking",false))throw new IllegalStateException("USB output is latched after a fault; confirm and reconnect the DAC to recover");
         if(!"usb".equals(p.getString("mode","off"))||!p.getBoolean("armed",false)||!p.getBoolean("hardwareConfirmed",false))throw new SecurityException("USB output not armed");
         HostApp.requireCompatible(c,p.getBoolean("compatibleOptIn",false));
+        if(caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,Binder.getCallingPid());
         if(extras==null||extras.getBinder("client")==null)throw new IllegalArgumentException("Missing death token");
         if(owner!=null)throw new IllegalStateException("Another renderer/process already owns the DAC; crossfade is not supported");
         UsbDevice d=usb.getDeviceList().get(p.getString("device",""));

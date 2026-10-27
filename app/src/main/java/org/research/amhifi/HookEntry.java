@@ -12,7 +12,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
     public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam p)throws Throwable{
         if(!ConfigProvider.HOST.equals(p.packageName))return;
         HostRuntime.moduleApk=apkPath;
-        HostRuntime.log("HOOK_LOADED","0.1.0 process="+p.processName);
+        HostRuntime.log("HOOK_LOADED","0.1.0 build="+BuildStamp.ID+" commit="+BuildStamp.COMMIT+" protocol="+BuildStamp.PROTOCOL+" process="+p.processName);
         XposedHelpers.findAndHookMethod(Application.class,"attach",Context.class,new XC_MethodHook(){
             protected void afterHookedMethod(MethodHookParam q){
                 if(q.hasThrowable())return;HostRuntime.context=(Context)q.args[0];
@@ -45,14 +45,17 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         try{
             Class<?> service=Class.forName(HostForegroundPlayback.SERVICE,false,p.classLoader);
             XposedBridge.hookAllMethods(service,"onCreate",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())HostForegroundPlayback.created((android.app.Service)q.thisObject);}});
+            XposedBridge.hookAllMethods(android.app.Service.class,"attach",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable()&&HostForegroundPlayback.isHostService(q.thisObject))HostRuntime.log("HOST_FGS_ATTACHED","actual service attached; onCreate will activate readiness");}});
             XposedBridge.hookAllMethods(service,"onDestroy",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){HostForegroundPlayback.destroyed((android.app.Service)q.thisObject);}});
             XposedBridge.hookAllMethods(service,"onTaskRemoved",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){HostForegroundPlayback.userTaskRemoved();}});
             XposedBridge.hookAllMethods(android.app.Service.class,"startForeground",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable()&&q.args.length>=2&&HostForegroundPlayback.isHostService(q.thisObject))HostForegroundPlayback.observedForeground((android.app.Service)q.thisObject,(Integer)q.args[0],(android.app.Notification)q.args[1]);}});
             XposedBridge.hookAllMethods(android.app.Service.class,"stopForeground",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){if(HostForegroundPlayback.beforeStopForeground((android.app.Service)q.thisObject))q.setResult(null);}});
+            RuntimeIdentity.foregroundHook=true;
         }catch(Throwable e){HostRuntime.log("HOST_FGS_HOOK_UNAVAILABLE",e.getClass().getSimpleName()+": "+e.getMessage());}
         try{
             Class<?> controller=Class.forName("com.apple.android.music.playback.controller.LocalMediaPlayerController",false,p.classLoader);
             XposedBridge.hookAllMethods(controller,"onAudioFocusChange",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){int change=(Integer)q.args[0];HostRuntime.log("HOST_AUDIO_FOCUS","change="+change+" appVisible="+HostForegroundPlayback.visible()+" foregroundService="+HostForegroundPlayback.foreground()+" respected=true");if(change==-1||change==-2)HostForegroundPlayback.playerIntent(false);}});
+            RuntimeIdentity.focusHook=true;
         }catch(Throwable e){HostRuntime.log("FOCUS_TRACE_UNAVAILABLE",e.getClass().getSimpleName());}
         // Block an unadapted Java media AudioTrack while strict USB mode is armed.
         XposedBridge.hookAllMethods(android.media.AudioTrack.class,"play",new XC_MethodHook(){
@@ -76,6 +79,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                     PlaybackSafety.registerPlayer(q.thisObject);
                     if(q.args.length>=1&&q.args[0] instanceof Boolean){PlaybackSafety.tracePlayerIntent((Boolean)q.args[0]);if(PlaybackSafety.blocked())q.args[0]=false;}
                 }});
+                RuntimeIdentity.playerHook=true;
             }catch(Throwable e){HostRuntime.log("PLAYER_PAUSE_HOOK_UNAVAILABLE",className+" "+e.getClass().getSimpleName());}
         }
         try{
@@ -107,5 +111,6 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 }catch(Throwable e){HostRuntime.report("没有接管输出："+e.getMessage()+"。请停止播放并检查设置；未启用 USB 接管；原版输出未被此检查强制阻断。");}
             }
         });
+        RuntimeIdentity.liveRouteHook=true;
     }
 }

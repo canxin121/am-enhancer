@@ -13,4 +13,6 @@ try:commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=r,text=True).s
 except Exception:commit='unknown'
 value={'schema':1,'buildId':digest.hexdigest(),'buildEpoch':int(os.environ.get('AMHIFI_BUILD_EPOCH',str(int(time.time())))),'sourceCommit':commit,'versionName':'0.1.0','versionCode':4008}
 (r/'app/src/main/assets/build-info.json').write_text(json.dumps(value,separators=(',',':'))+'\n')
+generated=r/'build/generated/org/research/amhifi/BuildStamp.java';generated.parent.mkdir(parents=True,exist_ok=True)
+generated.write_text('package org.research.amhifi;\nfinal class BuildStamp {\n static final String ID="'+value['buildId']+'";\n static final String COMMIT="'+value['sourceCommit']+'";\n static final long EPOCH='+str(value['buildEpoch'])+'L;\n static final int PROTOCOL=2;\n private BuildStamp(){}\n}\n')
 print('Build identity:',value['buildId'][:12],'; version remains 0.1.0 / 4008')

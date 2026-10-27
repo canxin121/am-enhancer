@@ -24,6 +24,7 @@ final class PlaybackSafety {
                 Method ready=player.getClass().getMethod("getPlayWhenReady");ready.setAccessible(true);boolean isPlaying=(Boolean)ready.invoke(player);
                 if(!usb)ref.ready.invoke(player,false);
                 if(usb&&!isPlaying)return;
+                if(usb)HostForegroundPlayback.prepareForPlayback();
                 Method position=player.getClass().getMethod("getCurrentPosition"),seek=player.getClass().getMethod("seekTo",long.class);position.setAccessible(true);seek.setAccessible(true);
                 long point=(Long)position.invoke(player);if(point<0)return;seek.invoke(player,point);
                 HostRuntime.log("LIVE_ROUTE_REFRESH","same-position player seek on owning looper; targetUsb="+usb+" wasPlaying="+isPlaying);

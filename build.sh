@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 python3 tools/check_version.py
-python3 tools/write_build_info.py
 SDK="${ANDROID_SDK_ROOT:-/home/canxin/Programs/Android}"
 NDK="${ANDROID_NDK_HOME:-/home/canxin/Git/android_research/tools/android-ndk-r30}"
 BT="$SDK/build-tools/34.0.0"
@@ -17,6 +16,7 @@ for name in ('classes','generated','dex','test-java','bridge'):
  if p.exists():shutil.rmtree(p)
 CLEAN
 mkdir -p build/{classes,generated,dex,test-java,libs} dist
+python3 tools/write_build_info.py
 (cd deps && sha256sum -c SHA256SUMS)
 javac -parameters --release 8 -d build/test-java app/src/main/java/org/research/amhifi/{PcmFormat,PcmGate,FrameTimeline,Transport,SinkEngine,VolumePolicy,StreamState,ProgressGuard}.java tests/CoreTests.java
 java -cp build/test-java org.research.amhifi.CoreTests

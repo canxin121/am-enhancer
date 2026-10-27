@@ -29,7 +29,7 @@ final class AppleSettings {
     }
     static void paused(Object fragment){Page p=pages.get(fragment);if(p!=null)p.pause();}
     static void closed(Object fragment){Page p=pages.remove(fragment);if(p!=null)p.close();}
-    static Bundle request(Context context,String op,Bundle input){Bundle command=input==null?new Bundle():new Bundle(input);command.putString("op",op);return ModuleAccess.call(context,"hostSettings",command);}
+    static Bundle request(Context context,String op,Bundle input){Bundle command=input==null?new Bundle():new Bundle(input);command.putString("op",op);ModuleAccess.call(context,"runtimeHello",RuntimeIdentity.hello());return ModuleAccess.call(context,"hostSettings",command);}
     static final class Page {
         final WeakReference<Activity> activity;final ApplePreferences api;final Object root,section,device,volume,quality,logs;final AtomicBoolean loading=new AtomicBoolean();
         WeakReference<Object> fragment=new WeakReference<>(null);Bundle state=Bundle.EMPTY;Dialog visibleDialog;boolean resumed,closed,needsAccess;final Runnable poll=new Runnable(){public void run(){if(!resumed||closed)return;Object owner=fragment.get();if(owner!=null&&!attached(owner)){closed(owner);opened(owner);return;}refresh();main.postDelayed(this,2000);}};
@@ -55,7 +55,7 @@ final class AppleSettings {
             String status=fault?state.getString("faultSummary","输出已暂停"):leased?"独占输出已连接":armed?"已授权，将在当前播放中切换至 USB":list==null||list.isEmpty()?"连接 DAC 后选择并授权":"发现 "+list.size()+" 个 USB 音频设备";api.summary(device,LogPrivacy.clean(status,180));
             Bundle v=state.getBundle("usbVolume");api.summary(volume,v!=null&&v.getBoolean("ready")?v.getInt("level")+" / 100 · 按音量键或点此调整":"连接后可在 Apple Music 内使用音量键");
             Bundle audio=state.getBundle("audio");Bundle process=state.getBundle("processing");boolean processing=process!=null&&process.getBoolean("soundCheck");float gain=audio==null?1:audio.getFloat("gain",1);api.summary(quality,leased?(processing||gain!=1f?"PCM 原采样率 · 当前有数字增益处理":"PCM 原采样率 · 单位增益不等于物理位完美证明"):"Apple 无损解码为 PCM · 不进行格式升频包装");
-            api.summary(logs,(state.getLong("logsBytes")/1024)+" KiB 本地日志 · 版本 0.1.0");
+            api.summary(logs,(state.getLong("logsBytes")/1024)+" KiB · 构建 "+BuildStamp.ID.substring(0,8));
         }
         void task(String op,Bundle extras,java.util.function.Consumer<Bundle> done){Activity a=alive();if(a==null)return;Context c=a.getApplicationContext();io.execute(()->{try{Bundle result=request(c,op,extras);main.post(()->{if(alive()==null||closed)return;if(done!=null)done.accept(result);refresh();});}catch(Throwable e){main.post(()->{if(ModuleAccess.unavailable(e)){needsAccess=true;connectService();}else message("操作未完成",LogPrivacy.clean(e.getMessage(),800));});}});}
         void message(String title,String text){Activity a=alive();if(a!=null)new AlertDialog.Builder(a).setTitle(title).setMessage(text).setPositiveButton("知道了",null).show();}

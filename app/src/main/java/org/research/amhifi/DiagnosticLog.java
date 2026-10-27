@@ -25,7 +25,7 @@ final class DiagnosticLog {
     private DiagnosticLog(Context c){
         directory=new File(c.getNoBackupFilesDir(),"amhifi-diagnostics");timestamp.setTimeZone(TimeZone.getTimeZone("UTC"));
         writer=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<Runnable>(QUEUE_LIMIT),r->{Thread t=new Thread(r,"AMHiFi-log-writer");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
-        record("SESSION_START","module="+Compatibility.VERSION+" api="+Build.VERSION.SDK_INT+" process="+android.os.Process.myPid(),"I","module",android.os.Process.myUid(),android.os.Process.myPid());
+        record("SESSION_START","module="+Compatibility.VERSION+" build="+BuildStamp.ID+" protocol="+BuildStamp.PROTOCOL+" api="+Build.VERSION.SDK_INT+" process="+android.os.Process.myPid(),"I","module",android.os.Process.myUid(),android.os.Process.myPid());
     }
     void record(String event,String detail,String level,String source,int uid,int pid){
         final String e=LogPrivacy.event(event),d=LogPrivacy.clean(detail,3072),l=level(level),origin="host".equals(source)?"host":"module";

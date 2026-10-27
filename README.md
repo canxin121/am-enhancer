@@ -16,6 +16,10 @@
 
 后台输出补齐Apple原生mediaPlayback前台服务生命周期，保留有界缓冲宽限，同时尊重用户暂停和真正音频焦点丢失。详见[实现、日志依据和测试边界](docs/LIVE_ROUTE_AND_BACKGROUND.md)。
 
+## 当前修订：核对实际加载代码
+
+0.1.0不再只靠版本标签判断修复是否生效：执行DEX构建指纹与已安装APK核对，旧注入明确提示；诊断显示短构建指纹。配置变化即时通知现有播放器，USB播放服务在可见播放操作时提前建立。详见[实际注入核对与测试](docs/RUNTIME_IDENTITY_FIX.md)。
+
 ## 控制入口
 
 Apple Music → 设置 → **USB HiFi**，使用宿主自己的PreferenceCategory、Preference、主题、布局和字体资源，不打包Apple UI实现。四项入口：USB独占播放、USB音量、音质与信号路径、诊断与日志。

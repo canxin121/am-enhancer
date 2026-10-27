@@ -11,3 +11,5 @@ Never claim real DAC or bit-perfect validation from emulator or loopback tests. 
 Never commit signing keys, tokens, Apple APKs, decompiled Apple implementations, SDK/NDK/emulator images, runtime user logs or font files. Keep third-party licenses and corresponding source. Use the private repository only.
 
 Keep the transparent live AudioSink route installed before USB authorization. Configuration transitions run on renderer/player-owned threads; never force a process restart for an ordinary DAC connection. Do not auto-resume after user pause, stop, focus loss or detach. Host mediaPlayback foreground lifecycle is retained only with actual USB playback intent or bounded buffering; do not add silent AudioTracks, suppress focus callbacks or change system audio policy. Uploaded user logs stay outside Git.
+
+Runtime diagnostics must distinguish the installed APK from actually injected DEX using generated BuildStamp, not the fixed public version string. Do not infer successful live-route/FGS activation from old log labels. Keep unfinished updater work in the other worktree untouched.

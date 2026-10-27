@@ -2,6 +2,7 @@ package org.research.amhifi;
 import android.content.Context;
 import android.os.*;
 import android.util.Log;
+import android.database.ContentObserver;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -51,19 +52,20 @@ final class HostRuntime {
         }catch(Throwable ignored){}finally{processingDrain.set(false);if(revision!=processingRevision.get())scheduleProcessing();}},100);
     }
 
-    private static boolean pollStarted;
+    private static boolean pollStarted,observerRegistered;private static long lastConfigError;
+    private static final Runnable reload=()->{try{config=read();LiveRouteState.update(config);PlaybackSafety.restore(config);UsbVolumeController.onConfig(config);}catch(Throwable error){long now=SystemClock.elapsedRealtime();if(now-lastConfigError>30000){lastConfigError=now;log("CONFIG_REFRESH_FAILED",error.getClass().getSimpleName()+": "+error.getMessage());}}};
+    private static final ContentObserver configObserver=new ContentObserver(control){public void onChange(boolean self){control.removeCallbacks(reload);control.post(reload);}};
     static synchronized void startConfigPolling(){
-        if(pollStarted)return;
-        pollStarted=true;
-        control.post(new Runnable(){
-            public void run(){
-                try { config=read();LiveRouteState.update(config);PlaybackSafety.restore(config);UsbVolumeController.onConfig(config); } catch(Throwable ignored) {}
-                // Do not clear the safety latch: restoring normal output requires a host restart.
-                control.postDelayed(this,2000);
-            }
-        });
+        if(pollStarted)return;pollStarted=true;
+        control.post(new Runnable(){public void run(){
+            if(context!=null&&!observerRegistered)try{context.getContentResolver().registerContentObserver(ConfigProvider.URI,false,configObserver);observerRegistered=true;log("CONFIG_OBSERVER_READY","revision notifications; poll retained as fallback");}catch(Throwable ignored){}
+            reload.run();control.postDelayed(this,2000);
+        }});
     }
-    static Bundle read(){Context c=context;if(c==null)return Bundle.EMPTY;return ModuleAccess.call(c,"read",null);}
+    static Bundle read(){Context c=context;if(c==null)return Bundle.EMPTY;Bundle b=ModuleAccess.call(c,"runtimeHello",RuntimeIdentity.hello());if(!b.getBoolean("runtimeMatches")){
+        log("RUNTIME_RELOAD_REQUIRED","loaded="+BuildStamp.ID+" installed="+(b.getBundle("runtime")==null?"unknown":b.getBundle("runtime").getString("installedBuildId")));
+        Bundle safe=new Bundle(b);safe.putString("mode","off");safe.putBoolean("armed",false);return safe;
+    }return b;}
     static void report(String text){log("STATUS",text);control.post(()->{try{Bundle b=new Bundle();b.putString("status",text);context.getContentResolver().call(ConfigProvider.URI,"report",null,b);}catch(Throwable ignored){}});}
     static void reportAudio(Bundle audio){
         control.post(()->{try{context.getContentResolver().call(ConfigProvider.URI,"audio",null,audio);}catch(Throwable ignored){}});
