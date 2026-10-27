@@ -1,5 +1,5 @@
 {
-  "apk_sha256": "366b52446baf17f266006971e4d8ce90c9f0f08fa3e68be7079c8aa69bdc9a66",
+  "apk_sha256": "4056ccfd3aef57a08698d5e7621ceca6d02ef264e5861b33db7132660df5bf5f",
   "old_apk_sha256": "241859955eab8c44d5b5555548cd5f3cb92d1245725ce027230e5a1772f7d337",
   "api": 37,
   "standalone_no_queries_no_instrumentation_reproduction": true,

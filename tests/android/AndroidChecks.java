@@ -74,6 +74,12 @@ public final class AndroidChecks extends Instrumentation {
         check(ready.getReturnType()==void.class&&looper.getReturnType()==Looper.class,"package-private ExoPlayerImpl pause methods accessible "+version);
         Class<?> constants=Class.forName("com.google.android.exoplayer2.C",false,cl);
         check(constants.getField("ENCODING_PCM_24BIT").getInt(null)==0x20000000&&constants.getField("ENCODING_PCM_32BIT").getInt(null)==0x30000000,"real Apple integer-PCM constants match transport mapping "+version);
+        check(impl.getMethod("seekTo",long.class).getReturnType()==void.class,"actual player supports live same-position route refresh "+version);
+        check(impl.getMethod("getCurrentPosition").getReturnType()==long.class,"actual player exposes route-refresh media position "+version);
+        Class<?> mediaService=Class.forName("com.apple.android.music.player.MediaPlaybackService",false,cl);
+        check(android.app.Service.class.isAssignableFrom(mediaService)&&mediaService.getDeclaredMethod("onCreate")!=null,"actual Apple mediaPlayback service lifecycle hook exists "+version);
+        Class<?> focusController=Class.forName("com.apple.android.music.playback.controller.LocalMediaPlayerController",false,cl);
+        check(focusController.getMethod("onAudioFocusChange",int.class).getReturnType()==void.class,"actual focus callback can be traced without suppressing it "+version);
         check(file.delete(),"Delete temporary Apple test copy "+version);
     }
     public void onStart(){

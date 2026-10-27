@@ -10,6 +10,12 @@
 
 当前0.1.0修订修复`Unknown authority org.research.amhifi.config`。真实Apple不声明模块查询权限；首次进入USB HiFi时点“USB独占播放”完成受限服务连接，返回后正常选择DAC。连接权持久保存，USB设备授权仍独立进行。没有重建单独设置页。详见[修复与复现](docs/PROVIDER_VISIBILITY_FIX.md)。
 
+## DAC即时切换与后台播放修复
+
+当前同版本修订无需为了日常连接DAC而重启Apple Music：授权后在已有播放器的线程内切换，暂停状态不会自动播放；停止独占后原版输出保持暂停，手动播放恢复。首次安装更新后的Hook仍需一次性重新加载宿主/重启手机。
+
+后台输出补齐Apple原生mediaPlayback前台服务生命周期，保留有界缓冲宽限，同时尊重用户暂停和真正音频焦点丢失。详见[实现、日志依据和测试边界](docs/LIVE_ROUTE_AND_BACKGROUND.md)。
+
 ## 控制入口
 
 Apple Music → 设置 → **USB HiFi**，使用宿主自己的PreferenceCategory、Preference、主题、布局和字体资源，不打包Apple UI实现。四项入口：USB独占播放、USB音量、音质与信号路径、诊断与日志。

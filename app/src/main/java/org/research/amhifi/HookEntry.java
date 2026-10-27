@@ -17,8 +17,9 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
             protected void afterHookedMethod(MethodHookParam q){
                 if(q.hasThrowable())return;HostRuntime.context=(Context)q.args[0];
                 UsbVolumeController.initialize(HostRuntime.context,(Application)q.thisObject);
+                HostForegroundPlayback.initialize((Application)q.thisObject);
                 HostRuntime.startConfigPolling(); // Must keep retrying even if first lookup is hidden by package visibility.
-                try{HostRuntime.config=HostRuntime.read();PlaybackSafety.restore(HostRuntime.config);UsbVolumeController.onConfig(HostRuntime.config);HostRuntime.startConfigPolling();HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
+                try{HostRuntime.config=HostRuntime.read();LiveRouteState.update(HostRuntime.config);PlaybackSafety.restore(HostRuntime.config);UsbVolumeController.onConfig(HostRuntime.config);HostRuntime.startConfigPolling();HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
                 catch(Throwable e){HostRuntime.log("CONFIG_UNAVAILABLE","请在 Apple Music 设置 → USB HiFi 中连接模块服务："+e.getClass().getSimpleName());}
             }
         });
@@ -41,6 +42,18 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
             XposedBridge.hookAllMethods(settings,"onPause",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.paused(q.thisObject);}});
             XposedBridge.hookAllMethods(settings,"onStop",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.closed(q.thisObject);}});
         }catch(Throwable error){HostRuntime.log("HOST_SETTINGS_HOOK_UNAVAILABLE",error.getClass().getSimpleName()+": "+error.getMessage());}
+        try{
+            Class<?> service=Class.forName(HostForegroundPlayback.SERVICE,false,p.classLoader);
+            XposedBridge.hookAllMethods(service,"onCreate",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())HostForegroundPlayback.created((android.app.Service)q.thisObject);}});
+            XposedBridge.hookAllMethods(service,"onDestroy",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){HostForegroundPlayback.destroyed((android.app.Service)q.thisObject);}});
+            XposedBridge.hookAllMethods(service,"onTaskRemoved",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){HostForegroundPlayback.userTaskRemoved();}});
+            XposedBridge.hookAllMethods(android.app.Service.class,"startForeground",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable()&&q.args.length>=2&&HostForegroundPlayback.isHostService(q.thisObject))HostForegroundPlayback.observedForeground((android.app.Service)q.thisObject,(Integer)q.args[0],(android.app.Notification)q.args[1]);}});
+            XposedBridge.hookAllMethods(android.app.Service.class,"stopForeground",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){if(HostForegroundPlayback.beforeStopForeground((android.app.Service)q.thisObject))q.setResult(null);}});
+        }catch(Throwable e){HostRuntime.log("HOST_FGS_HOOK_UNAVAILABLE",e.getClass().getSimpleName()+": "+e.getMessage());}
+        try{
+            Class<?> controller=Class.forName("com.apple.android.music.playback.controller.LocalMediaPlayerController",false,p.classLoader);
+            XposedBridge.hookAllMethods(controller,"onAudioFocusChange",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){int change=(Integer)q.args[0];HostRuntime.log("HOST_AUDIO_FOCUS","change="+change+" appVisible="+HostForegroundPlayback.visible()+" foregroundService="+HostForegroundPlayback.foreground()+" respected=true");if(change==-1||change==-2)HostForegroundPlayback.playerIntent(false);}});
+        }catch(Throwable e){HostRuntime.log("FOCUS_TRACE_UNAVAILABLE",e.getClass().getSimpleName());}
         // Block an unadapted Java media AudioTrack while strict USB mode is armed.
         XposedBridge.hookAllMethods(android.media.AudioTrack.class,"play",new XC_MethodHook(){
             protected void beforeHookedMethod(MethodHookParam q){
@@ -61,7 +74,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 XposedBridge.hookAllConstructors(player,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())PlaybackSafety.registerPlayer(q.thisObject);}});
                 XposedBridge.hookAllMethods(player,"setPlayWhenReady",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){
                     PlaybackSafety.registerPlayer(q.thisObject);
-                    if(PlaybackSafety.blocked()&&q.args.length>=1&&q.args[0] instanceof Boolean)q.args[0]=false;
+                    if(q.args.length>=1&&q.args[0] instanceof Boolean){PlaybackSafety.tracePlayerIntent((Boolean)q.args[0]);if(PlaybackSafety.blocked())q.args[0]=false;}
                 }});
             }catch(Throwable e){HostRuntime.log("PLAYER_PAUSE_HOOK_UNAVAILABLE",className+" "+e.getClass().getSimpleName());}
         }
@@ -80,16 +93,17 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
             protected void afterHookedMethod(MethodHookParam q){
                 if(q.hasThrowable()||HostRuntime.context==null)return;
                 try{
-                    Bundle b=HostRuntime.read();HostRuntime.config=b;
+                    Bundle b=HostRuntime.config;
+                    try{b=HostRuntime.read();HostRuntime.config=b;}catch(Throwable temporarilyHidden){HostRuntime.log("LIVE_ROUTE_CONFIG_DEFERRED","install transparent router now; provider visibility can be established later");}
                     PlaybackSafety.restore(b);
-                    if(!PlaybackSafety.blocked()&&(!"usb".equals(b.getString("mode"))||!b.getBoolean("armed")||!b.getBoolean("hardwareConfirmed")))return;
+                    LiveRouteState.update(b); // Install transparent live routing even before the user connects a DAC.
                     android.content.pm.PackageInfo app=HostApp.requireCompatible(HostRuntime.context,b.getBoolean("compatibleOptIn"));
                     long v=app.getLongVersionCode();
                     Field f=q.thisObject.getClass().getDeclaredField("audioSink");f.setAccessible(true);Object old=f.get(q.thisObject);
                     if(old!=null&&MemoryBridge.NAME.equals(old.getClass().getName()))return;
                     if(old==null||!old.getClass().getName().equals("com.google.android.exoplayer2.audio.DefaultAudioSink"))throw new IllegalStateException("Unexpected/already-hooked sink");
-                    Object replacement=AppleSinkAdapter.create(q.thisObject,f.getType());f.set(q.thisObject,replacement);HostRuntime.strictAdapterReady=true;
-                    HostRuntime.report("已替换 Apple SVAudioRendererV2.audioSink；versionCode="+v+"。等待 PCM/USB 权限，未宣称硬件验证成功。");
+                    Object replacement=LiveAudioSink.create(q.thisObject,old,f.getType());f.set(q.thisObject,replacement);
+                    HostRuntime.report("已替换 Apple SVAudioRendererV2.audioSink 实时路由；versionCode="+v+"。等待 PCM/USB 权限，未宣称硬件验证成功。");
                 }catch(Throwable e){HostRuntime.report("没有接管输出："+e.getMessage()+"。请停止播放并检查设置；未启用 USB 接管；原版输出未被此检查强制阻断。");}
             }
         });

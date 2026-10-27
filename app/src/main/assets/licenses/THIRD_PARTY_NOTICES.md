@@ -63,3 +63,7 @@ Added independent 0–100 USB output level, authenticated cross-process observer
 ## User-pinned version 0.1.0, host-integrated settings
 
 At the user's explicit request, versionName is 0.1.0 and frozen; Android versionCode remains 4008 for signed overwrite compatibility and is frozen too. Historical change headings above are provenance, not new version increments. Added native Apple preference bindings, a same-UID/installed-host-authorized settings broker and a non-exported one-shot system USB/SAF helper. No Apple implementation/resource is redistributed: the host's own preference classes and resources are used at runtime. Native-rate output now prefers the highest available supported integer precision for digital attenuation, falling back without source-bit truncation. No DSD source or PCM-to-DSD quality claims are made.
+
+## Fixed-version live route and background lifecycle repair
+
+Added transparent AudioSink routing installed before DAC authorization, render-thread route transitions and explicit-configuration fault recovery. Added real host mediaPlayback foreground-service retention while actual USB output is playing, and pause/focus/service lifecycle provenance; no AudioTrack keepalive, focus-loss bypass or system policy disabling is used in production. Foreground-service tests use a synthetic host service and actual API37 focus/lifecycle rules. The uploaded user diagnostic is analyzed locally only and is not included in source or releases. Public version remains 0.1.0 / versionCode4008.

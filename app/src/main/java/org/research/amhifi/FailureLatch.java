@@ -10,5 +10,6 @@ final class FailureLatch {
     boolean trip(String stage,String summary,String detail){return first.compareAndSet(null,new Fault(stage,summary,detail));}
     boolean blocked(){return first.get()!=null;}
     Fault first(){return first.get();}
+    boolean clearAfterExplicitUserConfiguration(){return first.getAndSet(null)!=null;}
     static String clip(String s,int limit){if(s==null)return "";return s.length()>limit?s.substring(0,limit):s;}
 }

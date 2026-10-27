@@ -57,7 +57,7 @@ final class HostRuntime {
         pollStarted=true;
         control.post(new Runnable(){
             public void run(){
-                try { config=read();PlaybackSafety.restore(config);UsbVolumeController.onConfig(config); } catch(Throwable ignored) {}
+                try { config=read();LiveRouteState.update(config);PlaybackSafety.restore(config);UsbVolumeController.onConfig(config); } catch(Throwable ignored) {}
                 // Do not clear the safety latch: restoring normal output requires a host restart.
                 control.postDelayed(this,2000);
             }

@@ -37,7 +37,7 @@ final class ConnectionActions {
             .putString("device",d.getDeviceName()).putString("identity",fingerprint)
             .putLong("revision",p.getLong("revision",0)+1).remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").apply();
         c.grantUriPermission(ConfigProvider.HOST,ConfigProvider.URI,Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        note(c,"USB 已授权。请结束并重新打开 Apple Music，等待输出接管。");
+        note(c,"USB 已授权。正在切换当前播放输出，无需重启 Apple Music，等待输出接管。");
     }
     static void note(Context c,String text){try{android.os.Bundle b=new android.os.Bundle();b.putString("status",text);c.getContentResolver().call(ConfigProvider.URI,"report",null,b);}catch(Exception ignored){}}
 }

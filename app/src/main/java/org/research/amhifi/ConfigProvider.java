@@ -136,11 +136,14 @@ public final class ConfigProvider extends ContentProvider {
 
         if("stop".equals(method)){
             if(caller!=android.os.Process.myUid())throw new SecurityException("UI only");
-            prefs(c).edit().putString("mode","off").putBoolean("armed",false).putBoolean("faultBlocking",false).putLong("revision",prefs(c).getLong("revision",0)+1).commit();stopOwner("用户已停止 USB 输出");return settings();
+            prefs(c).edit().putString("mode","off").putBoolean("armed",false).putBoolean("faultBlocking",false).putLong("revision",prefs(c).getLong("revision",0)+1).commit();stopOwner("USER_ROUTE_STOP");return settings();
         }
         if("fault".equals(method)){
             if(extras==null)throw new IllegalArgumentException("Missing output-fault detail");
             SharedPreferences p=prefs(c);
+            if(extras.containsKey("expectedRevision")&&extras.getLong("expectedRevision")!=p.getLong("revision",0)){
+                logs.record("STALE_OUTPUT_FAULT_IGNORED","failedRevision="+extras.getLong("expectedRevision")+" currentRevision="+p.getLong("revision",0)+" new user configuration retained","I","module",caller,Binder.getCallingPid());return settings();
+            }
             if(!p.getBoolean("faultBlocking",false)){
                 String stage=LogPrivacy.event(extras.getString("stage","output")),summary=LogPrivacy.clean(extras.getString("summary","USB 输出已暂停"),500),detail=LogPrivacy.clean(extras.getString("detail",""),6000);
                 if(!p.edit().putBoolean("faultBlocking",true).putBoolean("armed",false).putString("faultStage",stage).putString("faultSummary",summary).putString("faultDetail",detail).putLong("faultAt",System.currentTimeMillis()).putLong("revision",p.getLong("revision",0)+1).commit())android.util.Log.e("AMHiFi","FAULT_PERSIST_DISK_FAILED");
@@ -171,7 +174,7 @@ public final class ConfigProvider extends ContentProvider {
         }
         if(!"acquire".equals(method))throw new IllegalArgumentException("Unknown method");
         SharedPreferences p=prefs(c);
-        if(p.getBoolean("faultBlocking",false))throw new IllegalStateException("USB output is latched after a fault; reconnect and restart Apple Music");
+        if(p.getBoolean("faultBlocking",false))throw new IllegalStateException("USB output is latched after a fault; confirm and reconnect the DAC to recover");
         if(!"usb".equals(p.getString("mode","off"))||!p.getBoolean("armed",false)||!p.getBoolean("hardwareConfirmed",false))throw new SecurityException("USB output not armed");
         HostApp.requireCompatible(c,p.getBoolean("compatibleOptIn",false));
         if(extras==null||extras.getBinder("client")==null)throw new IllegalArgumentException("Missing death token");

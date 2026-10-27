@@ -12,6 +12,29 @@ final class PlaybackSafety {
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static final class PlayerRef {final Method ready;final Handler handler;PlayerRef(Method m,Looper l){ready=m;handler=new Handler(l);}}
     private PlaybackSafety(){}
+    private static long clearedRevision=Long.MIN_VALUE;
+    static synchronized void clearForExplicitConfiguration(long revision){
+        if(revision==clearedRevision)return;clearedRevision=revision;
+        if(latch.clearAfterExplicitUserConfiguration())HostRuntime.log("FAULT_CLEARED_BY_USER_CONFIGURATION","revision="+revision+" no_auto_resume=true");
+    }
+    static void applyRouteChange(boolean usb){
+        synchronized(players){for(Map.Entry<Object,PlayerRef> entry:players.entrySet()){
+            Object player=entry.getKey();PlayerRef ref=entry.getValue();if(player==null)continue;
+            ref.handler.post(()->{try{
+                Method ready=player.getClass().getMethod("getPlayWhenReady");ready.setAccessible(true);boolean isPlaying=(Boolean)ready.invoke(player);
+                if(!usb)ref.ready.invoke(player,false);
+                if(usb&&!isPlaying)return;
+                Method position=player.getClass().getMethod("getCurrentPosition"),seek=player.getClass().getMethod("seekTo",long.class);position.setAccessible(true);seek.setAccessible(true);
+                long point=(Long)position.invoke(player);if(point<0)return;seek.invoke(player,point);
+                HostRuntime.log("LIVE_ROUTE_REFRESH","same-position player seek on owning looper; targetUsb="+usb+" wasPlaying="+isPlaying);
+            }catch(Throwable e){HostRuntime.log("LIVE_ROUTE_REFRESH_DEFERRED",e.getClass().getSimpleName()+"; output will switch on next sink boundary");}});
+        }}
+    }
+    static void tracePlayerIntent(boolean play){
+        HostForegroundPlayback.playerIntent(play);
+        if(HostRuntime.strictAdapterReady||LiveRouteState.get().usb){StringBuilder detail=new StringBuilder("play=").append(play).append(" appVisible=").append(HostForegroundPlayback.visible()).append(" foregroundService=").append(HostForegroundPlayback.foreground());
+            StackTraceElement[] stack=new Throwable().getStackTrace();for(int i=0;i<Math.min(stack.length,12);i++)detail.append("\n at ").append(stack[i]);HostRuntime.log("PLAYER_PLAY_INTENT",detail.toString());}
+    }
     static boolean blocked(){return latch.blocked();}
     static FailureLatch.Fault first(){return latch.first();}
     static void registerPlayer(Object player){
@@ -32,7 +55,7 @@ final class PlaybackSafety {
     }
     static void restore(Bundle b){
         if(b==null||!b.getBoolean("faultBlocking",false))return;
-        if(latch.trip(b.getString("faultStage","previous_failure"),b.getString("faultSummary","上次 USB 输出失败，请重新连接后重启 Apple Music。"),b.getString("faultDetail",""))){HostRuntime.strictAdapterReady=true;pauseAll();}
+        if(latch.trip(b.getString("faultStage","previous_failure"),b.getString("faultSummary","上次 USB 输出失败，请重新确认并连接 DAC。"),b.getString("faultDetail",""))){HostRuntime.strictAdapterReady=true;pauseAll();}
     }
     static void trip(String stage,Throwable error,String extra){
         StringBuilder detail=new StringBuilder("phase=").append(stage).append("\n");
@@ -45,9 +68,10 @@ final class PlaybackSafety {
         String summary="USB 输出已暂停："+friendly(stage,error);
         if(!latch.trip(stage,summary,detail.toString()))return;
         HostRuntime.strictAdapterReady=true;pauseAll();
-        HostRuntime.log("FIRST_OUTPUT_FAILURE",latch.first().detail);
+        final FailureLatch.Fault first=latch.first();final Bundle configuration=HostRuntime.config;final long faultRevision=configuration.getLong("revision",Long.MIN_VALUE);
+        HostRuntime.log("FIRST_OUTPUT_FAILURE",first.detail);
         HostRuntime.control.post(()->{
-            try{Bundle b=new Bundle();b.putString("stage",latch.first().stage);b.putString("summary",latch.first().summary);b.putString("detail",latch.first().detail);HostRuntime.context.getContentResolver().call(ConfigProvider.URI,"fault",null,b);}catch(Throwable e){HostRuntime.log("FAULT_PERSIST_FAILED",e.getClass().getSimpleName());}
+            try{Bundle b=new Bundle();b.putString("stage",first.stage);b.putString("summary",first.summary);b.putString("detail",first.detail);if(faultRevision!=Long.MIN_VALUE)b.putLong("expectedRevision",faultRevision);HostRuntime.context.getContentResolver().call(ConfigProvider.URI,"fault",null,b);}catch(Throwable e){HostRuntime.log("FAULT_PERSIST_FAILED",e.getClass().getSimpleName());}
         });
         if(HostRuntime.context!=null)main.post(()->Toast.makeText(HostRuntime.context,"USB 输出失败，已请求暂停。请在 AM HiFi 查看首个错误，不要连续切歌。",Toast.LENGTH_LONG).show());
     }

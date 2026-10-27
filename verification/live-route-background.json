@@ -1,0 +1,27 @@
+{
+  "apk_sha256": "4056ccfd3aef57a08698d5e7621ceca6d02ef264e5861b33db7132660df5bf5f",
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "live_route_background": {
+    "route_assertions": 54,
+    "background_assertions": 79,
+    "background_interval_ms": 66052,
+    "same_process_native_pcm_switch_verified": true,
+    "ordinary_output_restored_paused": true,
+    "actual_host_fgs_test_service": true,
+    "background_and_screen_off_key_dispatch": true,
+    "buffering_grace_and_manual_pause_focus_loss_tested": true,
+    "audio_hardening_used_only_in_owned_emulator_test": true,
+    "physical_dac_or_user_rom_tested": false
+  },
+  "controller_only_fixture": {
+    "checks": 22,
+    "native_gain_and_direct_media_controller_passed": true,
+    "background_key_delivery": false,
+    "screen_off_key_delivery": false,
+    "has_host_foreground_service": false
+  },
+  "retained_fault_retry_checks": 800,
+  "real_user_rom_or_dac_validation": false,
+  "original_log_pause_initiator": "not captured by previous logging; no claim of definitive device-specific cause"
+}

@@ -35,6 +35,7 @@ public final class HostSettingsChecks extends Instrumentation {
   try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand("cat /data/local/tmp/amhifi-apple-6.5.3.apk"));FileOutputStream out=new FileOutputStream(hostApk)){ok(hostApk.setReadOnly(),"Android37 read-only DEX safety");byte[] b=new byte[131072];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}
   apple=new DexClassLoader(hostApk.getPath(),dir.getPath(),null,moduleLoader);
   ApplicationInfo resourcesInfo=new ApplicationInfo();resourcesInfo.packageName="com.apple.android.music";resourcesInfo.sourceDir=hostApk.getPath();resourcesInfo.publicSourceDir=hostApk.getPath();Resources resources=host.getPackageManager().getResourcesForApplication(resourcesInfo);int theme=resources.getIdentifier("AppTheme","style","com.apple.android.music");ok(theme!=0,"real Apple AppTheme resource present");
+  shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");
   activity=startActivitySync(new Intent().setClassName(host,"org.research.amhifi.fixture.SettingsFixtureActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
   ui(()->{
    activity.getClass().getMethod("useHostResources",Resources.class,ClassLoader.class,int.class).invoke(activity,resources,apple,theme);
@@ -65,6 +66,7 @@ public final class HostSettingsChecks extends Instrumentation {
   ui(()->call(page.getClass(),page,"logs",new Class<?>[0]));ok(true,"log controls open in host settings Activity");ui(()->((Dialog)get(page,"visibleDialog")).dismiss());Thread.sleep(180);
   ui(()->call(page.getClass(),page,"close",new Class<?>[0]));ok(find.invoke(root,"org.research.amhifi.settings")==null,"lifecycle cleanup removes only module section");
   Bundle export=request("export",null);PendingIntent action=export.getParcelable("action");ok(action!=null&&action.getCreatorPackage().equals("org.research.amhifi"),"system-save handoff is module-created one-shot PendingIntent");
+  shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");for(int wait=0;wait<50;wait++){if(activity.getWindow().getDecorView().getWindowVisibility()==View.VISIBLE)break;Thread.sleep(100);}
   ui(()->call(Class.forName("org.research.amhifi.HostUiLaunch",true,moduleLoader),null,"send",new Class<?>[]{Activity.class,PendingIntent.class},activity,action));
   AccessibilityNodeInfo save=null;String filename=null;for(int retry=0;retry<35;retry++){AccessibilityNodeInfo tree=getUiAutomation().getRootInActiveWindow();save=saveButton(tree);filename=documentName(tree);if(save!=null&&filename!=null)break;Thread.sleep(150);}
   ok(save!=null&&filename!=null&&filename.startsWith("AMHiFi-0.1.0-"),"host click opens actual system ZIP picker through non-exported helper");

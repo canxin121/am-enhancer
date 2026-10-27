@@ -19,7 +19,7 @@ public final class DiagnosticChecks extends Instrumentation {
   if(mode.equals("reopen")){
    boolean marker=false;for(byte[] data:files(snapshot()).values())marker|=new String(data,StandardCharsets.UTF_8).contains("PERSIST_ACROSS_PROCESS");ok(marker,"events remain readable after target process restart");
   }else{
-   control("diagnosticClear",null);
+   control("stop",null);control("diagnosticClear",null);
    Bundle option=new Bundle();option.putBoolean("detailed",true);Bundle enabled=control("diagnosticOptions",option);long remain=enabled.getLong("detailedUntil")-System.currentTimeMillis();ok(remain>880000&&remain<=900000,"verbose mode expires in fifteen minutes");option.putBoolean("detailed",false);ok(control("diagnosticOptions",option).getLong("detailedUntil")==0,"normal mode restored explicitly");
    Bundle processing=new Bundle();processing.putBoolean("soundCheck",true);processing.putFloat("requestedGain",1.4f);processing.putFloat("appliedGain",1f);control("processing",processing);Bundle current=control("read",null);ok(current.getBundle("processing").getBoolean("soundCheck"),"Sound Check processing state exposed");ok(current.getBundle("processing").getBoolean("gainCapped"),"gain safety cap is visible");ok(!current.getBundle("processing").getBoolean("outputBitPerfectClaim"),"normalization does not claim bit-perfect");
    Bundle excessive=new Bundle();ArrayList<Bundle> tooMany=new ArrayList<>();for(int i=0;i<33;i++)tooMany.add(new Bundle());excessive.putParcelableArrayList("events",tooMany);boolean rejected=false;try{control("events",excessive);}catch(IllegalArgumentException e){rejected=true;}ok(rejected,"event IPC rejects oversized batches");
@@ -33,6 +33,7 @@ public final class DiagnosticChecks extends Instrumentation {
    }
    ok(total<=4L*256*1024,"disk budget is at most 1 MiB");ok(lines>100,"nontrivial history survived rotation");
    for(int i=0;i<4000;i++)record("TEST_BOUNDED_QUEUE","event="+i);snapshot();ok(stats().getInt("queueDepth")<=256,"bounded writer queue after stress");
+   Bundle stale=new Bundle();stale.putString("stage","TEST_stale");stale.putString("summary","old route failure");stale.putLong("expectedRevision",-999L);control("fault",stale);ok(!control("read",null).getBoolean("faultBlocking"),"late fault from old route revision cannot poison newly configured output");
    Bundle fault=new Bundle();fault.putString("stage","TEST_normalization");fault.putString("summary","synthetic output fault");fault.putString("detail",secrets);control("fault",fault);current=control("read",null);ok(current.getBoolean("faultBlocking"),"first error remains protected");
    Bundle later=new Bundle();later.putString("status","later status cannot hide fault");control("report",later);ok(control("read",null).getString("faultStage").equals("TEST_normalization"),"later event does not overwrite the first error");
    current.putString("identity","DO_NOT_EXPORT_DEVICE_IDENTITY");current.putString("device","DO_NOT_EXPORT_DEVICE_PATH");current.putString("lease","DO_NOT_EXPORT_BEARER_LEASE");

@@ -81,7 +81,7 @@ final class AppleSinkAdapter implements InvocationHandler {
                 case "isEnded":return engine.ended();
                 case "playToEndOfStream":engine.end();return null;
                 case "play":HostRuntime.log("SINK_PLAY","format="+(lastFormat==null?"unknown":lastFormat.toString()));engine.play();return null;
-                case "pause":HostRuntime.log("SINK_PAUSE","format="+(lastFormat==null?"unknown":lastFormat.toString()));engine.pause();return null;
+                case "pause":HostRuntime.log("SINK_PAUSE","format="+(lastFormat==null?"unknown":lastFormat.toString())+" foregroundService="+HostForegroundPlayback.foreground()+" appVisible="+HostForegroundPlayback.visible());engine.pause();return null;
                 case "flush":HostRuntime.log("SINK_FLUSH","format="+(lastFormat==null?"unknown":lastFormat.toString()));engine.flush();lastPosition=Long.MIN_VALUE;return null;
                 case "reset":HostRuntime.log("SINK_RESET","output lifecycle reset; fault latch not cleared");engine.reset();reportedFault=false;lastPosition=Long.MIN_VALUE;lastFormat=null;return null;
                 case "handleDiscontinuity":engine.discontinuity();callListener("onPositionDiscontinuity",new Class<?>[0]);return null;
