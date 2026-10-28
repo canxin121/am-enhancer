@@ -170,7 +170,7 @@ bool fillPlayerTransfer(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeConfigurePlayerBufferDuration(
+Java_cn_cxits_amenhancer_NativeUsb_nativeConfigurePlayerBufferDuration(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue,
@@ -232,7 +232,7 @@ Java_org_research_amhifi_NativeUsb_nativeConfigurePlayerBufferDuration(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativePreparePlayerPcm(
+Java_cn_cxits_amenhancer_NativeUsb_nativePreparePlayerPcm(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue,
@@ -334,7 +334,7 @@ Java_org_research_amhifi_NativeUsb_nativePreparePlayerPcm(
 
 extern "C"
 JNIEXPORT jint JNICALL
-Java_org_research_amhifi_NativeUsb_nativeWritePlayerPcm(
+Java_cn_cxits_amenhancer_NativeUsb_nativeWritePlayerPcm(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue,
@@ -432,7 +432,7 @@ Java_org_research_amhifi_NativeUsb_nativeWritePlayerPcm(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeDrainPlayerPcm(
+Java_cn_cxits_amenhancer_NativeUsb_nativeDrainPlayerPcm(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue
@@ -466,7 +466,7 @@ Java_org_research_amhifi_NativeUsb_nativeDrainPlayerPcm(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativePlayPlayerPcm(
+Java_cn_cxits_amenhancer_NativeUsb_nativePlayPlayerPcm(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue
@@ -515,12 +515,12 @@ Java_org_research_amhifi_NativeUsb_nativePlayPlayerPcm(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeStartPlayerPcm(
+Java_cn_cxits_amenhancer_NativeUsb_nativeStartPlayerPcm(
     JNIEnv* env,
     jclass clazz,
     jlong handleValue
 ) {
-    return Java_org_research_amhifi_NativeUsb_nativePlayPlayerPcm(
+    return Java_cn_cxits_amenhancer_NativeUsb_nativePlayPlayerPcm(
         env,
         clazz,
         handleValue
@@ -529,7 +529,7 @@ Java_org_research_amhifi_NativeUsb_nativeStartPlayerPcm(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativePausePlayerPcm(
+Java_cn_cxits_amenhancer_NativeUsb_nativePausePlayerPcm(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue
@@ -579,7 +579,7 @@ Java_org_research_amhifi_NativeUsb_nativePausePlayerPcm(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeFlushPlayerPcm(
+Java_cn_cxits_amenhancer_NativeUsb_nativeFlushPlayerPcm(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue
@@ -637,7 +637,7 @@ Java_org_research_amhifi_NativeUsb_nativeFlushPlayerPcm(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeSetPlayerVolume(
+Java_cn_cxits_amenhancer_NativeUsb_nativeSetPlayerVolume(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue,
@@ -659,7 +659,7 @@ Java_org_research_amhifi_NativeUsb_nativeSetPlayerVolume(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeSetPlayerBitPerfect(
+Java_cn_cxits_amenhancer_NativeUsb_nativeSetPlayerBitPerfect(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue,
@@ -684,7 +684,7 @@ Java_org_research_amhifi_NativeUsb_nativeSetPlayerBitPerfect(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeSetPlayerFocusMuted(
+Java_cn_cxits_amenhancer_NativeUsb_nativeSetPlayerFocusMuted(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue,
@@ -705,7 +705,7 @@ Java_org_research_amhifi_NativeUsb_nativeSetPlayerFocusMuted(
 
 extern "C"
 JNIEXPORT jlong JNICALL
-Java_org_research_amhifi_NativeUsb_nativeGetCompletedAudioFrames(
+Java_cn_cxits_amenhancer_NativeUsb_nativeGetCompletedAudioFrames(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue
@@ -717,7 +717,7 @@ Java_org_research_amhifi_NativeUsb_nativeGetCompletedAudioFrames(
 
 extern "C"
 JNIEXPORT jlong JNICALL
-Java_org_research_amhifi_NativeUsb_nativeGetQueuedPlayerFrames(
+Java_cn_cxits_amenhancer_NativeUsb_nativeGetQueuedPlayerFrames(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue
@@ -734,7 +734,7 @@ Java_org_research_amhifi_NativeUsb_nativeGetQueuedPlayerFrames(
 
 extern "C"
 JNIEXPORT jlong JNICALL
-Java_org_research_amhifi_NativeUsb_nativeGetPlayerPcmFreeBytes(
+Java_cn_cxits_amenhancer_NativeUsb_nativeGetPlayerPcmFreeBytes(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue

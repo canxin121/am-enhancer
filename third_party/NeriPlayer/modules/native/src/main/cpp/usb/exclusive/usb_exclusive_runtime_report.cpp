@@ -179,7 +179,7 @@ using namespace neri::usb::exclusive;
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_org_research_amhifi_NativeUsb_nativeRuntimeReport(
+Java_cn_cxits_amenhancer_NativeUsb_nativeRuntimeReport(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue

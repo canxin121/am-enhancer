@@ -474,7 +474,7 @@ bool closeHandleInternal(const std::shared_ptr<UsbExclusiveHandle>& handle) {
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_org_research_amhifi_NativeUsb_nativeClose(
+Java_cn_cxits_amenhancer_NativeUsb_nativeClose(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue

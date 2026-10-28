@@ -11,7 +11,7 @@ using namespace neri::usb::exclusive;
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeStartGeneratedTone(
+Java_cn_cxits_amenhancer_NativeUsb_nativeStartGeneratedTone(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue
@@ -32,7 +32,7 @@ Java_org_research_amhifi_NativeUsb_nativeStartGeneratedTone(
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_org_research_amhifi_NativeUsb_nativeStop(
+Java_cn_cxits_amenhancer_NativeUsb_nativeStop(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue
@@ -58,7 +58,7 @@ Java_org_research_amhifi_NativeUsb_nativeStop(
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_org_research_amhifi_NativeUsb_nativeMarkDeviceDetached(
+Java_cn_cxits_amenhancer_NativeUsb_nativeMarkDeviceDetached(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue

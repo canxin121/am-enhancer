@@ -975,7 +975,7 @@ void finishClosedUsbResources(UsbExclusiveHandle* handle) {
 
 extern "C"
 JNIEXPORT jlong JNICALL
-Java_org_research_amhifi_NativeUsb_nativeOpen(
+Java_cn_cxits_amenhancer_NativeUsb_nativeOpen(
     JNIEnv* env,
     jclass /*clazz*/,
     jint fd,
@@ -1349,7 +1349,7 @@ Java_org_research_amhifi_NativeUsb_nativeOpen(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeReconfigurePlayerPcmOutput(
+Java_cn_cxits_amenhancer_NativeUsb_nativeReconfigurePlayerPcmOutput(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue,
@@ -1392,7 +1392,7 @@ Java_org_research_amhifi_NativeUsb_nativeReconfigurePlayerPcmOutput(
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_org_research_amhifi_NativeUsb_nativeLastOpenError(
+Java_cn_cxits_amenhancer_NativeUsb_nativeLastOpenError(
     JNIEnv* env,
     jclass /*clazz*/
 ) {

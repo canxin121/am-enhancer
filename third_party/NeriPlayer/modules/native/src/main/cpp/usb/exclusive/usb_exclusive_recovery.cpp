@@ -138,7 +138,7 @@ neri::usb::UsbRecoveryActionAckStatus acknowledgeRecoveryAction(
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_org_research_amhifi_NativeUsb_nativeAcknowledgeRecoveryAction(
+Java_cn_cxits_amenhancer_NativeUsb_nativeAcknowledgeRecoveryAction(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue,

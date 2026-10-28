@@ -340,7 +340,7 @@ using neri::usb::exclusive::acquireHandle;
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeSetHardwareVolume(
+Java_cn_cxits_amenhancer_NativeUsb_nativeSetHardwareVolume(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue,
@@ -356,7 +356,7 @@ Java_org_research_amhifi_NativeUsb_nativeSetHardwareVolume(
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeHasHardwareVolume(
+Java_cn_cxits_amenhancer_NativeUsb_nativeHasHardwareVolume(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue
@@ -368,7 +368,7 @@ Java_org_research_amhifi_NativeUsb_nativeHasHardwareVolume(
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_research_amhifi_NativeUsb_nativeReadHardwareState(JNIEnv* env,jclass,jlong value) {
+Java_cn_cxits_amenhancer_NativeUsb_nativeReadHardwareState(JNIEnv* env,jclass,jlong value) {
     const auto holder=acquireHandle(value);
     if(holder==nullptr)return env->NewStringUTF("hardware_state=invalid_handle");
     std::lock_guard<std::mutex> guard(holder->apiLock);

@@ -11,7 +11,7 @@ License: GNU GPL version 3; see `third_party/NeriPlayer/LICENSE` and file header
 
 Changes made October 26, 2026:
 
-1. Rename the USB JNI binding prefix to `org.research.amhifi.NativeUsb`.
+1. Rename the USB JNI binding prefix to `cn.cxits.amenhancer.NativeUsb`.
 2. Permit the exact-integer repacking path for little-endian integer PCM as well as big-endian PCM; add sample-by-sample tests for widening/container changes.
 3. Do not invoke upstream automatic Feature Unit unmute/unity-gain initialization. Preserve the user's existing hardware volume and mute.
 4. Reject input/output sample-rate or channel mismatches, float input and precision reduction in native player preparation.

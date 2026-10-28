@@ -1553,7 +1553,7 @@ bool stopStreamingInternal(UsbExclusiveHandle* handle) {
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeConfigurePlayerTransferWindow(
+Java_cn_cxits_amenhancer_NativeUsb_nativeConfigurePlayerTransferWindow(
     JNIEnv* env,
     jclass /*clazz*/,
     jlong handleValue,
