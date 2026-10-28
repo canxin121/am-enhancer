@@ -1,5 +1,5 @@
 package cn.cxits.amenhancer;
-/** Version labels identify the adapter; the live AudioSink ABI is still validated before takeover. */
+/** Release metadata is evidence of prior testing, never a substitute for a runtime ABI probe. */
 final class Compatibility {
     static final String VERSION="0.1.0";
     static final int MODULE_VERSION_CODE=4008;
@@ -13,6 +13,12 @@ final class Compatibility {
     static String matchBasis(String versionName,long versionCode){
         if(!isKnown(versionName,versionCode))return "unverified_version";
         return versionName==null||versionName.trim().isEmpty()?"versionCode":"versionName";
+    }
+    /** Unknown releases are eligible for a bounded, non-destructive structural probe.
+     * A successful probe is NOT a claim that this release was physically validated. */
+    static boolean shouldAutoProbe(String versionName,long versionCode){return true;}
+    static String supportPolicy(String versionName,long versionCode){
+        return isKnown(versionName,versionCode)?"known_release_abi_checked":"unverified_auto_probe";
     }
     private Compatibility(){}
 }

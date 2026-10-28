@@ -49,6 +49,27 @@ public final class AndroidChecks extends Instrumentation {
         check(renderer.getDeclaredField("audioSink").getType()==iface,"ART renderer audioSink type "+version);
         check(renderer.getDeclaredField("isSoundCheckEnabled").getType()==boolean.class,"ART sound-check field "+version);
         check(renderer.getDeclaredField("vocalAttenuationStateProvider")!=null,"ART vocal provider field "+version);
+        Class<?> probeClass=Class.forName("cn.cxits.amenhancer.HostAudioCompatibility",false,c.getClassLoader());
+        Object discovered=invoke(probeClass,"discover",new Class<?>[]{ClassLoader.class},cl);
+        Field candidateList=discovered.getClass().getDeclaredField("candidates");candidateList.setAccessible(true);
+        java.util.List<?> candidates=(java.util.List<?>)candidateList.get(discovered);
+        boolean matched=false;
+        for(Object candidate:candidates){Field type=candidate.getClass().getDeclaredField("renderer");type.setAccessible(true);if(type.get(candidate)==renderer)matched=true;}
+        check(matched,"runtime automatic renderer/guard discovery accepts real host "+version);
+        // Exercise native-settings ABI discovery against each real APK classloader,
+        // without installing/signing a fake Apple package or running actual playback.
+        Class<?> preferences=Class.forName("cn.cxits.amenhancer.ApplePreferences",false,c.getClassLoader());
+        Constructor<?> adapterConstructor=preferences.getDeclaredConstructor(ClassLoader.class);
+        adapterConstructor.setAccessible(true);
+        Object preferenceAdapter=adapterConstructor.newInstance(cl);
+        check(preferenceAdapter!=null,"real host AndroidX settings reflection contract accepted "+version);
+        Field legacyMethods=preferences.getDeclaredField("legacyAbi");legacyMethods.setAccessible(true);
+        boolean expectedLegacy=version.startsWith("4.")||version.startsWith("5.");
+        check(legacyMethods.getBoolean(preferenceAdapter)==expectedLegacy,"actual preference methods select the matching obfuscation ABI "+version);
+        for(String methodName:new String[]{"title","summary","enabled","add","find","remove","checkedSetter"}){
+            Field field=preferences.getDeclaredField(methodName);field.setAccessible(true);
+            check(field.get(preferenceAdapter) instanceof Method,"real host native-setting operation "+methodName+" is resolved "+version);
+        }
         Class<?> parameters=Class.forName("com.google.android.exoplayer2.PlaybackParameters",true,cl);
         Object defaults=parameters.getField("DEFAULT").get(null);check(parameters.getField("speed").getFloat(defaults)==1f,"ART default playback speed "+version);
         check(parameters.getField("pitch").getFloat(defaults)==1f,"ART default playback pitch "+version);

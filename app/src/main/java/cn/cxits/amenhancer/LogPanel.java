@@ -41,7 +41,15 @@ final class LogPanel {
   case 2:Bundle b=new Bundle();boolean enable=detailedUntil<=System.currentTimeMillis();b.putBoolean("enabled",enable);UiCalls.run(activity,"detailed",b,value->{detailedUntil=enable?System.currentTimeMillis()+15*60000:0;Toast.makeText(activity,enable?"已启用详细记录":"已恢复普通记录",Toast.LENGTH_SHORT).show();},e->message("操作失败",e.getMessage()));return true;
   case 3:UiCalls.run(activity,"summary",null,value->{copy(value.getString("text",""));},e->message("复制失败",e.getMessage()));return true;
   case 4:new AlertDialog.Builder(activity).setTitle("清除日志？").setMessage("不影响播放设置和已导出的文件。").setNegativeButton("取消",null).setPositiveButton("清除",(d,w)->UiCalls.run(activity,"clearLogs",null,value->{lastTail="";entries=Collections.emptyList();applyFilter(false);UiCalls.main.removeCallbacks(poll);refresh();},e->message("清理失败",e.getMessage()))).show();return true;
-  case 5:UiCalls.run(activity,"state",null,settings->{CheckBox opt=new CheckBox(activity);opt.setText("尝试未验证版本");opt.setChecked(settings.getBoolean("compatibleOptIn"));opt.setPadding(style.dp(20),style.dp(8),style.dp(20),style.dp(8));new AlertDialog.Builder(activity).setTitle("兼容性").setView(opt).setMessage("音频接口仍会校验。").setNegativeButton("取消",null).setPositiveButton("保存",(d,w)->{Bundle q=new Bundle();q.putBoolean("allowUnknown",opt.isChecked());UiCalls.run(activity,"compatibility",q,v->Toast.makeText(activity,"已保存",Toast.LENGTH_SHORT).show(),e->message("保存失败",e.getMessage()));}).show();},e->message("读取失败",e.getMessage()));return true;
+  case 5:UiCalls.run(activity,"state",null,settings->{
+   String version=settings.getString("appleVersion", "未知");
+   String policy="unverified_auto_probe".equals(settings.getString("compatibilityPolicy", ""))?"发行版未验证；自动尝试接口探测":"已知发行版；仍须检查实际音频接口";
+   String actual=settings.getBoolean("sinkObserved")?"曾观测到透明路由成功安装（不代表 DAC 已验证）":settings.getBoolean("hookObserved")?"模块已注入，尚未确认音频路由":"尚未观测到模块注入";
+   String message="Apple Music "+version+"（构建 "+settings.getLong("appleCode")+"）\n"+policy+"\n\n"+actual+"\n\n"+
+       "无需手动添加版本白名单。音频接口与保护字段匹配才接管；不匹配时保留原版输出。若 USB 已开启则暂停并报告错误，避免自动转到扬声器。";
+   new AlertDialog.Builder(activity).setTitle("版本兼容性").setMessage(message).setNegativeButton("关闭",null)
+       .setPositiveButton("复制诊断摘要",(d,w)->UiCalls.run(activity,"summary",null,value->copy(value.getString("text","")),e->message("复制失败",e.getMessage()))).show();
+  },e->message("读取失败",e.getMessage()));return true;
  }return false;});menu.show();}
  private void details(LogEntry entry){TextView text=style.text(entry.time+"\n"+entry.level+" · "+entry.event+"\n\n"+entry.detail,14,false);text.setTextIsSelectable(true);text.setPadding(style.dp(22),style.dp(16),style.dp(22),style.dp(16));ScrollView scroll=new ScrollView(activity);scroll.addView(text);detailsDialog=new AlertDialog.Builder(activity).setTitle(entry.title()).setView(scroll).setNegativeButton("关闭",null).setPositiveButton("复制",(d,w)->copy(entry.time+"\n"+entry.level+" "+entry.event+"\n"+entry.detail)).show();}
  private void copy(String text){((android.content.ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("AM Enhancer 日志",text));Toast.makeText(activity,"已复制",Toast.LENGTH_SHORT).show();}

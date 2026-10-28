@@ -53,11 +53,12 @@ public final class PolicyChecks extends Instrumentation {
                     check("versionName".equals(state.getString("versionMatchBasis")),"diagnostics disclose release-label matching");
                 }else if(scenario.equals("unknown")){
                     check(app.versionName.equals("9.9.9"),"unknown release fixture installed");
-                    Throwable error=null;try{invoke("ConnectionActions","validateApple",new Class<?>[]{Context.class},c);}catch(Throwable t){error=t;}
-                    check(error instanceof IllegalStateException&&error.getMessage().contains("9.9.9")&&!error.getMessage().contains("签名"),"unknown version has a version-specific error, never signature mismatch");
-                    prefs.edit().putBoolean("compatibleOptIn",true).commit();
-                    invoke("ConnectionActions","validateApple",new Class<?>[]{Context.class},c);check(true,"explicit compatible-version opt-in permits interface testing");
+                    invoke("ConnectionActions","validateApple",new Class<?>[]{Context.class},c);
+                    check(true,"unknown release is allowed to reach ABI probes without a version opt-in");
+                    invoke("HostApp","requireCompatible",new Class<?>[]{Context.class,boolean.class},c,false);
+                    check(true,"legacy version gate cannot block capability discovery");
                     check("unverified_version".equals(state.getString("versionMatchBasis")),"unknown version is not advertised as validated");
+                    check("unverified_auto_probe".equals(state.getString("compatibilityPolicy")),"unknown fixture reports pending automatic structural probe, not proven playback");
                 }else throw new IllegalArgumentException("Unknown test scenario");
             }
             MessageDigest sha=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(c.getApplicationInfo().sourceDir)){byte[] b=new byte[65536];int len;while((len=in.read(b))!=-1)sha.update(b,0,len);}StringBuilder hex=new StringBuilder();for(byte b:sha.digest())hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));

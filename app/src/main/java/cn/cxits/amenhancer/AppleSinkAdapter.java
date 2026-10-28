@@ -5,7 +5,7 @@ import java.lang.reflect.*;
 import java.nio.ByteBuffer;
 import java.util.*;
 
-/** Baseline-specific adapter for the renderer-owned ExoPlayer 2 AudioSink in Apple Music 6.5.2. */
+/** Strict ExoPlayer 2 PCM contract, reusable across Apple releases with the same verified ABI. */
 final class AppleSinkAdapter implements InvocationHandler {
     static final String SINK="com.google.android.exoplayer2.audio.AudioSink";
     private static final Set<String> METHODS=new HashSet<>(Arrays.asList("configure","disableTunneling","enableTunnelingV21","flush","getCurrentPositionUs","getPlaybackParameters","handleBuffer","handleDiscontinuity","hasPendingData","isEnded","pause","play","playToEndOfStream","reset","setAudioAttributes","setAudioSessionId","setAuxEffectInfo","setListener","setPlaybackParameters","setVolume","supportsOutput"));
@@ -41,22 +41,32 @@ final class AppleSinkAdapter implements InvocationHandler {
             "setPlaybackParameters(com.google.android.exoplayer2.PlaybackParameters):void",
             "setVolume(float):void", "supportsOutput(int,int):boolean"));
         Set<String> actual=new HashSet<>();
+        Set<String> unsupportedAbstract=new HashSet<>();
         for(Method m:c.getMethods()){
             StringBuilder key=new StringBuilder(m.getName()).append('(');
             Class<?>[] types=m.getParameterTypes();
             for(int n=0;n<types.length;n++){if(n>0)key.append(',');key.append(types[n].getName());}
-            key.append("):").append(m.getReturnType().getName());actual.add(key.toString());
+            key.append("):").append(m.getReturnType().getName());String signature=key.toString();actual.add(signature);
+            // Extra default/static methods are already implemented by the host interface.
+            // Extra abstract methods cannot be provided by our compiled concrete DEX bridge.
+            if(!expected.contains(signature)&&Modifier.isAbstract(m.getModifiers()))unsupportedAbstract.add(signature);
         }
-        if(!actual.equals(expected))throw new IllegalArgumentException("AudioSink ABI differs from the analyzed baseline: "+actual);
+        if(!actual.containsAll(expected)||!unsupportedAbstract.isEmpty())
+            throw new IllegalArgumentException("AudioSink ABI mismatch: missing="+difference(expected,actual)+" extraAbstract="+unsupportedAbstract);
     }
+    private static Set<String> difference(Set<String> required,Set<String> actual){Set<String> missing=new HashSet<>(required);missing.removeAll(actual);return missing;}
     private AppleSinkAdapter(Object r,ClassLoader cl,SinkEngine.Factory factory)throws Exception{
         renderer=r;loader=cl;listener=r;
         defaults=Class.forName("com.google.android.exoplayer2.PlaybackParameters",false,cl).getField("DEFAULT").get(null);
-        soundCheck=field(r.getClass(),"isSoundCheckEnabled");sourceFormat=field(r.getClass(),"inputFormat");vocals=field(r.getClass(),"vocalAttenuationStateProvider");
-        vocalMode=Class.forName("com.apple.android.music.playback.player.VocalAttenuationStateProvider",false,cl).getMethod("getMode");
+        RendererCompatibility.validateGuardFields(r.getClass());
+        soundCheck=RendererCompatibility.requiredField(r.getClass(),"isSoundCheckEnabled");
+        sourceFormat=RendererCompatibility.requiredField(r.getClass(),"inputFormat");
+        vocals=RendererCompatibility.requiredField(r.getClass(),"vocalAttenuationStateProvider");
+        vocalMode=RendererCompatibility.vocalMode(vocals.getType(),cl);
+        if(vocalMode.getParameterCount()!=0||(vocalMode.getReturnType()!=int.class&&vocalMode.getReturnType()!=Integer.class))
+            throw new IllegalStateException("Vocal guard ABI changed");
         engine=new SinkEngine(factory);
     }
-    private static Field field(Class<?> c,String name)throws Exception{Field f=c.getDeclaredField(name);f.setAccessible(true);return f;}
     private void sourceGuard(boolean force)throws Exception{
         long now=android.os.SystemClock.elapsedRealtime();if(!force&&now-lastSourceCheck<250)return;lastSourceCheck=now;
         // Apple computes Sound Check before calling AudioSink.setVolume. Preserve that gain, not a boolean veto.

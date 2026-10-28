@@ -148,7 +148,7 @@ public final class ConfigProvider extends ContentProvider {
         b.putString("status",fault?p.getString("faultSummary","")+"\n"+p.getString("faultDetail",""):status);b.putLong("statusAgeMs",SystemClock.elapsedRealtime()-statusAt);
         b.putBundle("runtime",runtimeIdentity.snapshot());
         b.putInt("api",Build.VERSION.SDK_INT);b.putString("hostSignaturePolicy","not_pinned");
-        try{PackageInfo app=HostApp.requireInstalled(getContext());b.putBoolean("appleInstalled",true);b.putString("appleVersion",app.versionName);b.putLong("appleCode",app.getLongVersionCode());b.putString("versionMatchBasis",Compatibility.matchBasis(app.versionName,app.getLongVersionCode()));}
+        try{PackageInfo app=HostApp.requireInstalled(getContext());b.putBoolean("appleInstalled",true);b.putString("appleVersion",app.versionName);b.putLong("appleCode",app.getLongVersionCode());b.putString("versionMatchBasis",Compatibility.matchBasis(app.versionName,app.getLongVersionCode()));b.putString("compatibilityPolicy",Compatibility.supportPolicy(app.versionName,app.getLongVersionCode()));}
         catch(IllegalStateException e){b.putBoolean("appleInstalled",false);b.putString("appleLookupError",e.getMessage());}
         b.putBundle("processing",new Bundle(lastProcessing));Bundle logStats=logs.stats();b.putLong("logsBytes",logStats.getLong("bytes"));b.putLong("logsDropped",logStats.getLong("dropped"));b.putLong("logsWriteErrors",logStats.getLong("writeErrors"));b.putString("logSession",logStats.getString("session",""));b.putLong("detailedUntil",p.getLong("detailedUntil",0));
         b.putBundle("audio",new Bundle(lastAudio));b.putLong("audioAgeMs",audioAt==0?Long.MAX_VALUE:SystemClock.elapsedRealtime()-audioAt);
@@ -256,7 +256,7 @@ public final class ConfigProvider extends ContentProvider {
         }
         if("report".equals(method)){
             String text=extras==null?null:extras.getString("status");
-            if(text!=null&&!prefs(c).getBoolean("faultBlocking",false)){if(text.startsWith("模块已加载"))hookObserved=true;if(text.startsWith("已替换 Apple"))sinkObserved=true;status=text.substring(0,Math.min(text.length(),4096));statusAt=SystemClock.elapsedRealtime();}return Bundle.EMPTY;
+            if(text!=null&&!prefs(c).getBoolean("faultBlocking",false)){if(text.startsWith("模块已加载"))hookObserved=true;if(text.startsWith("已替换 Apple")||text.startsWith("Apple 音频接口匹配"))sinkObserved=true;status=text.substring(0,Math.min(text.length(),4096));statusAt=SystemClock.elapsedRealtime();}return Bundle.EMPTY;
         }
         if("release".equals(method)){
             if(caller==ownerUid&&extras!=null&&lease.equals(extras.getString("lease")))drop();return Bundle.EMPTY;

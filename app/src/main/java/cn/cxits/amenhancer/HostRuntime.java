@@ -11,6 +11,9 @@ import java.util.ArrayList;
 final class HostRuntime {
     static volatile Context context;
     static volatile boolean strictAdapterReady;
+    // Set only after hooks have been registered against the installed host's actual classes.
+    static volatile boolean rendererProbeComplete,rendererCandidateAvailable;
+    static volatile String audioCompatibilityError="not probed";
     static volatile Bundle config=Bundle.EMPTY;
     static volatile String moduleApk;
     static final AtomicBoolean nativeLoaded=new AtomicBoolean();
@@ -62,7 +65,16 @@ final class HostRuntime {
             reload.run();control.postDelayed(this,2000);
         }});
     }
-    static synchronized void applyConfiguration(Bundle next){if(next==null)return;if(next.containsKey("revision")&&next.getLong("revision")<LiveRouteState.get().revision)return;config=next;LiveRouteState.update(next);PlaybackSafety.restore(next);UsbVolumeController.onConfig(next);}
+    static synchronized void applyConfiguration(Bundle next){
+        if(next==null)return;
+        if(next.containsKey("revision")&&next.getLong("revision")<LiveRouteState.get().revision)return;
+        config=next;LiveRouteState.update(next);PlaybackSafety.restore(next);UsbVolumeController.onConfig(next);
+        // A new/unknown Apple release with no matching renderer must never silently play
+        // through the speaker after USB has been selected. Keep user intent, but fault/pause.
+        if(rendererProbeComplete&&!rendererCandidateAvailable&&LiveRouteState.get().usb&&!PlaybackSafety.blocked())
+            PlaybackSafety.trip("host_renderer_unavailable",new IllegalStateException(audioCompatibilityError),
+                "Apple renderer/AudioSink contract not matched; no USB takeover or speaker fallback");
+    }
     static Bundle read(){Context c=context;if(c==null)return Bundle.EMPTY;Bundle b=ModuleAccess.call(c,"runtimeHello",RuntimeIdentity.hello());if(!b.getBoolean("runtimeMatches")){
         log("RUNTIME_RELOAD_REQUIRED","loaded="+BuildStamp.ID+" installed="+(b.getBundle("runtime")==null?"unknown":b.getBundle("runtime").getString("installedBuildId")));
         Bundle safe=new Bundle(b);safe.putString("mode","off");safe.putBoolean("armed",false);return safe;

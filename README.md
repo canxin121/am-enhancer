@@ -6,7 +6,7 @@
 
 # AM Enhancer · 0.1.0
 
-**Private LSPosed module for Apple Music Android.** 界面全部在 Apple Music 自己的设置中；模块没有单独的启动器或设置页。
+**Private LSPosed module for Apple Music Android.** [Apple Music 跨版本自动兼容策略](docs/APPLE_VERSION_COMPATIBILITY.md)。 界面全部在 Apple Music 自己的设置中；模块没有单独的启动器或设置页。
 
 ## 版本策略
 

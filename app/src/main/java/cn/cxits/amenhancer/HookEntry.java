@@ -21,7 +21,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 QualityBadgeUi.initialize((Application)q.thisObject);
                 HostOutputRoute.initialize((Application)q.thisObject);
                 HostRuntime.startConfigPolling(); // Must keep retrying even if first lookup is hidden by package visibility.
-                try{HostRuntime.config=HostRuntime.read();LiveRouteState.update(HostRuntime.config);PlaybackSafety.restore(HostRuntime.config);UsbVolumeController.onConfig(HostRuntime.config);HostRuntime.startConfigPolling();HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
+                try{HostRuntime.applyConfiguration(HostRuntime.read());HostRuntime.startConfigPolling();HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
                 catch(Throwable e){HostRuntime.log("CONFIG_UNAVAILABLE","请在 Apple Music 设置 → AM Enhancer 中连接模块服务："+e.getClass().getSimpleName());}
             }
         });
@@ -38,12 +38,22 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         XposedHelpers.findAndHookMethod(android.media.session.MediaSession.class,"setPlaybackToRemote",android.media.VolumeProvider.class,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){UsbVolumeSessions.beforeRemote((android.media.session.MediaSession)q.thisObject,(android.media.VolumeProvider)q.args[0]);}});
         for(String method:new String[]{"setActive","setPlaybackState"})XposedBridge.hookAllMethods(android.media.session.MediaSession.class,method,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())UsbVolumeSessions.changed((android.media.session.MediaSession)q.thisObject);}});
         XposedBridge.hookAllMethods(android.media.session.MediaSession.class,"release",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){UsbVolumeSessions.releasing((android.media.session.MediaSession)q.thisObject);}});
-        try{
-            Class<?> settings=Class.forName("com.apple.android.music.settings.fragment.SettingsFragment",false,p.classLoader);
-            XposedBridge.hookAllMethods(settings,"onResume",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())AppleSettings.opened(q.thisObject);}});
-            XposedBridge.hookAllMethods(settings,"onPause",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.paused(q.thisObject);}});
-            XposedBridge.hookAllMethods(settings,"onStop",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.closed(q.thisObject);}});
-        }catch(Throwable error){HostRuntime.log("HOST_SETTINGS_HOOK_UNAVAILABLE",error.getClass().getSimpleName()+": "+error.getMessage());}
+        int settingsHooks=0;
+        for(String name:new String[]{"com.apple.android.music.settings.fragment.SettingsFragment",
+                "com.apple.android.music.settings.fragment.SettingsFragmentV2",
+                "com.apple.android.music.settings.SettingsFragment",
+                "com.apple.android.music.ui.settings.SettingsFragment"}){
+            try{
+                Class<?> settings=Class.forName(name,false,p.classLoader);
+                java.util.Set<XC_MethodHook.Unhook> resumes=XposedBridge.hookAllMethods(settings,"onResume",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())AppleSettings.opened(q.thisObject);}});
+                if(resumes==null||resumes.isEmpty())continue;
+                XposedBridge.hookAllMethods(settings,"onPause",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.paused(q.thisObject);}});
+                XposedBridge.hookAllMethods(settings,"onStop",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.closed(q.thisObject);}});
+                settingsHooks++;HostRuntime.log("HOST_SETTINGS_CANDIDATE","class="+name);
+            }catch(ClassNotFoundException ignored){}
+            catch(Throwable error){HostRuntime.log("HOST_SETTINGS_HOOK_UNAVAILABLE",name+" "+error.getClass().getSimpleName());}
+        }
+        if(settingsHooks==0)HostRuntime.log("HOST_SETTINGS_UNAVAILABLE","No known Apple settings fragment lifecycle available; ordinary app settings untouched");
         try{
             Class<?> service=Class.forName(HostForegroundPlayback.SERVICE,false,p.classLoader);
             XposedBridge.hookAllMethods(service,"onCreate",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())HostForegroundPlayback.created((android.app.Service)q.thisObject);}});
@@ -95,27 +105,49 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
             }});
         }catch(Throwable e){HostRuntime.log("APPLE_PLAYER_WRAPPER_UNAVAILABLE",e.getClass().getSimpleName());}
         XposedBridge.hookAllConstructors(android.media.session.MediaSession.class,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable()){PlaybackSafety.registerSession((android.media.session.MediaSession)q.thisObject);String tag=q.args.length>1&&q.args[1] instanceof String?(String)q.args[1]:"";UsbVolumeSessions.register((android.media.session.MediaSession)q.thisObject,tag);}}});
-        Class<?> renderer;
-        try{renderer=Class.forName("com.apple.android.music.playback.renderer.SVAudioRendererV2",false,p.classLoader);}
-        catch(ClassNotFoundException e){HostRuntime.log("UNSUPPORTED_APP","Apple renderer class not found; no audio takeover");return;}
-        XposedBridge.hookAllConstructors(renderer,new XC_MethodHook(){
-            protected void afterHookedMethod(MethodHookParam q){
-                if(q.hasThrowable()||HostRuntime.context==null)return;
-                try{
-                    Bundle b=HostRuntime.config;
-                    try{b=HostRuntime.read();HostRuntime.config=b;}catch(Throwable temporarilyHidden){HostRuntime.log("LIVE_ROUTE_CONFIG_DEFERRED","install transparent router now; provider visibility can be established later");}
-                    PlaybackSafety.restore(b);
-                    LiveRouteState.update(b); // Install transparent live routing even before the user connects a DAC.
-                    android.content.pm.PackageInfo app=HostApp.requireCompatible(HostRuntime.context,b.getBoolean("compatibleOptIn"));
-                    long v=app.getLongVersionCode();
-                    Field f=q.thisObject.getClass().getDeclaredField("audioSink");f.setAccessible(true);Object old=f.get(q.thisObject);
-                    if(old!=null&&MemoryBridge.NAME.equals(old.getClass().getName()))return;
-                    if(old==null||!old.getClass().getName().equals("com.google.android.exoplayer2.audio.DefaultAudioSink"))throw new IllegalStateException("Unexpected/already-hooked sink");
-                    Object replacement=LiveAudioSink.create(q.thisObject,old,f.getType());f.set(q.thisObject,replacement);
-                    HostRuntime.report("已替换 Apple SVAudioRendererV2.audioSink 实时路由；versionCode="+v+"。等待 PCM/USB 权限，未宣称硬件验证成功。");
-                }catch(Throwable e){HostRuntime.report("没有接管输出："+e.getMessage()+"。请停止播放并检查设置；未启用 USB 接管；原版输出未被此检查强制阻断。");}
+        HostAudioCompatibility.Result discovered=HostAudioCompatibility.discover(p.classLoader);
+        int installed=0;
+        for(HostAudioCompatibility.Candidate candidate:discovered.candidates){
+            try{
+                java.util.Set<XC_MethodHook.Unhook> hooks=XposedBridge.hookAllConstructors(candidate.renderer,new XC_MethodHook(){
+                    protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable()&&HostRuntime.context!=null)installAudioRouter(candidate,q.thisObject);}
+                });
+                if(hooks!=null&&!hooks.isEmpty()){installed++;HostRuntime.log("RENDERER_CANDIDATE","class="+candidate.renderer.getName()+" sinkField="+candidate.sink.getName());}
+            }catch(Throwable e){HostRuntime.log("RENDERER_HOOK_REJECTED",candidate.renderer.getName()+" "+e.getClass().getSimpleName());}
+        }
+        HostRuntime.rendererCandidateAvailable=installed>0;
+        HostRuntime.rendererProbeComplete=true;
+        HostRuntime.audioCompatibilityError=installed>0?"":discovered.reason;
+        HostRuntime.log(installed>0?"AUDIO_COMPAT_PROBE_READY":"AUDIO_COMPAT_PROBE_UNAVAILABLE",
+            "candidates="+installed+" "+discovered.reason+"; unknown release labels use the same ABI checks");
+        RuntimeIdentity.liveRouteHook=installed>0;
+    }
+
+    private static void installAudioRouter(HostAudioCompatibility.Candidate candidate,Object renderer){
+        Object original=null;boolean replaced=false;
+        try{
+            Bundle b=HostRuntime.config;
+            try{b=HostRuntime.read();HostRuntime.applyConfiguration(b);}
+            catch(Throwable temporarilyHidden){HostRuntime.log("LIVE_ROUTE_CONFIG_DEFERRED","Installing a transparent router; provider may become visible later");}
+            android.content.pm.PackageInfo app=HostApp.requireInstalled(HostRuntime.context);
+            original=candidate.sink.get(renderer);
+            if(original!=null&&MemoryBridge.NAME.equals(original.getClass().getName()))return;
+            HostAudioCompatibility.requireOriginalSink(original,candidate.iface.getClassLoader());
+            Object replacement=LiveAudioSink.create(renderer,original,candidate.iface);
+            if(!candidate.sink.getType().isInstance(replacement))throw new IllegalStateException("AudioSink bridge type mismatch");
+            candidate.sink.set(renderer,replacement);
+            replaced=true;
+            if(candidate.sink.get(renderer)!=replacement)throw new IllegalStateException("AudioSink bridge was not retained");
+            String policy=Compatibility.supportPolicy(app.versionName,app.getLongVersionCode());
+            HostRuntime.log("AUDIO_COMPAT_ACCEPTED","release="+String.valueOf(app.versionName)+" code="+app.getLongVersionCode()+" policy="+policy+" renderer="+candidate.renderer.getSimpleName()+" field="+candidate.sink.getName());
+            HostRuntime.report("Apple 音频接口匹配，已安装透明实时路由；"+policy+"。USB 硬件输出仍需实际验证。");
+        }catch(Throwable e){
+            if(e instanceof VirtualMachineError||e instanceof ThreadDeath)throw (Error)e;
+            if(replaced)try{candidate.sink.set(renderer,original);}catch(Throwable rollback){HostRuntime.log("ROUTER_ROLLBACK_FAILED",rollback.getClass().getSimpleName());}
+            HostRuntime.log("AUDIO_COMPAT_REJECTED",candidate.renderer.getName()+" "+e.getClass().getSimpleName()+": "+e.getMessage()+"; original sink retained");
+            if(LiveRouteState.get().usb){
+                PlaybackSafety.trip("host_abi_mismatch",e,"USB requested but no verified Apple AudioSink; do not route to speaker");
             }
-        });
-        RuntimeIdentity.liveRouteHook=true;
+        }
     }
 }

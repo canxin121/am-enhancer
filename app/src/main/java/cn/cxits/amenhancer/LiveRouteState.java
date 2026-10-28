@@ -6,7 +6,7 @@ final class LiveRouteState {
     private static volatile State state=new State(false,-1,true);
     private LiveRouteState(){}
     static State get(){return state;}
-    static boolean blockSystemAudio(){State current=state;return !current.local&&HostRuntime.strictAdapterReady;}
+    static boolean blockSystemAudio(){State current=state;return !current.local&&(current.usb||HostRuntime.strictAdapterReady);}
     static void explicitStopNow(long revision){Bundle b=new Bundle();b.putString("mode","off");b.putBoolean("armed",false);b.putBoolean("faultBlocking",false);b.putLong("revision",revision);update(b);}
     static void update(Bundle b){
         if(b==null||!b.containsKey("revision"))return;

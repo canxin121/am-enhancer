@@ -17,6 +17,14 @@ public final class CompatibilityTests {
             check(Compatibility.isKnown("",code),"Empty version-name code fallback");
             check("versionCode".equals(Compatibility.matchBasis(null,code)),"Code fallback is visible");
         }
+        for(String version:new String[]{"4.9.8","5.0.0","5.2.0","6.0.0","6.5.4","6.6.0","7.0.0","7.1.1","8.0.0","9.9.9","6.5.2-mod",""}){
+            check(Compatibility.shouldAutoProbe(version,0),"New release may safely attempt a structural probe");
+            check("unverified_auto_probe".equals(Compatibility.supportPolicy(version,0)),"Unknown release is never reported as validated");
+        }
+        for(String version:new String[]{"4.9.7","5.1.1","6.5.2","6.5.3"}){
+            check("known_release_abi_checked".equals(Compatibility.supportPolicy(version,777777)),"Known release still needs a runtime ABI check");
+        }
+        check(Compatibility.shouldAutoProbe(null,0),"Absent version metadata is not an automatic hard rejection");
         check(!Compatibility.isKnown(null,777777),"Unknown nameless build not assumed compatible");
         check(!Compatibility.isKnown("",0),"No metadata is not compatibility");
         System.out.println("Compatibility policy: "+n+" assertions passed");

@@ -22,9 +22,9 @@ final class HostApp {
     }
     static PackageInfo requireCompatible(Context context,boolean allowUnknown){
         PackageInfo p=requireInstalled(context);
-        if(!Compatibility.isKnown(p.versionName,p.getLongVersionCode())&&!allowUnknown){
-            throw new IllegalStateException("已找到 Apple Music "+String.valueOf(p.versionName)+"（versionCode="+p.getLongVersionCode()+"），但此版本尚未静态适配。可在设置中明确开启“尝试其他版本”，仍须通过实际音频接口检查。");
-        }
+        // Do not reject a genuine installed Apple Music solely for a new versionCode/name.
+        // The host process validates the *actual* renderer and AudioSink ABI before any
+        // field is replaced. allowUnknown is kept for legacy callers, not as an unsafe bypass.
         return p;
     }
     static boolean ownsCallingUid(Context context,int callingUid){

@@ -38,7 +38,7 @@ final class HostSettingsService {
             return flow(context,"usb",device);
         }
         if("export".equals(op))return flow(context,"export","");
-        if("compatibility".equals(op)){ConfigProvider.prefs(context).edit().putBoolean("compatibleOptIn",input.getBoolean("allowUnknown",false)).apply();return provider.call("read",null,null);}
+        if("compatibility".equals(op)){return provider.call("read",null,null);} // Legacy toggle is unnecessary: safe ABI probing is automatic.
         if("detailed".equals(op)){Bundle options=new Bundle();options.putBoolean("detailed",input.getBoolean("enabled"));return provider.call("diagnosticOptions",null,options);}
         if("clearLogs".equals(op))return provider.call("diagnosticClear",null,null);
         if("logTail".equals(op))return provider.call("diagnosticTail",null,null);

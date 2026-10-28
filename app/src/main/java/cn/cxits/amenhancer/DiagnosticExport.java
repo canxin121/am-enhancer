@@ -18,7 +18,7 @@ final class DiagnosticExport {
         return out;
     }
     static JSONObject state(Bundle b)throws JSONException{
-        JSONObject out=selected(b,"mode","armed","leased","revision","outputConfigRevision","api","appleInstalled","appleVersion","appleCode","versionMatchBasis","hostSignaturePolicy","hookObserved","sinkObserved","faultBlocking","faultStage","faultSummary","faultAt","audioAgeMs","statusAgeMs","detailedUntil","logsBytes","logsDropped","logsWriteErrors");
+        JSONObject out=selected(b,"mode","armed","leased","revision","outputConfigRevision","api","appleInstalled","appleVersion","appleCode","versionMatchBasis","compatibilityPolicy","hostSignaturePolicy","hookObserved","sinkObserved","faultBlocking","faultStage","faultSummary","faultAt","audioAgeMs","statusAgeMs","detailedUntil","logsBytes","logsDropped","logsWriteErrors");
         out.put("audio",selected(b==null?null:b.getBundle("audio"),"sourceRate","sourceBits","outputRate","outputBits","resampled","outputConfigRevision","requestedOutputRate","outputRateFallback","outputSlotBytes","accepted","completed","delta","queued","gain","gainMode","playing","running","signalFrames","silenceFrames","peakPpm","hardwareState"));
         out.put("processing",selected(b==null?null:b.getBundle("processing"),"soundCheck","requestedGain","appliedGain","gainCapped","outputBitPerfectClaim","updatedMs"));
         out.put("usb_volume",selected(b==null?null:b.getBundle("usbVolume"),"ready","level","gain","sequence","connection","origin"));
