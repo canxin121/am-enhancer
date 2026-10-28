@@ -1,3 +1,21 @@
+# Current persistent USB auto policy and OS attach-to-launch
+
+Version **0.1.0 / 4008** and the original signing certificate are fixed. Exact cloud-signed APK SHA-256: `50c3b5e6eaaf083deac9c2c14cf4de404bfadbb2c519b772db3a8f21337ec184`.
+
+Build ID `7d9fc7dec5f840f67252de5be5b42ce835378b51061c78aec4584f73050bea3c`; source `a15c4f1fd3dd5c8cc36c4079505cf9db96f23187`; successful GitHub Actions run `40625182488`. Original local signing retained the cloud payload. No Android permission changes or native PCM/USB source changes; USB intent filter matches Audio Streaming only and attach activity defaults disabled.
+
+The two native Apple Sound Check-style toggles are independent: `usbAutoEnabled` persists after DAC removal/fault and remains true while waiting for next insertion; `launchAppleOnDacAttach` is separately user-opted and default false. An enabled activity registered for Android's USB_DEVICE_ATTACHED selection can wake the module even after the provider process exits. Apple Music is launched only after a real enumerated USB Audio Streaming DAC with system-granted permission, never for arbitrary intents and never auto-plays music. Rapid re-enumeration invalidates old instance-ID/permission nonce and clears transient lease without clearing the persistent switch.
+
+Exact signed APK instrumentation: API37 and API34 each passed USB attach/persistent mode/PackageManager33, native preferences/UI79, automatic output/manual formats174, native Apple settings63, original AudioTrack USB disable16; API37 additionally passed source PCM38521, four Apple version interfaces114, diagnostics463, renderer handoff250, live-route56, and76,593ms Android foreground/lock-screen/background95. All receipts match the exact signed APK hash. Pure USB track/hotplug policy passed1246 assertions and300 sequential track transitions.
+
+**Verification limit:** Android emulator does not have a physical USB DAC or the user's OEM-ROM USB chooser; the real USB device default-app chooser, actual Apple Music launch after DAC attach and analog output were not physically exercised. This is a verified implementation/real PackageManager fixture, not proof of behavior on every handset.
+
+Receipt: [usb-auto-attach.json](../verification/usb-auto-attach.json). Detailed behavior/consent boundaries: [USB_AUTO_ATTACH_AND_POLICY.md](USB_AUTO_ATTACH_AND_POLICY.md).
+
+Earlier verification below is historical.
+
+---
+
 # Current native-settings and immediate output-format release
 
 Version **0.1.0 / 4008**, original signing certificate. Exact signed APK SHA-256: `bacbd87aef06f6c69c219b14877e5adebc05bd90fae16084446f4d79b8814879`.
