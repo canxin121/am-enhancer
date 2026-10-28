@@ -11,7 +11,7 @@ import java.util.*;
 final class LogPanel {
  private final Activity activity;private final UiStyle style;private final TextView count;private final EditText search;private final ListView list;private final Rows adapter;
  private final ArrayList<LogEntry> visible=new ArrayList<>();private List<LogEntry> entries=Collections.emptyList();private final ArrayList<TextView> filters=new ArrayList<>();
- private String filter="全部",query="",lastTail="";private boolean disposed,loading;private long detailedUntil;private Dialog dialog,detailsDialog;private final Runnable poll=this::refresh;
+ private String filter="全部",query="",lastTail="";private boolean disposed,loading,firstRead=true;private long detailedUntil;private Dialog dialog,detailsDialog;private final Runnable poll=this::refresh;
  private LogPanel(Activity a){activity=a;style=new UiStyle(a);count=style.text("正在读取…",12,false);search=new EditText(a);list=new ListView(a);adapter=new Rows();}
  static Dialog show(Activity a){LogPanel panel=new LogPanel(a);return panel.open();}
  private Dialog open(){
@@ -30,7 +30,11 @@ final class LogPanel {
   count.setText(visible.size()+" 条 · 最新在上");TextView empty=dialog==null?null:dialog.getWindow().getDecorView().findViewWithTag("amhifi.log.empty");if(empty!=null)empty.setText(query.isEmpty()&&filter.equals("全部")?"暂无日志":"没有匹配记录");
   if(preserve&&first>0&&anchor!=null){for(int i=0;i<visible.size();i++)if(visible.get(i).key.equals(anchor)){list.setSelectionFromTop(i,offset);break;}}
  }
- private void refresh(){if(disposed||loading||!UiStyle.alive(activity))return;if(dialog==null||dialog.getWindow()==null||!dialog.getWindow().getDecorView().hasWindowFocus()){UiCalls.main.postDelayed(poll,1800);return;}loading=true;UiCalls.run(activity,"logTail",null,b->{loading=false;if(disposed)return;String tail=b.getString("tail","");if(!tail.equals(lastTail)){lastTail=tail;entries=LogEntry.parse(tail);applyFilter(true);}UiCalls.main.postDelayed(poll,1800);},e->{loading=false;if(disposed)return;count.setText("读取失败，稍后重试");UiCalls.main.postDelayed(poll,4000);});}
+ private void refresh(){if(disposed||loading||!UiStyle.alive(activity))return;if(dialog==null||!dialog.isShowing()||dialog.getWindow()==null)return;
+  // The first visible log panel must load once even if Android has not yet delivered
+  // window focus; subsequent 1.8s polling is restricted to the foreground dialog.
+  if(!firstRead&&!dialog.getWindow().getDecorView().hasWindowFocus()){UiCalls.main.postDelayed(poll,1800);return;}
+  firstRead=false;loading=true;UiCalls.run(activity,"logTail",null,b->{loading=false;if(disposed)return;String tail=b.getString("tail","");if(!tail.equals(lastTail)){lastTail=tail;entries=LogEntry.parse(tail);applyFilter(true);}UiCalls.main.postDelayed(poll,1800);},e->{loading=false;if(disposed)return;count.setText("读取失败，稍后重试");UiCalls.main.postDelayed(poll,4000);});}
  private void export(){if(disposed)return;new AlertDialog.Builder(activity).setTitle("导出日志").setMessage("包含设备和播放诊断，不含歌曲音频。").setNegativeButton("取消",null).setPositiveButton("保存",(d,w)->UiCalls.run(activity,"export",null,b->{try{PendingIntent p=b.getParcelable("action");if(p==null)throw new IllegalStateException("未创建保存请求");HostUiLaunch.send(activity,p);}catch(Throwable error){message("无法导出",error.getMessage());}},e->message("无法导出",e.getMessage()))).show();}
  private void more(View anchor){PopupMenu menu=new PopupMenu(activity,anchor);menu.getMenu().add(0,1,0,"立即刷新");menu.getMenu().add(0,2,1,"详细记录 15 分钟").setCheckable(true).setChecked(detailedUntil>System.currentTimeMillis());menu.getMenu().add(0,3,2,"复制诊断摘要");menu.getMenu().add(0,4,3,"清除日志");menu.getMenu().add(0,5,4,"兼容性");menu.getMenu().add(0,6,5,"构建 "+BuildStamp.ID.substring(0,8)).setEnabled(false);menu.setOnMenuItemClickListener(item->{switch(item.getItemId()){
   case 1:UiCalls.main.removeCallbacks(poll);refresh();return true;

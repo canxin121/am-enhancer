@@ -19,7 +19,7 @@ final class ConnectionActions {
         synchronized(CONFIG_LOCK){
             if(automatic&&!p.getBoolean("usbAutoEnabled",false))return;
             p.edit().putString("pendingDevice",device.getDeviceName()).putString("pendingNonce",nonce)
-                .putLong("pendingAt",System.currentTimeMillis()).putBoolean("pendingHardwareConfirmed",true)
+                .putLong("pendingAt",System.currentTimeMillis()).putInt("pendingUsbDeviceId",device.getDeviceId()).putBoolean("pendingHardwareConfirmed",true)
                 .putBoolean("pendingAutomatic",automatic).commit();
         }
         UsbManager u=(UsbManager)c.getSystemService(Context.USB_SERVICE);
@@ -36,7 +36,7 @@ final class ConnectionActions {
     static void arm(Context c,UsbDevice d,String nonce){
         validateApple(c);SharedPreferences p=ConfigProvider.prefs(c);UsbManager u=(UsbManager)c.getSystemService(Context.USB_SERVICE);
         long age=System.currentTimeMillis()-p.getLong("pendingAt",0);
-        if(!nonce.equals(p.getString("pendingNonce",""))||!d.getDeviceName().equals(p.getString("pendingDevice",""))||age<0||age>300000||!p.getBoolean("pendingHardwareConfirmed",false)||!u.hasPermission(d))throw new SecurityException("USB 授权已失效，请重新选择设备。");
+        if(!nonce.equals(p.getString("pendingNonce",""))||!d.getDeviceName().equals(p.getString("pendingDevice",""))||age<0||age>300000||!p.getBoolean("pendingHardwareConfirmed",false)||(p.contains("pendingUsbDeviceId")&&p.getInt("pendingUsbDeviceId",-1)!=d.getDeviceId())||!u.hasPermission(d))throw new SecurityException("USB 授权已失效，请重新选择设备。");
         UsbDeviceConnection con=u.openDevice(d);if(con==null)throw new IllegalStateException("USB 设备无法打开。");
         String fingerprint;try{byte[] bytes=con.getRawDescriptors();if(bytes==null||bytes.length<18)throw new IllegalStateException("USB 描述符不完整。");fingerprint=ConfigProvider.digest(bytes);}finally{con.close();}
         synchronized(CONFIG_LOCK){
@@ -44,8 +44,8 @@ final class ConnectionActions {
             if(!nonce.equals(p.getString("pendingNonce",""))||!p.getBoolean("pendingHardwareConfirmed",false))throw new SecurityException("授权请求已取消，请重新选择设备。");
         SharedPreferences.Editor configuration=p.edit();UsbVolumeBroker.armPreferences(configuration,p,fingerprint);
         configuration.putString("mode","usb").putBoolean("armed",true).putBoolean("hardwareConfirmed",true).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt")
-            .putString("device",d.getDeviceName()).putString("identity",fingerprint).putString("preferredUsbFamily",AutomaticUsb.family(d)).putString("autoUsbState","ready")
-            .putLong("revision",p.getLong("revision",0)+1).remove("pendingAutomatic").remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").apply();
+            .putString("device",d.getDeviceName()).putInt("deviceInstance",d.getDeviceId()).putString("identity",fingerprint).putString("preferredUsbFamily",AutomaticUsb.family(d)).putString("autoUsbState","ready")
+            .putLong("revision",p.getLong("revision",0)+1).remove("pendingAutomatic").remove("pendingNonce").remove("pendingDevice").remove("pendingUsbDeviceId").remove("pendingAt").remove("pendingHardwareConfirmed").apply();
         }
         c.grantUriPermission(ConfigProvider.HOST,ConfigProvider.URI,Intent.FLAG_GRANT_READ_URI_PERMISSION);
         note(c,"USB 已授权。正在切换当前播放输出，无需重启 Apple Music，等待输出接管。");

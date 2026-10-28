@@ -11,14 +11,15 @@ final class AppleSettings {
  static void paused(Object fragment){Page p=pages.get(fragment);if(p!=null)p.pause();}
  static void closed(Object fragment){Page p=pages.remove(fragment);if(p!=null)p.close();}
  static final class Page {
-  final WeakReference<Activity> activity;final ApplePreferences api;final Object root,section,device,output,quality,logs,formats;final AtomicBoolean loading=new AtomicBoolean();
+  final WeakReference<Activity> activity;final ApplePreferences api;final Object root,section,device,launchApple,output,quality,logs,formats;final AtomicBoolean loading=new AtomicBoolean();
   WeakReference<Object> fragment=new WeakReference<>(null);Bundle state=Bundle.EMPTY;Dialog visibleDialog;boolean resumed,closed,needsAccess,busy;
   final Runnable poll=new Runnable(){public void run(){if(!resumed||closed)return;Object owner=fragment.get();if(owner!=null&&!attached(owner)){AppleSettings.closed(owner);AppleSettings.opened(owner);return;}refresh();UiCalls.main.postDelayed(this,1400);}};
   Page(Activity a,ApplePreferences api,Object root)throws Exception{
    activity=new WeakReference<>(a);this.api=api;this.root=root;Context c=api.context(root);Object previous=api.find.invoke(root,CATEGORY);if(previous!=null)api.remove.invoke(root,previous);
    section=api.category(c,CATEGORY,"USB HiFi",api.insertionOrder(root,c));device=api.switchItem(c,root,CATEGORY+".usb","USB 独占",0,this::toggle);
-   output=api.item(c,CATEGORY+".device","输出设备",1,this::devices);quality=api.item(c,CATEGORY+".quality","音频信息",2,this::quality);logs=api.item(c,CATEGORY+".logs","日志",4,this::logs);formats=api.item(c,CATEGORY+".formats","输出规格",3,()->{Activity owner=alive();if(owner!=null)OutputSettingsPanel.show(owner);});
-   api.add.invoke(root,section);for(Object row:new Object[]{device,output,quality,formats,logs})api.add.invoke(section,row);api.summary(device,"连接 DAC 时自动切换");api.summary(output,"自动选择已连接的 DAC");api.summary(quality,"点击查看音源与输出");api.summary(logs,"查看与导出");Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
+   launchApple=api.switchItem(c,root,CATEGORY+".launchApple","连接 DAC 时打开 Apple Music",1,this::toggleLaunchApple);
+   output=api.item(c,CATEGORY+".device","输出设备",2,this::devices);quality=api.item(c,CATEGORY+".quality","音频信息",3,this::quality);logs=api.item(c,CATEGORY+".logs","日志",5,this::logs);formats=api.item(c,CATEGORY+".formats","输出规格",4,()->{Activity owner=alive();if(owner!=null)OutputSettingsPanel.show(owner);});
+   api.add.invoke(root,section);for(Object row:new Object[]{device,launchApple,output,quality,formats,logs})api.add.invoke(section,row);api.summary(device,"连接 DAC 时自动切换");api.summary(launchApple,"由 Android 询问打开方式，选择‘始终’可默认打开");api.summary(output,"自动选择已连接的 DAC");api.summary(quality,"点击查看音源与输出");api.summary(logs,"查看与导出");Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
   }
   boolean attached(Object owner){try{return api.root(owner)==root&&api.find.invoke(root,CATEGORY)==section;}catch(Throwable e){return false;}}
   Activity alive(){Activity a=activity.get();return UiStyle.alive(a)?a:null;}
@@ -27,12 +28,18 @@ final class AppleSettings {
   void close(){closed=true;pause();if(visibleDialog!=null){visibleDialog.dismiss();visibleDialog=null;}try{api.remove.invoke(root,section);}catch(Exception ignored){}}
   void refresh(){Activity a=alive();if(a==null||!loading.compareAndSet(false,true))return;UiCalls.run(a,"state",null,b->{loading.set(false);if(closed)return;state=b;needsAccess=false;render();},e->{loading.set(false);if(closed)return;needsAccess=ModuleAccess.unavailable(e);api.summary(device,needsAccess?"点击连接模块":"读取失败，点击重试");});}
   boolean desiredOn(){return state.getBoolean("usbAutoEnabled",false);}
-  void render(){try{api.checked(device,desiredOn());}catch(Exception e){HostRuntime.log("NATIVE_SWITCH_RENDER_FAILED",e.getClass().getSimpleName());}api.enabled(device,!busy);api.enabled(output,!busy);
+  void render(){try{api.checked(device,desiredOn());api.checked(launchApple,state.getBoolean(UsbAttachLaunchPolicy.PREF_LAUNCH,false));}catch(Exception e){HostRuntime.log("NATIVE_SWITCH_RENDER_FAILED",e.getClass().getSimpleName());}api.enabled(device,!busy);api.enabled(launchApple,!busy);api.enabled(output,!busy);
+   api.summary(launchApple,state.getBoolean(UsbAttachLaunchPolicy.PREF_LAUNCH,false)?"已开启 · 由 Android 处理 USB 接入并打开 Apple Music":"已关闭 · 仅使用当前的 USB 音频选项");
    String summary=busy?"正在处理…":state.getBoolean("faultBlocking")?"输出已暂停，查看日志":state.getBoolean("leased")?"已连接，直接输出":desiredOn()?automaticStatus(state):"关闭时使用系统输出";api.summary(device,summary);
    String selected="自动选择已连接的 DAC";ArrayList<Bundle> list=state.getParcelableArrayList("usbDevices");if(list!=null)for(Bundle d:list)if(d.getString("id","").equals(state.getString("device","")))selected=UiStyle.clean(d.getString("name","USB DAC"),65);api.summary(output,selected.equals("未选择设备")?"自动选择已连接的 DAC":selected);api.summary(quality,new AudioInfoModel(state).summary);api.summary(logs,"查看与导出");Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
   }
   void task(String op,Bundle extras,java.util.function.Consumer<Bundle> done){Activity a=alive();if(a==null)return;UiCalls.run(a,op,extras,b->{if(closed)return;busy=false;if(done!=null)done.accept(b);refresh();},e->{busy=false;render();if(ModuleAccess.unavailable(e)){needsAccess=true;connectService();}else message("操作未完成",UiStyle.clean(e.getMessage(),300));});}
   static String automaticStatus(Bundle b){String status=b.getString("autoUsbState","");if("permission".equals(status))return "等待系统 USB 授权";if("permission_denied".equals(status))return "未授权，可在音频信息的设置中重试";return "已开启，连接 DAC 后自动切换";}
+  void toggleLaunchApple(boolean on){
+   if(busy||closed)return;if(needsAccess){connectService();return;}
+   busy=true;render();Bundle options=new Bundle();options.putBoolean("enabled",on);
+   task("autoLaunchApple",options,b->{state=b;render();});
+  }
   void toggle(boolean on){if(busy||closed)return;if(needsAccess){connectService();return;}Activity a=alive();if(a==null)return;busy=true;render();AutomaticUsbUi.set(a,on,state,b->{busy=false;state=b;render();refresh();},()->{busy=false;render();},e->{busy=false;render();message("操作未完成",e.getMessage());});}
   void devices(){if(busy||alive()==null)return;if(needsAccess){connectService();return;}task("retryUsb",null,b->{state=b;render();if(!desiredOn())message("输出设备","开启 USB 独占后自动选择已连接的 DAC。");else if(!b.getBoolean("armed")&&"waiting".equals(b.getString("autoUsbState")))message("等待设备","插入 DAC 后自动连接，无需重新开启开关。");});}
   void confirmDevice(Bundle dev){Activity a=alive();if(a==null)return;UiStyle s=new UiStyle(a);LinearLayout body=s.column();body.setPadding(s.dp(24),s.dp(4),s.dp(24),0);TextView note=s.text("先摘下耳机，并调低 DAC 音量。",15,false);body.addView(note);CheckBox safe=new CheckBox(a);safe.setText("已确认低音量");safe.setMinHeight(s.dp(48));body.addView(safe);

@@ -10,6 +10,12 @@
   <meta-data android:name="xposedscope" android:resource="@array/xposed_scope"/>
   <activity android:name=".HostBootstrapActivity" android:exported="true" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <activity android:name=".SettingsBridgeActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+  <!-- Disabled until the user enables auto USB or optional Apple Music launch in native settings. -->
+  <activity android:name=".UsbAutoAttachActivity" android:label="AM HiFi · USB DAC" android:exported="true" android:enabled="false"
+    android:excludeFromRecents="true" android:launchMode="singleTop" android:theme="@android:style/Theme.Translucent.NoTitleBar">
+    <intent-filter><action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/></intent-filter>
+    <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/usb_audio_device_filter"/>
+  </activity>
   <receiver android:name=".UsbPermissionReceiver" android:exported="false"/>
   <provider android:name=".ConfigProvider" android:authorities="org.research.amhifi.config" android:exported="true" android:grantUriPermissions="true"/>
  </application>

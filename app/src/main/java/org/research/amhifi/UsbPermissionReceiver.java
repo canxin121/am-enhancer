@@ -8,7 +8,7 @@ public final class UsbPermissionReceiver extends BroadcastReceiver {
         try{UsbDevice d=i.getParcelableExtra(UsbManager.EXTRA_DEVICE);String n=i.getStringExtra("nonce");
             if(d==null||n==null||!n.equals(ConfigProvider.prefs(c).getString("pendingNonce","")))return;
             if(!i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED,false)||!((UsbManager)c.getSystemService(Context.USB_SERVICE)).hasPermission(d)){
-                ConfigProvider.prefs(c).edit().remove("pendingNonce").remove("pendingDevice").remove("pendingAt").remove("pendingHardwareConfirmed").apply();
+                ConfigProvider.prefs(c).edit().remove("pendingNonce").remove("pendingDevice").remove("pendingUsbDeviceId").remove("pendingAt").remove("pendingHardwareConfirmed").apply();
                 ConfigProvider.prefs(c).edit().putString("autoUsbState","permission_denied").apply();ConnectionActions.note(c,"USB 未授权；自动连接开关保留，当前输出不变。");return;
             }
             armLater(c,d,n);
