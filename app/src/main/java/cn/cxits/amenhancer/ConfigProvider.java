@@ -49,7 +49,7 @@ public final class ConfigProvider extends ContentProvider {
             migration.edit().putInt("hostSettingsSchema",1).putString("mode","off").putBoolean("armed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",migration.getLong("revision",0)+1).commit();
             logs.record("HOST_SETTINGS_MIGRATION","settings moved into Apple Music; previous output safely disarmed; public version pinned 0.1.0","I","module",android.os.Process.myUid(),android.os.Process.myPid());
         }
-        configListener=(preferences,key)->{if("revision".equals(key)||"armed".equals(key)||"mode".equals(key)||"faultBlocking".equals(key)||"usbAutoEnabled".equals(key))getContext().getContentResolver().notifyChange(URI,null);};
+        configListener=(preferences,key)->{if("revision".equals(key)||"armed".equals(key)||"mode".equals(key)||"faultBlocking".equals(key)||"usbAutoEnabled".equals(key)||ContentLanguagePreferences.REVISION.equals(key))getContext().getContentResolver().notifyChange(URI,null);};
         prefs(getContext()).registerOnSharedPreferenceChangeListener(configListener);
         if(!migration.contains("usbAutoEnabled")){migration.edit().putBoolean("usbAutoEnabled",priorUsbIntent).putBoolean("autoSafetyApproved",priorSafetyApproval).commit();logs.record("USB_AUTO_INTENT_MIGRATED","enabled="+priorUsbIntent+" transient route may be safely off after upgrade","I","module",android.os.Process.myUid(),android.os.Process.myPid());}
         if(migration.getInt("rendererHandoffSchema",0)<1){String detail=migration.getString("faultDetail","");SharedPreferences.Editor upgrade=migration.edit().putInt("rendererHandoffSchema",1);if(migration.getBoolean("faultBlocking",false)&&(detail.contains("Another renderer/process already owns the DAC")||detail.contains("USB detached; re-arm required"))){upgrade.putString("mode","off").putBoolean("armed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",migration.getLong("revision",0)+1);logs.record("RECOVERABLE_USB_FAULT_MIGRATED","old renderer-contention/detach latch cleared; desired automatic policy retained","I","module",android.os.Process.myUid(),android.os.Process.myPid());}upgrade.commit();}
@@ -137,6 +137,7 @@ public final class ConfigProvider extends ContentProvider {
     private Bundle settings(){
         SharedPreferences p=prefs(getContext());Bundle b=new Bundle();
         b.putBundle("outputPreferences",OutputPreferences.read(p).bundle());b.putLong("outputConfigRevision",p.getLong("outputConfigRevision",0));
+        b.putBundle("contentLanguages",ContentLanguagePreferences.read(p));
         b.putBoolean("usbAutoEnabled",p.getBoolean("usbAutoEnabled",false));b.putBoolean("autoSafetyApproved",p.getBoolean("autoSafetyApproved",false));b.putString("autoUsbState",p.getString("autoUsbState","off"));
         b.putString("mode",p.getString("mode","off"));b.putBoolean("armed",p.getBoolean("armed",false));
         b.putBoolean("hardwareConfirmed",p.getBoolean("hardwareConfirmed",false));

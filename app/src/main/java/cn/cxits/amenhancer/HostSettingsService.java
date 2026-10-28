@@ -29,6 +29,10 @@ final class HostSettingsService {
             Bundle out=new Bundle();out.putParcelable("action",EnhancerUpdateInstaller.issue(context,mode));return out;
         }
         if("outputPreferences".equals(op))return provider.configureOutput(input);
+        if("contentLanguages".equals(op)){
+            ContentLanguagePreferences.save(ConfigProvider.prefs(context),input);
+            return provider.call("read",null,null);
+        }
         if("automaticUsb".equals(op))return provider.configureAutomatic(input);
         if("retryUsb".equals(op))return provider.retryAutomatic();
         if("stop".equals(op))return provider.call("stop",null,null);

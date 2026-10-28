@@ -56,6 +56,25 @@ public final class AndroidChecks extends Instrumentation {
         boolean matched=false;
         for(Object candidate:candidates){Field type=candidate.getClass().getDeclaredField("renderer");type.setAccessible(true);if(type.get(candidate)==renderer)matched=true;}
         check(matched,"runtime automatic renderer/guard discovery accepts real host "+version);
+        // Content language hooks must only attach when the real catalog and lyric
+        // contracts exist on each Apple version; they never hook Locale globally.
+        Class<?> metadataBuilder=Class.forName("com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd$Builder",false,cl);
+        Class<?> metadataModel=Class.forName("com.apple.android.music.mediaapi.models.MediaEntity",false,cl);
+        check(metadataModel.getMethod("getHref").getReturnType()==String.class,
+              "catalog API href differs from public/share URL and is inspectable "+version);
+        Field metadataEntity=metadataBuilder.getDeclaredField("mediaEntity");
+        Field metadataParams=metadataBuilder.getDeclaredField("urlQueryParams");
+        Field metadataUrl=metadataBuilder.getDeclaredField("url");
+        check(java.util.Map.class.isAssignableFrom(metadataParams.getType())&&metadataUrl.getType()==String.class&&
+              metadataEntity.getType().getName().equals("com.apple.android.music.mediaapi.models.MediaEntity"),
+              "catalog media-query localization boundary exists "+version);
+        check(metadataBuilder.getDeclaredMethod("build").getReturnType().getName().equals("com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd"),
+              "catalog builder return ABI verified "+version);
+        Class<?> lyricModel=Class.forName("com.apple.android.music.player.viewmodel.PlayerLyricsViewModel",false,cl);
+        check(lyricModel.getDeclaredField("currentSystemLyricsLanguage").getType()==String.class&&
+              lyricModel.getDeclaredMethod("getCurrentSystemLyricsLanguage").getReturnType()==String.class&&
+              lyricModel.getDeclaredMethod("setCurrentSystemLyricsLanguage",String.class).getReturnType()==void.class,
+              "official lyric-language target field and accessors verified "+version);
         // Exercise native-settings ABI discovery against each real APK classloader,
         // without installing/signing a fake Apple package or running actual playback.
         Class<?> preferences=Class.forName("cn.cxits.amenhancer.ApplePreferences",false,c.getClassLoader());

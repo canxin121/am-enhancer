@@ -6,25 +6,25 @@ final class AppleSettings {
  static final String CATEGORY="cn.cxits.amenhancer.settings";
  private static final Map<Object,Page> pages=Collections.synchronizedMap(new WeakHashMap<>());
  private AppleSettings(){}
- static Bundle request(Context c,String op,Bundle input){Bundle command=input==null?new Bundle():new Bundle(input);command.putString("op",op);ModuleAccess.call(c,"runtimeHello",RuntimeIdentity.hello());Bundle value=ModuleAccess.call(c,"hostSettings",command);if("stop".equals(op)||"automaticUsb".equals(op))HostRuntime.applyConfiguration(value);return value;}
+ static Bundle request(Context c,String op,Bundle input){Bundle command=input==null?new Bundle():new Bundle(input);command.putString("op",op);ModuleAccess.call(c,"runtimeHello",RuntimeIdentity.hello());Bundle value=ModuleAccess.call(c,"hostSettings",command);if("stop".equals(op)||"automaticUsb".equals(op)||"contentLanguages".equals(op))HostRuntime.applyConfiguration(value);return value;}
  static void opened(Object fragment){try{Page old=pages.get(fragment);if(old!=null&&old.attached(fragment)){old.resume();return;}if(old!=null){old.close();pages.remove(fragment);}ApplePreferences api=new ApplePreferences(fragment.getClass().getClassLoader());Object root=api.root(fragment);if(root==null)return;Activity a=(Activity)fragment.getClass().getMethod("getActivity").invoke(fragment);if(!UiStyle.alive(a))return;Page p=new Page(a,api,root);p.fragment=new WeakReference<>(fragment);pages.put(fragment,p);p.resume();}catch(Throwable e){HostRuntime.log("HOST_SETTINGS_UNSUPPORTED",e.getClass().getSimpleName()+": "+e.getMessage());}}
  static void paused(Object fragment){Page p=pages.get(fragment);if(p!=null)p.pause();}
  static void closed(Object fragment){Page p=pages.remove(fragment);if(p!=null)p.close();}
  static final class Page {
-  final WeakReference<Activity> activity;final ApplePreferences api;final Object root,section,device,output,quality,logs,formats,checkUpdate,installUpdate,projectGithub,releaseGithub,authorGithub,blog;final AtomicBoolean loading=new AtomicBoolean();
+  final WeakReference<Activity> activity;final ApplePreferences api;final Object root,section,device,output,quality,logs,formats,contentLanguages,checkUpdate,installUpdate,projectGithub,releaseGithub,authorGithub,blog;final AtomicBoolean loading=new AtomicBoolean();
   WeakReference<Object> fragment=new WeakReference<>(null);Bundle state=Bundle.EMPTY;Dialog visibleDialog;boolean resumed,closed,needsAccess,busy;
   final Runnable poll=new Runnable(){public void run(){if(!resumed||closed)return;Object owner=fragment.get();if(owner!=null&&!attached(owner)){AppleSettings.closed(owner);AppleSettings.opened(owner);return;}refresh();UiCalls.main.postDelayed(this,1400);}};
   Page(Activity a,ApplePreferences api,Object root)throws Exception{
    activity=new WeakReference<>(a);this.api=api;this.root=root;Context c=api.context(root);Object previous=api.find.invoke(root,CATEGORY);if(previous!=null)api.remove.invoke(root,previous);
    section=api.category(c,CATEGORY,"AM Enhancer",api.insertionOrder(root,c));device=api.switchItem(c,root,CATEGORY+".usb","USB 独占",0,this::toggle);
-   output=api.item(c,CATEGORY+".device","输出设备",1,this::devices);quality=api.item(c,CATEGORY+".quality","音频信息",2,this::quality);logs=api.item(c,CATEGORY+".logs","日志",4,this::logs);formats=api.item(c,CATEGORY+".formats","输出规格",3,()->{Activity owner=alive();if(owner!=null)OutputSettingsPanel.show(owner);});
-   checkUpdate=api.item(c,CATEGORY+".checkUpdate","检查更新",5,this::checkForUpdates);
-   installUpdate=api.item(c,CATEGORY+".installUpdate","安装更新",6,()->openUpdater("local"));
-   projectGithub=api.item(c,CATEGORY+".projectGithub","项目 GitHub",7,()->openLink(EnhancerUpdateChannel.PROJECT_REPO));
-   releaseGithub=api.item(c,CATEGORY+".releaseGithub","APK 发布仓库",8,()->openLink(EnhancerUpdateChannel.PUBLIC_REPO));
-   authorGithub=api.item(c,CATEGORY+".authorGithub","作者 GitHub",9,()->openLink(EnhancerUpdateChannel.AUTHOR));
-   blog=api.item(c,CATEGORY+".blog","作者博客",10,()->openLink(EnhancerUpdateChannel.BLOG));
-   api.add.invoke(root,section);for(Object row:new Object[]{device,output,quality,formats,logs,checkUpdate,installUpdate,projectGithub,releaseGithub,authorGithub,blog})api.add.invoke(section,row);api.summary(device,"自动接管 DAC · 默认启动由 Android USB 弹窗决定");api.summary(output,"自动选择已连接的 DAC");api.summary(quality,"点击查看音源与输出");api.summary(logs,"查看与导出");
+   output=api.item(c,CATEGORY+".device","输出设备",1,this::devices);quality=api.item(c,CATEGORY+".quality","音频信息",2,this::quality);logs=api.item(c,CATEGORY+".logs","日志",5,this::logs);contentLanguages=api.item(c,CATEGORY+".contentLanguages","音乐内容语言",4,this::contentLanguages);formats=api.item(c,CATEGORY+".formats","输出规格",3,()->{Activity owner=alive();if(owner!=null)OutputSettingsPanel.show(owner);});
+   checkUpdate=api.item(c,CATEGORY+".checkUpdate","检查更新",6,this::checkForUpdates);
+   installUpdate=api.item(c,CATEGORY+".installUpdate","安装更新",7,()->openUpdater("local"));
+   projectGithub=api.item(c,CATEGORY+".projectGithub","项目 GitHub",8,()->openLink(EnhancerUpdateChannel.PROJECT_REPO));
+   releaseGithub=api.item(c,CATEGORY+".releaseGithub","APK 发布仓库",9,()->openLink(EnhancerUpdateChannel.PUBLIC_REPO));
+   authorGithub=api.item(c,CATEGORY+".authorGithub","作者 GitHub",10,()->openLink(EnhancerUpdateChannel.AUTHOR));
+   blog=api.item(c,CATEGORY+".blog","作者博客",11,()->openLink(EnhancerUpdateChannel.BLOG));
+   api.add.invoke(root,section);for(Object row:new Object[]{device,output,quality,formats,contentLanguages,logs,checkUpdate,installUpdate,projectGithub,releaseGithub,authorGithub,blog})api.add.invoke(section,row);api.summary(device,"自动接管 DAC · 默认启动由 Android USB 弹窗决定");api.summary(output,"自动选择已连接的 DAC");api.summary(quality,"点击查看音源与输出");api.summary(logs,"查看与导出");api.summary(contentLanguages,ContentLanguagePanel.summary(state));
    api.summary(checkUpdate,"当前 0.1.0 · 检查签名发布通道");api.summary(installUpdate,"选择 APK 并验证签名后安装");
    api.summary(projectGithub,"github.com/canxin121/am-enhancer · 私有源码");api.summary(releaseGithub,"github.com/canxin121/am-enhancer-releases · 公开 APK");api.summary(authorGithub,"github.com/canxin121");api.summary(blog,"blog.cxits.cn");
    Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
@@ -38,7 +38,7 @@ final class AppleSettings {
   boolean desiredOn(){return state.getBoolean("usbAutoEnabled",false);}
   void render(){try{api.checked(device,desiredOn());}catch(Exception e){HostRuntime.log("NATIVE_SWITCH_RENDER_FAILED",e.getClass().getSimpleName());}api.enabled(device,!busy);api.enabled(output,!busy);
    String summary=busy?"正在处理…":state.getBoolean("faultBlocking")?"输出已暂停，查看日志":state.getBoolean("leased")?"已连接，直接输出":desiredOn()?automaticStatus(state):"关闭时使用系统输出";api.summary(device,summary);
-   String selected="自动选择已连接的 DAC";ArrayList<Bundle> list=state.getParcelableArrayList("usbDevices");if(list!=null)for(Bundle d:list)if(d.getString("id","").equals(state.getString("device","")))selected=UiStyle.clean(d.getString("name","USB DAC"),65);api.summary(output,selected.equals("未选择设备")?"自动选择已连接的 DAC":selected);api.summary(quality,new AudioInfoModel(state).summary);api.summary(logs,"查看与导出");Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
+   String selected="自动选择已连接的 DAC";ArrayList<Bundle> list=state.getParcelableArrayList("usbDevices");if(list!=null)for(Bundle d:list)if(d.getString("id","").equals(state.getString("device","")))selected=UiStyle.clean(d.getString("name","USB DAC"),65);api.summary(output,selected.equals("未选择设备")?"自动选择已连接的 DAC":selected);api.summary(quality,new AudioInfoModel(state).summary);api.summary(logs,"查看与导出");api.summary(contentLanguages,ContentLanguagePanel.summary(state));Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
   }
   void task(String op,Bundle extras,java.util.function.Consumer<Bundle> done){Activity a=alive();if(a==null)return;UiCalls.run(a,op,extras,b->{if(closed)return;busy=false;if(done!=null)done.accept(b);refresh();},e->{busy=false;render();if(ModuleAccess.unavailable(e)){needsAccess=true;connectService();}else message("操作未完成",UiStyle.clean(e.getMessage(),300));});}
   static String automaticStatus(Bundle b){String status=b.getString("autoUsbState","");if("permission".equals(status))return "等待系统 USB 授权";if("permission_denied".equals(status))return "未授权，可在音频信息的设置中重试";return "已开启，连接 DAC 后自动切换";}
@@ -93,6 +93,7 @@ final class AppleSettings {
      .setPositiveButton(positive,(dialog,which)->openUpdater(newer?"remote":"local")).show();
    },error->{api.summary(checkUpdate,"检查失败，点击重试");message("检查更新失败",UiStyle.clean(error.getMessage(),250));});
   }
+  void contentLanguages(){if(needsAccess){connectService();return;}Activity a=alive();if(a!=null)visibleDialog=ContentLanguagePanel.show(a,state,b->{state=b;render();});}
   void quality(){Activity a=alive();if(a!=null)visibleDialog=AudioInfoPanel.show(a,state);}
   void logs(){if(needsAccess){connectService();return;}Activity a=alive();if(a!=null)visibleDialog=LogPanel.show(a);}
   void message(String title,String value){Activity a=alive();if(a!=null)visibleDialog=new AlertDialog.Builder(a).setTitle(title).setMessage(value).setPositiveButton("知道了",null).show();}

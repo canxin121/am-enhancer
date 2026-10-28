@@ -37,6 +37,8 @@ javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amen
 java -cp build/test-java cn.cxits.amenhancer.CompatibilityTests
 javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/RendererCompatibility.java tests/RendererCompatibilityTests.java
 java -cp build/test-java cn.cxits.amenhancer.RendererCompatibilityTests
+javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguagePolicy.java tests/ContentLanguagePolicyTests.java
+java -cp build/test-java cn.cxits.amenhancer.ContentLanguagePolicyTests
 javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/FailureLatch.java tests/FailureLatchTests.java
 java -cp build/test-java cn.cxits.amenhancer.FailureLatchTests
 cmake -S native -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Debug

@@ -68,7 +68,7 @@ final class HostRuntime {
     static synchronized void applyConfiguration(Bundle next){
         if(next==null)return;
         if(next.containsKey("revision")&&next.getLong("revision")<LiveRouteState.get().revision)return;
-        config=next;LiveRouteState.update(next);PlaybackSafety.restore(next);UsbVolumeController.onConfig(next);
+        config=next;ContentLanguageHooks.onConfig(next);LiveRouteState.update(next);PlaybackSafety.restore(next);UsbVolumeController.onConfig(next);
         // A new/unknown Apple release with no matching renderer must never silently play
         // through the speaker after USB has been selected. Keep user intent, but fault/pause.
         if(rendererProbeComplete&&!rendererCandidateAvailable&&LiveRouteState.get().usb&&!PlaybackSafety.blocked())

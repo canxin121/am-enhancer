@@ -13,6 +13,9 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         if(!ConfigProvider.HOST.equals(p.packageName))return;
         HostRuntime.moduleApk=apkPath;
         HostRuntime.log("HOOK_LOADED","0.1.0 build="+BuildStamp.ID+" commit="+BuildStamp.COMMIT+" protocol="+BuildStamp.PROTOCOL+" process="+p.processName);
+        // Content metadata/lyrics language hooks are host-scoped and do not change
+        // Android Locale, subscription storefront or audio playback internals.
+        ContentLanguageHooks.install(p.classLoader);
         XposedHelpers.findAndHookMethod(Application.class,"attach",Context.class,new XC_MethodHook(){
             protected void afterHookedMethod(MethodHookParam q){
                 if(q.hasThrowable())return;HostRuntime.context=(Context)q.args[0];
