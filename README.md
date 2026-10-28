@@ -28,9 +28,9 @@ USB独占播放现在按真实生命周期登记到Android AudioService的extern
 
 当前修订修复退出后原版sink被held阻断、无法预填缓冲导致的无声等待。Apple设置点击一次“关闭USB独占”即释放设备并恢复本地媒体音量；暂停一次避免外放，点原播放键即可走系统当前输出，无需重开Apple Music。详见[复现与修复](docs/USB_DISABLE_RECOVERY.md)。
 
-## 自动启动 Apple Music 与持久 USB 独占
+## Android 系统 USB 默认应用（当前实现）
 
-Apple Music 原设置页面新增独立开关“连接 DAC 时打开 Apple Music”，默认关闭。开启后Android会在合适的DAC接入事件中询问是否由“AM HiFi · USB DAC”处理，可在系统支持的情况下设置默认；用户授权后打开 Apple Music，**不自动播放**。USB独占开关独立记住启用意愿，拔掉DAC只退出当前输出会话，重新插入自动扫描，不应变成关闭。详见[接入与持久策略](docs/USB_AUTO_ATTACH_AND_POLICY.md)。
+**不再在模块内提供“连接 DAC 时打开 Apple Music”的假开关。** 当 USB 独占需要申请控制 DAC 权限时，若Android认定本模块可处理该USB设备，系统授权弹窗可显示「连接此USB设备时始终打开AM HiFi」勾选项。是否自动打开由Android自身保存的默认USB应用决定，模块不冒充或修改其状态。Android在接入时确实选择模块且授权USB后，模块安全核对DAC并打开 Apple Music，**不自动播放音乐**；独占开关始终独立记住用户想要自动接管的状态，拔出不会关闭。详见[Android 系统 USB 默认处理](docs/ANDROID_SYSTEM_USB_DEFAULT.md)。
 
 ## 实时输出与原生音质页面
 

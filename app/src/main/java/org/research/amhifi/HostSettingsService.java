@@ -21,7 +21,6 @@ final class HostSettingsService {
         }
         if("outputPreferences".equals(op))return provider.configureOutput(input);
         if("automaticUsb".equals(op))return provider.configureAutomatic(input);
-        if("autoLaunchApple".equals(op))return provider.configureAutoLaunch(input);
         if("retryUsb".equals(op))return provider.retryAutomatic();
         if("stop".equals(op))return provider.call("stop",null,null);
         if("prepareUsb".equals(op)){

@@ -49,13 +49,13 @@ public final class ConfigProvider extends ContentProvider {
             migration.edit().putInt("hostSettingsSchema",1).putString("mode","off").putBoolean("armed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",migration.getLong("revision",0)+1).commit();
             logs.record("HOST_SETTINGS_MIGRATION","settings moved into Apple Music; previous output safely disarmed; public version pinned 0.1.0","I","module",android.os.Process.myUid(),android.os.Process.myPid());
         }
-        configListener=(preferences,key)->{if("revision".equals(key)||"armed".equals(key)||"mode".equals(key)||"faultBlocking".equals(key)||"usbAutoEnabled".equals(key)||UsbAttachLaunchPolicy.PREF_LAUNCH.equals(key))getContext().getContentResolver().notifyChange(URI,null);};
+        configListener=(preferences,key)->{if("revision".equals(key)||"armed".equals(key)||"mode".equals(key)||"faultBlocking".equals(key)||"usbAutoEnabled".equals(key))getContext().getContentResolver().notifyChange(URI,null);};
         prefs(getContext()).registerOnSharedPreferenceChangeListener(configListener);
         if(!migration.contains("usbAutoEnabled")){migration.edit().putBoolean("usbAutoEnabled",priorUsbIntent).putBoolean("autoSafetyApproved",priorSafetyApproval).commit();logs.record("USB_AUTO_INTENT_MIGRATED","enabled="+priorUsbIntent+" transient route may be safely off after upgrade","I","module",android.os.Process.myUid(),android.os.Process.myPid());}
         if(migration.getInt("rendererHandoffSchema",0)<1){String detail=migration.getString("faultDetail","");SharedPreferences.Editor upgrade=migration.edit().putInt("rendererHandoffSchema",1);if(migration.getBoolean("faultBlocking",false)&&(detail.contains("Another renderer/process already owns the DAC")||detail.contains("USB detached; re-arm required"))){upgrade.putString("mode","off").putBoolean("armed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",migration.getLong("revision",0)+1);logs.record("RECOVERABLE_USB_FAULT_MIGRATED","old renderer-contention/detach latch cleared; desired automatic policy retained","I","module",android.os.Process.myUid(),android.os.Process.myPid());}upgrade.commit();}
         // A disabled manifest component is enabled only for a user-approved automatic USB or launch intent.
         // The package-manager state survives module process death and wakes the provider on a later attach.
-        try{UsbAttachLaunchPolicy.synchronize(getContext());}
+        try{UsbAttachLaunchPolicy.restoreSystemEligibility(getContext());UsbAttachLaunchPolicy.dropLegacyPreference(getContext());}
         catch(Throwable e){logs.record("USB_ATTACH_COMPONENT_SYNC_FAILED",e.getClass().getSimpleName()+": "+e.getMessage(),"W","module",android.os.Process.myUid(),android.os.Process.myPid());}
         automatic=new AutomaticUsb(this,getContext(),usb);
         BroadcastReceiver receiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){UsbDevice d=i.getParcelableExtra(UsbManager.EXTRA_DEVICE);if(d!=null)automatic.event(d,UsbManager.ACTION_USB_DEVICE_DETACHED.equals(i.getAction()));}};
@@ -119,27 +119,13 @@ public final class ConfigProvider extends ContentProvider {
         Bundle response=settings();response.putBoolean("outputChangeQueued",active);
         return response;
     }
-    synchronized Bundle configureAutoLaunch(Bundle command){
-        if(command==null||!command.containsKey("enabled"))throw new IllegalArgumentException("Missing auto-launch choice");
-        boolean enabled=command.getBoolean("enabled");
-        if(enabled)HostApp.requireInstalled(getContext());
-        SharedPreferences p=prefs(getContext());boolean previous=UsbAttachLaunchPolicy.enabled(getContext());
-        if(previous==enabled)return settings();
-        synchronized(ConnectionActions.CONFIG_LOCK){
-            if(!p.edit().putBoolean(UsbAttachLaunchPolicy.PREF_LAUNCH,enabled).commit())throw new IllegalStateException("无法保存自动启动选项");
-            try{UsbAttachLaunchPolicy.synchronize(getContext());}
-            catch(Throwable e){p.edit().putBoolean(UsbAttachLaunchPolicy.PREF_LAUNCH,previous).commit();UsbAttachLaunchPolicy.synchronize(getContext());throw new IllegalStateException("无法配置 Android USB 接入入口",e);}
-        }
-        logs.record("AUTO_APP_LAUNCH_POLICY","enabled="+enabled+" independent_of_usb_auto="+p.getBoolean("usbAutoEnabled",false),"I","module",android.os.Process.myUid(),android.os.Process.myPid());
-        return settings();
-    }
     synchronized Bundle configureAutomatic(Bundle command){
         SharedPreferences p=prefs(getContext());boolean enabled=command.getBoolean("enabled");
         if(!enabled)return call("stop",null,null);
-        if(p.getBoolean("usbAutoEnabled",false)){UsbAttachLaunchPolicy.synchronize(getContext());scanAutomatic(true);return settings();}
+        if(p.getBoolean("usbAutoEnabled",false)){UsbAttachLaunchPolicy.restoreSystemEligibility(getContext());scanAutomatic(true);return settings();}
         if(!p.getBoolean("autoSafetyApproved",false)&&!command.getBoolean("safetyConfirmed"))throw new SecurityException("请先确认从低音量开始");
         synchronized(ConnectionActions.CONFIG_LOCK){p.edit().putBoolean("usbAutoEnabled",true).putBoolean("autoSafetyApproved",true).putString("autoUsbState","waiting").putLong("revision",p.getLong("revision",0)+1).commit();}
-        UsbAttachLaunchPolicy.synchronize(getContext());
+        UsbAttachLaunchPolicy.restoreSystemEligibility(getContext());
         logs.record("AUTO_USB_POLICY","enabled=true presenceIndependent=true","I","module",android.os.Process.myUid(),android.os.Process.myPid());scanAutomatic(true);return settings();
     }
     static String digest(byte[] bytes){try{byte[] h=MessageDigest.getInstance("SHA-256").digest(bytes);StringBuilder s=new StringBuilder();for(byte b:h)s.append(String.format(Locale.ROOT,"%02x",b&255));return s.toString();}catch(Exception e){throw new IllegalStateException(e);}}
@@ -151,7 +137,7 @@ public final class ConfigProvider extends ContentProvider {
     private Bundle settings(){
         SharedPreferences p=prefs(getContext());Bundle b=new Bundle();
         b.putBundle("outputPreferences",OutputPreferences.read(p).bundle());b.putLong("outputConfigRevision",p.getLong("outputConfigRevision",0));
-        b.putBoolean("usbAutoEnabled",p.getBoolean("usbAutoEnabled",false));b.putBoolean(UsbAttachLaunchPolicy.PREF_LAUNCH,p.getBoolean(UsbAttachLaunchPolicy.PREF_LAUNCH,false));b.putBoolean("autoSafetyApproved",p.getBoolean("autoSafetyApproved",false));b.putString("autoUsbState",p.getString("autoUsbState","off"));
+        b.putBoolean("usbAutoEnabled",p.getBoolean("usbAutoEnabled",false));b.putBoolean("autoSafetyApproved",p.getBoolean("autoSafetyApproved",false));b.putString("autoUsbState",p.getString("autoUsbState","off"));
         b.putString("mode",p.getString("mode","off"));b.putBoolean("armed",p.getBoolean("armed",false));
         b.putBoolean("hardwareConfirmed",p.getBoolean("hardwareConfirmed",false));
         b.putBoolean("compatibleOptIn",p.getBoolean("compatibleOptIn",false));
@@ -197,7 +183,7 @@ public final class ConfigProvider extends ContentProvider {
 
         if("hostSettings".equals(method)){
             // authorize() above already scopes this to module/installed Apple UID. Never use a caller-supplied package.
-            if(extras!=null&&("prepareUsb".equals(extras.getString("op"))||("automaticUsb".equals(extras.getString("op"))&&extras.getBoolean("enabled"))||("autoLaunchApple".equals(extras.getString("op"))&&extras.getBoolean("enabled")))&&caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,Binder.getCallingPid());
+            if(extras!=null&&("prepareUsb".equals(extras.getString("op"))||("automaticUsb".equals(extras.getString("op"))&&extras.getBoolean("enabled")))&&caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,Binder.getCallingPid());
             long identity=Binder.clearCallingIdentity();try{return HostSettingsService.dispatch(this,c,extras);}finally{Binder.restoreCallingIdentity(identity);}
         }
 
@@ -238,7 +224,7 @@ public final class ConfigProvider extends ContentProvider {
 
         if("stop".equals(method)){
             if(caller!=android.os.Process.myUid())throw new SecurityException("UI only");
-            synchronized(ConnectionActions.CONFIG_LOCK){prefs(c).edit().remove("pendingNonce").remove("pendingDevice").remove("pendingUsbDeviceId").remove("pendingAt").remove("pendingHardwareConfirmed").putBoolean("usbAutoEnabled",false).putString("autoUsbState","off").remove("pendingAutomatic").putString("mode","off").putBoolean("armed",false).putBoolean("hardwareConfirmed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",prefs(c).getLong("revision",0)+1).commit();}stopOwner("USER_ROUTE_STOP");UsbAttachLaunchPolicy.synchronize(c);status="USB 已关闭，跟随系统输出";return settings();
+            synchronized(ConnectionActions.CONFIG_LOCK){prefs(c).edit().remove("pendingNonce").remove("pendingDevice").remove("pendingUsbDeviceId").remove("pendingAt").remove("pendingHardwareConfirmed").putBoolean("usbAutoEnabled",false).putString("autoUsbState","off").remove("pendingAutomatic").putString("mode","off").putBoolean("armed",false).putBoolean("hardwareConfirmed",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",prefs(c).getLong("revision",0)+1).commit();}stopOwner("USER_ROUTE_STOP");status="USB 已关闭，跟随系统输出";return settings();
         }
         if("fault".equals(method)){
             if(extras==null)throw new IllegalArgumentException("Missing output-fault detail");

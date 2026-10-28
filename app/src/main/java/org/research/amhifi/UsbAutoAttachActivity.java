@@ -3,7 +3,8 @@ import android.app.Activity;
 import android.content.*;
 import android.hardware.usb.*;
 import android.os.*;
-/** Android's opt-in USB-device-attach chooser entry. Not a background activity-launch bypass. */
+/** Invoked only after Android selects this USB handler (once or as the system default).
+ * Local USB exclusive state controls audio, not whether a system-selected app may open music. */
 public final class UsbAutoAttachActivity extends Activity {
  private static final long DEDUPE_MS=3000;
  protected void onCreate(Bundle saved){super.onCreate(saved);handle(getIntent());}
@@ -12,8 +13,8 @@ public final class UsbAutoAttachActivity extends Activity {
   try{
    if(intent==null||!UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction()))return;
    android.content.SharedPreferences p=ConfigProvider.prefs(this);
-   boolean automatic=p.getBoolean("usbAutoEnabled",false),launch=UsbAttachLaunchPolicy.enabled(this);
-   if(!UsbAttachLaunchPolicy.interested(automatic,launch))return;
+   // SystemUI, not SharedPreferences, chooses whether this package is the default handler.
+   boolean automatic=p.getBoolean("usbAutoEnabled",false);
    UsbDevice supplied=intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
    UsbManager usb=(UsbManager)getSystemService(USB_SERVICE);
    if(supplied==null||usb==null)return;
@@ -26,7 +27,7 @@ public final class UsbAutoAttachActivity extends Activity {
     // Provider initialization and explicit retry also work if the module had been killed while unplugged.
     try{getContentResolver().call(ConfigProvider.URI,"usbAttached",null,Bundle.EMPTY);}catch(Throwable error){DiagnosticLog.get(this).record("AUTO_ATTACH_RETRY_FAILED",error.getClass().getSimpleName(),"W","module",android.os.Process.myUid(),android.os.Process.myPid());}
    }
-   if(!UsbAttachLaunchPolicy.shouldLaunch(launch,present,dac,authorized))return;
+   if(!UsbAttachLaunchPolicy.shouldLaunch(present,dac,authorized))return;
    long now=SystemClock.elapsedRealtime(),last=p.getLong("lastAppleUsbLaunchElapsed",-1);
    String id=actual.getDeviceName()+"#"+actual.getDeviceId();
    if(id.equals(p.getString("lastAppleUsbLaunchId",""))&&last>=0&&now>=last&&now-last<DEDUPE_MS)return;

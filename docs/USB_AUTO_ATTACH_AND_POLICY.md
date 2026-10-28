@@ -1,3 +1,5 @@
+> 本文记录上一版的实现。当前已删除模块本地的自动打开开关；Android 系统USB授权弹窗中的「始终打开」才是唯一默认应用设置。请以[当前Android系统USB默认处理](ANDROID_SYSTEM_USB_DEFAULT.md)为准。
+
 # AM HiFi 0.1.0 — USB DAC 接入启动 Apple Music 与持久自动接管
 
 ## 原生设置新增两项独立开关

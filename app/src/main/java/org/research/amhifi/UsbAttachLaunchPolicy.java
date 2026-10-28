@@ -1,23 +1,24 @@
 package org.research.amhifi;
 import android.content.*;
 import android.content.pm.PackageManager;
-/** Persisted user choices, independent of connected-device state or a transient USB lease. */
+
+/** Android SystemUI owns the per-DAC "Always open" choice. No module-owned auto-launch toggle. */
 final class UsbAttachLaunchPolicy {
- static final String PREF_LAUNCH="launchAppleOnDacAttach";
- static boolean interested(boolean automaticUsb,boolean launchMusic){return automaticUsb||launchMusic;}
- static boolean shouldLaunch(boolean enabled,boolean present,boolean audioOutput,boolean authorized){return enabled&&present&&audioOutput&&authorized;}
- static boolean enabled(Context c){return ConfigProvider.prefs(c).getBoolean(PREF_LAUNCH,false);}
- static void synchronize(Context c){
-  android.content.SharedPreferences p=ConfigProvider.prefs(c);
-  boolean desired=interested(p.getBoolean("usbAutoEnabled",false),enabled(c));
-  setEnabled(c,desired);
+ static final String LEGACY_LOCAL_SETTING="launchAppleOnDacAttach";
+ static boolean shouldLaunch(boolean physicallyPresent,boolean usbAudioOutput,boolean systemGranted){
+  return physicallyPresent&&usbAudioOutput&&systemGranted;
  }
- static void setEnabled(Context c,boolean enabled){
-  ComponentName name=new ComponentName(c,UsbAutoAttachActivity.class);
+ /** Older APKs disabled this Activity when a *module* toggle was off. Undo that override. */
+ static void restoreSystemEligibility(Context c){
+  ComponentName entry=new ComponentName(c,UsbAutoAttachActivity.class);
   PackageManager pm=c.getPackageManager();
-  int state=enabled?PackageManager.COMPONENT_ENABLED_STATE_ENABLED:PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
-  if(pm.getComponentEnabledSetting(name)!=state)
-   pm.setComponentEnabledSetting(name,state,PackageManager.DONT_KILL_APP);
+  if(pm.getComponentEnabledSetting(entry)!=PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+   pm.setComponentEnabledSetting(entry,PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,PackageManager.DONT_KILL_APP);
+ }
+ /** Previous local preference never represented Android's actual USB-default-app database. */
+ static boolean dropLegacyPreference(Context c){
+  android.content.SharedPreferences p=ConfigProvider.prefs(c);
+  return !p.contains(LEGACY_LOCAL_SETTING)||p.edit().remove(LEGACY_LOCAL_SETTING).commit();
  }
  private UsbAttachLaunchPolicy(){}
 }
