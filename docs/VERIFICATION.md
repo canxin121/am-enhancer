@@ -1,3 +1,21 @@
+# Current Android system-owned USB default-app correction
+
+Version **0.1.0 / 4008** with the original signing certificate. Exact signed APK SHA-256: `45020654ef5a5a7637ad63c3a94bfe9fd9b74ea27096b1b1b66269df5660be62`.
+
+Cloud build ID `5c65c61e61ec4c0e0d5dae7ac96dc52313ec380adc4cef9a5d63d23ab7d75a40`; compiled source `b921b5ed4d77c56fbdca26b0d5b3685ef198c24e`; successful GitHub Actions run `40636834450`.
+
+The redundant local Apple auto-launch toggle was removed. The user's **Android SystemUI** USB permission dialog checkbox, not a module SharedPreferences boolean, owns the per-device default-app preference. The module's USB Audio Streaming handler is always enabled and discoverable by the actual PackageManager, including after the user switches USB exclusive off; the old component-disabled PackageManager override is repaired on package replacement. User's existing automatic-USB **audio** preference still survives DAC detach, independent of the OS default-app choice. No Android permissions, PCM/DSP/native USB code, version or install number changed.
+
+The **same final cloud-signed APK** passed on API37/API34: native provider/PackageManager/system USB default eligibility27 assertions each, native Apple settings60, auto DAC/output174, ordinary Android AudioTrack USB exit16. API37 also passed PCM38521, renderer ownership250, live route56, diagnostics463, Apple Music interface compatibility114 across 4.9.7/5.1.1/6.5.2/6.5.3 and76,608ms background/screen-off. All receipts are bound to the final APK hash.
+
+Limit: the emulator uses synthetic Apple resources and simulated USB devices. A real DAC, the device's OEM SystemUI permission checkbox and actual user's Apple account/LSPosed are **not physically tested**. AOSP's `UsbPermissionActivity` checkbox requires `canBeDefault`; audio capture/record permission warnings may hide it. Our app does not select the checkbox programmatically or claim to know whether the system default is currently checked.
+
+Receipt: [android-system-default.json](../verification/android-system-default.json). Explanation: [ANDROID_SYSTEM_USB_DEFAULT.md](ANDROID_SYSTEM_USB_DEFAULT.md).
+
+Historical verification below is for older builds.
+
+---
+
 # Current persistent USB auto policy and OS attach-to-launch
 
 Version **0.1.0 / 4008** and the original signing certificate are fixed. Exact cloud-signed APK SHA-256: `50c3b5e6eaaf083deac9c2c14cf4de404bfadbb2c519b772db3a8f21337ec184`.

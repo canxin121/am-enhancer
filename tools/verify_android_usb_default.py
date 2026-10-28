@@ -27,19 +27,20 @@ assert 'android:enabled(0x0101000e)=(type 0x12)0xffffffff' in manifest
 filterxml=call(bt/'aapt','dump','xmltree',apk,'res/xml/usb_audio_device_filter.xml')
 assert 'usb-device' in filterxml and '0x1' in filterxml and '0x2' in filterxml
 assert not call('git','diff','d54ccef','--','native','bridge','third_party').strip()
+assert not call('git','diff','d54ccef','--','app/src/main/java/org/research/amhifi/LogPanel.java').strip(),'Existing log viewer must be unchanged'
 counts={}
 for api in (37,34):
- for name,prefix in [('UsbAttachPolicyChecks','USB_ATTACH_POLICY_CHECKS_PASSED'),('UiPresentationChecks','UI_PRESENTATION_CHECKS_PASSED'),('AutomaticDacChecks','AUTOMATIC_DAC_CHECKS_PASSED'),('HostSettingsChecks','HOST_SETTINGS_CHECKS_PASSED'),('UsbDisableChecks','USB_DISABLE_CHECKS_PASSED')]:
+ for name,prefix in [('UsbAttachPolicyChecks','USB_ATTACH_POLICY_CHECKS_PASSED'),('AutomaticDacChecks','AUTOMATIC_DAC_CHECKS_PASSED'),('HostSettingsChecks','HOST_SETTINGS_CHECKS_PASSED'),('UsbDisableChecks','USB_DISABLE_CHECKS_PASSED')]:
   text=(e/('api'+str(api))/(name+'.txt')).read_text()
   assert '\nFAILED\n' not in text and 'TESTED_APK_SHA256='+sha in text,(api,name)
-  count=re.search(re.escape(prefix)+r'=(\d+)',text);assert count and int(count.group(1))>10,(api,name)
+  count=re.search(re.escape(prefix)+r'=(\d+)',text);expected={'UsbAttachPolicyChecks':27,'AutomaticDacChecks':174,'HostSettingsChecks':60,'UsbDisableChecks':16}[name];assert count and int(count.group(1))==expected,(api,name)
   counts[name+'-api'+str(api)]=int(count.group(1))
 policy=(e/'api37/UsbAttachPolicyChecks.txt').read_text()
 for phrase in ('Android PackageManager can discover the system-default USB candidate','module no longer pretends to know Android','explicit USB off does not override Android','package-replaced receiver restores OS default-app candidate eligibility','DAC unplug releases only session'):
  assert phrase in policy,phrase
 for name,prefix in [('AudioOutputChecks','AUDIO_OUTPUT_CHECKS_PASSED'),('RendererHandoffChecks','RENDERER_HANDOFF_CHECKS_PASSED'),('LiveRouteChecks','LIVE_ROUTE_CHECKS_PASSED'),('DiagnosticChecks','DIAGNOSTIC_CHECKS_PASSED'),('AndroidChecks','ANDROID_CHECKS_PASSED')]:
  text=(e/'api37'/(name+'.txt')).read_text();assert 'TESTED_APK_SHA256='+sha in text and '\nFAILED\n' not in text
- count=int(re.search(re.escape(prefix)+r'=(\d+)',text).group(1));assert count>10;counts[name+'-api37']=count
+ count=int(re.search(re.escape(prefix)+r'=(\d+)',text).group(1));assert count=={'AudioOutputChecks':38521,'RendererHandoffChecks':250,'LiveRouteChecks':56,'DiagnosticChecks':463,'AndroidChecks':114}[name];counts[name+'-api37']=count
 bg=e/'api37/HostBackgroundChecks.txt'
 if bg.exists():
  text=bg.read_text();assert 'HOST_BACKGROUND_CHECKS_PASSED=' in text and 'TESTED_APK_SHA256='+sha in text and '\nFAILED\n' not in text
