@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "networkUsed": false,
+  "emulatorStarted": false,
+  "accountAccessed": false,
+  "runtimeLocalizationProven": false,
+  "apks": [
+    {
+      "apk": "apple-music-xiaomi.apk",
+      "sha256": "a05a36a5678015fd49d8c73aed2087e7a2f8f3232376733a2cf2f82623895736",
+      "bytes": 205338559,
+      "package": "com.apple.android.music",
+      "version": "6.5.2",
+      "scope": "Static DEX instructions only; no runtime/server test",
+      "dex": "classes2.dex",
+      "class": "Ls8/F;",
+      "method": "c0",
+      "features": {
+        "map_to_linkedhashmap_signature": true,
+        "reads_process_default_locale": true,
+        "converts_to_language_tag": true,
+        "loads_l_key": true,
+        "writes_with_map_put": true,
+        "no_contains_key_guard": true
+      },
+      "result": "LOCALE_OVERWRITE_CONFIRMED"
+    },
+    {
+      "apk": "apple-music-6.5.3.apk",
+      "sha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+      "bytes": 60495930,
+      "package": "com.apple.android.music",
+      "version": "6.5.3",
+      "scope": "Static DEX instructions only; no runtime/server test",
+      "dex": "classes2.dex",
+      "class": "Lu8/E;",
+      "method": "c0",
+      "features": {
+        "map_to_linkedhashmap_signature": true,
+        "reads_process_default_locale": true,
+        "converts_to_language_tag": true,
+        "loads_l_key": true,
+        "writes_with_map_put": true,
+        "no_contains_key_guard": true
+      },
+      "result": "LOCALE_OVERWRITE_CONFIRMED"
+    }
+  ]
+}
