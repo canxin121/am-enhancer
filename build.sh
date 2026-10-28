@@ -71,6 +71,8 @@ with zipfile.ZipFile('build/unsigned.apk','a') as z:
 INNER
 # 16K-align all uncompressed entries; works with build-tools 34 and supports direct ZIP dlopen.
 "$BT/zipalign" -f 16384 build/unsigned.apk build/aligned.apk
+# Verify every launcher, round, adaptive and themed icon in the actual APK.
+python3 tools/verify_icon_branding.py build/aligned.apk
 if [[ "${AMHIFI_UNSIGNED_ONLY:-0}" == 1 ]]; then
  cp build/aligned.apk dist/am-enhancer-0.1.0-unsigned.apk
  "$BT/zipalign" -c 16384 dist/am-enhancer-0.1.0-unsigned.apk
