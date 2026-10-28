@@ -70,7 +70,7 @@ final class AppleSinkAdapter implements InvocationHandler {
     }
     private void callListener(String name,Class<?>[] types,Object... args){if(listener==null)return;try{listener.getClass().getMethod(name,types).invoke(listener,args);}catch(Throwable e){HostRuntime.log("LISTENER",name+" "+e.getClass().getSimpleName());}}
     public Object invoke(Object proxy,Method m,Object[] a)throws Throwable{
-        String name=m.getName();if(m.getDeclaringClass()==Object.class){if(name.equals("equals"))return proxy==a[0];if(name.equals("hashCode"))return System.identityHashCode(proxy);return "Apple Music USB HiFi sink";}
+        String name=m.getName();if(m.getDeclaringClass()==Object.class){if(name.equals("equals"))return proxy==a[0];if(name.equals("hashCode"))return System.identityHashCode(proxy);return "AM Enhancer audio sink";}
         if(PlaybackSafety.blocked())return blockedResult(name,a);
         try{
             switch(name){

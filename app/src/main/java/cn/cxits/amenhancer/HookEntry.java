@@ -22,7 +22,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 HostOutputRoute.initialize((Application)q.thisObject);
                 HostRuntime.startConfigPolling(); // Must keep retrying even if first lookup is hidden by package visibility.
                 try{HostRuntime.config=HostRuntime.read();LiveRouteState.update(HostRuntime.config);PlaybackSafety.restore(HostRuntime.config);UsbVolumeController.onConfig(HostRuntime.config);HostRuntime.startConfigPolling();HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
-                catch(Throwable e){HostRuntime.log("CONFIG_UNAVAILABLE","请在 Apple Music 设置 → USB HiFi 中连接模块服务："+e.getClass().getSimpleName());}
+                catch(Throwable e){HostRuntime.log("CONFIG_UNAVAILABLE","请在 Apple Music 设置 → AM Enhancer 中连接模块服务："+e.getClass().getSimpleName());}
             }
         });
         XposedHelpers.findAndHookMethod(android.app.Activity.class,"dispatchKeyEvent",android.view.KeyEvent.class,new XC_MethodHook(){
