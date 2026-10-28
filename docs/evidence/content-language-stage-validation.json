@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "stage": "persistent-local-inventory-content-language-display",
+  "baseCommit": "6f2654f",
+  "publicVersion": {
+    "name": "0.1.0",
+    "code": 4008
+  },
+  "tests": [
+    {
+      "name": "cache_runner",
+      "assertions": 81,
+      "passed": true,
+      "kind": "OFFLINE_SYNTHETIC_HOST_OR_PURE_JAVA"
+    },
+    {
+      "name": "source_policy",
+      "assertions": 38,
+      "passed": true,
+      "kind": "OFFLINE_SYNTHETIC_HOST_OR_PURE_JAVA"
+    },
+    {
+      "name": "request_policy_scope",
+      "assertions": 86,
+      "passed": true,
+      "kind": "OFFLINE_SYNTHETIC_HOST_OR_PURE_JAVA"
+    },
+    {
+      "name": "request_callbacks",
+      "assertions": 85,
+      "passed": true,
+      "kind": "OFFLINE_SYNTHETIC_HOST_OR_PURE_JAVA"
+    },
+    {
+      "name": "display_callbacks",
+      "assertions": 37,
+      "passed": true,
+      "kind": "OFFLINE_SYNTHETIC_HOST_OR_PURE_JAVA"
+    },
+    {
+      "name": "runtime_disk",
+      "assertions": 39,
+      "passed": true,
+      "kind": "OFFLINE_SYNTHETIC_HOST_OR_PURE_JAVA"
+    }
+  ],
+  "historicalFailureCounterexamples": 9,
+  "staticDexAudit": {
+    "file": "content-language-host-source-audit.json",
+    "versions": {
+      "6.5.2": {
+        "passed": 81,
+        "total": 81
+      },
+      "6.5.3": {
+        "passed": 81,
+        "total": 81
+      }
+    },
+    "runtimeProven": false
+  },
+  "mainBuild": {
+    "command": "bash build.sh",
+    "passed": true,
+    "nativeTestsPassed": 2,
+    "iconChecksPassed": 17,
+    "log": "build/content-language-stage/integrated-build.log"
+  },
+  "androidTestApk": {
+    "command": "bash tests/android/build-test.sh",
+    "built": true,
+    "executedOnDevice": false,
+    "log": "build/content-language-stage/android-test-build.log"
+  },
+  "actualAcceptance": {
+    "lsposedHost": false,
+    "realAccountNetwork": false,
+    "targetLanguageContent": false,
+    "hostViewRebind": false,
+    "downloadedSongOfflineColdStart": false,
+    "physicalUsbPlayback": false
+  },
+  "acceptanceScenarios": {
+    "R01": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R02": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R03": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R04": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R05": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R06": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R07": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R08": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R09": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R10": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R11": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R12": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R13": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R14": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R15": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R16": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R17": "NOT_EXECUTED_ON_LSPOSED_DEVICE",
+    "R18": "NOT_EXECUTED_ON_LSPOSED_DEVICE"
+  },
+  "safetyFacts": {
+    "emulatorsStarted": false,
+    "observedEmulatorProcessesAtFinalRead": 0,
+    "appleDatabaseModified": false,
+    "audioDownloadsRemoved": false,
+    "credentialsExported": false,
+    "remotePublished": false
+  },
+  "limitations": [
+    "Only host-local synchronized native song inventory; not complete unsynchronized cloud library.",
+    "Only explicit native subscription source and exact catalog/local identity; no cross-storefront edition mapping.",
+    "Lyrics originals/scripts/translations/pronunciations/offline TTML not rebuilt.",
+    "Independent artist/album entities, all old cache indexes, selected playlist scopes, search/sort/group indexes and notification/lock-screen paths not complete.",
+    "Supported official responses have unknown per-field language; no fabricated VERIFIED status.",
+    "Failed durable revocation cannot promise persistence across process death; failure reported and current memory authorization withdrawn."
+  ]
+}

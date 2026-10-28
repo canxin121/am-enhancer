@@ -1,0 +1,368 @@
+package cn.cxits.amenhancer;
+
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import static cn.cxits.amenhancer.ContentLanguageCache.*;
+
+/** Uses the production disk store/runner, synthetic catalog responses, and no Android runtime. */
+public final class ContentLanguageCacheTests {
+    private static int checks;
+    private static final String A = digest("test account A"), B = digest("test account B");
+    private static void ok(boolean v, String why) { checks++; if (!v) throw new AssertionError(why); }
+    private static final class Fixture implements Source {
+        String account = A; final List<Item> inventory = new ArrayList<>(); int scans, fetches;
+        Outcome outcome = Outcome.VERIFIED; Runnable afterFetch;
+        public String accountNamespace() { return account; }
+        public Page scan(String scope, String cursor, int limit) {
+            scans++; int start = cursor.isEmpty() ? 0 : Integer.parseInt(cursor), end = Math.min(start + limit, inventory.size());
+            return new Page(inventory.subList(start, end), end == inventory.size() ? "" : Integer.toString(end), end == inventory.size());
+        }
+        public Result fetch(Item i, String language, boolean force) {
+            fetches++;
+            if (afterFetch != null) afterFetch.run();
+            if (outcome != Outcome.VERIFIED && outcome != Outcome.SUPPORTED_RESPONSE) return Result.unavailable(i, language, outcome);
+            return result(i, language, outcome, "title-" + language);
+        }
+    }
+    private static Result result(Item i, String language, Outcome o, String title) {
+        return new Result(o, i.catalogId, i.storefront.isEmpty() ? "us" : i.storefront, language, o == Outcome.VERIFIED ? language : "",
+            title, "artist-" + language, "album-" + language, "synthetic-test-response");
+    }
+    private static Item item(int n) { return new Item("local:" + n, Integer.toString(n + 1), "us", n % 2 == 0, false, "original-title-" + n, "original-artist", "original-album"); }
+    private static File temp() throws IOException { return Files.createTempDirectory("am-language-test-").toFile(); }
+    private static Runner runner(Store s, Fixture f, Guard g, List<Entry> shown) { return new Runner(s, f, g, shown::add); }
+    private static void mustReject(Throwing r, String why) throws Exception {
+        boolean failed = false; try { r.run(); } catch (IOException | IllegalArgumentException expected) { failed = true; } ok(failed, why);
+    }
+    private interface Throwing { void run() throws Exception; }
+    public static void main(String[] args) throws Exception {
+        File dir = temp(); Fixture f = new Fixture(); for (int n = 0; n < 237; n++) f.inventory.add(item(n));
+        // Two different library rows for one catalog resource: query once, preserve both source memberships.
+        f.inventory.add(new Item("playlist-copy:1", "1", "us", true, false, item(0).originalTitle, item(0).originalArtist, item(0).originalAlbum));
+        List<Entry> shown = new ArrayList<>(); Job saved;
+        try (Store store = new Store(dir, DEFAULT_LIMIT)) {
+            String salt = store.installationSalt(); ok(salt.equals(store.installationSalt()), "installation salt persistent");
+            Job j = store.begin(A, "ja-JP", 7, "library", false);
+            runner(store, f, t -> t.jobId.equals(j.ticket.jobId), shown).run(j);
+            ok(f.scans == 3, "scans beyond server/local first page");
+            ok(j.discovered == 238 && j.processed == 238 && j.scanComplete, "all source rows accounted for");
+            ok(f.fetches == 237, "catalog lookup deduplicated without deleting membership");
+            ok("FINISHED".equals(j.state) && j.verified == 238, "only evidence-backed synthetic results count verified");
+            ok(store.load(A, "ja-JP").size() == 237, "actual disk records ready");
+            ok(store.load(B, "ja-JP").isEmpty(), "account namespaces isolated");
+            ok(store.load(A, "zh-Hans").isEmpty(), "language namespaces isolated");
+            ok(store.load(A, "ja-JP").get("1").downloaded, "downloaded record retained");
+            ok(store.load(A, "ja-JP").get("1").allowsSource("local:0")
+                && store.load(A, "ja-JP").get("1").allowsSource("playlist-copy:1"), "trusted aliases merge for the same original field group");
+            saved = store.current(); ok(saved.processed == 238, "job counts reconstructed from committed rows");
+            mustReject(() -> new Store(dir, DEFAULT_LIMIT), "second writer rejected");
+        }
+        try (Store cold = new Store(dir, DEFAULT_LIMIT)) {
+            Map<String,Entry> offline = cold.load(A, "ja-JP");
+            ok(offline.size() == 237, "new process-equivalent store reads old downloaded records with no source");
+            ok(offline.get("1").allowsSource("local:0") && !offline.get("1").allowsSource("library:unverified"), "cold load preserves authorized source aliases without catalog-only trust");
+            ok("title-ja-JP".equals(offline.get("1").field("title", "original")), "cold offline display projection");
+            ok("original".equals(offline.get("1").field("unrecognized", "original")), "only permitted display fields");
+            ok(cold.current().ticket.jobId.equals(saved.ticket.jobId), "job identity survives restart");
+            Job j = cold.begin(A, "ja-JP", 7, "downloads", true);
+            f.inventory.clear(); f.inventory.add(item(0)); f.outcome = Outcome.OFFICIAL_UNAVAILABLE;
+            runner(cold, f, t -> true, shown).run(j);
+            ok("FINISHED_WITH_GAPS".equals(j.state) && j.gaps == 1, "missing official data is a gap");
+            ok("title-ja-JP".equals(cold.load(A, "ja-JP").get("1").title), "failed force refresh preserves previous display");
+        }
+
+        // Crash during scan: cursor and per-item queue survive; replay cannot double-count.
+        File resumeDir = temp(); Fixture resume = new Fixture(); for (int n=0;n<205;n++) resume.inventory.add(item(n));
+        try (Store s = new Store(resumeDir, DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "zh-Hans", 11, "library", false);
+            s.appendPage(j, resume.scan("library", "", PAGE_SIZE));
+            ok(j.discovered == 100 && !j.scanComplete, "partial source never marked complete");
+        }
+        try (Store s = new Store(resumeDir, DEFAULT_LIMIT)) {
+            Job j = s.current(); ok("100".equals(j.cursor), "scan checkpoint survives new store");
+            runner(s, resume, t -> true, shown).run(j);
+            ok(j.discovered == 205 && j.verified == 205, "resume includes items never opened");
+            ok(resume.scans == 3, "resume continues at persisted cursor");
+        }
+
+        // Pause/cancel or a policy change while a request is in flight cannot activate the late result.
+        for (String event : new String[]{"cancel", "new-language", "new-account", "new-job"}) {
+            File raceDir = temp(); Fixture race = new Fixture(); race.inventory.add(item(0)); boolean[] current = {true};
+            race.afterFetch = () -> { if ("new-account".equals(event)) race.account = B; else current[0] = false; };
+            try (Store s = new Store(raceDir, DEFAULT_LIMIT)) {
+                Job j = s.begin(A, "ja-JP", 1, "library", false); List<Entry> projected = new ArrayList<>();
+                runner(s, race, t -> current[0], projected).run(j);
+                ok(s.load(A, "ja-JP").isEmpty() && projected.isEmpty(), event + ": late result rejected");
+                ok(j.processed == 0 && !terminal(j.state), event + ": no false completion");
+            }
+        }
+
+        // Check the guard again after staging was fsynced and immediately before publication.
+        try (Store s = new Store(temp(), DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "ja-JP", 1, "library", false); int[] calls = {0};
+            Entry e = s.activate(j, item(0), result(item(0), "ja-JP", Outcome.VERIFIED, "new"), t -> ++calls[0] == 1);
+            ok(e == null && s.load(A, "ja-JP").isEmpty(), "cancel between staging and rename leaves no active value");
+            mustReject(() -> s.activate(j, item(1), result(item(0), "ja-JP", Outcome.VERIFIED, "wrong edition"), t -> true), "different resource never projected");
+            mustReject(() -> s.activate(j, item(0), result(item(0), "zh-Hans", Outcome.VERIFIED, "wrong language"), t -> true), "wrong policy result rejected");
+            Result fakeVerified = new Result(Outcome.VERIFIED, "1", "us", "ja-JP", "", "name", "", "", "HTTP200");
+            mustReject(() -> s.activate(j, item(0), fakeVerified, t -> true), "HTTP 200 or parameter write is not verified language");
+            s.activate(j, item(0), result(item(0), "ja-JP", Outcome.SUPPORTED_RESPONSE, "official response"), t -> true);
+            ok(s.load(A, "ja-JP").get("1").actualLanguage.isEmpty(), "unknown per-field fallback language remains unknown");
+        }
+
+        // Source language uncertainty and local/manual tags are distinct terminal outcomes.
+        try (Store s = new Store(temp(), DEFAULT_LIMIT)) {
+            Fixture partial = new Fixture(); partial.outcome = Outcome.SUPPORTED_RESPONSE;
+            partial.inventory.add(item(0)); partial.inventory.add(new Item("manual", "2", "us", true, true));
+            partial.inventory.add(new Item("imported", "", "us", true, false));
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            runner(s, partial, t -> true, shown).run(j);
+            ok(partial.fetches == 1, "manual and unmapped local content not queried");
+            ok(j.responses == 1 && j.verified == 0 && j.gaps == 2, "response/verified/unmatched are not conflated");
+            ok("FINISHED_WITH_GAPS".equals(j.state), "unknown language cannot yield all-localized success");
+            ok(s.load(A, "ja-JP").size() == 1, "only supported response projected");
+        }
+
+        // Network/auth waits retain pending item; no false completed item or automatic aggressive retry.
+        for (Outcome wait : new Outcome[]{Outcome.WAITING_NETWORK, Outcome.AUTH_REQUIRED}) {
+            File waitDir = temp(); Fixture net = new Fixture(); net.inventory.add(item(0)); net.outcome = wait;
+            try (Store s = new Store(waitDir, DEFAULT_LIMIT)) {
+                Job j = s.begin(A, "ja-JP", 1, "library", false); runner(s, net, t -> true, shown).run(j);
+                ok(wait.name().equals(j.state) && j.processed == 0, wait + ": pending checkpoint");
+            }
+            try (Store s = new Store(waitDir, DEFAULT_LIMIT)) {
+                Job j = s.current(); net.outcome = Outcome.VERIFIED; runner(s, net, t -> true, shown).run(j);
+                ok(j.verified == 1 && net.fetches == 2, wait + ": manual resume retries unfinished item");
+            }
+        }
+
+        // Full storage must not evict previously promised offline metadata.
+        File fullDir = temp();
+        try (Store s = new Store(fullDir, DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            s.activate(j, item(0), result(item(0), "ja-JP", Outcome.VERIFIED, "retained"), t -> true);
+        }
+        long exact;
+        try (Store s = new Store(fullDir, DEFAULT_LIMIT)) { exact = s.bytes(); }
+        try (Store s = new Store(fullDir, exact + 100)) {
+            Job j = s.current();
+            mustReject(() -> s.activate(j, item(0), result(item(0), "ja-JP", Outcome.VERIFIED, "replacement"), t -> true), "staging headroom enforced");
+            ok("retained".equals(s.load(A, "ja-JP").get("1").title), "space pressure never silently evicts downloaded language");
+        }
+
+        try (Store s = new Store(temp(), DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            j.cursor = "same"; mustReject(() -> s.appendPage(j, new Page(Collections.singletonList(item(0)), "same", false)), "non-advancing cursor rejected");
+        }
+        // Crash after a record commit but before its queue row is marked: resume reuses the disk record.
+        File committedDir = temp(); Fixture cached = new Fixture(); cached.inventory.add(item(0));
+        try (Store s = new Store(committedDir, DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            s.appendPage(j, cached.scan("library", "", PAGE_SIZE));
+            s.activate(j, item(0), result(item(0), "ja-JP", Outcome.VERIFIED, "committed"), t -> true);
+        }
+        try (Store s = new Store(committedDir, DEFAULT_LIMIT)) {
+            Job j = s.current(); runner(s, cached, t -> true, shown).run(j);
+            ok(cached.fetches == 0 && j.processed == 1, "activation-before-checkpoint restart does not refetch");
+            Job refresh = s.begin(A, "ja-JP", 1, "library", true); runner(s, cached, t -> true, shown).run(refresh);
+            ok(cached.fetches == 1, "force refresh bypasses own positive cache");
+            cached.inventory.clear(); cached.inventory.add(new Item("cloud-copy", "1", "us", false, false, item(0).originalTitle, item(0).originalArtist, item(0).originalAlbum));
+            Job copy = s.begin(A, "ja-JP", 1, "library", false); runner(s, cached, t -> true, shown).run(copy);
+            ok(s.load(A, "ja-JP").get("1").downloaded, "another membership cannot drop offline retention");
+        }
+        try (Store s = new Store(temp(), DEFAULT_LIMIT)) {
+            Fixture retry = new Fixture(); retry.inventory.add(item(0)); retry.outcome = Outcome.OFFICIAL_UNAVAILABLE;
+            Job j = s.begin(A, "ja-JP", 1, "library", false); runner(s, retry, t -> true, shown).run(j);
+            s.resetFailures(j); retry.outcome = Outcome.VERIFIED; runner(s, retry, t -> true, shown).run(j);
+            ok(j.verified == 1 && j.gaps == 0 && retry.fetches == 2, "missing/negative result can be explicitly retried");
+        }
+        // Native inventory has no ISO storefront until fetch. Reuse is still safe
+        // when the account/catalog cache is unambiguous and every original is unchanged.
+        File nativeDir = temp();
+        try (Store s = new Store(nativeDir, DEFAULT_LIMIT)) {
+            Job first = s.begin(A, "ja-JP", 1, "downloads", false);
+            s.activate(first, item(0), result(item(0), "ja-JP", Outcome.VERIFIED, "cached-native"), t -> true);
+            Fixture nativeSource = new Fixture();
+            nativeSource.inventory.add(new Item("native-copy", "1", "", false, false,
+                item(0).originalTitle, item(0).originalArtist, item(0).originalAlbum));
+            Job next = s.begin(A, "ja-JP", 1, "library", false);
+            runner(s, nativeSource, t -> true, shown).run(next);
+            ok(nativeSource.fetches == 0, "empty storefront native inventory reuses verified matching baseline");
+            ok(s.load(A, "ja-JP").get("1").downloaded, "empty storefront activation retains prior offline pin");
+            nativeSource.inventory.clear();
+            nativeSource.inventory.add(new Item("native-edited", "1", "", true, false,
+                "manually changed", item(0).originalArtist, item(0).originalAlbum));
+            nativeSource.outcome = Outcome.CUSTOM_PRESERVED;
+            Job edited = s.begin(A, "ja-JP", 1, "library", false);
+            runner(s, nativeSource, t -> true, shown).run(edited);
+            ok(nativeSource.fetches == 1 && edited.gaps == 1, "changed baseline requires source validation, not blind cache reuse");
+            ok(!s.load(A, "ja-JP").get("1").acceptsOriginal("title", "manually changed"), "cache never blesses edited tag as a trusted original");
+        }
+        try (Store s = new Store(temp(), DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            Item us = item(0), jp = new Item("other-storefront", "1", "jp", true, false,
+                us.originalTitle, us.originalArtist, us.originalAlbum);
+            s.activate(j, us, result(us, "ja-JP", Outcome.VERIFIED, "us"), t -> true);
+            s.activate(j, jp, result(jp, "ja-JP", Outcome.VERIFIED, "jp"), t -> true);
+            Set<String> conflict = new HashSet<>();
+            ok(s.load(A, "ja-JP", conflict).isEmpty() && conflict.contains("1"), "load exports excluded identities for sticky runtime conflicts");
+        }
+        // Properties escapes non-ASCII text. Accepted field lengths can exceed the
+        // former 64 KiB reader limit; a committed record must remain cold-readable.
+        File unicodeDir = temp(); String longText = String.join("", Collections.nCopies(4096, "語"));
+        try (Store s = new Store(unicodeDir, DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            Item unicode = new Item("unicode", "1", "us", true, false, longText, longText, longText);
+            Result r = new Result(Outcome.VERIFIED, "1", "us", "ja-JP", "ja-JP", longText, longText, longText, "synthetic-unicode");
+            s.activate(j, unicode, r, t -> true);
+        }
+        try (Store cold = new Store(unicodeDir, DEFAULT_LIMIT)) {
+            Entry e = cold.load(A, "ja-JP").get("1");
+            ok(e != null && e.title.equals(longText) && e.acceptsOriginal("album", longText), "large legal Unicode record survives cold load");
+        }
+        File resetDir = temp(); String initialIncarnation;
+        try (Store s = new Store(resetDir, DEFAULT_LIMIT)) {
+            s.installationSalt(); initialIncarnation = s.libraryIncarnation();
+            Store.markLibraryResetPending(resetDir);
+            // Simulate process death after reset intent, before the worker consumes it.
+        }
+        String durableIncarnation;
+        try (Store cold = new Store(resetDir, DEFAULT_LIMIT)) {
+            durableIncarnation = cold.consumeLibraryResetPending();
+            ok(!initialIncarnation.equals(durableIncarnation), "durable reset intent rotates namespace after process death");
+            ok(durableIncarnation.equals(cold.libraryIncarnation()), "namespace update persisted before intent removal");
+        }
+        try (Store cold = new Store(resetDir, DEFAULT_LIMIT)) {
+            ok(durableIncarnation.equals(cold.consumeLibraryResetPending()), "consumed reset intent does not rotate namespace on every startup");
+        }
+        try (Store s = new Store(temp(), DEFAULT_LIMIT)) {
+            Item a = new Item("library:501", "1", "us", true, false, "original", "artist-A", "album");
+            Item b = new Item("library:502", "1", "us", false, false, "original", "artist-B", "album");
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            s.activate(j, a, result(a, "ja-JP", Outcome.VERIFIED, "a"), t -> true);
+            s.activate(j, b, result(b, "ja-JP", Outcome.VERIFIED, "b"), t -> true);
+            Entry changed = s.load(A, "ja-JP").get("1");
+            ok(!changed.allowsSource(a.sourceId) && changed.allowsSource(b.sourceId), "different original field groups do not merge aliases");
+            Fixture imported = new Fixture();
+            imported.inventory.add(new Item("library:900", "1", "us", true, true, b.originalTitle, b.originalArtist, b.originalAlbum));
+            Job preserve = s.begin(A, "ja-JP", 1, "library", false);
+            runner(s, imported, t -> true, shown).run(preserve);
+            ok(imported.fetches == 0 && !s.load(A, "ja-JP").get("1").allowsSource("library:900"), "preserved import cannot borrow matching subscription catalog cache");
+        }
+        try (Store s = new Store(temp(), DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            for (int n = 0; n < 128; n++) {
+                Item alias = new Item("library:" + (1000 + n), "1", "us", true, false, "original", "artist", "album");
+                s.activate(j, alias, result(alias, "ja-JP", Outcome.VERIFIED, "target"), t -> true);
+            }
+            Item overflow = new Item("library:9999", "1", "us", true, false, "original", "artist", "album");
+            mustReject(() -> s.activate(j, overflow, result(overflow, "ja-JP", Outcome.VERIFIED, "overflow"), t -> true), "alias limit reports failure instead of evicting offline identities");
+            Entry retained = s.load(A, "ja-JP").get("1");
+            ok(retained.sourceIds.size() == 128 && retained.allowsSource("library:1000") && !retained.allowsSource(overflow.sourceId), "alias overflow preserves previous authorized projection");
+        }
+        // A previously trusted subscription row may later become an import,
+        // a preserved custom item, or lose its catalog association. Revoke every
+        // old alias for that source while retaining official display text.
+        File revokeDir = temp();
+        Item trusted = new Item("library:501", "1", "us", true, false, "original", "artist", "album");
+        Item sibling = new Item("library:502", "1", "us", true, false, "original", "artist", "album");
+        try (Store s = new Store(revokeDir, DEFAULT_LIMIT)) {
+            Job seed = s.begin(A, "ja-JP", 1, "library", false);
+            s.activate(seed, trusted, result(trusted, "ja-JP", Outcome.VERIFIED, "retained-target"), t -> true);
+            s.activate(seed, sibling, result(sibling, "ja-JP", Outcome.VERIFIED, "retained-target"), t -> true);
+            Item previousMapping = new Item(trusted.sourceId, "2", "us", true, false, "older", "artist", "album");
+            s.activate(seed, previousMapping, result(previousMapping, "ja-JP", Outcome.VERIFIED, "previous-mapping-target"), t -> true);
+            Fixture changed = new Fixture();
+            changed.inventory.add(new Item(trusted.sourceId, trusted.catalogId, trusted.storefront, true, true,
+                trusted.originalTitle, trusted.originalArtist, trusted.originalAlbum));
+            Job rebuild = s.begin(A, "ja-JP", 1, "library", false); List<Entry> revocations = new ArrayList<>();
+            runner(s, changed, t -> true, revocations).run(rebuild);
+            Map<String, Entry> after = s.load(A, "ja-JP");
+            ok(!after.get("1").allowsSource(trusted.sourceId) && after.get("1").allowsSource(sibling.sourceId), "preserved same-PID item revokes only its prior authorization");
+            ok(!after.get("2").allowsSource(trusted.sourceId), "reverse source index revokes obsolete catalog associations too");
+            ok("retained-target".equals(after.get("1").title) && after.get("1").downloaded, "revocation preserves official display text and offline pin");
+            ok(revocations.size() == 2 && revocations.stream().noneMatch(e -> e.allowsSource(trusted.sourceId)), "revocations notify the current in-memory display projection");
+            ok(changed.fetches == 0 && rebuild.gaps == 1 && "FINISHED_WITH_GAPS".equals(rebuild.state), "preserved source is not refetched or counted as localization success");
+        }
+        try (Store cold = new Store(revokeDir, DEFAULT_LIMIT)) {
+            Entry e = cold.load(A, "ja-JP").get("1");
+            ok(!e.allowsSource(trusted.sourceId) && e.allowsSource(sibling.sourceId) && "retained-target".equals(e.title), "cold load cannot resurrect revoked source authorization");
+            Fixture lost = new Fixture();
+            lost.inventory.add(new Item(sibling.sourceId, "", "", true, false, "original", "artist", "album"));
+            Job remap = cold.begin(A, "ja-JP", 1, "library", false);
+            runner(cold, lost, t -> true, new ArrayList<>()).run(remap);
+            Entry unmapped = cold.load(A, "ja-JP").get("1");
+            ok(unmapped.sourceIds.isEmpty() && "retained-target".equals(unmapped.title), "unmatched inventory revokes the old catalog alias without deleting metadata");
+        }
+        try (Store s = new Store(temp(), DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            Entry existing = s.activate(j, trusted, result(trusted, "ja-JP", Outcome.VERIFIED, "guarded"), t -> true);
+            int[] calls = {0};
+            Entry refused = s.revokeSource(j.ticket, trusted.sourceId, existing, t -> ++calls[0] == 1);
+            ok(refused == null && s.load(A, "ja-JP").get("1").allowsSource(trusted.sourceId), "revocation checks generation after fsynced staging before publication");
+            Ticket otherAccount = new Ticket(B, "ja-JP", 1, "other-account");
+            ok(s.revokeSource(otherAccount, trusted.sourceId, existing, t -> true) == null, "revocation cannot cross account namespace");
+            Ticket otherLanguage = new Ticket(A, "zh-Hans", 1, "other-language");
+            ok(s.revokeSource(otherLanguage, trusted.sourceId, existing, t -> true) == null, "revocation cannot cross language namespace");
+        }
+        // Storefront conflicts are excluded from display but their aliases must
+        // still be indexed and revoked, otherwise a future cleanup can revive them.
+        try (Store s = new Store(temp(), DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            Item jp = new Item(trusted.sourceId, "1", "jp", true, false, "original", "artist", "album");
+            s.activate(j, trusted, result(trusted, "ja-JP", Outcome.VERIFIED, "us"), t -> true);
+            s.activate(j, jp, result(jp, "ja-JP", Outcome.VERIFIED, "jp"), t -> true);
+            Fixture changed = new Fixture();
+            changed.inventory.add(new Item(trusted.sourceId, "1", "", true, true, "original", "artist", "album"));
+            Job rebuild = s.begin(A, "ja-JP", 1, "library", false); List<Entry> revoked = new ArrayList<>();
+            runner(s, changed, t -> true, revoked).run(rebuild);
+            ok(revoked.size() == 2 && !s.find(j.ticket, trusted).allowsSource(trusted.sourceId)
+                && !s.find(j.ticket, jp).allowsSource(trusted.sourceId), "revocation index includes records hidden by storefront conflict");
+        }
+        try (Store s = new Store(fullDir, exact + 100)) {
+            Job j = s.current(); Entry e = s.load(A, "ja-JP").get("1");
+            Entry revoked = s.revokeSource(j.ticket, item(0).sourceId, e, t -> true);
+            ok(revoked != null && !revoked.allowsSource(item(0).sourceId) && "retained".equals(revoked.title), "logical quota pressure does not block a shrinking permission revocation");
+        }
+        // Inject a real filesystem write failure at the active record's staging
+        // path. Known-unsafe source permission must disappear from this process
+        // before the failing durable operation; the old disk state is not success.
+        File withdrawalDir = temp();
+        try (Store s = new Store(withdrawalDir, DEFAULT_LIMIT)) {
+            Job seed = s.begin(A, "ja-JP", 1, "library", false);
+            s.activate(seed, trusted, result(trusted, "ja-JP", Outcome.VERIFIED, "kept-target"), t -> true);
+            s.activate(seed, sibling, result(sibling, "ja-JP", Outcome.VERIFIED, "kept-target"), t -> true);
+            Item older = new Item(trusted.sourceId, "2", "us", true, false, "original", "artist", "album");
+            s.activate(seed, older, result(older, "ja-JP", Outcome.VERIFIED, "older-target"), t -> true);
+            File activeDir = new File(new File(new File(withdrawalDir, "active"), A), "ja-JP");
+            for (String id : new String[]{"1", "2"}) {
+                File stageBlocker = new File(activeDir, digest("songs\n" + id + "\nus\n" + SCHEMA) + ".properties.stage");
+                if (!stageBlocker.mkdir()) throw new IOException("Cannot inject staging failure");
+                Files.write(new File(stageBlocker, "blocker").toPath(), new byte[]{1});
+            }
+            Fixture preserved = new Fixture();
+            preserved.inventory.add(new Item(trusted.sourceId, "1", "us", true, true, "original", "artist", "album"));
+            Job rebuild = s.begin(A, "ja-JP", 1, "library", false); List<Entry> withdrawn = new ArrayList<>();
+            mustReject(() -> runner(s, preserved, t -> true, withdrawn).run(rebuild), "real staging write failure remains an error");
+            Entry currentProjection = withdrawn.stream().filter(e -> "1".equals(e.catalogId)).findFirst().orElse(null);
+            ok(withdrawn.size() == 2 && withdrawn.stream().noneMatch(e -> e.allowsSource(trusted.sourceId))
+                && currentProjection != null && currentProjection.allowsSource(sibling.sourceId) && "kept-target".equals(currentProjection.title),
+                "listener withdraws every unsafe alias before disk failure without replacing other metadata or sources");
+            ok(s.load(A, "ja-JP").get("1").allowsSource(trusted.sourceId) && !terminal(rebuild.state)
+                && rebuild.processed == 0, "failed durable withdrawal cannot claim committed completion");
+        }
+        try (Store cold = new Store(withdrawalDir, DEFAULT_LIMIT)) {
+            ok(cold.load(A, "ja-JP").get("1").allowsSource(trusted.sourceId), "cold load exposes the stated persistence failure rather than fabricated durable revocation");
+        }
+        try (Store s = new Store(temp(), DEFAULT_LIMIT)) {
+            Job j = s.begin(A, "ja-JP", 1, "library", false);
+            Entry e = s.activate(j, trusted, result(trusted, "ja-JP", Outcome.VERIFIED, "still-current"), t -> true);
+            int[] calls = {0}; List<Entry> withdrawn = new ArrayList<>();
+            Entry refused = s.revokeSource(j.ticket, trusted.sourceId, e, t -> ++calls[0] == 1, withdrawn::add);
+            ok(refused == null && withdrawn.isEmpty() && s.load(A, "ja-JP").get("1").allowsSource(trusted.sourceId),
+                "generation change before withdrawal does not affect a newer in-memory selection");
+        }
+        System.out.println("Content-language disk/runner: " + checks + " assertions passed; synthetic data, no host/LSPosed validation");
+    }
+}

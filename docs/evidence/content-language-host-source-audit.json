@@ -1,0 +1,680 @@
+{
+  "schema": 1,
+  "runtimeLocalizationProven": false,
+  "reports": [
+    {
+      "apk": "apple-music-xiaomi.apk",
+      "sha256": "a05a36a5678015fd49d8c73aed2087e7a2f8f3232376733a2cf2f82623895736",
+      "version": "6.5.2",
+      "kind": "STATIC_DEX_ONLY",
+      "runtimeProven": false,
+      "networkUsed": false,
+      "emulatorStarted": false,
+      "passed": 81,
+      "total": 81,
+      "checks": [
+        {
+          "check": "s8/F.x(Ljava/lang/String;Ljava/util/Map;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "s8/F.N(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "s8/p1.<init>(Ljava/lang/String;Lkotlin/coroutines/Continuation;Ls8/F;)V",
+          "passed": true
+        },
+        {
+          "check": "s8/p1.invoke(Ljava/lang/Object;)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "ug/r.b(Ljava/lang/Object;)V",
+          "passed": true
+        },
+        {
+          "check": "yg/g.a:Lyg/g;",
+          "passed": true
+        },
+        {
+          "check": "zg/a.COROUTINE_SUSPENDED:Lzg/a;",
+          "passed": true
+        },
+        {
+          "check": "existing_store_singleton_field",
+          "passed": true
+        },
+        {
+          "check": "aa/e.a()Lcom/apple/android/music/storeapi/stores/interfaces/AccountStoreInterface;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.activeAccount()Lcom/apple/android/music/storeapi/model/Account;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.isLoggedIn()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/model/Account.getDsid()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/model/Account.getStoreFront()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.markActive(Lcom/apple/android/music/storeapi/model/Account;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.addAccount(Lcom/apple/android/music/storeapi/model/Account;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.removeAccount(Lcom/apple/android/music/storeapi/model/Account;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.clearActive()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.setSignedOutDsid(J)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.loadJsonPreferenceFile()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/library/a.W()Lcom/apple/android/medialibrary/library/MediaLibrary;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/library/a.isReady()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/library/a.g(LG5/g;)LSf/o;",
+          "passed": true
+        },
+        {
+          "check": "library_query_selects_ITEMS_FROM_LIBRARY",
+          "passed": true
+        },
+        {
+          "check": "library_query_uses_host_operation_manager",
+          "passed": true
+        },
+        {
+          "check": "G5/f$a.<init>()V",
+          "passed": true
+        },
+        {
+          "check": "G5/f$a.c(LG5/g$c;)V",
+          "passed": true
+        },
+        {
+          "check": "G5/f$a.a()LG5/g;",
+          "passed": true
+        },
+        {
+          "check": "G5/h.c(LG5/g$a;)V",
+          "passed": true
+        },
+        {
+          "check": "G5/h.h()LG5/j;",
+          "passed": true
+        },
+        {
+          "check": "G5/j.b:Lcom/apple/android/medialibrary/javanative/medialibrary/query/params/SVQueryRange;",
+          "passed": true
+        },
+        {
+          "check": "G5/g$c.MediaTypeSong:LG5/g$c;",
+          "passed": true
+        },
+        {
+          "check": "G5/g$a.Downloaded:LG5/g$a;",
+          "passed": true
+        },
+        {
+          "check": "G5/g$a.None:LG5/g$a;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/query/params/SVQueryRange.<init>(II)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/library/SVMediaLibrary$SVMediaLibraryNative.queryItemsFromLibrary(Lcom/apple/android/medialibrary/javanative/medialibrary/query/params/SVMediaLibraryQueryParams$SVMediaLibraryQueryParamsPtr;)Lcom/apple/android/medialibrary/javanative/medialibrary/svqueryresults/SVQueryResultsNative$SVMediaLibraryQueryResultsPtr;",
+          "passed": true
+        },
+        {
+          "check": "inventory_query_is_native_read_entry",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/library/SVMediaLibrary$SVMediaLibraryNative.reset()Lcom/apple/android/medialibrary/javanative/medialibrary/editLibrary/MediaErr$MediaError;",
+          "passed": true
+        },
+        {
+          "check": "Sf/o.k(LWf/e;LWf/e;)Lag/f;",
+          "passed": true
+        },
+        {
+          "check": "Wf/e.accept(Ljava/lang/Object;)V",
+          "passed": true
+        },
+        {
+          "check": "ag/f.f()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.getItemCount()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.k()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.l()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.g()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.release()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.m()Lcom/apple/android/medialibrary/javanative/medialibrary/svqueryresults/SVQueryResultsNative$SVMediaLibraryQueryResultsPtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svqueryresults/SVQueryResultsNative$SVMediaLibraryQueryResultsPtr.get()Lcom/apple/android/medialibrary/javanative/medialibrary/svqueryresults/SVQueryResultsNative$SVMediaLibraryQueryResults;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svqueryresults/SVQueryResultsNative$SVMediaLibraryQueryResults.getItemAtIdx(I)Lcom/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntitySRef;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntitySRef.get()Lcom/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntityNativeInstance;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntityNativeInstance.persistentID()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntityNativeInstance.get32BitNumericProperty(I)I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntityNativeInstance.get64BitNumericProperty(I)J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/i.getItemAtIndex(I)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getSubscriptionStoreId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getCollectionName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getPersistentId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getContentType()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.isDownloaded()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.hasCustomLyrics()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.isArtistUploadedContent()Z",
+          "passed": true
+        },
+        {
+          "check": "v5/a.n(Lcom/apple/android/music/model/BasePlaybackItem;Lcom/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntitySRef;)V",
+          "passed": true
+        },
+        {
+          "check": "converter_native_endpoint_comes_from_property32_200",
+          "passed": true
+        },
+        {
+          "check": "converter_subscription_id_comes_from_property64_1",
+          "passed": true
+        },
+        {
+          "check": "converter_selector3_selects_subscription_identity",
+          "passed": true
+        },
+        {
+          "check": "converter_unknown_may_fall_back_to_subscription",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/repository/MediaApiResponse.getHttpStatusCode()Ljava/lang/Integer;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/repository/MediaApiResponse.getData()[Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/repository/MediaApiResponse.getErrors()[Lcom/apple/android/music/mediaapi/models/Error;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Error.getStatus()Ljava/lang/Integer;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getAlbumName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "custom_network_unique_method",
+          "passed": true
+        },
+        {
+          "check": "custom_network_adds_catalog_prefix",
+          "passed": true
+        },
+        {
+          "check": "custom_network_has_GET_literal",
+          "passed": true
+        },
+        {
+          "check": "custom_network_calls_final_assembler",
+          "passed": true
+        },
+        {
+          "check": "raw_network_unique_method",
+          "passed": true
+        },
+        {
+          "check": "raw_network_has_GET_literal",
+          "passed": true
+        },
+        {
+          "check": "raw_network_calls_final_assembler",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "apk": "apple-music-6.5.3.apk",
+      "sha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+      "version": "6.5.3",
+      "kind": "STATIC_DEX_ONLY",
+      "runtimeProven": false,
+      "networkUsed": false,
+      "emulatorStarted": false,
+      "passed": 81,
+      "total": 81,
+      "checks": [
+        {
+          "check": "u8/E.v(Ljava/lang/String;Ljava/util/Map;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "u8/E.Q(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "u8/o1.<init>(Ljava/lang/String;Lkotlin/coroutines/Continuation;Lu8/E;)V",
+          "passed": true
+        },
+        {
+          "check": "u8/o1.invoke(Ljava/lang/Object;)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "Bg/s.b(Ljava/lang/Object;)V",
+          "passed": true
+        },
+        {
+          "check": "Fg/i.a:LFg/i;",
+          "passed": true
+        },
+        {
+          "check": "Gg/a.COROUTINE_SUSPENDED:LGg/a;",
+          "passed": true
+        },
+        {
+          "check": "existing_store_singleton_field",
+          "passed": true
+        },
+        {
+          "check": "da/c.a()Lcom/apple/android/music/storeapi/stores/interfaces/AccountStoreInterface;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.activeAccount()Lcom/apple/android/music/storeapi/model/Account;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.isLoggedIn()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/model/Account.getDsid()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/model/Account.getStoreFront()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.markActive(Lcom/apple/android/music/storeapi/model/Account;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.addAccount(Lcom/apple/android/music/storeapi/model/Account;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.removeAccount(Lcom/apple/android/music/storeapi/model/Account;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.clearActive()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.setSignedOutDsid(J)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/storeapi/stores/AccountStore.loadJsonPreferenceFile()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/library/a.W()Lcom/apple/android/medialibrary/library/MediaLibrary;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/library/a.isReady()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/library/a.v(LH5/g;)LZf/o;",
+          "passed": true
+        },
+        {
+          "check": "library_query_selects_ITEMS_FROM_LIBRARY",
+          "passed": true
+        },
+        {
+          "check": "library_query_uses_host_operation_manager",
+          "passed": true
+        },
+        {
+          "check": "H5/f$a.<init>()V",
+          "passed": true
+        },
+        {
+          "check": "H5/f$a.c(LH5/g$c;)V",
+          "passed": true
+        },
+        {
+          "check": "H5/f$a.a()LH5/g;",
+          "passed": true
+        },
+        {
+          "check": "H5/h.d(LH5/g$a;)V",
+          "passed": true
+        },
+        {
+          "check": "H5/h.h()LH5/j;",
+          "passed": true
+        },
+        {
+          "check": "H5/j.b:Lcom/apple/android/medialibrary/javanative/medialibrary/query/params/SVQueryRange;",
+          "passed": true
+        },
+        {
+          "check": "H5/g$c.MediaTypeSong:LH5/g$c;",
+          "passed": true
+        },
+        {
+          "check": "H5/g$a.Downloaded:LH5/g$a;",
+          "passed": true
+        },
+        {
+          "check": "H5/g$a.None:LH5/g$a;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/query/params/SVQueryRange.<init>(II)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/library/SVMediaLibrary$SVMediaLibraryNative.queryItemsFromLibrary(Lcom/apple/android/medialibrary/javanative/medialibrary/query/params/SVMediaLibraryQueryParams$SVMediaLibraryQueryParamsPtr;)Lcom/apple/android/medialibrary/javanative/medialibrary/svqueryresults/SVQueryResultsNative$SVMediaLibraryQueryResultsPtr;",
+          "passed": true
+        },
+        {
+          "check": "inventory_query_is_native_read_entry",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/library/SVMediaLibrary$SVMediaLibraryNative.reset()Lcom/apple/android/medialibrary/javanative/medialibrary/editLibrary/MediaErr$MediaError;",
+          "passed": true
+        },
+        {
+          "check": "Zf/o.k(Ldg/e;Ldg/e;)Lhg/f;",
+          "passed": true
+        },
+        {
+          "check": "dg/e.accept(Ljava/lang/Object;)V",
+          "passed": true
+        },
+        {
+          "check": "hg/f.e()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.getItemCount()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.k()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.l()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.g()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.release()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/l.m()Lcom/apple/android/medialibrary/javanative/medialibrary/svqueryresults/SVQueryResultsNative$SVMediaLibraryQueryResultsPtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svqueryresults/SVQueryResultsNative$SVMediaLibraryQueryResultsPtr.get()Lcom/apple/android/medialibrary/javanative/medialibrary/svqueryresults/SVQueryResultsNative$SVMediaLibraryQueryResults;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svqueryresults/SVQueryResultsNative$SVMediaLibraryQueryResults.getItemAtIdx(I)Lcom/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntitySRef;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntitySRef.get()Lcom/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntityNativeInstance;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntityNativeInstance.persistentID()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntityNativeInstance.get32BitNumericProperty(I)I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntityNativeInstance.get64BitNumericProperty(I)J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/medialibrary/results/i.getItemAtIndex(I)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getSubscriptionStoreId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getCollectionName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getPersistentId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getContentType()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.isDownloaded()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.hasCustomLyrics()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.isArtistUploadedContent()Z",
+          "passed": true
+        },
+        {
+          "check": "w5/a.n(Lcom/apple/android/music/model/BasePlaybackItem;Lcom/apple/android/medialibrary/javanative/medialibrary/svmodel/SVEntityNative$SVEntitySRef;)V",
+          "passed": true
+        },
+        {
+          "check": "converter_native_endpoint_comes_from_property32_200",
+          "passed": true
+        },
+        {
+          "check": "converter_subscription_id_comes_from_property64_1",
+          "passed": true
+        },
+        {
+          "check": "converter_selector3_selects_subscription_identity",
+          "passed": true
+        },
+        {
+          "check": "converter_unknown_may_fall_back_to_subscription",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/repository/MediaApiResponse.getHttpStatusCode()Ljava/lang/Integer;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/repository/MediaApiResponse.getData()[Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/repository/MediaApiResponse.getErrors()[Lcom/apple/android/music/mediaapi/models/Error;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Error.getStatus()Ljava/lang/Integer;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getAlbumName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "custom_network_unique_method",
+          "passed": true
+        },
+        {
+          "check": "custom_network_adds_catalog_prefix",
+          "passed": true
+        },
+        {
+          "check": "custom_network_has_GET_literal",
+          "passed": true
+        },
+        {
+          "check": "custom_network_calls_final_assembler",
+          "passed": true
+        },
+        {
+          "check": "raw_network_unique_method",
+          "passed": true
+        },
+        {
+          "check": "raw_network_has_GET_literal",
+          "passed": true
+        },
+        {
+          "check": "raw_network_calls_final_assembler",
+          "passed": true
+        }
+      ]
+    }
+  ]
+}

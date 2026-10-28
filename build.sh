@@ -39,6 +39,14 @@ javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/Rende
 java -cp build/test-java cn.cxits.amenhancer.RendererCompatibilityTests
 javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguagePolicy.java tests/ContentLanguagePolicyTests.java
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguagePolicyTests
+javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageCache.java tests/ContentLanguageCacheTests.java
+java -cp build/test-java cn.cxits.amenhancer.ContentLanguageCacheTests
+javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageSourcePolicy.java tests/ContentLanguageSourcePolicyTests.java
+java -cp build/test-java cn.cxits.amenhancer.ContentLanguageSourcePolicyTests
+# Production hook/coordinator code exercised against synthetic host contracts; no device is started.
+python3 tests/test_content_request_fixtures.py
+python3 tests/test_content_display_fixtures.py
+python3 tests/test_content_runtime_fixtures.py
 javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/FailureLatch.java tests/FailureLatchTests.java
 java -cp build/test-java cn.cxits.amenhancer.FailureLatchTests
 cmake -S native -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Debug
