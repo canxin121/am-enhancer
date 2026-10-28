@@ -2,6 +2,8 @@
 >
 > Apple Music 原生设置页直接提供检查更新、安装更新、项目 GitHub、作者 GitHub、博客三个独立链接。参考 [项目身份与更新机制](docs/AM_ENHANCER_IDENTITY_AND_UPDATES.md)。
 >
+<p align="center"><img src="docs/assets/am-enhancer-icon.png" alt="AM Enhancer selected music icon" width="132"></p>
+
 # AM Enhancer · 0.1.0
 
 **Private LSPosed module for Apple Music Android.** 界面全部在 Apple Music 自己的设置中；模块没有单独的启动器或设置页。

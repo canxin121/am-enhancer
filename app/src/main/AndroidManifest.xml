@@ -5,7 +5,7 @@
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <queries><package android:name="com.apple.android.music"/></queries>
- <application android:label="AM Enhancer" android:icon="@drawable/app_icon" android:allowBackup="false" android:extractNativeLibs="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:supportsRtl="true">
+ <application android:label="AM Enhancer" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:extractNativeLibs="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:supportsRtl="true">
   <meta-data android:name="xposedmodule" android:value="true"/>
   <meta-data android:name="xposeddescription" android:value="Enhancements for Apple Music, including optional USB DAC audio output."/>
   <meta-data android:name="xposedminversion" android:value="82"/>
