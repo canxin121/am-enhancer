@@ -1,3 +1,19 @@
+# AM Enhancer 0.1.0 — renamed project, signed updater and author links
+
+**Current package:** `cn.cxits.amenhancer`, label and LSPosed identity **AM Enhancer**, version **0.1.0 / 4008** locked. Signed APK SHA-256: `5d03216bcc713c59cf0ca284cccc6b79430dc2fa53eaeae5574118eb13eb6752`.
+
+Compiled source commit `c8394276553933b54366dd94bf379cf51dc46f86`, cloud Actions run `40643276297`, build ID `1e74185c10ec2c659c0538a4a96ed1f15c57e8062ddc6def40b7a5872cfda7bd`. Original developer signing certificate SHA-256 `e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5` retained. Cloud ZIP payload compared to final locally signed APK, and private/public GitHub repositories renamed to `canxin121/am-enhancer` and `canxin121/am-enhancer-releases` respectively. Corresponding private source only, public binaries in existing draft.
+
+Apple Music's native settings contain **11 visible top-level rows**: USB switch, output device, audio information, output specs, logs, check updates, install update, private project GitHub, public APK GitHub, author GitHub, blog `blog.cxits.cn`. Android installer needs explicit user consent; the public RSA-SHA256 signed feed is verified and currently `available=false` (distribution pending). This must not be displayed as an available automatic download. The changed Android package ID means the old `org.research.amhifi` app is separate and must be disabled/uninstalled in LSPosed to avoid two modules controlling the DAC.
+
+**Exactly the same signed APK** passed Android 17 tests: signed feed, tamper and package-signature checks 28; native Apple 11-row settings and real exported ZIP 83; USB attach policy 27; automatic DAC and manual output 174; USB disable 16; renderer handoff 250; production PCM 38521; bounded diagnostics 463; live route 56; Apple Music compatibility across 4.9.7/5.1.1/6.5.2/6.5.3 114; foreground/background/screen-off duration **80,794ms**. Android 14 verified signed update 28, native settings 83, USB policy 27, automatic DAC 174, USB disable 16, renderer handoff 250. Pure Java renderer policy 1246 assertions and original native CTest 2 passed during cloud compilation.
+
+**Scope limitation:** Tests used real Android PackageManager and Apple's 6.5.3 resource/class structure in a synthetic host and simulated USB endpoints. No physical user DAC, OEM ROM's default USB dialog, actual Apple account or real LSPosed injection on the user's phone was tested. No end-to-end successful real APK replacement was executed; only the update verifier and intent/installer handoff were exercised.
+
+Machine-readable receipt: [am-enhancer-updates.json](../verification/am-enhancer-updates.json). The previous verification entries below document older builds, not the current signed release.
+
+---
+
 # Current Android system-owned USB default-app correction
 
 Version **0.1.0 / 4008** with the original signing certificate. Exact signed APK SHA-256: `45020654ef5a5a7637ad63c3a94bfe9fd9b74ea27096b1b1b66269df5660be62`.

@@ -1,0 +1,51 @@
+{
+  "package": "cn.cxits.amenhancer",
+  "displayName": "AM Enhancer",
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "apkSha256": "5d03216bcc713c59cf0ca284cccc6b79430dc2fa53eaeae5574118eb13eb6752",
+  "sameDeveloperCertificate": true,
+  "build": {
+    "schema": 1,
+    "buildId": "1e74185c10ec2c659c0538a4a96ed1f15c57e8062ddc6def40b7a5872cfda7bd",
+    "buildEpoch": 1793168588,
+    "sourceCommit": "c8394276553933b54366dd94bf379cf51dc46f86",
+    "versionName": "0.1.0",
+    "versionCode": 4008
+  },
+  "newLsposedEntrypoint": true,
+  "signedPublicUpdateFeedValidated": true,
+  "currentPublishedUpdateAvailable": false,
+  "elevenTopLevelApplePreferences": true,
+  "manualUpdateRequestsUserConsent": true,
+  "actualPhysicalDacAndUserPhoneNotVerified": true,
+  "tests": {
+    "EnhancerUpdateChecks-api37": 28,
+    "HostSettingsChecks-api37": 83,
+    "UsbAttachPolicyChecks-api37": 27,
+    "AutomaticDacChecks-api37": 174,
+    "UsbDisableChecks-api37": 16,
+    "RendererHandoffChecks-api37": 250,
+    "EnhancerUpdateChecks-api34": 28,
+    "HostSettingsChecks-api34": 83,
+    "UsbAttachPolicyChecks-api34": 27,
+    "AutomaticDacChecks-api34": 174,
+    "UsbDisableChecks-api34": 16,
+    "RendererHandoffChecks-api34": 250,
+    "AudioOutputChecks-api37": 38521,
+    "DiagnosticChecks-api37": 463,
+    "LiveRouteChecks-api37": 56,
+    "AndroidChecks-api37": 114,
+    "backgroundMs": 80794
+  },
+  "cloudRun": "40643276297",
+  "cloudSourceCommit": "c8394276553933b54366dd94bf379cf51dc46f86",
+  "cloudActionsSourceMatched": true,
+  "binaryPayloadUnchangedAfterSigning": true,
+  "gitRepositoriesRenamed": {
+    "private": "https://github.com/canxin121/am-enhancer",
+    "public": "https://github.com/canxin121/am-enhancer-releases"
+  },
+  "localProjectDirectoriesRenamed": true,
+  "publicReleaseRemainsDraft": true
+}
