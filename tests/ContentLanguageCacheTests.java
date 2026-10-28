@@ -276,7 +276,9 @@ public final class ContentLanguageCacheTests {
             Fixture changed = new Fixture();
             changed.inventory.add(new Item(trusted.sourceId, trusted.catalogId, trusted.storefront, true, true,
                 trusted.originalTitle, trusted.originalArtist, trusted.originalAlbum));
-            Job rebuild = s.begin(A, "ja-JP", 1, "library", false); List<Entry> revocations = new ArrayList<>();
+            // This fixture exercises a partial download selection. A complete
+            // library inventory would also revoke the absent sibling membership.
+            Job rebuild = s.begin(A, "ja-JP", 1, "downloads", false); List<Entry> revocations = new ArrayList<>();
             runner(s, changed, t -> true, revocations).run(rebuild);
             Map<String, Entry> after = s.load(A, "ja-JP");
             ok(!after.get("1").allowsSource(trusted.sourceId) && after.get("1").allowsSource(sibling.sourceId), "preserved same-PID item revokes only its prior authorization");
@@ -343,7 +345,7 @@ public final class ContentLanguageCacheTests {
             }
             Fixture preserved = new Fixture();
             preserved.inventory.add(new Item(trusted.sourceId, "1", "us", true, true, "original", "artist", "album"));
-            Job rebuild = s.begin(A, "ja-JP", 1, "library", false); List<Entry> withdrawn = new ArrayList<>();
+            Job rebuild = s.begin(A, "ja-JP", 1, "downloads", false); List<Entry> withdrawn = new ArrayList<>();
             mustReject(() -> runner(s, preserved, t -> true, withdrawn).run(rebuild), "real staging write failure remains an error");
             Entry currentProjection = withdrawn.stream().filter(e -> "1".equals(e.catalogId)).findFirst().orElse(null);
             ok(withdrawn.size() == 2 && withdrawn.stream().noneMatch(e -> e.allowsSource(trusted.sourceId))

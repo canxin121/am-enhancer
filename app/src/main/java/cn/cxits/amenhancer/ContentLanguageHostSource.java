@@ -1,10 +1,12 @@
 package cn.cxits.amenhancer;
 
 import java.io.IOException;
+import java.io.File;
 import java.lang.reflect.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
+import java.util.function.LongSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import de.robv.android.xposed.XC_MethodHook;
@@ -13,7 +15,8 @@ import de.robv.android.xposed.XposedBridge;
 /**
  * Read-only adapter for the independently inspected 6.5.2 / 6.5.3 host ABIs.
  * Uses the existing library operation manager and existing authorized MediaApi instance.
- * No database, cookie, authorization header, token, audio or original lyric file is read here.
+ * Existing cache inventory uses the audited Room read transaction; no database is
+ * independently opened. No cookie, token, audio or original lyric file is read here.
  */
 final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static final String LIBRARY = "com.apple.android.medialibrary.library.a";
@@ -24,13 +27,27 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static final AtomicBoolean installed = new AtomicBoolean();
     private static final AtomicLong accountGeneration = new AtomicLong();
     private static final AtomicInteger accountMutations = new AtomicInteger();
-    private static final AtomicLong captures=new AtomicLong(),pages=new AtomicLong(),requests=new AtomicLong(),capabilityReads=new AtomicLong();
+    private static final AtomicLong captures=new AtomicLong(),pages=new AtomicLong(),requests=new AtomicLong(),capabilityReads=new AtomicLong(),validationPages=new AtomicLong(),nativeValidations=new AtomicLong();
+    private static final AtomicLong baselineProbes=new AtomicLong(),nameCacheHits=new AtomicLong(),baselineIncomplete=new AtomicLong(),baselineObservations=new AtomicLong(),inventoryReclaimed=new AtomicLong();
+    private static volatile String baselineState="NOT_RUN";
+    private static volatile int baselineChecked,baselineTotal;
+    private static final long BASELINE_BUDGET_NANOS=TimeUnit.SECONDS.toNanos(90),NAME_CACHE_TTL_NANOS=TimeUnit.MINUTES.toNanos(10);
+    private static final int NAME_CACHE_ENTRIES=128,NAME_CACHE_BYTES=1024*1024;
     private static volatile Object api;
     private static volatile Profile profile;
     private static volatile boolean accountHooksReady;
     private final ClassLoader loader;
     private final String salt;
     private final Map<String,Capability> capabilities = new HashMap<>();
+    private final LinkedHashMap<String,CachedNames> nameResponses=new LinkedHashMap<>(16,0.75f,true);
+    private final LongSupplier monotonicNanos;
+    private int nameResponseBytes;
+    private final Map<String,NativeTrust> nativeTrust = new HashMap<>();
+    private String trustAccount="";
+    private boolean nativeLibraryComplete, nativeDownloadsComplete, trustRevisionReady;
+    private int nativeCloudRevision, nativeDownloadRevision;
+    private final File inventoryRoot;
+    private final ContentLanguageInventoryIndex inventoryIndex;
 
     private static final class Profile {
         final String api, custom, storefront, raw, query, rx, context, suspension, storesOwner, storesGetter, storesType, consumer, dispose, resultHelper, inventoryMethod, downloadSetter;
@@ -48,7 +65,24 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     };
 
     ContentLanguageHostSource(ClassLoader loader,String installationSalt) {
-        this.loader=Objects.requireNonNull(loader); this.salt=Objects.requireNonNull(installationSalt);
+        this(loader,installationSalt,null);
+    }
+    ContentLanguageHostSource(ClassLoader loader,String installationSalt,File inventoryRoot) {
+        this(loader,installationSalt,inventoryRoot,System::nanoTime);
+    }
+    ContentLanguageHostSource(ClassLoader loader,String installationSalt,File inventoryRoot,LongSupplier monotonicNanos) {
+        this.loader=Objects.requireNonNull(loader);this.salt=Objects.requireNonNull(installationSalt);this.inventoryRoot=inventoryRoot;
+        this.monotonicNanos=Objects.requireNonNull(monotonicNanos);
+        inventoryIndex=new ContentLanguageInventoryIndex(inventoryRoot);
+    }
+
+    /** Worker-only; the new empty-cursor job must already be durably current. Never call on Resume. */
+    void beginInventory() throws IOException {
+        ContentLanguageInventoryIndex.Cleanup cleaned=inventoryIndex.discardSuperseded();
+        inventoryReclaimed.addAndGet(cleaned.directories);
+        nameResponses.clear();nameResponseBytes=0;resetTrust("");
+        HostRuntime.log("CONTENT_INVENTORY_EVIDENCE_RECYCLED","directories="+cleaned.directories+" files="+cleaned.files
+            +" bytes="+cleaned.bytes+" unrecognized_retained="+cleaned.retained+" display_and_lyrics_untouched=true");
     }
 
     static void install(ClassLoader loader) {
@@ -120,7 +154,12 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         android.os.Bundle result=new android.os.Bundle();
         result.putBoolean("accountObserverReady",accountHooksReady); result.putBoolean("apiCaptured",api!=null);
         result.putLong("captures",captures.get());result.putLong("pages",pages.get());result.putLong("requests",requests.get());
-        result.putLong("capabilityResponses",capabilityReads.get());return result;
+        result.putLong("capabilityResponses",capabilityReads.get());result.putLong("inventoryValidationPages",validationPages.get());
+        result.putLong("nativeInventoryValidations",nativeValidations.get());
+        result.putLong("baselineProbes",baselineProbes.get());result.putLong("nameResponseCacheHits",nameCacheHits.get());
+        result.putLong("baselineIncomplete",baselineIncomplete.get());result.putString("baselineState",baselineState);
+        result.putInt("baselineChecked",baselineChecked);result.putInt("baselineTotal",baselineTotal);
+        result.putLong("inventoryReclaimedDirectories",inventoryReclaimed.get());return result;
     }
 
     public String accountNamespace() throws Exception {
@@ -151,6 +190,371 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
 
     public ContentLanguageCache.Page scan(String scope,String cursor,int limit) throws Exception {
+        ContentLanguageSourcePolicy.Scope selection=ContentLanguageSourcePolicy.scope(scope);
+        ContentLanguageSourcePolicy.ScanCursor checkpoint=new ContentLanguageSourcePolicy.ScanCursor(cursor);
+        if(limit<1 || limit>ContentLanguageCache.PAGE_SIZE)throw new IllegalArgumentException("Invalid inventory limit");
+        String account=accountNamespace();
+        if(!account.equals(trustAccount))resetTrust(account);
+        verifyNativeCheckpoint(checkpoint);
+        if("cache".equals(scope))return scanCache(checkpoint.inner,limit);
+        if("downloads".equals(scope)) {
+            if(checkpoint.inner.isEmpty())resetTrust(account);
+            if(checkpoint.phase!=0)throw new UnsupportedScopeException();
+            ContentLanguageCache.Page result=scanNative("downloads",checkpoint.inner,limit);
+            verifyNativeCheckpoint(checkpoint);
+            return new ContentLanguageCache.Page(result.items,ContentLanguageSourcePolicy.ScanCursor.nextNative(result.complete?1:0,result.nextCursor,nativeCloudRevision,nativeDownloadRevision),result.complete);
+        }
+        if("library".equals(scope) && checkpoint.phase<2) {
+            if(checkpoint.phase==0 && checkpoint.inner.isEmpty())resetTrust(account);
+            ContentLanguageCache.Page result=scanNative(checkpoint.phase==0?"library":"downloads",checkpoint.inner,limit);
+            verifyNativeCheckpoint(checkpoint);
+            return new ContentLanguageCache.Page(result.items,ContentLanguageSourcePolicy.ScanCursor.nextNative(
+                result.complete?checkpoint.phase+1:checkpoint.phase,result.complete?"":result.nextCursor,nativeCloudRevision,nativeDownloadRevision),false);
+        }
+        if(selection.selected)return scanSelected(selection,checkpoint,limit);
+        if("cloud".equals(scope) && checkpoint.phase==0 && checkpoint.inner.isEmpty())resetTrust(account);
+        int phase="library".equals(scope)?checkpoint.phase-2:checkpoint.phase;
+        if(phase<0 || phase>2)throw new UnsupportedScopeException();
+        String type=new String[]{"songs","albums","artists"}[phase];
+        String path="/v1/me/library/"+type+"?limit="+limit+"&include=catalog";
+        ensureNativeTrust(account);verifyNativeCheckpoint(checkpoint);
+        ContentLanguageCache.Page result=scanRemote(path,checkpoint.inner,limit,"library-"+type,"",false);
+        boolean complete=result.complete && phase==2;
+        return new ContentLanguageCache.Page(result.items,ContentLanguageSourcePolicy.ScanCursor.nextNative(
+            result.complete?checkpoint.phase+1:checkpoint.phase,result.complete?"":result.nextCursor,nativeCloudRevision,nativeDownloadRevision),complete);
+    }
+
+    private ContentLanguageCache.Page scanSelected(ContentLanguageSourcePolicy.Scope scope,ContentLanguageSourcePolicy.ScanCursor checkpoint,int limit) throws Exception {
+        if(checkpoint.phase>1 || (checkpoint.phase==1 && !scope.tracks()))throw new UnsupportedScopeException();
+        String sf=scope.library?"":currentStorefront();
+        String path=(scope.library?"/v1/me/library/":"/v1/catalog/"+sf+"/")+scope.catalogType()+"/"+scope.id;
+        if(checkpoint.phase==1)path+="/tracks";
+        path+="?limit="+limit+(scope.library?"&include=catalog":"");
+        if(scope.library){ensureNativeTrust(accountNamespace());verifyNativeCheckpoint(checkpoint);}
+        ContentLanguageCache.Page result=scanRemote(path,checkpoint.inner,limit,
+            checkpoint.phase==0?scope.type:"",checkpoint.phase==0?scope.id:"",checkpoint.phase==1);
+        boolean complete=result.complete && (!scope.tracks() || checkpoint.phase==1);
+        String next=result.complete?"":result.nextCursor;int phase=result.complete?checkpoint.phase+1:checkpoint.phase;
+        return new ContentLanguageCache.Page(result.items,scope.library
+            ?ContentLanguageSourcePolicy.ScanCursor.nextNative(phase,next,nativeCloudRevision,nativeDownloadRevision)
+            :complete?"":ContentLanguageSourcePolicy.ScanCursor.next(phase,next),complete);
+    }
+
+    /**
+     * Re-check before processing or reconciling a durable completed inventory,
+     * including process restart. This is a local native revision read, not a new
+     * cloud snapshot or a claim that the server has not changed since its scan.
+     */
+    public void validateInventory(String scope,String cursor) throws Exception {
+        ContentLanguageSourcePolicy.ScanCursor checkpoint;
+        try {checkpoint=ContentLanguageSourcePolicy.completedNativeCursor(scope,cursor);}
+        catch(IllegalArgumentException missing){throw new InventoryChangedException();}
+        if(checkpoint==null)return;
+        String account=accountNamespace();if(!account.equals(trustAccount))resetTrust(account);
+        scanNative("library","",1);
+        verifyNativeCheckpoint(checkpoint);
+        if(nativeValidations.incrementAndGet()<=6)HostRuntime.log("CONTENT_INVENTORY_NATIVE_REVALIDATED",
+            "range=1 native_revisions_match=true cloud_inventory=previously_observed_snapshot atomic_server_snapshot=false");
+    }
+
+    private void verifyNativeCheckpoint(ContentLanguageSourcePolicy.ScanCursor checkpoint) throws InventoryChangedException {
+        if(checkpoint.nativeKnown && trustRevisionReady && (checkpoint.nativeCloud!=nativeCloudRevision || checkpoint.nativeDownloads!=nativeDownloadRevision)) {
+            resetTrust(trustAccount);throw new InventoryChangedException();
+        }
+    }
+
+    private ContentLanguageCache.Page scanRemote(String first,String cursor,int limit,String expectedType,String expectedId,boolean mixedTracks) throws Exception {
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        ContentLanguageSourcePolicy.RemoteCursor page=new ContentLanguageSourcePolicy.RemoteCursor(cursor,first);
+        JSONObject response=new JSONObject(readAuthorizedJson(page.url,2*1024*1024));checkJsonErrors(response);
+        JSONArray data=response.optJSONArray("data");
+        if(data==null || data.length()>limit)throw new IOException("Invalid inventory response page");
+        if(!expectedId.isEmpty() && data.length()!=1)throw new IdentityMismatchException();
+        ArrayList<ContentLanguageCache.Item> items=new ArrayList<>();List<String> identities=new ArrayList<>();
+        for(int i=0;i<data.length();i++) {
+            JSONObject entity=data.getJSONObject(i);
+            String type=jsonString(entity,"type"),id=jsonString(entity,"id");
+            if((!expectedType.isEmpty() && !expectedType.equals(type)) || (!expectedId.isEmpty() && !expectedId.equals(id)))throw new IdentityMismatchException();
+            boolean library=type.startsWith("library-");String resource=library?type.substring(8):type;
+            if(!ContentLanguageSourcePolicy.libraryId(id))throw new IdentityMismatchException();
+            if(!Arrays.asList("songs","albums","artists","playlists").contains(resource)) {
+                if(!mixedTracks)throw new IdentityMismatchException();
+                // Music videos and other non-song tracks are counted and retained, never
+                // coerced into an unrelated song identity merely to claim full coverage.
+                items.add(new ContentLanguageCache.Item("unsupported:"+type+":"+id,"","",false,true));
+                identities.add(inventoryIdentity(type,id,mixedTracks,page.received+i));continue;
+            }
+            JSONObject attributes=entity.optJSONObject("attributes");
+            String title=attributes==null?"":jsonString(attributes,"name"),artist=attributes==null?"":jsonString(attributes,"artistName"),album=attributes==null?"":jsonString(attributes,"albumName");
+            String catalog=library?catalogAssociation(entity,resource):id;
+            if(!library && !ContentLanguageSourcePolicy.resourceId(resource,catalog))throw new IdentityMismatchException();
+            boolean preserve=library || title.isEmpty(),downloaded=false;
+            if(library && "songs".equals(resource)) {
+                NativeTrust trust=nativeTrust.get(id);
+                if(trust!=null && trust.matches(catalog,title,artist,album)) {preserve=trust.preserve;downloaded=trust.downloaded;}
+            }
+            items.add(new ContentLanguageCache.Item((library?"cloud:":"catalog:"+resource+":")+id,catalog,"",downloaded,preserve,title,artist,
+                "songs".equals(resource)?album:"",resource));
+            identities.add(inventoryIdentity(type,id,mixedTracks,page.received+i));
+        }
+        JSONObject meta=response.optJSONObject("meta");int total=meta==null?-1:meta.optInt("total",-1);
+        String next;
+        try {next=page.advance(jsonString(response,"next"),data.length(),total,limit);}
+        catch(IllegalArgumentException e){throw new InventoryChangedException();}
+        checkCurrent(account,generation,policy);
+        inventoryIndex.page(account,page.token,page.page,identities);
+        checkCurrent(account,generation,policy);
+        if(next.isEmpty() && expectedId.isEmpty()) {
+            inventoryIndex.seal(account,page.token,page.page+1,page.received+data.length());
+            verifyRemoteInventory(first,limit,expectedType,mixedTracks,account,generation,policy,page.token);
+            if(nativeLibraryComplete && nativeDownloadsComplete)ensureNativeTrust(account);
+            checkCurrent(account,generation,policy);
+        }
+        if(pages.incrementAndGet()<=6)HostRuntime.log("CONTENT_INVENTORY_PAGE","source=authorized-library-or-catalog count="+items.size()+" exhausted="+next.isEmpty());
+        return new ContentLanguageCache.Page(items,next,next.isEmpty());
+    }
+
+    private static String inventoryIdentity(String type,String id,boolean orderedTracks,int position) {
+        // A playlist legitimately contains the same recording more than once. Track
+        // occurrences use their explicit position; library collections remain unique.
+        return (orderedTracks?"position:"+position+":":"")+type+":"+id;
+    }
+
+    private void verifyRemoteInventory(String first,int limit,String expectedType,boolean orderedTracks,String account,
+            long generation,long policy,String token) throws Exception {
+        String cursor="";int pages=0,records=0;
+        do {
+            checkCurrent(account,generation,policy);
+            ContentLanguageSourcePolicy.RemoteCursor page=new ContentLanguageSourcePolicy.RemoteCursor(cursor,first);
+            JSONObject response=new JSONObject(readAuthorizedJson(page.url,2*1024*1024));checkJsonErrors(response);
+            JSONArray data=response.optJSONArray("data");if(data==null || data.length()>limit)throw new IOException("Invalid inventory validation page");
+            List<String> identities=new ArrayList<>();
+            for(int i=0;i<data.length();i++) {
+                JSONObject entity=data.getJSONObject(i);String type=jsonString(entity,"type"),id=jsonString(entity,"id");
+                if((!expectedType.isEmpty() && !expectedType.equals(type)) || !ContentLanguageSourcePolicy.libraryId(id))throw new IdentityMismatchException();
+                identities.add(inventoryIdentity(type,id,orderedTracks,page.received+i));
+            }
+            checkCurrent(account,generation,policy);
+            inventoryIndex.verifyPage(account,token,page.page,identities);
+            validationPages.incrementAndGet();pages++;records+=data.length();
+            JSONObject meta=response.optJSONObject("meta");
+            try {cursor=page.advance(jsonString(response,"next"),data.length(),meta==null?-1:meta.optInt("total",-1),limit);}
+            catch(IllegalArgumentException changed){throw new InventoryChangedException();}
+        }while(!cursor.isEmpty());
+        inventoryIndex.verifyComplete(account,token,pages,records);
+        checkCurrent(account,generation,policy);
+        HostRuntime.log("CONTENT_INVENTORY_DOUBLE_SCAN_OBSERVED","pages="+pages+" occurrences="+records+" identical_ids=true atomic_server_snapshot=false");
+    }
+
+    /** A unique official relationship; playParams is accepted only when non-conflicting. */
+    private static String catalogAssociation(JSONObject entity,String type) throws Exception {
+        String relation="",play="";
+        JSONObject relationships=entity.optJSONObject("relationships"),attributes=entity.optJSONObject("attributes");
+        JSONObject catalog=relationships==null?null:relationships.optJSONObject("catalog");
+        if(catalog!=null) {
+            JSONArray data=catalog.optJSONArray("data");
+            if(data==null || data.length()!=1 || !jsonString(catalog,"next").isEmpty())return "";
+            JSONObject item=data.getJSONObject(0);
+            if(!type.equals(jsonString(item,"type")))return "";
+            relation=jsonString(item,"id");
+            if(!ContentLanguageSourcePolicy.resourceId(type,relation))return "";
+        }
+        JSONObject params=attributes==null?null:attributes.optJSONObject("playParams");
+        if(params!=null)play=jsonString(params,"catalogId");
+        if(!play.isEmpty() && !ContentLanguageSourcePolicy.resourceId(type,play))return "";
+        if(!relation.isEmpty() && !play.isEmpty() && !relation.equals(play))return "";
+        return relation.isEmpty()?play:relation;
+    }
+
+    private void resetTrust(String account) {
+        nativeTrust.clear();trustAccount=account;nativeLibraryComplete=false;nativeDownloadsComplete=false;trustRevisionReady=false;
+    }
+    private void ensureNativeTrust(String account) throws Exception {
+        if(!account.equals(trustAccount))resetTrust(account);
+        if(!nativeLibraryComplete || !nativeDownloadsComplete) {
+            resetTrust(account);
+            for(String scope:new String[]{"library","downloads"}) {
+                String cursor="";
+                do {ContentLanguageCache.Page page=scanNative(scope,cursor,ContentLanguageCache.PAGE_SIZE);cursor=page.complete?"":page.nextCursor;}while(!cursor.isEmpty());
+            }
+        }
+        // Native revision verification re-establishes trust after cold task recovery.
+        // Nothing in the module's persistent inventory authorizes an imported item.
+        int cloud=nativeCloudRevision,downloads=nativeDownloadRevision;
+        scanNative("library","",1);
+        if(cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision) {resetTrust(account);throw new InventoryChangedException();}
+    }
+
+    String currentStorefront() throws Exception {
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        String storefront=text(await(requireApi(),requireProfile().storefront,new Class<?>[0],new Object[0]));
+        checkCurrent(account,generation,policy);
+        if(!storefront.matches("[a-z]{2}"))throw new HostNotReadyException();
+        return storefront;
+    }
+
+    String readAuthorizedJson(String path,int maximumChars) throws Exception {
+        if(maximumChars<1 || maximumChars>2*1024*1024)throw new IllegalArgumentException("Unbounded response");
+        String url=ContentLanguageSourcePolicy.rawReadUrl(path),account=accountNamespace();
+        long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        Profile p=requireProfile();Object client=requireApi();
+        try(ContentLanguageRequestHooks.Scope scope=ContentLanguageRequestHooks.beginReadOnly(url)) {
+            Object raw=type(p.raw).getDeclaredConstructor(String.class,type(CONTINUATION),type(p.api)).newInstance(scope.requestUrl(),null,client);
+            requests.incrementAndGet();Object response=await(raw,"invoke",new Class<?>[0],new Object[0],true);
+            checkCurrent(account,generation,policy);
+            if(!scope.finalObserved())throw new HostBoundaryUnavailableException();
+            if(!(response instanceof String))throw new IOException("Empty authorized read response");
+            String json=(String)response;
+            if(json.length()>maximumChars)throw new IOException("Authorized read response too large");
+            String prefix="ERROR handling raw request code: ";
+            if(json.startsWith(prefix)) {
+                try {checkStatus(Integer.parseInt(json.substring(prefix.length()).trim()));}
+                catch(NumberFormatException e){throw new IOException("Invalid host response status");}
+                throw new IOException("Host read response failed");
+            }
+            return json;
+        }
+    }
+
+    private ContentLanguageCache.Page scanCache(String cursor,int limit) throws Exception {
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        ContentLanguageInventorySnapshot snapshots=new ContentLanguageInventorySnapshot(inventoryRoot);
+        if(cursor.isEmpty()) {
+            cursor=snapshots.save(account,captureCache(account,generation,policy));
+            try {checkCurrent(account,generation,policy);}
+            catch(Exception stale) {snapshots.discardUnpublished(account,cursor);throw stale;}
+        }
+        checkCurrent(account,generation,policy);
+        ContentLanguageCache.Page result=snapshots.read(account,cursor,limit);
+        return new ContentLanguageCache.Page(result.items,result.complete?"":ContentLanguageSourcePolicy.ScanCursor.next(0,result.nextCursor),result.complete);
+    }
+
+    private List<ContentLanguageCache.Item> captureCache(String account,long generation,long policy) throws Exception {
+        Class<?> holder=type("com.apple.android.music.mediaapi.repository.MediaApiRepositoryHolder");
+        Field instance=holder.getDeclaredField("instance");instance.setAccessible(true);Object existing=instance.get(null);
+        if(existing==null || !existing.getClass().getName().equals("com.apple.android.music.mediaapi.repository.MediaApiRepositoryImpl"))throw new HostNotReadyException();
+        Field cache=existing.getClass().getDeclaredField("cache");
+        Class<?> expected=type("com.apple.android.music.mediaapi.cache.MediaApiCache");
+        if(cache.getType()!=expected)throw new HostBoundaryUnavailableException();cache.setAccessible(true);Object database=cache.get(existing);
+        if(database==null)throw new HostNotReadyException();
+        boolean old=requireProfile().api.equals("s8.F");Class<?> function=type(old?"Ig.l":"Pg.l");
+        Method read=type(old?"Gc.C":"Vi.d").getDeclaredMethod(old?"j":"i",expected.getSuperclass(),boolean.class,boolean.class,function);
+        if(!Modifier.isStatic(read.getModifiers()) || read.getReturnType()!=Object.class)throw new HostBoundaryUnavailableException();
+        AtomicReference<Exception> failure=new AtomicReference<>();
+        Object reader=Proxy.newProxyInstance(loader,new Class<?>[]{function},(proxy,method,args)-> {
+            if(!method.getName().equals("invoke"))return objectMember(proxy,method,args);
+            try{return readCacheSnapshot(args[0],old,account,generation,policy);}
+            catch(Exception e){failure.set(e);throw e;}
+        });
+        Object result;
+        try {
+            // Existing RoomDatabase owns the connection, thread checks and read-only
+            // transaction. No SQLite file is opened independently and no migration,
+            // mutation, deletion or account operation is requested.
+            result=read.invoke(null,database,true,true,reader);
+        } catch(InvocationTargetException e){if(failure.get()!=null)throw failure.get();throw cleanFailure(e.getCause());}
+        checkCurrent(account,generation,policy);
+        if(!(result instanceof List))throw new HostBoundaryUnavailableException();
+        @SuppressWarnings("unchecked") List<ContentLanguageCache.Item> items=(List<ContentLanguageCache.Item>)result;
+        return items;
+    }
+
+    private List<ContentLanguageCache.Item> readCacheSnapshot(Object connection,boolean old,String account,long generation,long policy) throws Exception {
+        String textMethod=old?"F0":"A0",nullMethod=old?"Q":"O",bindLong=old?"z":"y";
+        Object schema=call(connection,"L0",new Class<?>[]{String.class},"SELECT identity_hash FROM room_master_table WHERE id = 42");
+        try {
+            if(!Boolean.TRUE.equals(call(schema,"J0")) || !"eac697c005f5bee97e6bf50de12f65db".equals(text(call(schema,textMethod,new Class<?>[]{int.class},0)))
+                || Boolean.TRUE.equals(call(schema,"J0")))throw new HostBoundaryUnavailableException();
+        } finally {call(schema,"close");}
+        LinkedHashMap<String,ContentLanguageCache.Item> found=new LinkedHashMap<>();long[] estimated={0};int rows=0;
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
+        for(String table:new String[]{"cached_entity","cached_recommendation"}) {
+            int offset=0;
+            while(true) {
+                checkCurrent(account,generation,policy);
+                // The only two table/column sets are SHA-pinned Room schema v5 facts.
+                String sql="SELECT id, type, data FROM "+table+" ORDER BY type, id"+(table.equals("cached_recommendation")?", parentId":"")+" LIMIT ? OFFSET ?";
+                Object statement=call(connection,"L0",new Class<?>[]{String.class},sql);int count=0;
+                try {
+                    call(statement,bindLong,new Class<?>[]{int.class,long.class},1,100L);
+                    call(statement,bindLong,new Class<?>[]{int.class,long.class},2,(long)offset);
+                    while(Boolean.TRUE.equals(call(statement,"J0"))) {
+                        checkCurrent(account,generation,policy);if(System.nanoTime()>=deadline)throw new TimeoutException();count++;rows++;
+                        if(count>100 || rows>200000)throw new ContentLanguageInventoryIndex.LimitException();
+                        String id=text(call(statement,textMethod,new Class<?>[]{int.class},0));
+                        String resource=text(call(statement,textMethod,new Class<?>[]{int.class},1));
+                        String json=Boolean.TRUE.equals(call(statement,nullMethod,new Class<?>[]{int.class},2))?"":text(call(statement,textMethod,new Class<?>[]{int.class},2));
+                        int before=found.size();
+                        if(!json.isEmpty() && json.length()<=2*1024*1024) {
+                            try {collectCached(new JSONObject(json),found,estimated,0);}
+                            catch(org.json.JSONException malformed){/* Record the unreadable source below. */}
+                        }
+                        if(found.size()==before && !found.containsKey(resource+":"+id)) {
+                            String key="unrecognized:"+ContentLanguageCache.digest(table+":"+resource+":"+id);
+                            addCached(found,estimated,key,new ContentLanguageCache.Item(key,"","",false,true));
+                        }
+                    }
+                } finally {call(statement,"close");}
+                offset+=count;if(count<100)break;
+            }
+        }
+        checkCurrent(account,generation,policy);
+        HostRuntime.log("CONTENT_CACHE_INVENTORY_SNAPSHOT","rows="+rows+" identified_items="+found.size()+" schema=5 transaction=read-only");
+        return new ArrayList<>(found.values());
+    }
+
+    private static void collectCached(Object raw,Map<String,ContentLanguageCache.Item> found,long[] bytes,int depth) throws Exception {
+        if(depth>12)throw new ContentLanguageInventoryIndex.LimitException();
+        if(raw instanceof JSONArray) {
+            JSONArray array=(JSONArray)raw;if(array.length()>10000)throw new ContentLanguageInventoryIndex.LimitException();
+            for(int i=0;i<array.length();i++)collectCached(array.get(i),found,bytes,depth+1);return;
+        }
+        if(!(raw instanceof JSONObject))return;JSONObject entity=(JSONObject)raw;
+        String type=jsonString(entity,"type"),id=jsonString(entity,"id");boolean library=type.startsWith("library-");String resource=library?type.substring(8):type;
+        JSONObject attributes=entity.optJSONObject("attributes");
+        if(attributes!=null && (library?ContentLanguageSourcePolicy.libraryId(id):ContentLanguageSourcePolicy.resourceId(resource,id))
+            && Arrays.asList("songs","albums","artists","playlists").contains(resource)) {
+            String catalog=library?catalogAssociation(entity,resource):id;
+            ContentLanguageCache.Item item=new ContentLanguageCache.Item((library?"cloud:":"cache:"+resource+":")+id,catalog,"",false,library,
+                jsonString(attributes,"name"),jsonString(attributes,"artistName"),"songs".equals(resource)?jsonString(attributes,"albumName"):"",resource);
+            addCached(found,bytes,type+":"+id,item);
+        }
+        for(String key:new String[]{"data","relationships","views","results"}) {
+            Object child=entity.opt(key);
+            if(child instanceof JSONArray)collectCached(child,found,bytes,depth+1);
+            else if(child instanceof JSONObject) {
+                JSONObject object=(JSONObject)child;
+                if(object.has("type") || object.has("data"))collectCached(object,found,bytes,depth+1);
+                else {
+                    Iterator<String> keys=object.keys();int count=0;
+                    while(keys.hasNext()){if(++count>1000)throw new ContentLanguageInventoryIndex.LimitException();collectCached(object.opt(keys.next()),found,bytes,depth+1);}
+                }
+            }
+        }
+    }
+
+    private static void addCached(Map<String,ContentLanguageCache.Item> found,long[] bytes,String key,ContentLanguageCache.Item item) throws IOException {
+        ContentLanguageCache.Item previous=found.get(key);
+        if(previous!=null) {
+            if(!previous.catalogId.equals(item.catalogId) || !previous.originalTitle.equals(item.originalTitle)
+                || !previous.originalArtist.equals(item.originalArtist) || !previous.originalAlbum.equals(item.originalAlbum))
+                found.put(key,new ContentLanguageCache.Item(item.sourceId,item.catalogId,"",false,true,item.originalTitle,item.originalArtist,item.originalAlbum,item.resourceType));
+            return;
+        }
+        bytes[0]+=512L+2L*(item.sourceId.length()+item.catalogId.length()+item.originalTitle.length()+item.originalArtist.length()+item.originalAlbum.length());
+        if(found.size()>=100000 || bytes[0]>32L*1024*1024)throw new ContentLanguageInventoryIndex.LimitException();
+        found.put(key,item);
+    }
+
+    private static final class NativeTrust {
+        final String catalog,title,artist,album;final boolean preserve,downloaded;
+        NativeTrust(){catalog=title=artist=album="";preserve=true;downloaded=false;}
+        NativeTrust(ContentLanguageCache.Item item){catalog=item.catalogId;title=item.originalTitle;artist=item.originalArtist;album=item.originalAlbum;preserve=item.preserveOriginal;downloaded=item.downloaded;}
+        boolean matches(ContentLanguageCache.Item item){return matches(item.catalogId,item.originalTitle,item.originalArtist,item.originalAlbum) && preserve==item.preserveOriginal;}
+        boolean matches(String id,String t,String a,String b){return !catalog.isEmpty() && catalog.equals(id) && !title.isEmpty() && title.equals(t) && artist.equals(a) && album.equals(b);}
+    }
+
+    private ContentLanguageCache.Page scanNative(String scope,String cursor,int limit) throws Exception {
         if(!"library".equals(scope) && !"downloads".equals(scope)) throw new UnsupportedScopeException();
         if(limit<1 || limit>ContentLanguageCache.PAGE_SIZE) throw new IllegalArgumentException("Invalid inventory page size");
         final String expectedAccount=accountNamespace(); final long generation=accountGeneration.get();
@@ -189,6 +593,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 if(Boolean.TRUE.equals(call(results,"g"))) throw new InventoryChangedException();
                 count=((Number)call(results,"getItemCount")).intValue();
                 cloud=((Number)call(results,"l")).intValue(); downloads=((Number)call(results,"k")).intValue();
+                if(trustRevisionReady && (cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision)) {resetTrust(expectedAccount);throw new InventoryChangedException();}
                 if(count<0 || count>limit) throw new IOException("Inventory page exceeded requested range");
                 if(!checkpoint.matches(cloud,downloads)) throw new InventoryChangedException();
                 Set<String> identities=new HashSet<>();
@@ -205,8 +610,17 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                     boolean preserve=!supportedSong || Boolean.TRUE.equals(call(song,"hasCustomLyrics"))
                         || Boolean.TRUE.equals(call(song,"isArtistUploadedContent"))
                         || !explicitSubscription(results,i,persistent,catalog);
-                    items.add(new ContentLanguageCache.Item("library:"+persistent,catalog,"",downloaded,preserve,
-                        text(call(song,"getTitle")),supportedSong?text(call(song,"getArtistName")):"",supportedSong?text(call(song,"getCollectionName")):""));
+                    ContentLanguageCache.Item item=new ContentLanguageCache.Item("library:"+persistent,catalog,"",downloaded,preserve,
+                        text(call(song,"getTitle")),supportedSong?text(call(song,"getArtistName")):"",supportedSong?text(call(song,"getCollectionName")):"");
+                    items.add(item);
+                    if(supportedSong) {
+                        String cloudId=text(call(song,"getCloudLibraryUniversalId"));
+                        if(ContentLanguageSourcePolicy.libraryId(cloudId)) {
+                            if(nativeTrust.size()>=100000 && !nativeTrust.containsKey(cloudId))throw new ContentLanguageInventoryIndex.LimitException();
+                            NativeTrust known=nativeTrust.get(cloudId),value=new NativeTrust(item);
+                            nativeTrust.put(cloudId,known!=null && !known.matches(item)?new NativeTrust():value);
+                        }
+                    }
                 }
                 if(Boolean.TRUE.equals(call(results,"g")) || count!=((Number)call(results,"getItemCount")).intValue()
                     || cloud!=((Number)call(results,"l")).intValue() || downloads!=((Number)call(results,"k")).intValue())
@@ -214,6 +628,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             }
             checkCurrent(expectedAccount,generation,policy);
             boolean complete=count<limit;
+            nativeCloudRevision=cloud;nativeDownloadRevision=downloads;trustRevisionReady=true;
+            if(complete) { if("downloads".equals(scope))nativeDownloadsComplete=true;else nativeLibraryComplete=true; }
             if(pages.incrementAndGet()<=6) HostRuntime.log("CONTENT_INVENTORY_PAGE","scope="+scope+" count="+count+" exhausted="+complete+" source=host-native-index");
             return new ContentLanguageCache.Page(items,complete?"":ContentLanguageSourcePolicy.Cursor.next(checkpoint.offset+count,cloud,downloads),complete);
         } finally {
@@ -226,7 +642,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     public ContentLanguageCache.Result fetch(ContentLanguageCache.Item item,String language,boolean force) throws Exception {
         long capabilityEpoch=ContentLanguageRequestHooks.capabilityEpoch();
         if(item.preserveOriginal) return unavailable(item,language,ContentLanguageCache.Outcome.CUSTOM_PRESERVED);
-        if(!ContentLanguageSourcePolicy.catalogId(item.catalogId)) return unavailable(item,language,ContentLanguageCache.Outcome.UNMATCHED);
+        if(!ContentLanguageSourcePolicy.resourceId(item.resourceType,item.catalogId)) return unavailable(item,language,ContentLanguageCache.Outcome.UNMATCHED);
         String expectedAccount=accountNamespace(); long generation=accountGeneration.get();
         long policy=ContentLanguageRuntime.sourceGeneration();
         try {
@@ -238,26 +654,111 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             Capability capability=capability(client,storefront,expectedAccount,force,policy);
             checkCurrent(expectedAccount,generation,policy);
             if(!ContentLanguageRequestHooks.publishCapabilities(capabilityEpoch,storefront,capability.supported,capability.created))throw new AccountChangedException();
-            String negotiated=ContentLanguageSourcePolicy.negotiate(language,capability.supported);
-            if(negotiated.isEmpty()) return unavailable(item,language,ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE);
+            String negotiated=ContentLanguageSourcePolicy.negotiate(language,capability.supported),displayStorefront=storefront;
             checkCurrent(expectedAccount,generation,policy);
-            String path="/v1/catalog/"+storefront+"/songs/"+item.catalogId;
-            Names baseline=names(client,path,capability.defaultLanguage,item.catalogId);
+            Map<String,Names> compared=new LinkedHashMap<>();Names baseline=null,selected=null;
+            try {baseline=officialNames(client,storefront,item.resourceType,item.catalogId,capability.defaultLanguage,
+                false,force,expectedAccount,generation,policy);}
+            catch(ContentMissingException absent){ /* Another supported language may still provide the same resource. */ }
+            compared.put(capability.defaultLanguage,baseline);
             checkCurrent(expectedAccount,generation,policy);
-            Names selected=negotiated.equals(capability.defaultLanguage)?baseline:names(client,path,negotiated,item.catalogId);
+            if(!negotiated.isEmpty()) {
+                if(negotiated.equals(capability.defaultLanguage))selected=baseline;
+                else try {selected=officialNames(client,storefront,item.resourceType,item.catalogId,negotiated,
+                    false,force,expectedAccount,generation,policy);}catch(ContentMissingException absent){}
+                compared.put(negotiated,selected);
+            }
+            if(selected==null) {
+                for(String candidate:ContentLanguageSourcePolicy.readStorefrontCandidates(language,storefront)) {
+                    if(candidate.equals(storefront))continue;
+                    checkCurrent(expectedAccount,generation,policy);
+                    try {
+                        Capability foreign=capability(client,candidate,expectedAccount,force,policy);
+                        String supported=ContentLanguageSourcePolicy.negotiate(language,foreign.supported);
+                        if(supported.isEmpty())continue;
+                        Names value=officialNames(client,candidate,item.resourceType,item.catalogId,supported,
+                            true,force,expectedAccount,generation,policy);
+                        checkCurrent(expectedAccount,generation,policy);
+                        selected=value;negotiated=supported;displayStorefront=candidate;break;
+                    } catch(ContentMissingException|CapabilityUnavailableException absent) { /* Try the next explicit read candidate. */ }
+                }
+            }
+            if(selected==null)return unavailable(item,language,ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE);
             checkCurrent(expectedAccount,generation,policy);
-            boolean defaultMatch=ContentLanguageSourcePolicy.baselineMatches(item.originalTitle,item.originalArtist,item.originalAlbum,
-                baseline.title,baseline.artist,baseline.album);
-            boolean selectedMatch=ContentLanguageSourcePolicy.baselineMatches(item.originalTitle,item.originalArtist,item.originalAlbum,
-                selected.title,selected.artist,selected.album);
-            if(!defaultMatch && !selectedMatch) return unavailable(item,language,ContentLanguageCache.Outcome.CUSTOM_PRESERVED);
+            BaselineComparison original=officialBaseline(client,item,storefront,capability,compared,selected,force,expectedAccount,generation,policy);
+            if(!original.matched) {
+                if(original.complete)return unavailable(item,language,ContentLanguageCache.Outcome.CUSTOM_PRESERVED);
+                baselineIncomplete.incrementAndGet();
+                return new ContentLanguageCache.Result(ContentLanguageCache.Outcome.BASELINE_UNVERIFIED,item.catalogId,storefront,language,"","","","",
+                    "baseline-incomplete;checked="+original.checked+";total="+capability.supported.size()+";reason="+original.reason,item.resourceType);
+            }
             return new ContentLanguageCache.Result(ContentLanguageCache.Outcome.SUPPORTED_RESPONSE,item.catalogId,storefront,language,"",
-                selected.title,selected.artist,selected.album,"apple-catalog;negotiated="+negotiated+";original="+(defaultMatch?"default":"selected")+";field-language=unknown");
+                selected.title,selected.artist,selected.album,"apple-catalog;l="+negotiated+";display-sf="+displayStorefront+";same-id;field-language=unknown",item.resourceType,displayStorefront);
         } catch(AuthorizationRequiredException e) { return unavailable(item,language,ContentLanguageCache.Outcome.AUTH_REQUIRED); }
         catch(ContentMissingException e) { return unavailable(item,language,ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE); }
         catch(IdentityMismatchException e) { return unavailable(item,language,ContentLanguageCache.Outcome.UNMATCHED); }
         catch(TimeoutException e) { return unavailable(item,language,ContentLanguageCache.Outcome.WAITING_NETWORK); }
         catch(IOException e) { return unavailable(item,language,ContentLanguageCache.Outcome.WAITING_NETWORK); }
+    }
+
+    private BaselineComparison officialBaseline(Object client,ContentLanguageCache.Item item,String storefront,Capability capability,
+            Map<String,Names> compared,Names selected,boolean force,String account,long generation,long policy) throws Exception {
+        int checked=0;boolean missing=false;
+        for(Names value:compared.values())if(value!=null)checked++;else missing=true;
+        baselineChecked=checked;baselineTotal=capability.supported.size();
+        if(matches(item,selected))return baselineObservation(true,true,checked,"SELECTED_MATCH");
+        for(Names value:compared.values())if(matches(item,value))return baselineObservation(true,true,checked,"CACHED_OFFICIAL_MATCH");
+        long started=monotonicNanos.getAsLong();
+        // The advertised set is validated as <=64. Query complete field groups
+        // from this same storefront/type/id; never combine fields across locales.
+        for(String tag:capability.supported) {
+            if(compared.containsKey(tag))continue;
+            checkCurrent(account,generation,policy);
+            if(monotonicNanos.getAsLong()-started>=BASELINE_BUDGET_NANOS)
+                return baselineObservation(false,false,checked,"TIME_BUDGET");
+            Names value;
+            try {
+                baselineProbes.incrementAndGet();
+                value=officialNames(client,storefront,item.resourceType,item.catalogId,tag,false,force,account,generation,policy);
+            } catch(ContentMissingException unavailable) {value=null;missing=true;}
+            catch(IOException|TimeoutException network) {baselineObservation(false,false,checked,"WAITING_NETWORK");throw network;}
+            compared.put(tag,value);
+            if(value!=null)checked++;
+            baselineChecked=checked;
+            checkCurrent(account,generation,policy);
+            if(matches(item,value))return baselineObservation(true,true,checked,"SUPPORTED_OFFICIAL_MATCH");
+        }
+        return baselineObservation(false,!missing,checked,missing?"OFFICIAL_RESPONSE_MISSING":"ALL_SUPPORTED_COMPARED");
+    }
+    private static boolean matches(ContentLanguageCache.Item item,Names names) {
+        return names!=null && ContentLanguageSourcePolicy.baselineMatches(item.originalTitle,item.originalArtist,item.originalAlbum,names.title,names.artist,names.album);
+    }
+    private static BaselineComparison baselineObservation(boolean matched,boolean complete,int checked,String reason) {
+        baselineState=reason;baselineChecked=checked;
+        if(baselineObservations.incrementAndGet()<=8)HostRuntime.log("CONTENT_BASELINE_COMPARISON","state="+reason+" checked="+checked+" total="+baselineTotal
+            +" probe_start_budget_seconds=90 per_call_timeout_seconds=45 max_probe_phase_seconds=135");
+        return new BaselineComparison(matched,complete,checked,reason);
+    }
+
+    private Names officialNames(Object client,String storefront,String resourceType,String catalog,String language,boolean raw,
+            boolean force,String account,long generation,long policy) throws Exception {
+        String key=account+"\n"+policy+"\n"+storefront+"\n"+resourceType+"\n"+catalog+"\n"+language;
+        long now=monotonicNanos.getAsLong();CachedNames existing=nameResponses.get(key);
+        checkCurrent(account,generation,policy);
+        if(!force && existing!=null && now-existing.created>=0 && now-existing.created<NAME_CACHE_TTL_NANOS) {
+            nameCacheHits.incrementAndGet();return existing.names;
+        }
+        Names result=raw?rawNames(storefront,resourceType,catalog,language)
+            :names(client,"/v1/catalog/"+storefront+"/"+resourceType+"/"+catalog,language,resourceType,catalog);
+        checkCurrent(account,generation,policy);
+        int bytes=2*(key.length()+result.title.length()+result.artist.length()+result.album.length());
+        CachedNames old=nameResponses.remove(key);if(old!=null)nameResponseBytes-=old.bytes;
+        while(!nameResponses.isEmpty() && (nameResponses.size()>=NAME_CACHE_ENTRIES || nameResponseBytes+bytes>NAME_CACHE_BYTES)) {
+            Iterator<Map.Entry<String,CachedNames>> iterator=nameResponses.entrySet().iterator();
+            nameResponseBytes-=iterator.next().getValue().bytes;iterator.remove();
+        }
+        if(bytes<=NAME_CACHE_BYTES){nameResponses.put(key,new CachedNames(result,monotonicNanos.getAsLong(),bytes));nameResponseBytes+=bytes;}
+        return result;
     }
 
     /** Called under the result wrapper lock; only the freshly returned entity shared_ptr is released. */
@@ -285,24 +786,13 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         String key=account+":"+storefront;
         Capability existing=capabilities.get(key);
         if(existing!=null && System.currentTimeMillis()-existing.created<600000L && (!force || existing.policy==policy)) return existing;
-        Profile p=requireProfile(); Class<?> continuation=type(CONTINUATION);
-        // This exact generated host lambda returns raw JSON without losing storefront
-        // capability attributes in the host's generic MediaEntity serializer.
-        Object raw=type(p.raw).getDeclaredConstructor(String.class,continuation,type(p.api))
-            .newInstance("https://amp-api.music.apple.com/v1/storefronts/"+storefront,null,client);
-        Object result=await(raw,"invoke",new Class<?>[0],new Object[0],true);
-        if(!(result instanceof String)) throw new HostNotReadyException();
-        String json=(String)result;
-        if(json.length()>262144) throw new IOException("Oversized storefront response");
-        if(json.startsWith("ERROR handling raw request code: ")) {
-            int status=Integer.parseInt(json.substring("ERROR handling raw request code: ".length()).trim());
-            checkStatus(status);
-        }
+        // Keep raw storefront attributes and require the exact final read boundary.
+        String json=readAuthorizedJson("/v1/storefronts/"+storefront,262144);
         JSONObject root=new JSONObject(json); checkJsonErrors(root);
         JSONArray data=root.optJSONArray("data");
         if(data==null || data.length()!=1) throw new CapabilityUnavailableException();
         JSONObject entity=data.getJSONObject(0);
-        if(!storefront.equals(entity.optString("id")) || !"storefronts".equals(entity.optString("type"))) throw new CapabilityUnavailableException();
+        if(!storefront.equals(jsonString(entity,"id")) || !"storefronts".equals(jsonString(entity,"type"))) throw new CapabilityUnavailableException();
         JSONObject attrs=entity.getJSONObject("attributes");
         JSONArray tags=attrs.optJSONArray("supportedLanguageTags");
         if(tags==null || tags.length()<1 || tags.length()>64) throw new CapabilityUnavailableException();
@@ -312,21 +802,33 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(tag.isEmpty()) throw new CapabilityUnavailableException();
             supported.add(tag);
         }
-        String defaultLanguage=ContentLanguageSourcePolicy.tag(attrs.optString("defaultLanguageTag"));
+        String defaultLanguage=ContentLanguageSourcePolicy.tag(jsonString(attrs,"defaultLanguageTag"));
         if(!supported.contains(defaultLanguage)) throw new CapabilityUnavailableException();
-        Capability fresh=new Capability(defaultLanguage,supported,policy); capabilities.clear(); capabilities.put(key,fresh);
+        Capability fresh=new Capability(defaultLanguage,supported,policy);
+        if(capabilities.size()>=8)capabilities.clear();capabilities.put(key,fresh);
         if(capabilityReads.incrementAndGet()<=6) HostRuntime.log("CONTENT_STOREFRONT_CAPABILITY","default="+defaultLanguage+" supported="+supported.toString());
         return fresh;
     }
 
-    private Names names(Object client,String path,String language,String expectedId) throws Exception {
+    private Names rawNames(String storefront,String resourceType,String id,String language) throws Exception {
+        JSONObject response=new JSONObject(readAuthorizedJson("/v1/catalog/"+storefront+"/"+resourceType+"/"+id+"?l="+language,2*1024*1024));
+        checkJsonErrors(response);JSONArray data=response.optJSONArray("data");
+        if(data==null || data.length()!=1)throw new ContentMissingException();
+        JSONObject entity=data.getJSONObject(0);
+        if(!resourceType.equals(jsonString(entity,"type")) || !id.equals(jsonString(entity,"id")))throw new IdentityMismatchException();
+        JSONObject attributes=entity.optJSONObject("attributes");
+        if(attributes==null || jsonString(attributes,"name").isEmpty())throw new ContentMissingException();
+        return new Names(jsonString(attributes,"name"),jsonString(attributes,"artistName"),"songs".equals(resourceType)?jsonString(attributes,"albumName"):"");
+    }
+
+    private Names names(Object client,String path,String language,String expectedType,String expectedId) throws Exception {
         try(ContentLanguageRequestHooks.Scope scope=ContentLanguageRequestHooks.begin(language,path)) {
             requests.incrementAndGet();
             Map<String,String> parameters=scope.parameters(Collections.emptyMap());
             // MediaApiImpl's custom-path call accepts a CATALOG-RELATIVE suffix. The
             // verified 6.5.2 t8.D.b / 6.5.3 v8.D.d add /v1/catalog/{storefront}/ themselves.
             // Passing the final path here would duplicate that prefix and never hit the scope.
-            Object response=await(client,requireProfile().custom,new Class<?>[]{String.class,Map.class},new Object[]{"songs/"+expectedId,parameters});
+            Object response=await(client,requireProfile().custom,new Class<?>[]{String.class,Map.class},new Object[]{expectedType+"/"+expectedId,parameters});
             if(!scope.finalObserved()) throw new HostBoundaryUnavailableException();
             if(response==null) throw new IOException("Empty catalog response");
             Object status=call(response,"getHttpStatusCode"); if(status instanceof Number) checkStatus(((Number)status).intValue());
@@ -341,10 +843,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             Object data=call(response,"getData");
             if(data==null || Array.getLength(data)!=1) throw new ContentMissingException();
             Object entity=Array.get(data,0);
-            if(!expectedId.equals(text(call(entity,"getId"))) || !"songs".equals(text(call(entity,"getType")))) throw new IdentityMismatchException();
+            if(!expectedId.equals(text(call(entity,"getId"))) || !expectedType.equals(text(call(entity,"getType")))) throw new IdentityMismatchException();
             Object attributes=call(entity,"getAttributes");
             if(attributes==null) throw new ContentMissingException();
-            Names value=new Names(text(call(attributes,"getName")),text(call(attributes,"getArtistName")),text(call(attributes,"getAlbumName")));
+            Names value=new Names(text(call(attributes,"getName")),text(call(attributes,"getArtistName")),"songs".equals(expectedType)?text(call(attributes,"getAlbumName")):"");
             if(value.title.isEmpty()) throw new ContentMissingException();
             return value;
         }
@@ -429,7 +931,18 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
     private static final class Names {
         final String title,artist,album;
-        Names(String title,String artist,String album) { this.title=title;this.artist=artist;this.album=album; }
+        Names(String title,String artist,String album) throws IOException {
+            if(title.length()>4096 || artist.length()>4096 || album.length()>4096)throw new IOException("Oversized official metadata");
+            this.title=title;this.artist=artist;this.album=album;
+        }
+    }
+    private static final class CachedNames {
+        final Names names;final long created;final int bytes;
+        CachedNames(Names names,long created,int bytes){this.names=names;this.created=created;this.bytes=bytes;}
+    }
+    private static final class BaselineComparison {
+        final boolean matched,complete;final int checked;final String reason;
+        BaselineComparison(boolean matched,boolean complete,int checked,String reason){this.matched=matched;this.complete=complete;this.checked=checked;this.reason=reason;}
     }
     private void checkCurrent(String expected,long generation,long policy) throws Exception {
         if(!ContentLanguageRuntime.sourceGenerationCurrent(policy)) throw new CancellationException();
@@ -457,11 +970,12 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static Object requireApi() throws HostNotReadyException { Object value=api; if(value==null) throw new HostNotReadyException(); return value; }
     private static Object call(Object target,String method) throws Exception { return call(target,method,new Class<?>[0]); }
     private static Object call(Object target,String method,Class<?>[] signature,Object...arguments) throws Exception {
-        try { return target.getClass().getMethod(method,signature).invoke(target,arguments); }
+        try { Method member=target.getClass().getMethod(method,signature);member.setAccessible(true);return member.invoke(target,arguments); }
         catch(InvocationTargetException failure) { throw cleanFailure(failure.getCause()); }
     }
     private static void releasePointer(Object value) { if(value!=null) try { call(value,"deallocate"); } catch(Exception ignored) {} }
     private static String text(Object value) { return value instanceof String?(String)value:""; }
+    private static String jsonString(JSONObject value,String key) { return value==null?"":text(value.opt(key)); }
     private static Exception cleanFailure(Throwable failure) {
         fatal(failure);
         if(failure instanceof InvocationTargetException) return cleanFailure(((InvocationTargetException)failure).getCause());

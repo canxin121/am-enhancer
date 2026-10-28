@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Production lyric policy, disk group, native boundary, and hook callback regressions.
+
+Host, JNI, Android, JSON and Xposed contracts are deliberately synthetic. No Apple
+implementation, lyric material, credentials, HTTP, emulator or device is used.
+"""
+from pathlib import Path
+import argparse
+import shutil
+import subprocess
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("--build-dir", default="build/content-lyrics-fixtures")
+args = p.parse_args()
+root = Path(args.build_dir)
+src, classes = root / "src", root / "classes"
+classes.mkdir(parents=True, exist_ok=True)
+fixtures = {
+"android/os/Bundle.java": r'''
+package android.os;
+import java.util.*;
+public class Bundle {
+ private final Map<String,Object> map=new HashMap<>();
+ public Bundle getBundle(String key){return (Bundle)map.get(key);}
+ public String getString(String key,String fallback){return map.get(key) instanceof String?(String)map.get(key):fallback;}
+ public long getLong(String key,long fallback){return map.get(key) instanceof Long?(Long)map.get(key):fallback;}
+ public void putBundle(String k,Bundle v){map.put(k,v);}public void putString(String k,String v){map.put(k,v);}
+ public void putLong(String k,long v){map.put(k,v);}public void putInt(String k,int v){map.put(k,v);}public void putBoolean(String k,boolean v){map.put(k,v);}
+}
+''',
+"android/os/Looper.java": r'''
+package android.os; public class Looper {private static final Looper MAIN=new Looper();public static Looper getMainLooper(){return MAIN;}}
+''',
+"android/os/Handler.java": r'''
+package android.os; import java.util.concurrent.*;
+public class Handler {static final ConcurrentLinkedQueue<Runnable> tasks=new ConcurrentLinkedQueue<>();public Handler(Looper ignored){}
+public boolean post(Runnable r){tasks.add(r);return true;}public static void drain(){for(Runnable r;(r=tasks.poll())!=null;)r.run();}}
+''',
+"android/view/View.java": r'''
+package android.view;public class View{public static final int VISIBLE=0,GONE=8;public int visibility=VISIBLE;public boolean selected;
+public void setVisibility(int v){visibility=v;}public void setSelected(boolean s){selected=s;}}
+''',
+"android/view/Menu.java": r'''package android.view;public class Menu{public boolean visible,selected;}''',
+"androidx/recyclerview/widget/RecyclerView.java": r'''
+package androidx.recyclerview.widget;public class RecyclerView{public static class D{}public Object adapter;public Object getAdapter(){return adapter;}}
+''',
+"androidx/lifecycle/MutableLiveData.java": r'''
+package androidx.lifecycle;public class MutableLiveData{
+public Object value;public java.util.function.Consumer<Object> listener,beforeSet;public MutableLiveData(Object v){value=v;}
+public Object getValue(){return value;}public void setValue(Object v){
+try{java.lang.reflect.Method m=MutableLiveData.class.getDeclaredMethod("setValue",Object.class);if(!de.robv.android.xposed.XposedBridge.isOriginal(m)){java.util.function.Consumer<Object> before=beforeSet;beforeSet=null;if(before!=null)before.accept(v);de.robv.android.xposed.XposedBridge.invoke(m,this,v);return;}}
+catch(Exception e){throw new RuntimeException(e);}value=v;if(listener!=null)listener.accept(v);}}
+''',
+"kotlin/Pair.java": r'''
+package kotlin;public class Pair<A,B>{final A first;final B second;public Pair(A a,B b){first=a;second=b;}public A getFirst(){return first;}public B getSecond(){return second;}}
+''',
+"org/json/JSONObject.java": r'''
+package org.json;import java.util.*;
+public class JSONObject {public static final Map<String,JSONObject> documents=new HashMap<>();public final Map<String,Object> map=new HashMap<>();
+ public JSONObject(){}public JSONObject(String token){JSONObject found=documents.get(token);if(found==null)throw new IllegalArgumentException("synthetic JSON fixture missing");map.putAll(found.map);}
+ public JSONObject put(String k,Object v){map.put(k,v);return this;}public JSONArray optJSONArray(String k){return map.get(k) instanceof JSONArray?(JSONArray)map.get(k):null;}
+ public JSONObject optJSONObject(String k){return map.get(k) instanceof JSONObject?(JSONObject)map.get(k):null;}
+ public String optString(String k,String d){return map.get(k) instanceof String?(String)map.get(k):d;}}
+''',
+"org/json/JSONArray.java": r'''
+package org.json;import java.util.*;public class JSONArray{final List<JSONObject> values=new ArrayList<>();public JSONArray put(JSONObject o){values.add(o);return this;}
+public int length(){return values.size();}public JSONObject getJSONObject(int i){return values.get(i);}}
+''',
+"de/robv/android/xposed/XC_MethodHook.java": r'''
+package de.robv.android.xposed;public class XC_MethodHook{
+protected void beforeHookedMethod(MethodHookParam p)throws Throwable{}protected void afterHookedMethod(MethodHookParam p)throws Throwable{}
+public static class MethodHookParam{public Object thisObject;public Object[] args;Object result;Throwable failure;boolean early;
+public void setResult(Object value){result=value;failure=null;early=true;}public Object getResult(){return result;}public boolean hasThrowable(){return failure!=null;}}
+}
+''',
+"de/robv/android/xposed/XposedBridge.java": r'''
+package de.robv.android.xposed;import java.lang.reflect.*;import java.util.*;
+public class XposedBridge{public static final Map<Method,XC_MethodHook> hooks=new HashMap<>();private static final ThreadLocal<Member> original=new ThreadLocal<>();public static boolean isOriginal(Member m){return m.equals(original.get());}
+public static Object hookMethod(Member m,XC_MethodHook hook){if(hooks.put((Method)m,hook)!=null)throw new AssertionError("duplicate hook");return hook;}
+public static Object invokeOriginalMethod(Member m,Object owner,Object[] args)throws Throwable{Member previous=original.get();original.set(m);try{return ((Method)m).invoke(owner,args);}catch(InvocationTargetException e){throw e.getCause();}finally{if(previous==null)original.remove();else original.set(previous);}}
+public static Object invoke(Method m,Object owner,Object...args)throws Exception{XC_MethodHook h=hooks.get(m);XC_MethodHook.MethodHookParam p=new XC_MethodHook.MethodHookParam();p.thisObject=owner;p.args=args;
+try{if(h!=null)h.beforeHookedMethod(p);if(!p.early)try{p.result=invokeOriginalMethod(m,owner,p.args);}catch(Throwable e){p.failure=e;}if(h!=null)h.afterHookedMethod(p);if(p.failure!=null)throw p.failure;return p.result;}
+catch(Exception e){throw e;}catch(Error e){throw e;}catch(Throwable e){throw new RuntimeException(e);}}
+}
+''',
+"cn/cxits/amenhancer/HostRuntime.java": r'''
+package cn.cxits.amenhancer;final class HostRuntime{static void log(String type,String value){if(value.contains("<tt"))throw new AssertionError("lyric text logged");}}
+''',
+"cn/cxits/amenhancer/ContentLanguageRuntime.java": r'''
+package cn.cxits.amenhancer;final class ContentLanguageRuntime{static volatile long generation=10;static long sourceGeneration(){return generation;}static boolean isAuditedHost(){return true;}}
+''',
+"cn/cxits/amenhancer/ContentLanguageDisplayHooks.java": r'''
+package cn.cxits.amenhancer;import java.util.concurrent.Callable;final class ContentLanguageDisplayHooks{static <T>T withOriginalValues(Callable<T> read)throws Exception{return read.call();}}
+''',
+"cn/cxits/amenhancer/ContentLanguageHostSource.java": r'''
+package cn.cxits.amenhancer;final class ContentLanguageHostSource{
+String response="good",storefront="us";int calls;Runnable afterRead;boolean missing,auth;String path;
+String currentStorefront(){return storefront;}String readAuthorizedJson(String p,int max)throws Exception{calls++;path=p;if(auth)throw new AuthorizationRequiredException();if(missing)throw new ContentMissingException();if(afterRead!=null)afterRead.run();return response;}
+static final class AuthorizationRequiredException extends Exception{}static final class ContentMissingException extends Exception{}
+}
+''',
+"com/apple/android/music/model/PlaybackItem.java": r'''
+package com.apple.android.music.model;public interface PlaybackItem{}
+''',
+"com/apple/android/music/model/Song.java": r'''
+package com.apple.android.music.model;public class Song implements PlaybackItem{public String id="123",title="Original title",artist="Original artist",album="Original album";public long persistent=91,queue=7;public boolean custom,uploaded,downloaded=true;
+public String getId(){return id;}public String getSubscriptionStoreId(){return id;}public int getContentType(){return 1;}public boolean hasCustomLyrics(){return custom;}public boolean isArtistUploadedContent(){return uploaded;}
+public long getPersistentId(){return persistent;}public long getQueueId(){return queue;}public boolean isDownloaded(){return downloaded;}public String getTitle(){return title;}public String getArtistName(){return artist;}public String getCollectionName(){return album;}}
+''',
+"com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.java": r'''
+package com.apple.android.music.player.viewmodel;
+import com.apple.android.music.model.PlaybackItem;import com.apple.android.music.ttml.javanative.model.SongInfo.SongInfoPtr;
+public class PlayerLyricsViewModel{
+public static class Live extends androidx.lifecycle.MutableLiveData{public Live(Object v){super(v);}}
+public final Live lyrics=new Live(null),translationAvailable=new Live(false),pronunciationAvailable=new Live(false),translationSelected=new Live(true),pronunciationSelected=new Live(true);
+public int originalLoads,mapped;public void loadLyrics(PlaybackItem p){try{java.lang.reflect.Method m=PlayerLyricsViewModel.class.getDeclaredMethod("loadLyrics",PlaybackItem.class);if(!de.robv.android.xposed.XposedBridge.isOriginal(m)){de.robv.android.xposed.XposedBridge.invoke(m,this,p);return;}}catch(Exception e){throw new RuntimeException(e);}originalLoads++;}
+public Live getLyricsResult(){return lyrics;}public void buildTimeRangeToLyricsMap(SongInfoPtr p){try{java.lang.reflect.Method m=PlayerLyricsViewModel.class.getDeclaredMethod("buildTimeRangeToLyricsMap",SongInfoPtr.class);if(!de.robv.android.xposed.XposedBridge.isOriginal(m)){de.robv.android.xposed.XposedBridge.invoke(m,this,p);return;}}catch(Exception e){throw new RuntimeException(e);}mapped++;}public void onCleared(){}
+public Live getTranslationAvailableLiveResult(){return translationAvailable;}public Live getPronunciationAvailableLiveResult(){return pronunciationAvailable;}
+public Live getTranslationSelectedLiveResult(){return translationSelected;}public Live getPronunciationSelectedLiveResult(){return pronunciationSelected;}
+public String getCurrentSystemLyricsLanguage(){try{java.lang.reflect.Method m=PlayerLyricsViewModel.class.getDeclaredMethod("getCurrentSystemLyricsLanguage");if(!de.robv.android.xposed.XposedBridge.isOriginal(m))return (String)de.robv.android.xposed.XposedBridge.invoke(m,this);}catch(Exception e){throw new RuntimeException(e);}return "en-US";}}
+''',
+"com/apple/android/music/player/fragment/PlayerLyricsViewFragment.java": r'''
+package com.apple.android.music.player.fragment;
+import com.apple.android.music.player.viewmodel.PlayerLyricsViewModel;import com.apple.android.music.ttml.javanative.model.SongInfo.SongInfoPtr;import android.view.View;
+public class PlayerLyricsViewFragment{
+public final PlayerLyricsViewModel h1;public final Adapter i0=new Adapter();public final Binding g0=new Binding();public final Controls a=new Controls();
+public PlayerLyricsViewFragment(PlayerLyricsViewModel vm){h1=vm;}
+public static class Adapter{public boolean d,e;public Observable a=new Observable();}public static class Observable{public int notifications;public void b(){notifications++;}}
+public static class Binding{public View j0=new View();public androidx.recyclerview.widget.RecyclerView Y=new androidx.recyclerview.widget.RecyclerView();}public static class Controls{public boolean a0,b0;}
+public void R2(SongInfoPtr p){h1.translationAvailable.setValue(false);h1.pronunciationAvailable.setValue(false);i0.d=false;i0.e=false;g0.j0.setVisibility(View.GONE);}
+public boolean F2(SongInfoPtr p){return false;}public boolean G2(SongInfoPtr p){return false;}
+public void N2(SongInfoPtr p,boolean untimed){if(untimed){com.apple.android.music.player.M adapter=new com.apple.android.music.player.M();adapter.g=p.get().getAdamId();adapter.e="original first\noriginal second";g0.Y.adapter=adapter;}}
+}
+''',
+"com/apple/android/music/player/M.java": r'''
+package com.apple.android.music.player;public class M{public String e;public long g;public int notifications;public void l(){notifications++;}}
+''',
+"com/apple/android/music/lyrics/StaticLyricsViewModel.java": r'''
+package com.apple.android.music.lyrics;public class StaticLyricsViewModel{public String[] lyrics,translations;public void setLyrics(String[] l,String[] t){lyrics=l;translations=t;}}
+''',
+"com/apple/android/music/lyrics/a.java": r'''
+package com.apple.android.music.lyrics;public class a{
+public String[] g,h;public boolean boundTranslation;
+public void p(androidx.recyclerview.widget.RecyclerView.D holder,int position){boundTranslation=h!=null&&com.apple.android.music.utils.AppSharedPreferences.isLyricsTranslationSelected();}}
+''',
+"com/apple/android/music/lyrics/StaticLyricsFragment.java": r'''
+package com.apple.android.music.lyrics;
+import com.apple.android.music.player.viewmodel.PlayerLyricsViewModel;import com.apple.android.music.model.PlaybackItem;import com.apple.android.music.ttml.javanative.model.SongInfo;
+public class StaticLyricsFragment{public PlayerLyricsViewModel h,other;public String otherTarget;public boolean fail;public SongInfo.SongInfoPtr j;public PlaybackItem a;public StaticLyricsViewModel g=new StaticLyricsViewModel();public com.apple.android.music.lyrics.a e=new com.apple.android.music.lyrics.a();
+public StaticLyricsFragment(PlayerLyricsViewModel vm,PlaybackItem item){h=vm;a=item;}
+public static void w1(StaticLyricsFragment f,SongInfo.SongInfoPtr ptr){f.j=ptr;String target=f.h.getCurrentSystemLyricsLanguage();boolean translated=ptr.get().setTranslation(target);
+String[] originals={"original first","original second"},translations=translated?new String[]{"translated first","translated second"}:null;f.g.setLyrics(originals,translations);f.e.g=originals;f.e.h=translations;if(f.other!=null)f.otherTarget=f.other.getCurrentSystemLyricsLanguage();if(f.fail)throw new IllegalStateException("synthetic view failure");}
+public void onPrepareOptionsMenu(android.view.Menu menu){menu.visible=j!=null&&j.get().setTranslation(h.getCurrentSystemLyricsLanguage());menu.selected=com.apple.android.music.utils.AppSharedPreferences.isLyricsTranslationSelected();}
+public void onResume(){}public void onDestroy(){}
+}
+''',
+"com/apple/android/music/utils/AppSharedPreferences.java": r'''
+package com.apple.android.music.utils;import de.robv.android.xposed.XposedBridge;
+public class AppSharedPreferences{public static boolean translated=true;public static int writes;
+public static boolean isLyricsTranslationSelected(){try{java.lang.reflect.Method m=AppSharedPreferences.class.getDeclaredMethod("isLyricsTranslationSelected");if(!XposedBridge.isOriginal(m))return (Boolean)XposedBridge.invoke(m,null);}catch(Exception e){throw new RuntimeException(e);}return translated;}
+public static void setLyricsTranslationSelected(boolean value){try{java.lang.reflect.Method m=AppSharedPreferences.class.getDeclaredMethod("setLyricsTranslationSelected",boolean.class);if(!XposedBridge.isOriginal(m)){XposedBridge.invoke(m,null,value);return;}}catch(Exception e){throw new RuntimeException(e);}writes++;translated=value;}}
+''',
+"com/apple/android/music/ttml/javanative/model/SongInfo.java": r'''
+package com.apple.android.music.ttml.javanative.model;
+import java.util.*;
+public class SongInfo{
+public static class Owned{public boolean dead;public void deallocate(){dead=true;}void check(){if(dead)throw new IllegalStateException("synthetic owned pointer used after release");}}
+public static class SongInfoPtr extends Owned{final SongInfoNative song;public SongInfoPtr(SongInfoNative s){song=s;}public SongInfoNative get(){check();return song;}}
+public static class Strings extends Owned{final List<String> items;public Strings(String...v){items=Arrays.asList(v);}public long size(){check();return items.size();}public String get(long i){check();return items.get((int)i);}}
+public static class Vector extends Owned{final List<Object> items;public Vector(Object...v){items=Arrays.asList(v);}public long size(){check();return items.size();}public Object get(long i){check();return items.get((int)i);}}
+public static class Ref extends Owned{final Object value;public Ref(Object v){value=v;}public Object get(){check();return value;}}
+public static class Timing extends Owned{final int clock;Timing(int c){clock=c;}public int getBegin(){check();return clock;}public int getEnd(){check();return clock+500;}}
+public static class Word extends Timing{Word(int c){super(c);}public int getWordId(){return 1;}}
+public static class Line extends Timing{Line(int c){super(c);}public int getLineId(){return 1;}public Vector getWords(){return new Vector(new Ref(new Word(clock)));}}
+public static class Section extends Timing{Section(int c){super(c);}public Vector getLines(){return new Vector(new Ref(new Line(clock)));}}
+public static class SongInfoNative extends Owned{
+public long adam,queue;public String lyricsId="",translation="",script="",pronunciation="";public final String data;public int translationSets;
+public SongInfoNative(String d){data=d;if(d.contains("embedded-wrong"))adam=999;}
+public long getAdamId(){return adam;}public long getQueueId(){return queue;}public void setAdamId(long id){adam=id;}public void setQueueId(long q){queue=q;}public void setLyricsId(String id){lyricsId=id;}
+public String getLanguage(){return "en";}public int getDuration(){return 1000;}public long getTiming(){return 1;}public Vector getSections(){return new Vector(new Ref(new Section(data.contains("changed-clock")?99:0)));}
+public String getTranslation(){return translation;}public Strings generateLegacyLyricsLines(String ignored){return new Strings("original first","original second");}
+public Strings generateLegacyLyricsLinesTranslations(String language,String ignored){return hasTranslation(language)?new Strings("translated first","translated second"):new Strings();}
+public Strings getTranslationLanguages(){return data.contains("missing")?new Strings("de"):new Strings("fr","en-US");}
+public Strings getScriptLanguages(){return new Strings("en-Latn","zh-Hant");}public Strings getPronunciationLanguages(){return new Strings("en-Latn");}
+public boolean hasTranslation(String s){return !data.contains("missing")&&(s.equals("fr")||s.equals("en-US"));}
+public boolean hasScript(String s){return s.equals("en-Latn")||s.equals("zh-Hant");}public boolean hasPronunciation(String s){return s.equals("en-Latn");}
+public boolean setTranslation(String s){translationSets++;if(data.contains("reject"))return false;if(!hasTranslation(s))return false;translation=s;return true;}
+public boolean setScript(String s){if(!hasScript(s))return false;script=s;return true;}public boolean setPronunciation(String s){if(!hasPronunciation(s))return false;pronunciation=s;return true;}
+}
+}
+''',
+"com/apple/android/music/ttml/javanative/TTMLParser.java": r'''
+package com.apple.android.music.ttml.javanative;
+import com.apple.android.music.ttml.javanative.model.SongInfo;
+public class TTMLParser{public static class TTMLParserNative extends SongInfo.Owned{
+public static volatile java.util.concurrent.CountDownLatch entered,release;public static volatile SongInfo.SongInfoPtr last;
+public TTMLParserNative(){}public SongInfo.SongInfoPtr songInfoFromTTML(String text){if(text.contains("parse-error"))throw new IllegalArgumentException("synthetic parser rejection");
+if(entered!=null){entered.countDown();try{if(!release.await(2,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("test parser timed out");}catch(InterruptedException e){throw new RuntimeException(e);}}
+last=new SongInfo.SongInfoPtr(new SongInfo.SongInfoNative(text));return last;}}}
+''',
+}
+
+for name, text in fixtures.items():
+    target = src / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+module = Path("app/src/main/java/cn/cxits/amenhancer")
+production = [module / (name + ".java") for name in (
+    "ContentLanguagePolicy", "ContentLanguageCache", "ContentLanguageLyricsPolicy", "ContentLanguageLyricsCache",
+    "ContentLanguageLyricsNative", "ContentLanguageLyricsHooks", "ContentLanguageLyricsStaticHooks")]
+sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java")]
+compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
+subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
+subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsTests", str(root / "disk")], check=True)

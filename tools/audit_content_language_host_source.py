@@ -19,11 +19,11 @@ PROFILES = {
     "a05a36a5678015fd49d8c73aed2087e7a2f8f3232376733a2cf2f82623895736":
         dict(version="6.5.2", api="s8/F", custom="x", storefront="N", raw="s8/p1", query="G5", rx="Sf/o", inventory="g", download_setter="c",
              consumer="Wf/e", disposable="ag/f", dispose="f", context="yg/g", suspended="zg/a", helper="ug/r",
-             stores="f1/c", stores_type="aa/e", operation="y5/e", network="t8/D", custom_net="b", raw_net="t8/N0", raw_method="h", assembler="u8/k", converter="v5/a"),
+             stores="f1/c", stores_type="aa/e", operation="y5/e", network="t8/D", custom_net="b", raw_net="t8/N0", raw_method="h", assembler="u8/k", converter="v5/a", cache_schema="l8/j", db_util="Gc/C", db_read="j", function="Ig/l", stmt_text="F0", stmt_null="Q", stmt_long="z"),
     "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733":
         dict(version="6.5.3", api="u8/E", custom="v", storefront="Q", raw="u8/o1", query="H5", rx="Zf/o", inventory="v", download_setter="d",
              consumer="dg/e", disposable="hg/f", dispose="e", context="Fg/i", suspended="Gg/a", helper="Bg/s",
-             stores="A0/h", stores_type="da/c", operation="z5/e", network="v8/D", custom_net="d", raw_net="v8/N0", raw_method="o", assembler="w8/k", converter="w5/a"),
+             stores="A0/h", stores_type="da/c", operation="z5/e", network="v8/D", custom_net="d", raw_net="v8/N0", raw_method="o", assembler="w8/k", converter="w5/a", cache_schema="n8/i", db_util="Vi/d", db_read="i", function="Pg/l", stmt_text="A0", stmt_null="O", stmt_long="y"),
 }
 
 LIB = "com/apple/android/medialibrary/library/"
@@ -147,6 +147,7 @@ def audit(path, dexdump):
     profile = PROFILES[sha]
     classes = {}
     interesting = {"L" + LIB + "a;", "L" + profile["network"] + ";", "L" + profile["raw_net"] + ";", "L" + profile["converter"] + ";"}
+    interesting.update({"L"+profile["cache_schema"]+";", "L"+profile["db_util"]+";", "Lc4/a;", "Lc4/a$a;", "Lc4/a$a$a;"})
     with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory(prefix="ame-source-audit-") as tmp:
         for name in sorted(archive.namelist()):
             if re.fullmatch(r"classes\d*\.dex", name):
@@ -260,6 +261,30 @@ def audit(path, dexdump):
                             ("getArtistName", "()Ljava/lang/String;"), ("getCollectionName", "()Ljava/lang/String;"),
                             ("getPersistentId", "()J"), ("getContentType", "()I"), ("isDownloaded", "()Z"), ("hasCustomLyrics", "()Z"), ("isArtistUploadedContent", "()Z")):
         require(MUSIC + "model/Song", name, signature, inherited=True)
+    require(MUSIC + "model/Song", "getCloudLibraryUniversalId", "()Ljava/lang/String;", inherited=True)
+    cache_owner=MUSIC+"mediaapi/cache/MediaApiCache"
+    cache_class=classes.get("L"+cache_owner+";")
+    database=cache_class.get_superclassname() if cache_class else "Lmissing;"
+    field(MUSIC+"mediaapi/repository/MediaApiRepositoryHolder", "instance", "L"+MUSIC+"mediaapi/repository/MediaApiRepository;", True)
+    field(MUSIC+"mediaapi/repository/MediaApiRepositoryImpl", "cache", "L"+cache_owner+";", False)
+    blocking=require(profile["db_util"], profile["db_read"], "("+database+"ZZL"+profile["function"]+";)Ljava/lang/Object;")
+    blocking_code=code(blocking)
+    note("room_existing_database_enforces_not_main_thread", ".assertNotMainThread:()V" in blocking_code)
+    note("room_read_bridge_passes_two_boolean_arguments", "Lc4/a;.<init>:(L"+profile["function"]+";"+database+CONT+"ZZ)V" in blocking_code)
+    require(profile["function"], "invoke", "(Ljava/lang/Object;)Ljava/lang/Object;")
+    require("h4/a", "L0", "(Ljava/lang/String;)Lh4/c;")
+    require("h4/c", "J0", "()Z")
+    require("h4/c", profile["stmt_text"], "(I)Ljava/lang/String;")
+    require("h4/c", profile["stmt_null"], "(I)Z")
+    require("h4/c", profile["stmt_long"], "(IJ)V")
+    bridge=require("c4/a", "invokeSuspend", "(Ljava/lang/Object;)Ljava/lang/Object;")
+    note("room_read_bridge_uses_owned_connection", ".useConnection$room_runtime_release:" in code(bridge))
+    transaction=require("c4/a$a", "invokeSuspend", "(Ljava/lang/Object;)Ljava/lang/Object;")
+    note("room_transaction_bridge_has_read_deferred_branch", ".DEFERRED:" in code(transaction) and ".IMMEDIATE:" in code(transaction))
+    schema=require(profile["cache_schema"], "createAllTables", "(Lh4/a;)V")
+    schema_code=code(schema)
+    note("cache_schema_v5_entity_columns_and_identity", "eac697c005f5bee97e6bf50de12f65db" in schema_code and "CREATE TABLE IF NOT EXISTS `cached_entity`" in schema_code and "`data` TEXT" in schema_code)
+    note("cache_schema_v5_recommendation_parent_key", "CREATE TABLE IF NOT EXISTS `cached_recommendation`" in schema_code and "PRIMARY KEY(`id`, `type`, `parentId`)" in schema_code)
     converter = require(profile["converter"], "n", "(L" + MUSIC + "model/BasePlaybackItem;L" + entity_ref + ";)V")
     for name, valid in converter_facts(code(converter)).items(): note(name, valid)
     for name, signature in (("getHttpStatusCode", "()Ljava/lang/Integer;"), ("getData", "()[L" + MUSIC + "mediaapi/models/MediaEntity;"),

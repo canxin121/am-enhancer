@@ -1,0 +1,1024 @@
+{
+  "schema": 1,
+  "runtimeLocalizationProven": false,
+  "reports": [
+    {
+      "apk": "apple-music-xiaomi.apk",
+      "sha256": "a05a36a5678015fd49d8c73aed2087e7a2f8f3232376733a2cf2f82623895736",
+      "version": "6.5.2",
+      "kind": "STATIC_DEX_ONLY",
+      "runtimeProven": false,
+      "networkUsed": false,
+      "emulatorStarted": false,
+      "passed": 124,
+      "total": 124,
+      "checks": [
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.getId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.getTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BasePlaybackItem.getSubscriptionStoreId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BasePlaybackItem.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BasePlaybackItem.getCollectionName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BasePlaybackItem.getNowPlayingTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BasePlaybackItem.getNowPlayingSubtitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/StoreMediaItem.getSubscriptionStoreId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/StoreMediaItem.getTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/StoreMediaItem.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/StoreMediaItem.getAlbumTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/StoreMediaItem.getCloudLibraryUniversalId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/LibraryMediaItem.getTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/LibraryMediaItem.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/LibraryMediaItem.getAlbumTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getType()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getUniversalCloudLibraryId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/PlayParams.getCatalogId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getSubTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/AlbumCollectionItem.getSubTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.getPersistentId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.isInLibrary()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.getContentType()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Album.getCloudId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Album.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/AlbumCollectionItem.getCloudId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/AlbumCollectionItem.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Artist.getCloudId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Artist.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/ArtistCollectionItem.getCloudId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/ArtistCollectionItem.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Playlist.getLibraryPlaylistId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Playlist.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/PlaylistCollectionItem.getLibraryPlaylistId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/PlaylistCollectionItem.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getPersistentId()Ljava/lang/Long;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.isFromLibrary()Ljava/lang/Boolean;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getAttributes()Lcom/apple/android/music/mediaapi/models/internals/Attributes;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getRelationships()Ljava/util/Map;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getPlayParams()Lcom/apple/android/music/mediaapi/models/internals/PlayParams;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getAlbumName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Relationship.getEntities()[Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Song.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Song.getSubtitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibrarySong.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibrarySong.getSubtitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Album.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Album.getSubtitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryAlbum.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryAlbum.getSubtitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Artist.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryArtist.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Playlist.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryPlaylist.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Song.<init>(Lcom/apple/android/music/model/Song;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Album.<init>(Lcom/apple/android/music/model/Album;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryAlbum.<init>(Lcom/apple/android/music/model/AlbumCollectionItem;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Artist.<init>(Lcom/apple/android/music/model/ArtistCollectionItem;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Playlist.<init>(Lcom/apple/android/music/model/Playlist;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryPlaylist.<init>(Lcom/apple/android/music/model/PlaylistCollectionItem;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibrarySong.<init>(Lcom/apple/android/music/mediaapi/models/Song;)V",
+          "passed": true
+        },
+        {
+          "check": "v3/v.a:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v$a.a:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v.b:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v$a.b:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v.c:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v$a.c:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v.I:Landroid/os/Bundle;",
+          "passed": true
+        },
+        {
+          "check": "v3/v$a.I:Landroid/os/Bundle;",
+          "passed": true
+        },
+        {
+          "check": "v3/v.a()Lv3/v$a;",
+          "passed": true
+        },
+        {
+          "check": "v3/v.<init>(Lv3/v$a;)V",
+          "passed": true
+        },
+        {
+          "check": "metadata_clone_copies_three_labels_and_extras",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/O.f(Lcom/apple/android/music/playback/controller/MediaPlayerController;Lcom/apple/android/music/playback/model/PlayerQueueItem;)Lv3/v;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/O.b(Lv3/v;)Lcom/apple/android/music/model/PlaybackItem;",
+          "passed": true
+        },
+        {
+          "check": "metadata_builder_reads_exact_player_labels",
+          "passed": true
+        },
+        {
+          "check": "metadata_decode_copies_labels_into_host_models",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerQueueItem.getItem()Lcom/apple/android/music/playback/model/PlayerMediaItem;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerQueueItem.getPlaybackQueueId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerMediaItem.getType()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerMediaItem.getSubscriptionStoreId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerMediaItem.getPersistentId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerMediaItem.getCloudLibraryUniversalId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/O.c(Lcom/apple/android/music/playback/model/PlayerMediaItem;Lcom/apple/android/music/playback/controller/MediaPlayerController;)Landroid/os/Bundle;",
+          "passed": true
+        },
+        {
+          "check": "metadata_extras_include_identity_fields",
+          "passed": true
+        },
+        {
+          "check": "metadata_builder_includes_real_queue_id",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P.<init>(Lcom/apple/android/music/player/k0;Landroid/os/Handler;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P.a:Lcom/apple/android/music/player/k0;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P.b:Landroid/os/Handler;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P.j:Lv3/t;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/k0.h:Lcom/apple/android/music/playback/controller/MediaPlayerController;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/controller/MediaPlayerController.getCurrentItem()Lcom/apple/android/music/playback/model/PlayerQueueItem;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P.onMetadataUpdated(Lcom/apple/android/music/playback/controller/MediaPlayerController;Lcom/apple/android/music/playback/model/PlayerQueueItem;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P$g.<init>(Lcom/apple/android/music/playback/model/PlayerQueueItem;Lcom/apple/android/music/player/P;Lcom/apple/android/music/playback/controller/MediaPlayerController;Lkotlin/coroutines/Continuation;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P$g.create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P.I(Lv3/t;I)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P$u.<init>(Lcom/apple/android/music/player/P;ZLcom/apple/android/music/player/W0;Lv3/t;Lkotlin/coroutines/Continuation;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P$u.create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P$u.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "unique_kotlin_unit_instance_for_module_owned_callback_cancellation",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P$g.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "metadata_callback_dispatches_reviewed_host_coroutine",
+          "passed": true
+        },
+        {
+          "check": "metadata_coroutine_calls_display_builder_and_metadata_replace",
+          "passed": true
+        },
+        {
+          "check": "metadata_refresh_clones_existing_manager_media",
+          "passed": true
+        },
+        {
+          "check": "metadata_replace_sets_current_media_then_dispatches_notification",
+          "passed": true
+        },
+        {
+          "check": "metadata_notification_updates_listener_display",
+          "passed": true
+        },
+        {
+          "check": "metadata_and_notification_coroutines_have_no_suspending_invoke",
+          "passed": true
+        },
+        {
+          "check": "metadata_callback_contains_no_play_pause_seek_call",
+          "passed": true
+        },
+        {
+          "check": "metadata_replace_and_notify_contain_no_play_pause_seek_call",
+          "passed": true
+        },
+        {
+          "check": "v3/t.d:Lv3/v;",
+          "passed": true
+        },
+        {
+          "check": "v3/t$b.k:Lv3/v;",
+          "passed": true
+        },
+        {
+          "check": "v3/t.a()Lv3/t$b;",
+          "passed": true
+        },
+        {
+          "check": "v3/t$b.a()Lv3/t;",
+          "passed": true
+        },
+        {
+          "check": "Z8/e.<init>(Lv3/t;I)V",
+          "passed": true
+        },
+        {
+          "check": "Z8/e.b:Lv3/t;",
+          "passed": true
+        },
+        {
+          "check": "Z8/a.a:I",
+          "passed": true
+        },
+        {
+          "check": "Y8/a.A(I)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "Y8/a.l()V",
+          "passed": true
+        },
+        {
+          "check": "androidx/recyclerview/widget/v.A(I)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "queue_getter_is_a_read_of_existing_list",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "apk": "apple-music-6.5.3.apk",
+      "sha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+      "version": "6.5.3",
+      "kind": "STATIC_DEX_ONLY",
+      "runtimeProven": false,
+      "networkUsed": false,
+      "emulatorStarted": false,
+      "passed": 124,
+      "total": 124,
+      "checks": [
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.getId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.getTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BasePlaybackItem.getSubscriptionStoreId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BasePlaybackItem.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BasePlaybackItem.getCollectionName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BasePlaybackItem.getNowPlayingTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BasePlaybackItem.getNowPlayingSubtitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/StoreMediaItem.getSubscriptionStoreId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/StoreMediaItem.getTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/StoreMediaItem.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/StoreMediaItem.getAlbumTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/StoreMediaItem.getCloudLibraryUniversalId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/LibraryMediaItem.getTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/LibraryMediaItem.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/LibraryMediaItem.getAlbumTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getType()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getUniversalCloudLibraryId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/PlayParams.getCatalogId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Song.getSubTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/AlbumCollectionItem.getSubTitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.getPersistentId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.isInLibrary()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.getContentType()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/BaseContentItem.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Album.getCloudId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Album.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/AlbumCollectionItem.getCloudId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/AlbumCollectionItem.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Artist.getCloudId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Artist.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/ArtistCollectionItem.getCloudId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/ArtistCollectionItem.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Playlist.getLibraryPlaylistId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/Playlist.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/PlaylistCollectionItem.getLibraryPlaylistId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/model/PlaylistCollectionItem.notifyChange()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getPersistentId()Ljava/lang/Long;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.isFromLibrary()Ljava/lang/Boolean;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getAttributes()Lcom/apple/android/music/mediaapi/models/internals/Attributes;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/MediaEntity.getRelationships()Ljava/util/Map;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getPlayParams()Lcom/apple/android/music/mediaapi/models/internals/PlayParams;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getArtistName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Attributes.getAlbumName()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/internals/Relationship.getEntities()[Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Song.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Song.getSubtitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibrarySong.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibrarySong.getSubtitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Album.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Album.getSubtitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryAlbum.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryAlbum.getSubtitle()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Artist.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryArtist.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Playlist.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryPlaylist.toCollectionItemView(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Song.<init>(Lcom/apple/android/music/model/Song;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Album.<init>(Lcom/apple/android/music/model/Album;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryAlbum.<init>(Lcom/apple/android/music/model/AlbumCollectionItem;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Artist.<init>(Lcom/apple/android/music/model/ArtistCollectionItem;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/Playlist.<init>(Lcom/apple/android/music/model/Playlist;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibraryPlaylist.<init>(Lcom/apple/android/music/model/PlaylistCollectionItem;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/mediaapi/models/LibrarySong.<init>(Lcom/apple/android/music/mediaapi/models/Song;)V",
+          "passed": true
+        },
+        {
+          "check": "v3/v.a:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v$a.a:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v.b:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v$a.b:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v.c:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v$a.c:Ljava/lang/CharSequence;",
+          "passed": true
+        },
+        {
+          "check": "v3/v.I:Landroid/os/Bundle;",
+          "passed": true
+        },
+        {
+          "check": "v3/v$a.I:Landroid/os/Bundle;",
+          "passed": true
+        },
+        {
+          "check": "v3/v.a()Lv3/v$a;",
+          "passed": true
+        },
+        {
+          "check": "v3/v.<init>(Lv3/v$a;)V",
+          "passed": true
+        },
+        {
+          "check": "metadata_clone_copies_three_labels_and_extras",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P.f(Lcom/apple/android/music/playback/controller/MediaPlayerController;Lcom/apple/android/music/playback/model/PlayerQueueItem;)Lv3/v;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P.b(Lv3/v;)Lcom/apple/android/music/model/PlaybackItem;",
+          "passed": true
+        },
+        {
+          "check": "metadata_builder_reads_exact_player_labels",
+          "passed": true
+        },
+        {
+          "check": "metadata_decode_copies_labels_into_host_models",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerQueueItem.getItem()Lcom/apple/android/music/playback/model/PlayerMediaItem;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerQueueItem.getPlaybackQueueId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerMediaItem.getType()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerMediaItem.getSubscriptionStoreId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerMediaItem.getPersistentId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/model/PlayerMediaItem.getCloudLibraryUniversalId()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/P.c(Lcom/apple/android/music/playback/model/PlayerMediaItem;Lcom/apple/android/music/playback/controller/MediaPlayerController;)Landroid/os/Bundle;",
+          "passed": true
+        },
+        {
+          "check": "metadata_extras_include_identity_fields",
+          "passed": true
+        },
+        {
+          "check": "metadata_builder_includes_real_queue_id",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q.<init>(Lcom/apple/android/music/player/m0;Landroid/os/Handler;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q.a:Lcom/apple/android/music/player/m0;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q.b:Landroid/os/Handler;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q.j:Lv3/t;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/m0.h:Lcom/apple/android/music/playback/controller/MediaPlayerController;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/playback/controller/MediaPlayerController.getCurrentItem()Lcom/apple/android/music/playback/model/PlayerQueueItem;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q.onMetadataUpdated(Lcom/apple/android/music/playback/controller/MediaPlayerController;Lcom/apple/android/music/playback/model/PlayerQueueItem;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q$g.<init>(Lcom/apple/android/music/playback/model/PlayerQueueItem;Lcom/apple/android/music/player/Q;Lcom/apple/android/music/playback/controller/MediaPlayerController;Lkotlin/coroutines/Continuation;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q$g.create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q.F(Lv3/t;I)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q$u.<init>(Lcom/apple/android/music/player/Q;ZLcom/apple/android/music/player/Y0;Lv3/t;Lkotlin/coroutines/Continuation;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q$u.create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q$u.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "unique_kotlin_unit_instance_for_module_owned_callback_cancellation",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/Q$g.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "metadata_callback_dispatches_reviewed_host_coroutine",
+          "passed": true
+        },
+        {
+          "check": "metadata_coroutine_calls_display_builder_and_metadata_replace",
+          "passed": true
+        },
+        {
+          "check": "metadata_refresh_clones_existing_manager_media",
+          "passed": true
+        },
+        {
+          "check": "metadata_replace_sets_current_media_then_dispatches_notification",
+          "passed": true
+        },
+        {
+          "check": "metadata_notification_updates_listener_display",
+          "passed": true
+        },
+        {
+          "check": "metadata_and_notification_coroutines_have_no_suspending_invoke",
+          "passed": true
+        },
+        {
+          "check": "metadata_callback_contains_no_play_pause_seek_call",
+          "passed": true
+        },
+        {
+          "check": "metadata_replace_and_notify_contain_no_play_pause_seek_call",
+          "passed": true
+        },
+        {
+          "check": "v3/t.d:Lv3/v;",
+          "passed": true
+        },
+        {
+          "check": "v3/t$b.k:Lv3/v;",
+          "passed": true
+        },
+        {
+          "check": "v3/t.a()Lv3/t$b;",
+          "passed": true
+        },
+        {
+          "check": "v3/t$b.a()Lv3/t;",
+          "passed": true
+        },
+        {
+          "check": "b9/e.<init>(Lv3/t;I)V",
+          "passed": true
+        },
+        {
+          "check": "b9/e.b:Lv3/t;",
+          "passed": true
+        },
+        {
+          "check": "b9/a.a:I",
+          "passed": true
+        },
+        {
+          "check": "a9/a.A(I)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "a9/a.l()V",
+          "passed": true
+        },
+        {
+          "check": "androidx/recyclerview/widget/v.A(I)Ljava/lang/Object;",
+          "passed": true
+        },
+        {
+          "check": "queue_getter_is_a_read_of_existing_list",
+          "passed": true
+        }
+      ]
+    }
+  ]
+}

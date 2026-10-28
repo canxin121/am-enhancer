@@ -17,6 +17,7 @@ final class ContentLanguageRequestHooks {
     private static final String MARKER = "__am_content_language_scope";
     private static final ConcurrentHashMap<String,Scope> scopes = new ConcurrentHashMap<>();
     private static final ThreadLocal<Observation> observing = new ThreadLocal<>();
+    private static final AtomicLong rawObserved = new AtomicLong();
     private static final AtomicLong prepared = new AtomicLong(), observed = new AtomicLong(), namespaces = new AtomicLong(), rejected = new AtomicLong();
     private static volatile String language = "";
     private static volatile long policyRevision = -1;
@@ -68,7 +69,7 @@ final class ContentLanguageRequestHooks {
     static synchronized long capabilityEpoch(){return capabilityGeneration;}
     static synchronized void invalidateCapabilities(){
         capabilityGeneration++;confirmedStorefront="";capabilities.clear();
-        for(Scope scope:scopes.values())if(!scope.storefront.isEmpty())scope.close();
+        for(Scope scope:scopes.values())if(!scope.storefront.isEmpty() || scope.readUrl != null)scope.close();
     }
     static synchronized boolean publishCapabilities(long epoch,String storefront,Collection<String> supported,long observedAt){
         long now=System.currentTimeMillis();
@@ -91,18 +92,23 @@ final class ContentLanguageRequestHooks {
         }
     }
     static final class Scope implements AutoCloseable {
-        final String token, language, path, storefront;
+        final String token, language, path, storefront, readUrl;
         volatile boolean seen, closed;
         volatile String observedLanguage = "";
         Scope(String language, String path) { this(language,path,UUID.randomUUID().toString()); }
         Scope(String language,String path,String token){this(language,path,token,"");}
-        Scope(String language,String path,String token,String storefront){this.language=language;this.path=path;this.token=token;this.storefront=storefront;}
+        Scope(String language,String path,String token,String storefront){this(language,path,token,storefront,null);}
+        Scope(String language,String path,String token,String storefront,String readUrl){this.language=language;this.path=path;this.token=token;this.storefront=storefront;this.readUrl=readUrl;}
         Map<String,String> parameters(Map<String,String> original) {
             if (closed) throw new IllegalStateException("Scope closed");
             Map<String,String> copy = original == null ? new LinkedHashMap<>() : new LinkedHashMap<>(original);
             copy.put("l", language); copy.put(MARKER, token); return copy;
         }
-        boolean finalObserved() { return seen && !closed && language.equals(observedLanguage); }
+        String requestUrl() {
+            if (readUrl == null || closed) throw new IllegalStateException("Not an open read request scope");
+            return readUrl + (readUrl.contains("?") ? "&" : "?") + MARKER + "=" + token;
+        }
+        boolean finalObserved() { return seen && !closed && (readUrl != null || language.equals(observedLanguage)); }
         public void close() { closed = true; scopes.remove(token, this); }
     }
     static Scope begin(String negotiatedTag, String expectedPath) {
@@ -112,9 +118,16 @@ final class ContentLanguageRequestHooks {
             throw new IllegalArgumentException("Unsupported scoped content path");
         Scope scope = new Scope(tag, expectedPath); scopes.put(scope.token, scope); return scope;
     }
+    /** Only a module-created, allowlisted, exact read URL may carry this one-use request scope. */
+    static Scope beginReadOnly(String exactUrl) {
+        if (!finalReady) throw new IllegalStateException("Final request boundary unavailable");
+        String url = ContentLanguageSourcePolicy.rawReadUrl(exactUrl);
+        Scope scope = new Scope("", URI.create(url).getRawPath(), UUID.randomUUID().toString(), "", url);
+        scopes.put(scope.token, scope); return scope;
+    }
     static Bundle diagnostics() {
         Bundle b = new Bundle(); b.putBoolean("finalReady", finalReady); b.putBoolean("namespaceReady", namespaceReady);
-        b.putLong("prepared", prepared.get()); b.putLong("observed", observed.get()); b.putLong("namespaces", namespaces.get()); b.putLong("rejected", rejected.get()); return b;
+        b.putLong("rawObserved", rawObserved.get()); b.putLong("prepared", prepared.get()); b.putLong("observed", observed.get()); b.putLong("namespaces", namespaces.get()); b.putLong("rejected", rejected.get()); return b;
     }
     static void install(ClassLoader loader) {
         for (String[] profile : new String[][]{{"u8.k","zi","Ag.c","Di.e"},{"w8.k","Gi","Hg.c","Ki.e"}}) {
@@ -152,7 +165,7 @@ final class ContentLanguageRequestHooks {
                 Observation context = observing.get();
                 try {
                     Object candidate=q.args[0];
-                    if(hasMarker(String.valueOf(requestUrl.get(candidate)))) {
+                    if(String.valueOf(requestUrl.get(candidate)).contains(MARKER) || hasMarker(String.valueOf(requestUrl.get(candidate)))) {
                         q.setThrowable(new IllegalStateException("Internal marker escaped assembler"));return;
                     }
                     if(context==null)return;
@@ -163,6 +176,10 @@ final class ContentLanguageRequestHooks {
                     String value = String.valueOf(requestUrl.get(req));
                     if (!"GET".equals(requestMethod.get(req)) || requestBody.get(req)!=null)
                         throw new IllegalStateException("Scoped request method changed");
+                    if (context.scope != null && context.scope.readUrl != null) {
+                        if (!sameRead(context.scope.readUrl, value)) throw new IllegalStateException("Scoped read target changed");
+                        rawObserved.incrementAndGet(); context.scope.seen=true; return;
+                    }
                     URI uri = new URI(value);
                     if (!context.path.equals(uri.getRawPath()) || !hasOneLanguage(uri, context.language))
                         throw new IllegalStateException("Scoped request language changed");
@@ -195,7 +212,21 @@ final class ContentLanguageRequestHooks {
                     clean.remove(MARKER);
                     if (token != null) q.args[4] = clean;
                     String full = Boolean.TRUE.equals(q.args[2]) ? (String)q.args[0] : (String)base.get(q.thisObject)+(String)q.args[0];
-                    if(hasMarker(full)) {moduleRequest=true;q.setThrowable(new IllegalStateException("Internal marker in URL rejected"));return;}
+                    moduleRequest |= full != null && full.contains(MARKER);
+                    if(hasMarker(full)) {
+                        moduleRequest=true;
+                        URI marked = new URI(full);
+                        Map<String,String> markedParams = ContentLanguageSourcePolicy.query(marked.getRawQuery());
+                        String rawToken = markedParams.remove(MARKER);
+                        Scope read = rawToken == null ? null : scopes.get(rawToken);
+                        if (read == null || read.closed || read.readUrl == null || token != null || !clean.isEmpty()
+                            || !"GET".equals(q.args[1]) || q.args[5] != null || !sameReadAfterRemovingMarker(read.readUrl, marked, markedParams)) {
+                            q.setThrowable(new IllegalStateException("Scoped read request rejected")); return;
+                        }
+                        // Only the module nonce is removed. Headers and host authorization are untouched.
+                        q.args[0]=read.readUrl; q.args[2]=true; q.args[4]=new LinkedHashMap<>();
+                        observing.set(new Observation(read,"",read.path)); prepared.incrementAndGet(); return;
+                    }
                     if (token != null && (scope == null || scope.closed)) {
                         q.setThrowable(new IllegalStateException("Cancelled content request")); return;
                     }
@@ -225,6 +256,24 @@ final class ContentLanguageRequestHooks {
         });
         finalReady=true;
         HostRuntime.log("CONTENT_FINAL_BOUNDARY_INSTALLED","profile="+profile[0]+" build="+BuildStamp.ID+" hits=0 server_content_unverified=true");
+    }
+    private static boolean sameRead(String expected, String observed) {
+        try {
+            String safe = ContentLanguageSourcePolicy.rawReadUrl(observed);
+            URI a = new URI(expected), b = new URI(safe);
+            return a.getScheme().equals(b.getScheme()) && a.getRawAuthority().equals(b.getRawAuthority())
+                && a.getRawPath().equals(b.getRawPath())
+                && ContentLanguageSourcePolicy.query(a.getRawQuery()).equals(ContentLanguageSourcePolicy.query(b.getRawQuery()));
+        } catch (Exception invalid) { return false; }
+    }
+    private static boolean sameReadAfterRemovingMarker(String expected, URI observed, Map<String,String> query) {
+        try {
+            URI a = new URI(expected);
+            return observed.getRawUserInfo() == null && observed.getRawFragment() == null
+                && a.getScheme().equals(observed.getScheme()) && a.getRawAuthority().equals(observed.getRawAuthority())
+                && a.getRawPath().equals(observed.getRawPath())
+                && ContentLanguageSourcePolicy.query(a.getRawQuery()).equals(query);
+        } catch (Exception invalid) { return false; }
     }
     private static boolean hasMarker(String url) throws Exception {
         String raw=new URI(url).getRawQuery();

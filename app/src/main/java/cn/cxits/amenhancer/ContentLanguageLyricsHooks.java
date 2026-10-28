@@ -1,0 +1,575 @@
+package cn.cxits.amenhancer;
+
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import java.io.*;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.*;
+import java.net.URLEncoder;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import org.json.*;
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+
+/** Independent official lyric documents and scoped native selections. No Apple preference writes. */
+final class ContentLanguageLyricsHooks {
+    private static final String VIEWMODEL="com.apple.android.music.player.viewmodel.PlayerLyricsViewModel";
+    private static final String FRAGMENT="com.apple.android.music.player.fragment.PlayerLyricsViewFragment";
+    private static final String PLAYBACK="com.apple.android.music.model.PlaybackItem";
+    private static final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"AMEnhancer-lyric-read");t.setDaemon(true);return t;});
+    private static final AtomicLong epoch=new AtomicLong(), loads=new AtomicLong(), reads=new AtomicLong(), selections=new AtomicLong(), rebuilds=new AtomicLong(), missing=new AtomicLong(), failed=new AtomicLong(), staleResults=new AtomicLong();
+    private static final AtomicBoolean refreshing=new AtomicBoolean();
+    private static volatile ContentLanguageLyricsPolicy.Selection selection=new ContentLanguageLyricsPolicy.Selection("","","","","host","host");
+    private static volatile String account="",state="DISABLED",lastFailure="";
+    private static volatile long revision=-1,hostEpoch=-1;
+    private static volatile ContentLanguageLyricsCache.ClearResult lastClear;
+    private static volatile ClassLoader loader;
+    private static volatile ContentLanguageLyricsNative nativeApi;
+    private static volatile ContentLanguageLyricsCache.Store store;
+    private static volatile Map<String,ContentLanguageLyricsCache.Reference> active=Collections.emptyMap();
+    private static volatile Set<String> conflicts=Collections.emptySet();
+    private static volatile Set<String> revokedSources=Collections.emptySet();
+    private static final List<Owner> owners=new ArrayList<>();
+    private static final List<Projection> pointers=new ArrayList<>();
+    private static final ThreadLocal<Publication> publishing=new ThreadLocal<>();
+    private static volatile Method loadMethod;
+    private static boolean installed;
+    private ContentLanguageLyricsHooks(){}
+    static boolean enabled(){return selection.active();}
+    static String selectionKey(){return selection.key();}
+    static synchronized void onConfig(Bundle state){
+        Bundle b=state==null?null:state.getBundle("contentLanguages");if(b==null)return;
+        long incoming=b.getLong("revision",0);if(incoming<revision)return;
+        try{
+            ContentLanguageLyricsPolicy.Selection next=new ContentLanguageLyricsPolicy.Selection(
+                b.getString("lyricTranslationLanguage",""),b.getString("lyricOriginalScript",""),
+                b.getString("lyricPronunciationLanguage",""),b.getString("lyricPronunciationScript",""),
+                b.getString("lyricTranslationDisplay","host"),b.getString("lyricPronunciationDisplay","host"));
+            boolean materialChanged=!next.key().equals(selection.key()),changed=!next.configurationKey().equals(selection.configurationKey());selection=next;revision=incoming;
+            if(changed){
+                epoch.incrementAndGet();lastClear=null;if(materialChanged){active=Collections.emptyMap();conflicts=Collections.emptySet();revokedSources=Collections.emptySet();}pointers.clear();
+                ContentLanguageLyricsHooks.state=next.active()?(account.isEmpty()||materialChanged?"WAITING_REBUILD":"READY"):"DISABLED";refreshObserved();
+            }
+        }catch(IllegalArgumentException invalid){lastFailure="INVALID_LYRIC_POLICY";}
+    }
+    static synchronized void invalidateAccount(){
+        account="";hostEpoch=-1;epoch.incrementAndGet();lastClear=null;active=Collections.emptyMap();conflicts=Collections.emptySet();revokedSources=Collections.emptySet();pointers.clear();state="ACCOUNT_CHANGED";
+        // Do not reload an old account's item during sign out. New host load calls establish fresh owners.
+        owners.clear();
+    }
+    /** Content worker entry; reading the index never runs on the UI/renderer thread. */
+    static void ready(File root,String namespace,long sourceEpoch)throws Exception{
+        if(!enabled()||sourceEpoch!=ContentLanguageRuntime.sourceGeneration())return;
+        if(namespace==null||!namespace.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Hashed lyric namespace required");
+        synchronized(ContentLanguageLyricsHooks.class){
+            if(!account.isEmpty()&&!namespace.equals(account)){
+                account="";epoch.incrementAndGet();lastClear=null;active=Collections.emptyMap();conflicts=Collections.emptySet();revokedSources=Collections.emptySet();pointers.clear();owners.clear();
+            }
+        }
+        final long started=epoch.get();final String key=selection.key();
+        synchronized(ContentLanguageLyricsHooks.class){
+            if(namespace.equals(account)&&sourceEpoch==hostEpoch&&sourceEpoch==ContentLanguageRuntime.sourceGeneration()&&state.equals("READY"))return;
+        }
+        if(store==null)store=new ContentLanguageLyricsCache.Store(new File(root,"lyrics"),ContentLanguageLyricsCache.DEFAULT_LIMIT);
+        Set<String> diskConflicts=new HashSet<>();
+        Map<String,ContentLanguageLyricsCache.Reference> loaded=store.index(namespace,key,()->started==epoch.get()&&key.equals(selection.key())&&sourceEpoch==ContentLanguageRuntime.sourceGeneration(),diskConflicts);
+        Set<String> revoked=store.retainedSources(namespace,key,()->started==epoch.get()&&key.equals(selection.key())&&sourceEpoch==ContentLanguageRuntime.sourceGeneration());
+        for(ContentLanguageLyricsCache.Reference ref:loaded.values())revoked.remove(ref.sourceId);
+        synchronized(ContentLanguageLyricsHooks.class){
+            if(started!=epoch.get()||!key.equals(selection.key())||sourceEpoch!=ContentLanguageRuntime.sourceGeneration())return;
+            account=namespace;hostEpoch=sourceEpoch;active=Collections.unmodifiableMap(loaded);conflicts=Collections.unmodifiableSet(diskConflicts);revokedSources=Collections.unmodifiableSet(revoked);
+            state=store.corruptRecords()==0?"READY":"READY_WITH_GAPS";lastFailure=store.corruptRecords()==0?"":"CORRUPT_LYRIC_RECORDS";
+        }
+        refreshObserved();
+    }
+    static synchronized void install(ClassLoader classLoader){
+        if(installed)return;installed=true;loader=classLoader;
+        try{
+            nativeApi=new ContentLanguageLyricsNative(classLoader);
+            Class<?> vm=Class.forName(VIEWMODEL,false,classLoader), item=Class.forName(PLAYBACK,false,classLoader);
+            Class<?> ptr=Class.forName(ContentLanguageLyricsNative.POINTER,false,classLoader);
+            Method load=vm.getDeclaredMethod("loadLyrics",item);loadMethod=load;
+            vm.getDeclaredMethod("getLyricsResult");Method buildMap=vm.getDeclaredMethod("buildTimeRangeToLyricsMap",ptr);
+            XposedBridge.hookMethod(load,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){beforeLoad(p,load);}});
+            Method resultValue=Class.forName("androidx.lifecycle.MutableLiveData",false,classLoader).getDeclaredMethod("setValue",Object.class);
+            XposedBridge.hookMethod(resultValue,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){guardResult(p);}});
+            XposedBridge.hookMethod(buildMap,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){guardMap(p);}});
+            Method cleared=vm.getDeclaredMethod("onCleared");
+            XposedBridge.hookMethod(cleared,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){forget(p.thisObject);}});
+            Class<?> fragment=Class.forName(FRAGMENT,false,classLoader);
+            Method update=fragment.getDeclaredMethod("R2",ptr),showPronunciation=fragment.getDeclaredMethod("F2",ptr),showTranslation=fragment.getDeclaredMethod("G2",ptr);
+            if(update.getReturnType()!=void.class||showPronunciation.getReturnType()!=boolean.class||showTranslation.getReturnType()!=boolean.class)throw new NoSuchMethodException("Lyric fragment ABI");
+            XposedBridge.hookMethod(update,new XC_MethodHook(){
+                protected void beforeHookedMethod(MethodHookParam p){associateNative(p.thisObject,p.args[0]);}
+                protected void afterHookedMethod(MethodHookParam p){if(!p.hasThrowable())afterSelection(p.thisObject,p.args[0]);}
+            });
+            XposedBridge.hookMethod(showTranslation,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam p){projectVisible(p,true);}});
+            XposedBridge.hookMethod(showPronunciation,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam p){projectVisible(p,false);}});
+            ContentLanguageLyricsStaticHooks.install(classLoader);
+            HostRuntime.log("CONTENT_LYRICS_HOOK_INSTALLED","native_parser=true per_fragment=true runtime_hits_required=true");
+        }catch(Throwable e){fatal(e);nativeApi=null;state="UNSUPPORTED_LYRICS_ABI";lastFailure=e.getClass().getSimpleName();HostRuntime.log("CONTENT_LYRICS_HOOK_UNAVAILABLE",lastFailure);}
+    }
+    static Bundle status(){
+        Bundle b=new Bundle();b.putString("state",state);b.putString("failure",lastFailure);b.putBoolean("enabled",enabled());
+        b.putLong("loads",loads.get());b.putLong("cacheReads",reads.get());b.putLong("nativeSelections",selections.get());b.putLong("rebuilds",rebuilds.get());
+        b.putLong("unavailable",missing.get());b.putLong("failures",failed.get());b.putInt("records",active.size());
+        b.putLong("staleResultsWithdrawn",staleResults.get());
+        b.putInt("withdrawnSources",revokedSources.size());b.putString("staticReads",ContentLanguageLyricsStaticHooks.diagnostics());
+        ContentLanguageLyricsCache.Store disk=store;if(disk!=null){b.putLong("bytes",disk.bytes());b.putLong("quota",disk.quota());b.putInt("corruptRecords",disk.corruptRecords());}
+        ContentLanguageLyricsCache.ClearResult clearing=lastClear;if(clearing!=null)b.putBundle("lastClear",clearReport(clearing));
+        return b;
+    }
+    /** Explicit user cache-clear action, executed on the content worker with current account authorization. */
+    static Bundle clearSelected(File root,String namespace,long sourceEpoch,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket)throws Exception{
+        if(namespace==null||!namespace.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Hashed lyric namespace required");
+        final String key=selection.key();final long before=epoch.get();
+        ContentLanguageLyricsCache.Guard authorized=()->before==epoch.get()&&key.equals(selection.key())
+            &&namespace.equals(ticket.account)&&(account.isEmpty()||namespace.equals(account))
+            &&sourceEpoch==ContentLanguageRuntime.sourceGeneration()&&guard.current(ticket);
+        check(authorized);File directory=new File(root,"lyrics");
+        if(store==null)store=new ContentLanguageLyricsCache.Store(directory,ContentLanguageLyricsCache.DEFAULT_LIMIT,false);
+        else if(!store.owns(directory))throw new IOException("Different lyric storage root");
+        final long clearingEpoch;
+        synchronized(ContentLanguageLyricsHooks.class){
+            check(authorized);clearingEpoch=epoch.incrementAndGet();lastClear=null;
+            active=Collections.emptyMap();conflicts=Collections.emptySet();revokedSources=Collections.emptySet();pointers.clear();
+            account=namespace;hostEpoch=sourceEpoch;state="CLEARING";lastFailure="";
+        }
+        ContentLanguageLyricsCache.Guard sameScope=()->clearingEpoch==epoch.get()&&key.equals(selection.key())
+            &&namespace.equals(account)&&namespace.equals(ticket.account)&&sourceEpoch==ContentLanguageRuntime.sourceGeneration();
+        ContentLanguageLyricsCache.Guard current=()->sameScope.current()&&guard.current(ticket);
+        refreshObserved();
+        try{
+            ContentLanguageLyricsCache.ClearResult result=store.clearSelected(namespace,key,current);
+            if(!current.current())throw new ContentLanguageLyricsCache.CancelledException(result);
+            synchronized(ContentLanguageLyricsHooks.class){check(current);lastClear=result;state="CLEARED";lastFailure="";}
+            return clearReport(result);
+        }catch(ContentLanguageLyricsCache.CancelledException cancelled){
+            synchronized(ContentLanguageLyricsHooks.class){if(sameScope.current()){lastClear=cancelled.clearing;state="CLEAR_CANCELLED";lastFailure="LYRIC_CLEAR_CANCELLED";}}
+            throw cancelled;
+        }catch(Exception failure){
+            synchronized(ContentLanguageLyricsHooks.class){if(sameScope.current()){
+                if(failure instanceof ContentLanguageLyricsCache.ClearException)lastClear=((ContentLanguageLyricsCache.ClearException)failure).result;
+                state="CLEAR_PARTIAL";lastFailure="LYRIC_CLEAR_PARTIAL";
+            }}
+            throw failure;
+        }finally{refreshObserved();}
+    }
+    private static Bundle clearReport(ContentLanguageLyricsCache.ClearResult result){
+        Bundle b=new Bundle();b.putLong("removedFiles",result.removedFiles);b.putLong("removedBytes",result.removedBytes);
+        b.putLong("remainingFiles",result.remainingFiles);b.putLong("remainingBytes",result.remainingBytes);return b;
+    }
+    /** Called only after a complete, durable library inventory; never for selected/download-only scans. */
+    static void reconcileInventory(Set<String> presentSources,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket)throws Exception{
+        if(!enabled())return;
+        if(presentSources==null)throw new IllegalArgumentException("Complete lyric source inventory required");
+        final long started=epoch.get();final String namespace=account,key=selection.key();
+        final Set<String> present=new HashSet<>(presentSources);
+        ContentLanguageLyricsCache.Guard current=()->started==epoch.get()&&!namespace.isEmpty()&&namespace.equals(account)
+            &&namespace.equals(ticket.account)&&key.equals(selection.key())&&guard.current(ticket);
+        check(current);if(store==null)throw new IOException("Lyric cache not ready");
+        synchronized(ContentLanguageLyricsHooks.class){
+            check(current);Set<String> revoked=new HashSet<>(revokedSources);
+            for(ContentLanguageLyricsCache.Reference ref:active.values())if(ContentLanguageLyricsCache.librarySource(ref.sourceId)&&!present.contains(ref.sourceId))revoked.add(ref.sourceId);
+            for(Owner owner:owners)if(ContentLanguageLyricsCache.librarySource(owner.identity.sourceId)&&!present.contains(owner.identity.sourceId))revoked.add(owner.identity.sourceId);
+            Map<String,ContentLanguageLyricsCache.Reference> next=new HashMap<>(active);next.values().removeIf(ref->revoked.contains(ref.sourceId));
+            active=Collections.unmodifiableMap(next);revokedSources=Collections.unmodifiableSet(revoked);pointers.removeIf(p->revoked.contains(p.sourceId));
+            Set<String> nextConflicts=new HashSet<>(conflicts);nextConflicts.removeIf(id->{for(String source:revoked)if(id.startsWith(source+"\n"))return true;return false;});conflicts=Collections.unmodifiableSet(nextConflicts);
+        }
+        refreshObserved();
+        try{
+            store.reconcileInventory(namespace,key,present,current);
+            Set<String> retained=store.retainedSources(namespace,key,current);check(current);
+            synchronized(ContentLanguageLyricsHooks.class){
+                check(current);Set<String> withdrawn=new HashSet<>(revokedSources);withdrawn.addAll(retained);
+                for(ContentLanguageLyricsCache.Reference ref:active.values())withdrawn.remove(ref.sourceId);
+                revokedSources=Collections.unmodifiableSet(withdrawn);
+            }
+        }
+        catch(IOException failure){lastFailure="LYRIC_INVENTORY_WITHDRAW_FAILED";state="READY_WITH_GAPS";throw failure;}
+    }
+    static ContentLanguageCache.Outcome rebuild(ContentLanguageHostSource source,ContentLanguageCache.Item item,boolean force,
+            boolean networkAllowed,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket)throws Exception{
+        if(!enabled()||!"songs".equals(item.resourceType))return null;
+        final long started=epoch.get();final ContentLanguageLyricsPolicy.Selection wanted=selection;
+        final String expected=account,key=wanted.key();
+        ContentLanguageLyricsCache.Guard current=()->started==epoch.get()&&!expected.isEmpty()&&expected.equals(account)
+            &&key.equals(selection.key())&&expected.equals(ticket.account)&&guard.current(ticket);
+        check(current);if(store==null||nativeApi==null)throw new IOException("Lyric host adapter not ready");
+        String identity=item.sourceId+"\n"+item.catalogId;
+        if(item.preserveOriginal||!ContentLanguageLyricsNative.supportsCatalog(item.catalogId)){
+            revoke(expected,key,item.sourceId,current);
+            return item.preserveOriginal?ContentLanguageCache.Outcome.CUSTOM_PRESERVED:ContentLanguageCache.Outcome.UNMATCHED;
+        }
+        ContentLanguageLyricsCache.Reference cached=active.get(identity);
+        if(cached!=null&&!cached.accepts(item)){revoke(expected,key,item.sourceId,current);cached=null;}
+        if(!force&&cached!=null){
+            ContentLanguageLyricsCache.Record record=store.read(cached,current);
+            try(ContentLanguageLyricsNative.Parsed parsed=parseRecord(record,0)){
+                ContentLanguageLyricsNative.Choice choice=nativeApi.select(parsed.song,wanted);check(current);
+                if(item.downloaded&&!record.downloaded){record=store.commit(record.pinned(),current);activate(record,current);}
+                return choice.complete()?ContentLanguageCache.Outcome.VERIFIED:ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE;
+            }
+        }
+        if(!networkAllowed)return ContentLanguageCache.Outcome.WAITING_NETWORK;
+        try{
+            String storefront=source.currentStorefront();check(current);
+            if(!storefront.matches("[a-z]{2}")||(!item.storefront.isEmpty()&&!item.storefront.equals(storefront)))return ContentLanguageCache.Outcome.UNMATCHED;
+            Document document=fetch(source,item.catalogId,storefront,wanted,"");check(current);
+            String sourceLanguage;
+            try(ContentLanguageLyricsNative.Parsed original=nativeApi.parse(document.ttml,item.catalogId,0,document.lyricsId)){
+                sourceLanguage=Objects.toString(ContentLanguageLyricsNative.call(original.song,"getLanguage"),"");
+            }
+            if(!wanted.script.isEmpty()||(!wanted.pronunciationScript.isEmpty()&&wanted.pronunciation.isEmpty())){
+                String sourceTag=ContentLanguageLyricsPolicy.language(sourceLanguage);
+                if(sourceTag.isEmpty())return ContentLanguageCache.Outcome.UNMATCHED;
+                document=fetch(source,item.catalogId,storefront,wanted,sourceTag);check(current);
+            }
+            ContentLanguageLyricsNative.Choice choice;
+            try(ContentLanguageLyricsNative.Parsed original=nativeApi.parse(document.ttml,item.catalogId,0,document.lyricsId);
+                ContentLanguageLyricsNative.Parsed localized=nativeApi.parse(document.localizations.isEmpty()?document.ttml:document.localizations,item.catalogId,0,document.lyricsId)){
+                if(!document.localizations.isEmpty()&&!nativeApi.timeline(original.song).equals(nativeApi.timeline(localized.song)))
+                    throw new IdentityException("Lyric localization timeline mismatch");
+                choice=nativeApi.select(localized.song,wanted);
+            }
+            check(current);
+            if(cached!=null&&!choice.complete()){
+                ContentLanguageLyricsCache.Record previous=store.read(cached,current);
+                if((previous.translationStatus.equals("AVAILABLE")&&!choice.translationAvailable)
+                    ||(previous.scriptStatus.equals("AVAILABLE")&&!choice.scriptAvailable)
+                    ||(previous.pronunciationStatus.equals("AVAILABLE")&&!choice.pronunciationAvailable)){
+                    // A fresh negative result is job evidence, not permission to discard
+                    // the already retained, internally consistent offline document group.
+                    missing.incrementAndGet();lastFailure="OFFICIAL_MATERIAL_REGRESSED";
+                    return ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE;
+                }
+            }
+            ContentLanguageLyricsCache.Record record=new ContentLanguageLyricsCache.Record(expected,key,item,storefront,
+                document.ttml,document.localizations,document.lyricsId,choice.translation,choice.script,choice.pronunciation,wanted.pronunciationScript,
+                choice.translationStatus,choice.scriptStatus,choice.pronunciationStatus);
+            record=store.commit(record,current);check(current);activate(record,current);rebuilds.incrementAndGet();
+            if(!choice.complete())missing.incrementAndGet();
+            refreshObserved();return choice.complete()?ContentLanguageCache.Outcome.VERIFIED:ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE;
+        }catch(ContentLanguageHostSource.AuthorizationRequiredException e){return ContentLanguageCache.Outcome.AUTH_REQUIRED;}
+        catch(ContentLanguageHostSource.ContentMissingException e){missing.incrementAndGet();return ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE;}
+        catch(IdentityException e){failed.incrementAndGet();lastFailure="LYRIC_IDENTITY_MISMATCH";return ContentLanguageCache.Outcome.UNMATCHED;}
+    }
+    private static void activate(ContentLanguageLyricsCache.Record record,ContentLanguageLyricsCache.Guard guard)throws IOException{
+        synchronized(ContentLanguageLyricsHooks.class){
+            check(guard);lastClear=null;Map<String,ContentLanguageLyricsCache.Reference> next=new HashMap<>(active);
+            ContentLanguageLyricsCache.Reference ref=new ContentLanguageLyricsCache.Reference(record),old=next.get(ref.identity());
+            if(conflicts.contains(ref.identity()))throw new IOException("Conflicting lyric storefront");
+            if(old!=null&&!old.storefront.equals(ref.storefront)){next.remove(ref.identity());active=Collections.unmodifiableMap(next);Set<String> bad=new HashSet<>(conflicts);bad.add(ref.identity());conflicts=Collections.unmodifiableSet(bad);throw new IOException("Conflicting lyric storefront");}
+            next.put(ref.identity(),ref);active=Collections.unmodifiableMap(next);
+            if(revokedSources.contains(ref.sourceId)){Set<String> remaining=new HashSet<>(revokedSources);remaining.remove(ref.sourceId);revokedSources=Collections.unmodifiableSet(remaining);}
+        }
+    }
+    private static void revoke(String namespace,String key,String source,ContentLanguageLyricsCache.Guard guard)throws IOException{
+        synchronized(ContentLanguageLyricsHooks.class){
+            check(guard);Map<String,ContentLanguageLyricsCache.Reference> next=new HashMap<>(active);
+            next.values().removeIf(ref->ref.sourceId.equals(source));active=Collections.unmodifiableMap(next);
+            pointers.removeIf(p->p.sourceId.equals(source));
+        }
+        refreshObserved();
+        store.revoke(namespace,key,source,guard);
+    }
+    private static Document fetch(ContentLanguageHostSource source,String catalog,String storefront,ContentLanguageLyricsPolicy.Selection wanted,String originalLanguage)throws Exception{
+        LinkedHashMap<String,String> params=new LinkedHashMap<>();params.put("extend","ttmlLocalizations");
+        String[] languages=wanted.requestedLanguages();if(languages.length!=0)params.put("l[lyrics]",String.join(",",languages));
+        LinkedHashSet<String> scripts=new LinkedHashSet<>();
+        if(!wanted.script.isEmpty()&&!originalLanguage.isEmpty())scripts.add(scriptTag(originalLanguage,wanted.script));
+        if(!wanted.pronunciationScript.isEmpty()){
+            String language=wanted.pronunciation.isEmpty()?originalLanguage:wanted.pronunciation;
+            if(!language.isEmpty())scripts.add(scriptTag(language,wanted.pronunciationScript));
+        }
+        if(!scripts.isEmpty())params.put("l[script]",String.join(",",scripts));
+        StringBuilder path=new StringBuilder("/v1/catalog/").append(storefront).append("/songs/").append(catalog).append("/syllable-lyrics");
+        char separator='?';for(Map.Entry<String,String> p:params.entrySet()){
+            path.append(separator).append(URLEncoder.encode(p.getKey(),"UTF-8")).append('=').append(URLEncoder.encode(p.getValue(),"UTF-8"));separator='&';
+        }
+        String json=source.readAuthorizedJson(path.toString(),ContentLanguageLyricsCache.MAX_DOCUMENT_BYTES);
+        JSONObject root=new JSONObject(json);JSONArray data=root.optJSONArray("data");
+        if(data==null||data.length()!=1)throw new IdentityException("Ambiguous lyric response");
+        JSONObject entity=data.getJSONObject(0);
+        if(!catalog.equals(entity.optString("id",""))||!"syllable-lyrics".equals(entity.optString("type","")))throw new IdentityException("Lyric response resource mismatch");
+        JSONObject attributes=entity.optJSONObject("attributes");if(attributes==null)throw new IdentityException("Missing lyric attributes");
+        String ttml=attributes.optString("ttml",""),localized=attributes.optString("ttmlLocalizations","");
+        if(ttml.isEmpty())ttml=localized;if(ttml.isEmpty())throw new ContentLanguageHostSource.ContentMissingException();
+        JSONObject play=attributes.optJSONObject("playParams");String lyricsId=play==null?"":play.optString("id","");
+        return new Document(ttml,localized,lyricsId);
+    }
+    private static String scriptTag(String language,String script){return new Locale.Builder().setLanguage(Locale.forLanguageTag(language).getLanguage()).setScript(script).build().toLanguageTag();}
+    private static final class Document{final String ttml,localizations,lyricsId;Document(String t,String l,String id){ttml=t;localizations=l;lyricsId=id;}}
+    private static final class IdentityException extends IOException{IdentityException(String message){super(message);}}
+    private static ContentLanguageLyricsNative.Parsed parseRecord(ContentLanguageLyricsCache.Record record,long queue)throws Exception{
+        return nativeApi.parse(record.localizations.isEmpty()?record.ttml:record.localizations,record.catalogId,queue,record.lyricsId);
+    }
+    private static void beforeLoad(XC_MethodHook.MethodHookParam p,Method original){
+        if(!enabled()||!ContentLanguageRuntime.isAuditedHost()||nativeApi==null||p.args.length!=1)return;
+        try{
+            Object item=p.args[0];ContentLanguageCache.Item identity=identity(item);if(identity==null){forget(p.thisObject);return;}
+            long queue=((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue();
+            Owner owner=observe(p.thisObject,item,identity,queue);loads.incrementAndGet();
+            ContentLanguageLyricsCache.Reference ref=active.get(identity.sourceId+"\n"+identity.catalogId);
+            if(ref==null||!ref.accepts(identity)||account.isEmpty())return;
+            final long token=epoch.get();final String namespace=account,key=selection.key();
+            owner.moduleManaged=true;
+            p.setResult(null);
+            worker.execute(()->{
+                ContentLanguageLyricsCache.Guard current=()->token==epoch.get()&&namespace.equals(account)&&key.equals(selection.key())&&isCurrent(owner);
+                ContentLanguageLyricsNative.Parsed parsed=null;
+                try{
+                    ContentLanguageLyricsCache.Record record=store.read(ref,current);reads.incrementAndGet();check(current);
+                    parsed=parseRecord(record,queue);ContentLanguageLyricsNative.Choice choice=nativeApi.select(parsed.song,selection);check(current);
+                    final ContentLanguageLyricsNative.Parsed ready=parsed;parsed=null;
+                    new Handler(Looper.getMainLooper()).post(()->publish(owner,ready,choice,current,original));
+                }catch(Exception failure){recordFailure(failure);fallback(owner,current,original);}
+                finally{if(parsed!=null)parsed.close();}
+            });
+        }catch(Throwable failure){fatal(failure);recordFailure(failure);}
+    }
+    private static void publish(Owner owner,ContentLanguageLyricsNative.Parsed parsed,ContentLanguageLyricsNative.Choice choice,
+                                ContentLanguageLyricsCache.Guard guard,Method original){
+        boolean transferred=false;
+        try(ContentLanguageLyricsNative.Parsed owned=parsed){
+            check(guard);Object vm=owner.vm.get(),item=owner.item.get();if(vm==null||item==null)return;
+            ContentLanguageCache.Item now=identity(item);if(now==null||!same(owner.identity,now)||((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue()!=owner.queue)return;
+            Projection projection=new Projection(parsed.pointer,owner,choice,epoch.get());
+            synchronized(ContentLanguageLyricsHooks.class){check(guard);pointers.removeIf(p->p.pointer.get()==null);pointers.add(projection);while(pointers.size()>32)pointers.remove(0);}
+            Object pointer=parsed.pointer;
+            Object pair=Class.forName("kotlin.Pair",false,loader).getDeclaredConstructor(Object.class,Object.class).newInstance(pointer,null);
+            Object live=ContentLanguageLyricsNative.call(vm,"getLyricsResult");
+            Publication prior=publishing.get(),publication=new Publication(owner,pair);publishing.set(publication);
+            try{ContentLanguageLyricsNative.call(live,"setValue",new Class<?>[]{Object.class},pair);}
+            finally{
+                if(prior==null)publishing.remove();else publishing.set(prior);
+                // The result hook confirms delivery immediately before the host setter.
+                // An observer may throw after retaining the pointer; it still owns that
+                // delivered value. A cancelled/skipped setter never receives ownership.
+                if(publication.delivered){parsed.detach();transferred=true;}
+            }
+            check(guard);
+            if(ContentLanguageLyricsNative.call(live,"getValue")!=pair)return;
+            ContentLanguageLyricsNative.call(vm,"buildTimeRangeToLyricsMap",new Class<?>[]{pointer.getClass()},pointer);
+        }catch(Exception failure){recordFailure(failure);fallback(owner,guard,original);}
+        finally{if(!transferred)synchronized(ContentLanguageLyricsHooks.class){pointers.removeIf(p->p.pointer.get()==parsed.pointer);}}
+    }
+    private static void fallback(Owner owner,ContentLanguageLyricsCache.Guard guard,Method original){
+        new Handler(Looper.getMainLooper()).post(()->{
+            if(!guard.current())return;Object vm=owner.vm.get(),item=owner.item.get();if(vm==null||item==null)return;
+            owner.moduleManaged=false;
+            try{XposedBridge.invokeOriginalMethod(original,vm,new Object[]{item});}catch(Throwable e){fatal(e);recordFailure(e);}
+        });
+    }
+    private static ContentLanguageCache.Item identity(Object item)throws Exception{
+        return ContentLanguageDisplayHooks.withOriginalValues(()->{
+            if(item==null||!item.getClass().getName().equals("com.apple.android.music.model.Song")
+                ||((Number)ContentLanguageLyricsNative.call(item,"getContentType")).intValue()!=1
+                ||Boolean.TRUE.equals(ContentLanguageLyricsNative.call(item,"hasCustomLyrics"))
+                ||Boolean.TRUE.equals(ContentLanguageLyricsNative.call(item,"isArtistUploadedContent")))return null;
+            String catalog=Objects.toString(ContentLanguageLyricsNative.call(item,"getSubscriptionStoreId"),"");
+            long persistent=((Number)ContentLanguageLyricsNative.call(item,"getPersistentId")).longValue();
+            if(!ContentLanguageLyricsNative.supportsCatalog(catalog)||!catalog.equals(Objects.toString(ContentLanguageLyricsNative.call(item,"getId"),"")))return null;
+            String source=persistent!=0?"library:"+persistent:"catalog:songs:"+catalog;
+            if(revokedSources.contains(source))return null;
+            if(persistent==0&&!active.containsKey(source+"\n"+catalog)&&active.containsKey("cache:songs:"+catalog+"\n"+catalog))source="cache:songs:"+catalog;
+            return new ContentLanguageCache.Item(source,catalog,"",Boolean.TRUE.equals(ContentLanguageLyricsNative.call(item,"isDownloaded")),false,
+                Objects.toString(ContentLanguageLyricsNative.call(item,"getTitle"),""),Objects.toString(ContentLanguageLyricsNative.call(item,"getArtistName"),""),
+                Objects.toString(ContentLanguageLyricsNative.call(item,"getCollectionName"),""));
+        });
+    }
+    private static boolean same(ContentLanguageCache.Item a,ContentLanguageCache.Item b){return a.sourceId.equals(b.sourceId)&&a.catalogId.equals(b.catalogId)
+        &&a.originalTitle.equals(b.originalTitle)&&a.originalArtist.equals(b.originalArtist)&&a.originalAlbum.equals(b.originalAlbum);}
+    private static synchronized Owner observe(Object vm,Object item,ContentLanguageCache.Item identity,long queue)throws Exception{
+        Object live=ContentLanguageLyricsNative.call(vm,"getLyricsResult");
+        owners.removeIf(o->o.vm.get()==null||o.vm.get()==vm);Owner next=new Owner(vm,item,live,identity,queue,epoch.get(),account);owners.add(next);while(owners.size()>16)owners.remove(0);return next;
+    }
+    private static synchronized void forget(Object vm){owners.removeIf(o->o.vm.get()==null||o.vm.get()==vm);pointers.removeIf(p->p.owner.vm.get()==null||p.owner.vm.get()==vm);}
+    private static synchronized boolean isCurrent(Owner owner){return owners.contains(owner)&&owner.vm.get()!=null&&owner.item.get()!=null;}
+    private static Projection projection(Object pointer){
+        if(pointer==null||!enabled()||account.isEmpty()||!ContentLanguageRuntime.isAuditedHost())return null;
+        Projection found=null;synchronized(ContentLanguageLyricsHooks.class){
+            for(Projection p:pointers)if(p.pointer.get()==pointer&&p.epoch==epoch.get()&&account.equals(p.owner.namespace)&&isCurrent(p.owner)){found=p;break;}
+        }
+        if(found!=null)try{
+            Object item=found.owner.item.get();ContentLanguageCache.Item now=identity(item);
+            if(now==null||!same(found.owner.identity,now)||((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue()!=found.owner.queue)return null;
+        }catch(Exception failure){return null;}
+        return found;
+    }
+    private static void associateNative(Object fragment,Object pointer){
+        try{associateNativeWithVm(field(fragment,"h1"),pointer);}catch(Throwable failure){fatal(failure);recordFailure(failure);}
+    }
+    private static void associateNativeWithVm(Object vm,Object pointer){
+        if(pointer==null||!enabled()||account.isEmpty()||!ContentLanguageRuntime.isAuditedHost()||projection(pointer)!=null)return;
+        try{
+            Owner owner=null;
+            synchronized(ContentLanguageLyricsHooks.class){for(Owner candidate:owners)if(candidate.vm.get()==vm){owner=candidate;break;}}
+            if(owner==null||!account.equals(owner.namespace))return;Object item=owner.item.get();ContentLanguageCache.Item now=identity(item);if(now==null||!same(owner.identity,now))return;
+            Object song=ContentLanguageLyricsNative.call(pointer,"get");
+            if(!owner.identity.catalogId.equals(Long.toString(((Number)ContentLanguageLyricsNative.call(song,"getAdamId")).longValue()))
+                ||owner.queue!=((Number)ContentLanguageLyricsNative.call(song,"getQueueId")).longValue()
+                ||owner.queue!=((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue())return;
+            long token=epoch.get();ContentLanguageLyricsNative.Choice choice=nativeApi.select(song,selection);
+            synchronized(ContentLanguageLyricsHooks.class){
+                if(token!=epoch.get()||account.isEmpty()||!isCurrent(owner))return;
+                pointers.removeIf(p->p.pointer.get()==null);pointers.add(new Projection(pointer,owner,choice,token));while(pointers.size()>32)pointers.remove(0);
+            }
+        }catch(Throwable failure){fatal(failure);recordFailure(failure);}
+    }
+    static NativeSelection trustedNative(Object vm,Object pointer){
+        associateNativeWithVm(vm,pointer);Projection p=projection(pointer);
+        return p!=null&&p.owner.vm.get()==vm?new NativeSelection(p,selection):null;
+    }
+    static final class NativeSelection{
+        private final Projection projection;final ContentLanguageLyricsPolicy.Selection wanted;
+        NativeSelection(Projection p,ContentLanguageLyricsPolicy.Selection selected){projection=p;wanted=selected;}
+        Object vm(){return projection.owner.vm.get();}Object pointer(){return projection.pointer.get();}
+        boolean current(){return ContentLanguageLyricsHooks.projection(pointer())==projection&&wanted.configurationKey().equals(selection.configurationKey());}
+        String translation(){
+            if(projection.choice.translationAvailable)return projection.choice.translation;
+            if(!wanted.translation.isEmpty())return wanted.translation;
+            try{return current()?Objects.toString(ContentLanguageLyricsNative.call(ContentLanguageLyricsNative.call(pointer(),"get"),"getTranslation"),""):"";}
+            catch(Exception failure){recordFailure(failure);return "";}
+        }
+        boolean translationAvailable()throws Exception{
+            if(!current())return false;if(!wanted.translation.isEmpty())return projection.choice.translationAvailable;
+            Object song=ContentLanguageLyricsNative.call(pointer(),"get");String selected=Objects.toString(ContentLanguageLyricsNative.call(song,"getTranslation"),"");
+            return !selected.isEmpty()&&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasTranslation",new Class<?>[]{String.class},selected));
+        }
+        boolean showTranslation(boolean host)throws Exception{
+            return translationAvailable()&&("on".equals(wanted.translationDisplay)||("host".equals(wanted.translationDisplay)&&host));
+        }
+    }
+    static void refreshIfNeeded(Object vm,Object item){
+        if(vm==null||item==null||loadMethod==null||!ContentLanguageRuntime.isAuditedHost())return;
+        try{
+            ContentLanguageCache.Item current=identity(item);if(current==null)return;
+            long queue=((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue();
+            synchronized(ContentLanguageLyricsHooks.class){
+                for(Owner owner:owners)if(owner.vm.get()==vm&&owner.generation==epoch.get()&&owner.queue==queue&&same(owner.identity,current))return;
+            }
+            loadMethod.invoke(vm,item);
+        }catch(Throwable failure){fatal(failure);recordFailure(failure);}
+    }
+    private static final class Owner{
+        final WeakReference<Object> vm,item,live;final ContentLanguageCache.Item identity;final long queue,generation;final String namespace;volatile boolean moduleManaged;
+        Owner(Object v,Object i,Object l,ContentLanguageCache.Item id,long q,long generation,String namespace){vm=new WeakReference<>(v);item=new WeakReference<>(i);live=new WeakReference<>(l);identity=id;queue=q;this.generation=generation;this.namespace=namespace;}
+    }
+    private static final class Publication{final Owner owner;final Object pair;boolean delivered;Publication(Owner owner,Object pair){this.owner=owner;this.pair=pair;}}
+    private static final class Projection{
+        final WeakReference<Object> pointer;final Owner owner;final String sourceId;final long epoch;volatile ContentLanguageLyricsNative.Choice choice;
+        Projection(Object p,Owner owner,ContentLanguageLyricsNative.Choice c,long e){pointer=new WeakReference<>(p);this.owner=owner;choice=c;epoch=e;sourceId=owner.identity.sourceId;}
+    }
+    private static void guardResult(XC_MethodHook.MethodHookParam p){
+        Publication publication=publishing.get();
+        if(publication!=null&&publication.owner.live.get()==p.thisObject&&p.args.length==1&&p.args[0]==publication.pair){
+            Owner current=publication.owner;
+            try{
+                boolean allowed=enabled()&&!account.isEmpty()&&ContentLanguageRuntime.isAuditedHost()
+                    &&current.moduleManaged&&current.generation==epoch.get()&&account.equals(current.namespace)&&isCurrent(current);
+                if(allowed&&p.args.length==1&&p.args[0]!=null){Object pointer=ContentLanguageLyricsNative.call(p.args[0],"getFirst");allowed=pointer!=null&&nativeIdentity(current,pointer);}
+                else allowed=false;
+                if(allowed)publication.delivered=true;else{staleResults.incrementAndGet();p.setResult(null);}
+            }catch(Throwable failure){fatal(failure);staleResults.incrementAndGet();p.setResult(null);recordFailure(failure);}
+            return;
+        }
+        if(!enabled()||account.isEmpty()||!ContentLanguageRuntime.isAuditedHost())return;
+        Owner owner=null;synchronized(ContentLanguageLyricsHooks.class){for(Owner candidate:owners)if(candidate.live.get()==p.thisObject){owner=candidate;break;}}
+        if(owner==null||p.args.length!=1)return;
+        try{
+            if(owner.namespace.isEmpty()&&!owner.moduleManaged)return;
+            boolean allowed=owner.generation==epoch.get()&&account.equals(owner.namespace)&&isCurrent(owner);
+            if(owner.moduleManaged)allowed=false;
+            else if(p.args[0]!=null){Object pointer=ContentLanguageLyricsNative.call(p.args[0],"getFirst");if(pointer!=null)allowed&=nativeIdentity(owner,pointer);}
+            if(!allowed){staleResults.incrementAndGet();p.setResult(null);}
+        }catch(Throwable failure){fatal(failure);staleResults.incrementAndGet();p.setResult(null);recordFailure(failure);}
+    }
+    private static void guardMap(XC_MethodHook.MethodHookParam p){
+        if(!enabled()||account.isEmpty()||!ContentLanguageRuntime.isAuditedHost())return;
+        Owner owner=null;synchronized(ContentLanguageLyricsHooks.class){for(Owner candidate:owners)if(candidate.vm.get()==p.thisObject){owner=candidate;break;}}
+        if(owner==null||p.args.length!=1)return;
+        try{
+            if(owner.namespace.isEmpty()&&!owner.moduleManaged)return;
+            boolean allowed=owner.generation==epoch.get()&&account.equals(owner.namespace)&&isCurrent(owner);
+            Object pointer=p.args[0];
+            if(pointer!=null)allowed&=nativeIdentity(owner,pointer);
+            if(owner.moduleManaged){
+                Object live=owner.live.get(),pair=live==null?null:ContentLanguageLyricsNative.call(live,"getValue");
+                Object selected=pair==null?null:ContentLanguageLyricsNative.call(pair,"getFirst");allowed&=pointer!=null&&pointer==selected;
+            }
+            if(!allowed){staleResults.incrementAndGet();p.setResult(null);}
+        }catch(Throwable failure){fatal(failure);staleResults.incrementAndGet();p.setResult(null);recordFailure(failure);}
+    }
+    private static boolean nativeIdentity(Owner owner,Object pointer)throws Exception{
+        Object item=owner.item.get();ContentLanguageCache.Item current=identity(item);if(current==null||!same(owner.identity,current))return false;
+        Object song=ContentLanguageLyricsNative.call(pointer,"get");
+        return owner.identity.catalogId.equals(Long.toString(((Number)ContentLanguageLyricsNative.call(song,"getAdamId")).longValue()))
+            &&owner.queue==((Number)ContentLanguageLyricsNative.call(song,"getQueueId")).longValue()
+            &&owner.queue==((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue();
+    }
+    private static void afterSelection(Object fragment,Object pointer){
+        Projection p=projection(pointer);if(p==null)return;
+        try{
+            Object vm=field(fragment,"h1");if(vm!=p.owner.vm.get())return;
+            long token=epoch.get();ContentLanguageLyricsPolicy.Selection wanted=selection;
+            ContentLanguageLyricsNative.Choice choice=nativeApi.select(ContentLanguageLyricsNative.call(pointer,"get"),wanted);
+            if(token!=epoch.get()||token!=p.epoch||!isCurrent(p.owner))return;
+            p.choice=choice;selections.incrementAndGet();
+            boolean trans=availability(vm,p.choice.translationStatus,p.choice.translationAvailable,true),pron=availability(vm,p.choice.pronunciationStatus,p.choice.pronunciationAvailable,false);
+            if(!p.choice.translationStatus.equals("FOLLOW_HOST"))value(ContentLanguageLyricsNative.call(vm,"getTranslationAvailableLiveResult"),trans);
+            if(!p.choice.pronunciationStatus.equals("FOLLOW_HOST"))value(ContentLanguageLyricsNative.call(vm,"getPronunciationAvailableLiveResult"),pron);
+            Object adapter=field(fragment,"i0");boolean showT=trans&&selected(vm,true),showP=pron&&selected(vm,false);
+            if(adapter!=null){setField(adapter,"d",showT);setField(adapter,"e",showP);Object observable=field(adapter,"a");if(observable!=null)ContentLanguageLyricsNative.call(observable,"b");}
+            Object binding=field(fragment,"g0");if(binding!=null){Object button=field(binding,"j0");if(button instanceof View){((View)button).setVisibility(trans||pron?View.VISIBLE:View.GONE);((View)button).setSelected(showT||showP);}}
+            Object controls=field(fragment,"a");if(controls!=null){setField(controls,"a0",trans);setField(controls,"b0",pron);}
+            ContentLanguageLyricsStaticHooks.refreshUntimed(fragment,pointer);
+        }catch(Throwable failure){fatal(failure);recordFailure(failure);}
+    }
+    private static void projectVisible(XC_MethodHook.MethodHookParam p,boolean translation){
+        if(p.hasThrowable()||p.args.length!=1)return;Projection projection=projection(p.args[0]);if(projection==null)return;
+        try{
+            Object vm=field(p.thisObject,"h1");if(vm!=projection.owner.vm.get())return;
+            ContentLanguageLyricsNative.Choice c=projection.choice;
+            String status=translation?c.translationStatus:c.pronunciationStatus;
+            boolean available=translation?c.translationAvailable:c.pronunciationAvailable;
+            if(status.equals("FOLLOW_HOST")){
+                String mode=translation?selection.translationDisplay:selection.pronunciationDisplay;
+                if(mode.equals("host"))return;available=availability(vm,status,false,translation);
+            }
+            p.setResult(available&&selected(vm,translation));
+        }catch(Throwable failure){fatal(failure);recordFailure(failure);}
+    }
+    private static boolean availability(Object vm,String status,boolean value,boolean translation)throws Exception{
+        return status.equals("FOLLOW_HOST")?Boolean.TRUE.equals(ContentLanguageLyricsNative.call(ContentLanguageLyricsNative.call(vm,
+            translation?"getTranslationAvailableLiveResult":"getPronunciationAvailableLiveResult"),"getValue")):value;
+    }
+    private static boolean selected(Object vm,boolean translation)throws Exception{
+        String mode=translation?selection.translationDisplay:selection.pronunciationDisplay;
+        if(mode.equals("on"))return true;if(mode.equals("off"))return false;
+        return Boolean.TRUE.equals(ContentLanguageLyricsNative.call(ContentLanguageLyricsNative.call(vm,
+            translation?"getTranslationSelectedLiveResult":"getPronunciationSelectedLiveResult"),"getValue"));
+    }
+    private static void value(Object live,boolean value)throws Exception{ContentLanguageLyricsNative.call(live,"setValue",new Class<?>[]{Object.class},value);}
+    private static Object field(Object owner,String name)throws Exception{if(owner==null)return null;Field f=findField(owner.getClass(),name);return f.get(owner);}
+    private static void setField(Object owner,String name,Object value)throws Exception{Field f=findField(owner.getClass(),name);f.set(owner,value);}
+    private static Field findField(Class<?> owner,String name)throws Exception{
+        for(Class<?> c=owner;c!=null;c=c.getSuperclass())try{Field f=c.getDeclaredField(name);f.setAccessible(true);return f;}catch(NoSuchFieldException absent){}
+        throw new NoSuchFieldException(name);
+    }
+    private static void refreshObserved(){
+        if(!refreshing.compareAndSet(false,true))return;
+        worker.schedule(()->new Handler(Looper.getMainLooper()).post(()->{
+            refreshing.set(false);List<Owner> snapshot;synchronized(ContentLanguageLyricsHooks.class){snapshot=new ArrayList<>(owners);}
+            for(Owner owner:snapshot){Object vm=owner.vm.get(),item=owner.item.get();if(vm==null||item==null||loadMethod==null)continue;
+                try{loadMethod.invoke(vm,item);}catch(Throwable e){fatal(e);recordFailure(e);}}
+        }),500,TimeUnit.MILLISECONDS);
+    }
+    private static void check(ContentLanguageLyricsCache.Guard guard)throws ContentLanguageLyricsCache.CancelledException{if(!guard.current())throw new ContentLanguageLyricsCache.CancelledException();}
+    private static void recordFailure(Throwable failure){lastFailure=failure.getClass().getSimpleName();if(failed.incrementAndGet()<=6)HostRuntime.log("CONTENT_LYRICS_OPERATION_FAILED",lastFailure);}
+    private static void fatal(Throwable failure){if(failure instanceof VirtualMachineError||failure instanceof ThreadDeath)throw (Error)failure;}
+}

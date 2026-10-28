@@ -13,29 +13,39 @@ final class ContentLanguageCache {
     private static final int MAX_RECORD_BYTES = 256 * 1024, MAX_SOURCE_ALIASES = 128;
     static final long DEFAULT_LIMIT = 64L * 1024 * 1024;
     enum Outcome { VERIFIED, SUPPORTED_RESPONSE, FALLBACK, OFFICIAL_UNAVAILABLE, UNMATCHED,
-        CUSTOM_PRESERVED, WAITING_NETWORK, AUTH_REQUIRED, FAILED }
+        CUSTOM_PRESERVED, WAITING_NETWORK, AUTH_REQUIRED, FAILED, NOT_REQUESTED, BASELINE_UNVERIFIED }
     interface Source {
         String accountNamespace() throws Exception;
         Page scan(String scope, String cursor, int limit) throws Exception;
         Result fetch(Item item, String language, boolean force) throws Exception;
+        /** Independent per-resource work (lyrics), also runs when metadata was reused. */
+        default Outcome afterItem(Item item, Result metadata, boolean force) throws Exception { return null; }
+        default void inventoryComplete(Set<String> presentSongSources) throws Exception {}
+        default void validateInventory(String scope, String cursor) throws Exception {}
     }
     interface Guard { boolean current(Ticket ticket); }
     interface Listener { void activated(Entry entry); }
     static final class Item {
-        final String sourceId, catalogId, storefront, originalTitle, originalArtist, originalAlbum;
+        final String sourceId, catalogId, storefront, originalTitle, originalArtist, originalAlbum, resourceType;
         final boolean downloaded, preserveOriginal;
         Item(String sourceId, String catalogId, String storefront, boolean downloaded, boolean preserveOriginal) {
             this(sourceId, catalogId, storefront, downloaded, preserveOriginal, "", "", "");
         }
         Item(String sourceId, String catalogId, String storefront, boolean downloaded, boolean preserveOriginal,
              String originalTitle, String originalArtist, String originalAlbum) {
+            this(sourceId, catalogId, storefront, downloaded, preserveOriginal, originalTitle, originalArtist, originalAlbum, "songs");
+        }
+        Item(String sourceId, String catalogId, String storefront, boolean downloaded, boolean preserveOriginal,
+             String originalTitle, String originalArtist, String originalAlbum, String resourceType) {
+            this.resourceType = type(resourceType);
             this.originalTitle = bounded(originalTitle, 4096); this.originalArtist = bounded(originalArtist, 4096);
             this.originalAlbum = bounded(originalAlbum, 4096);
             this.sourceId = bounded(sourceId, 1024); this.catalogId = bounded(catalogId, 128);
             this.storefront = bounded(storefront, 16); this.downloaded = downloaded; this.preserveOriginal = preserveOriginal;
             if (this.sourceId.isEmpty()) throw new IllegalArgumentException("Missing source identity");
         }
-        String key() { return digest(sourceId + "\n" + catalogId); }
+        String identityKey() { return ContentLanguageCache.identityKey(resourceType, catalogId); }
+        String key() { return digest(sourceId + "\n" + identityKey()); }
     }
     static final class Page {
         final List<Item> items;
@@ -50,16 +60,26 @@ final class ContentLanguageCache {
     }
     static final class Result {
         final Outcome outcome;
-        final String catalogId, storefront, requestedLanguage, actualLanguage, title, artist, album, provenance;
+        final String catalogId, storefront, requestedLanguage, actualLanguage, title, artist, album, provenance, resourceType, displayStorefront;
         Result(Outcome outcome, String catalogId, String storefront, String requestedLanguage,
                String actualLanguage, String title, String artist, String album, String provenance) {
+            this(outcome, catalogId, storefront, requestedLanguage, actualLanguage, title, artist, album, provenance, "songs");
+        }
+        Result(Outcome outcome, String catalogId, String storefront, String requestedLanguage,
+               String actualLanguage, String title, String artist, String album, String provenance, String resourceType) {
+            this(outcome, catalogId, storefront, requestedLanguage, actualLanguage, title, artist, album, provenance, resourceType, storefront);
+        }
+        Result(Outcome outcome, String catalogId, String storefront, String requestedLanguage,
+               String actualLanguage, String title, String artist, String album, String provenance, String resourceType, String displayStorefront) {
+            this.displayStorefront = bounded(displayStorefront, 16);
+            this.resourceType = type(resourceType);
             this.outcome = Objects.requireNonNull(outcome); this.catalogId = bounded(catalogId, 128);
             this.storefront = bounded(storefront, 16); this.requestedLanguage = bounded(requestedLanguage, 64);
             this.actualLanguage = bounded(actualLanguage, 64); this.title = bounded(title, 4096);
             this.artist = bounded(artist, 4096); this.album = bounded(album, 4096); this.provenance = bounded(provenance, 128);
         }
         static Result unavailable(Item item, String language, Outcome outcome) {
-            return new Result(outcome, item.catalogId, item.storefront, language, "", "", "", "", "");
+            return new Result(outcome, item.catalogId, item.storefront, language, "", "", "", "", "", item.resourceType);
         }
         boolean hasDisplay() { return outcome == Outcome.VERIFIED || outcome == Outcome.SUPPORTED_RESPONSE; }
     }
@@ -68,7 +88,7 @@ final class ContentLanguageCache {
         final long revision;
         Ticket(String account, String language, long revision, String jobId) {
             if (account == null || !account.matches("[a-f0-9]{64}")) throw new IllegalArgumentException("Hashed namespace required");
-            this.account = account; this.language = ContentLanguagePolicy.normalize(language);
+            this.account = account; this.language = "lyrics-only".equals(language) ? language : ContentLanguagePolicy.normalize(language);
             if (this.language.isEmpty()) throw new IllegalArgumentException("Choose a content language first");
             this.revision = revision; this.jobId = jobId;
         }
@@ -80,11 +100,12 @@ final class ContentLanguageCache {
         volatile String cursor = "", state = "SCANNING", reason = "";
         volatile boolean scanComplete;
         boolean wifiOnly = true;
-        volatile int discovered, processed, verified, responses, gaps;
+        int minimumDiscovered;
+        volatile int discovered, processed, verified, responses, gaps, lyricProcessed, lyricAvailable, lyricGaps;
         Job(Ticket ticket, String scope, boolean force) { this.ticket = ticket; this.scope = scope; this.force = force; }
     }
     static final class Entry {
-        final String account, language, catalogId, storefront, title, artist, album, actualLanguage, provenance;
+        final String account, language, catalogId, storefront, title, artist, album, actualLanguage, provenance, resourceType, displayStorefront;
         final String originalTitle, originalArtist, originalAlbum;
         final Set<String> sourceIds;
         final Outcome outcome;
@@ -96,12 +117,14 @@ final class ContentLanguageCache {
         Entry(Ticket ticket, Item item, Result value, Set<String> aliases) {
             sourceIds = Collections.unmodifiableSet(new LinkedHashSet<>(aliases));
             account = ticket.account; language = ticket.language; catalogId = item.catalogId; storefront = value.storefront;
+            resourceType = item.resourceType; displayStorefront = value.displayStorefront;
             title = value.title; artist = value.artist; album = value.album; actualLanguage = value.actualLanguage;
             provenance = value.provenance; outcome = value.outcome; downloaded = item.downloaded; fetchedAt = System.currentTimeMillis();
             originalTitle = item.originalTitle; originalArtist = item.originalArtist; originalAlbum = item.originalAlbum;
         }
         Entry(Entry previous, Set<String> aliases) {
             account = previous.account; language = previous.language; catalogId = previous.catalogId; storefront = previous.storefront;
+            resourceType = previous.resourceType; displayStorefront = previous.displayStorefront;
             title = previous.title; artist = previous.artist; album = previous.album; actualLanguage = previous.actualLanguage;
             provenance = previous.provenance; outcome = previous.outcome; downloaded = previous.downloaded; fetchedAt = previous.fetchedAt;
             originalTitle = previous.originalTitle; originalArtist = previous.originalArtist; originalAlbum = previous.originalAlbum;
@@ -109,7 +132,9 @@ final class ContentLanguageCache {
         }
         Entry(Properties p) {
             account = p.getProperty("account", ""); language = p.getProperty("language", ""); catalogId = p.getProperty("catalog", "");
-            storefront = p.getProperty("storefront", ""); title = p.getProperty("title", ""); artist = p.getProperty("artist", "");
+            resourceType = type(p.getProperty("resourceType", "songs"));
+            if (!validResourceId(resourceType, catalogId)) throw new IllegalArgumentException("Invalid stored resource identity");
+            storefront = p.getProperty("storefront", ""); displayStorefront = p.getProperty("displayStorefront", storefront); title = p.getProperty("title", ""); artist = p.getProperty("artist", "");
             album = p.getProperty("album", ""); actualLanguage = p.getProperty("actualLanguage", ""); provenance = p.getProperty("provenance", "");
             outcome = Outcome.valueOf(p.getProperty("outcome")); downloaded = Boolean.parseBoolean(p.getProperty("downloaded"));
             fetchedAt = Long.parseLong(p.getProperty("fetchedAt"));
@@ -124,6 +149,7 @@ final class ContentLanguageCache {
             }
             sourceIds = Collections.unmodifiableSet(aliases);
         }
+        String identityKey() { return ContentLanguageCache.identityKey(resourceType, catalogId); }
         boolean allowsSource(String sourceId) { return sourceId != null && sourceIds.contains(sourceId); }
         boolean acceptsOriginal(String name, String original) {
             String baseline = "title".equals(name) ? originalTitle : "artist".equals(name) ? originalArtist : "album".equals(name) ? originalAlbum : "";
@@ -132,7 +158,8 @@ final class ContentLanguageCache {
         boolean acceptsItem(Item item) {
             // Reusing an official result must not turn a newly edited host tag into
             // the trusted baseline for that result. Empty titles cannot establish identity.
-            return !originalTitle.isEmpty() && originalTitle.equals(item.originalTitle)
+            return resourceType.equals(item.resourceType) && catalogId.equals(item.catalogId)
+                && !originalTitle.isEmpty() && originalTitle.equals(item.originalTitle)
                 && originalArtist.equals(item.originalArtist) && originalAlbum.equals(item.originalAlbum);
         }
         String field(String name, String original) {
@@ -140,16 +167,26 @@ final class ContentLanguageCache {
             return value.isEmpty() ? original : value;
         }
     }
+    static final class InventoryCheckpointException extends IOException {
+        InventoryCheckpointException(String message) { super(message); }
+        InventoryCheckpointException(String message, Throwable cause) { super(message, cause); }
+    }
+    static final class WaitingNetworkException extends IOException {
+        WaitingNetworkException() { super("Waiting for permitted network"); }
+    }
     static final class SpaceException extends IOException {
         SpaceException() { super("Language storage full; existing offline records retained"); }
     }
     /** One writer per host installation. Atomic record replacement also keeps field groups consistent. */
-    static final class Store implements Closeable {
+    static class Store implements Closeable {
         private final File root;
         private final long quota;
         private final RandomAccessFile lockFile;
         private final FileLock lock;
         private volatile long bytes;
+        private volatile String maintenanceWarning = "";
+        private static final int CHECKPOINT_MAX_BYTES = 16 * 1024;
+        private static final int CHECKPOINT_RESERVE_BYTES = 64 * 1024;
         Store(File root, long quota) throws IOException {
             this.root = root; this.quota = quota;
             if (!root.isDirectory() && !root.mkdirs()) throw new IOException("Cannot create language storage");
@@ -158,11 +195,34 @@ final class ContentLanguageCache {
             try { candidate = lockFile.getChannel().tryLock(); }
             catch (RuntimeException e) { lockFile.close(); throw new IOException("Language store already in use"); }
             if (candidate == null) { lockFile.close(); throw new IOException("Language store already in use"); }
-            lock = candidate; bytes = size(root);
+            lock = candidate; bytes = metadataSize(root);
         }
         public void close() throws IOException { try { lock.release(); } finally { lockFile.close(); } }
         long bytes() { return bytes; }
         long quota() { return quota; }
+        String maintenanceWarning() { return maintenanceWarning; }
+        /** Explicit user cache management only; never traverses Apple data or other selections. */
+        synchronized int clearSelected(Ticket ticket, Guard guard) throws IOException {
+            if (!guard.current(ticket)) throw new IOException("Cache clear superseded");
+            if ("lyrics-only".equals(ticket.language)) return 0;
+            File activeRoot=new File(root,"active"),accountRoot=new File(activeRoot,ticket.account),dir=new File(accountRoot,ticket.language);
+            for(File part:Arrays.asList(activeRoot,accountRoot,dir))if(Files.isSymbolicLink(part.toPath()))throw new IOException("Invalid cache directory");
+            if(!dir.exists())return 0;
+            File[] records=dir.listFiles();if(records==null)throw new IOException("Cannot inspect selected cache");
+            int removed=0;
+            try {
+                for(File record:records) {
+                    if(!record.getName().matches("[a-f0-9]{64}\\.properties(?:\\.stage)?"))continue;
+                    if(!record.isFile()||Files.isSymbolicLink(record.toPath()))throw new IOException("Invalid selected cache record");
+                    if(!guard.current(ticket))throw new IOException("Cache clear superseded");
+                    Files.delete(record.toPath());removed++;
+                }
+                if(!guard.current(ticket))throw new IOException("Cache clear superseded");
+                File[] remaining=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.properties(?:\\.stage)?"));
+                if(remaining==null||remaining.length!=0)throw new IOException("Selected cache clear incomplete");
+                return removed;
+            } finally { syncDirectory(dir);bytes=metadataSize(root); }
+        }
         synchronized String installationSalt() throws IOException {
             File f = new File(root, "installation.properties");
             if (f.isFile()) return read(f).getProperty("salt");
@@ -189,79 +249,177 @@ final class ContentLanguageCache {
             String value = advanceLibraryIncarnation();
             for (File marker : markers) if (!marker.delete() && marker.exists())
                 throw new IOException("Cannot commit library reset namespace");
-            syncDirectory(root); bytes = size(root); return value;
+            syncDirectory(root); bytes = metadataSize(root); return value;
         }
         synchronized Job begin(String account, String language, long revision, String scope, boolean force) throws IOException {
-            if (!Arrays.asList("library", "downloads", "known", "selected").contains(scope)) throw new IllegalArgumentException("Unknown scope");
-            Job old = current();
-            if (old != null && !terminal(old.state)) { old.state = "CANCELLED"; old.reason = "superseded"; save(old); }
+            if (!validScope(scope)) throw new IllegalArgumentException("Unknown scope");
+            Job old;
+            try { old = current(); }
+            catch (InventoryCheckpointException damaged) { old = null; } // Explicit new scan can replace a damaged task pointer.
+
+            pruneJobs(old==null?null:old.ticket.jobId);
             Job job = new Job(new Ticket(account, language, revision, UUID.randomUUID().toString()), scope, force);
-            save(job); Properties p = new Properties(); p.setProperty("id", job.ticket.jobId); write(new File(root, "current.properties"), p);
+            // Until the new pointer commits, leave the prior checkpoint intact.
+            // A separate bounded reserve keeps pause/cancel/new-task control writes
+            // possible when ordinary display records have reached their quota.
+            save(job); Properties p = new Properties(); p.setProperty("id", job.ticket.jobId); writeCheckpoint(new File(root, "current.properties"), p);
+            maintenanceWarning = "";
+            try { pruneJobs(job.ticket.jobId); }
+            catch (IOException cleanup) {
+                // The new job is already durable. A cleanup failure must not return
+                // the caller to the obsolete task or fabricate a failed publication.
+                maintenanceWarning = "JOB_HISTORY_CLEANUP_" + cleanup.getClass().getSimpleName();
+                bytes = metadataSize(root);
+            }
             return job;
         }
         synchronized Job current() throws IOException {
-            File f = new File(root, "current.properties"); if (!f.isFile()) return null;
-            String id = read(f).getProperty("id", "");
-            if (!id.matches("[a-f0-9-]{36}")) throw new IOException("Invalid job pointer");
-            Properties p = read(new File(new File(new File(root, "jobs"), id), "job.properties"));
+            File f = new File(root, "current.properties"); if (!f.exists()) return null;
             try {
+                if (!f.isFile() || Files.isSymbolicLink(f.toPath())) throw new IOException("Invalid current job file");
+                String id = read(f).getProperty("id", "");
+                if (!id.matches("[a-f0-9-]{36}")) throw new IOException("Invalid job pointer");
+                File saved = new File(new File(new File(root, "jobs"), id), "job.properties");
+                if (!saved.isFile() || Files.isSymbolicLink(saved.toPath())) throw new IOException("Saved job missing");
+                Properties p = read(saved);
                 requireSchema(p);
                 Job j = new Job(new Ticket(p.getProperty("account"), p.getProperty("language"), Long.parseLong(p.getProperty("revision")), id),
                     p.getProperty("scope"), Boolean.parseBoolean(p.getProperty("force")));
                 j.cursor = p.getProperty("cursor", ""); j.state = p.getProperty("state", "PAUSED"); j.reason = p.getProperty("reason", "");
                 j.scanComplete = Boolean.parseBoolean(p.getProperty("scanComplete"));
-                j.wifiOnly = Boolean.parseBoolean(p.getProperty("wifiOnly", "true")); recount(j); return j;
-            } catch (RuntimeException e) { throw new IOException("Invalid saved language job", e); }
+                j.wifiOnly = Boolean.parseBoolean(p.getProperty("wifiOnly", "true"));
+                String minimum=p.getProperty("minimumDiscovered");
+                j.minimumDiscovered=minimum==null?0:Integer.parseInt(minimum);
+                if(j.minimumDiscovered<0)throw new IOException("Invalid committed inventory count");
+                recount(j);
+                if(minimum==null && !"CANCELLED".equals(j.state)) { j.state="INVENTORY_CHANGED";j.reason="LEGACY_CHECKPOINT_RESCAN_REQUIRED"; }
+                if (("FINISHED".equals(j.state) || "FINISHED_WITH_GAPS".equals(j.state))
+                    && (!j.scanComplete || j.processed != j.discovered)) {
+                    j.state="INVENTORY_CHANGED";j.reason="ROW_CHECKPOINT_INCOMPLETE";
+                }
+                return j;
+            } catch (InventoryCheckpointException e) { throw e; }
+            catch (IOException | RuntimeException e) {
+                // A malformed or missing task must neither erase the independent
+                // active snapshot nor permanently block an explicit fresh scan.
+                // Subsequent write failures still surface as real storage errors.
+                throw new InventoryCheckpointException("Cannot restore saved language job", e);
+            }
+        }
+        /** Only superseded module task files are reclaimed; active language data and audio are untouched. */
+        private void pruneJobs(String keep) throws IOException {
+            File jobs=new File(root,"jobs");File[] directories=jobs.listFiles();
+            if(directories==null){if(jobs.exists())throw new IOException("Cannot inspect module job history");return;}
+            for(File dir:directories) {
+                if(dir.getName().equals(keep)||!dir.getName().matches("[a-f0-9-]{36}")||Files.isSymbolicLink(dir.toPath())||!dir.isDirectory())continue;
+                File[] children=dir.listFiles();if(children==null)continue;
+                boolean owned=true;
+                for(File child:children) {
+                    if(Files.isSymbolicLink(child.toPath())){owned=false;break;}
+                    if(child.getName().equals("items")&&child.isDirectory()) {
+                        File[] rows=child.listFiles();if(rows==null){owned=false;break;}
+                        for(File row:rows)if(!row.isFile()||Files.isSymbolicLink(row.toPath())||!row.getName().matches("[a-f0-9]{64}\\.properties(?:\\.stage)?")){owned=false;break;}
+                    }else if(!child.isFile()||!(child.getName().equals("job.properties")||child.getName().equals("job.properties.stage"))){owned=false;break;}
+                }
+                if(!owned)continue;
+                for(File child:children) {
+                    if(child.isDirectory()) {File[] rows=child.listFiles();if(rows==null)throw new IOException("Cannot reclaim module job rows");for(File row:rows)Files.delete(row.toPath());}
+                    Files.delete(child.toPath());
+                }
+                Files.delete(dir.toPath());
+            }
+            syncDirectory(jobs);bytes=metadataSize(root);
         }
         private File directory(Job j) { return new File(new File(root, "jobs"), j.ticket.jobId); }
         private File rowFile(Job j, Item i) { return new File(new File(directory(j), "items"), i.key() + ".properties"); }
         synchronized void save(Job j) throws IOException {
+            j.minimumDiscovered=Math.max(j.minimumDiscovered,j.discovered);
             Properties p = new Properties(); put(p, "schema", SCHEMA, "account", j.ticket.account, "language", j.ticket.language,
                 "revision", j.ticket.revision, "id", j.ticket.jobId, "scope", j.scope, "force", j.force, "cursor", j.cursor,
-                "state", j.state, "reason", j.reason, "scanComplete", j.scanComplete, "wifiOnly", j.wifiOnly);
-            write(new File(directory(j), "job.properties"), p);
+                "state", j.state, "reason", j.reason, "scanComplete", j.scanComplete, "wifiOnly", j.wifiOnly, "minimumDiscovered", j.minimumDiscovered);
+            writeCheckpoint(new File(directory(j), "job.properties"), p);
         }
         synchronized void appendPage(Job j, Page page) throws IOException {
             if (!page.complete && page.nextCursor.equals(j.cursor)) throw new IOException("Source cursor did not advance");
             for (Item i : page.items) {
                 File f = rowFile(j, i);
-                if (f.isFile()) continue; // Replay after a crash before committing the cursor is idempotent.
+                if (f.isFile()) {
+                    // A later download phase can strengthen the same membership; a
+                    // changed baseline must not silently retain earlier permission.
+                    Item old = item(f);
+                    boolean same = old.resourceType.equals(i.resourceType) && old.catalogId.equals(i.catalogId)
+                        && old.storefront.equals(i.storefront) && old.originalTitle.equals(i.originalTitle)
+                        && old.originalArtist.equals(i.originalArtist) && old.originalAlbum.equals(i.originalAlbum);
+                    boolean preserve = old.preserveOriginal || i.preserveOriginal || !same;
+                    boolean downloaded = old.downloaded || i.downloaded;
+                    if (same && preserve == old.preserveOriginal && downloaded == old.downloaded) continue;
+                    Item merged = new Item(i.sourceId, i.catalogId, i.storefront, downloaded, preserve,
+                        i.originalTitle, i.originalArtist, i.originalAlbum, i.resourceType);
+                    Properties updated = itemProperties(merged); put(updated, "state", "PENDING"); write(f, updated);
+                    continue;
+                }
                 Properties p = itemProperties(i); put(p, "state", "PENDING"); write(f, p); j.discovered++;
             }
             j.cursor = page.nextCursor; j.scanComplete = page.complete; save(j);
         }
-        List<File> rows(Job j) {
-            File[] files = new File(directory(j), "items").listFiles((d, n) -> n.endsWith(".properties"));
-            if (files == null) return Collections.emptyList();
-            Arrays.sort(files, Comparator.comparing(File::getName)); return Arrays.asList(files);
+        List<File> rows(Job j) throws IOException {
+            File dir=new File(directory(j),"items");
+            if(!dir.exists()) {
+                if(j.minimumDiscovered!=0)throw new InventoryCheckpointException("Committed inventory directory missing");
+                return Collections.emptyList();
+            }
+            if(!dir.isDirectory())throw new InventoryCheckpointException("Inventory path is not a directory");
+            File[] files=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.properties"));
+            if(files==null)throw new InventoryCheckpointException("Cannot read committed inventory");
+            if(files.length<j.minimumDiscovered)throw new InventoryCheckpointException("Committed inventory rows missing");
+            Arrays.sort(files,Comparator.comparing(File::getName));return Arrays.asList(files);
         }
-        Item item(File f) throws IOException { return itemFrom(read(f)); }
+        Item item(File f) throws IOException {
+            Item item=itemFrom(read(f));
+            if(!f.getName().equals(item.key()+".properties"))throw new InventoryCheckpointException("Inventory resource identity changed");
+            return item;
+        }
         String rowState(File f) throws IOException { return read(f).getProperty("state", "PENDING"); }
-        synchronized void mark(Job j, Item i, Outcome outcome) throws IOException {
-            Properties p = itemProperties(i); put(p, "state", outcome.name()); write(rowFile(j, i), p);
+        synchronized void mark(Job j, Item i, Outcome outcome) throws IOException { mark(j, i, outcome, null); }
+        synchronized void mark(Job j, Item i, Outcome outcome, Outcome lyrics) throws IOException {
+            Properties p = itemProperties(i); put(p, "state", outcome.name());
+            if (lyrics != null) p.setProperty("lyricsState", lyrics.name());
+            write(rowFile(j, i), p);
         }
         synchronized void resetFailures(Job j) throws IOException {
             for (File f : rows(j)) {
-                String state = rowState(f);
-                if (!"VERIFIED".equals(state) && !"SUPPORTED_RESPONSE".equals(state) && !"CUSTOM_PRESERVED".equals(state)) {
-                    Properties p = read(f); p.setProperty("state", "PENDING"); write(f, p);
+                Properties p = read(f); String state = p.getProperty("state", "PENDING"), lyrics = p.getProperty("lyricsState", "");
+                boolean retryLyrics = !lyrics.isEmpty() && !"VERIFIED".equals(lyrics) && !"CUSTOM_PRESERVED".equals(lyrics);
+                if (retryLyrics || (!"VERIFIED".equals(state) && !"SUPPORTED_RESPONSE".equals(state) && !"CUSTOM_PRESERVED".equals(state))) {
+                    p.setProperty("state", "PENDING"); p.remove("lyricsState"); write(f, p);
                 }
             }
             j.state = j.scanComplete ? "BUILDING" : "SCANNING"; j.reason = ""; save(j); recount(j);
         }
         synchronized void recount(Job j) throws IOException {
-            j.discovered = j.processed = j.verified = j.responses = j.gaps = 0;
-            for (File f : rows(j)) {
-                j.discovered++; String s = rowState(f); if ("PENDING".equals(s)) continue;
-                j.processed++; if ("VERIFIED".equals(s)) j.verified++; else if ("SUPPORTED_RESPONSE".equals(s)) j.responses++; else j.gaps++;
+            List<File> committed=rows(j);
+            j.discovered = j.processed = j.verified = j.responses = j.gaps = j.lyricProcessed = j.lyricAvailable = j.lyricGaps = 0;
+            for (File f : committed) {
+                Properties p = read(f); Item restored=itemFrom(p);
+                if(!f.getName().equals(restored.key()+".properties"))throw new InventoryCheckpointException("Inventory resource identity changed");
+                j.discovered++; String s = p.getProperty("state", "PENDING");
+                if (!"PENDING".equals(s)) try { Outcome.valueOf(s); }
+                catch (IllegalArgumentException badState) { throw new InventoryCheckpointException("Invalid inventory result state",badState); }
+                if ("PENDING".equals(s)) continue;
+                j.processed++; if ("VERIFIED".equals(s)) j.verified++; else if ("SUPPORTED_RESPONSE".equals(s)) j.responses++; else if (!"NOT_REQUESTED".equals(s)) j.gaps++;
+                String lyrics = p.getProperty("lyricsState", "");
+                if (!lyrics.isEmpty()) {
+                    try { Outcome.valueOf(lyrics); } catch (IllegalArgumentException badState) { throw new InventoryCheckpointException("Invalid lyric result state",badState); }
+                    j.lyricProcessed++; if ("VERIFIED".equals(lyrics)) j.lyricAvailable++; else j.lyricGaps++;
+                }
             }
         }
         synchronized Entry activate(Job j, Item i, Result r, Guard guard) throws IOException {
             validate(j.ticket, i, r);
             if (!guard.current(j.ticket)) return null;
-            Entry previous = find(j.ticket, i.catalogId, r.storefront);
+            Entry previous = find(j.ticket, i.resourceType, i.catalogId, r.storefront);
             Item retained = previous != null && previous.downloaded && !i.downloaded
-                ? new Item(i.sourceId, i.catalogId, i.storefront, true, i.preserveOriginal, i.originalTitle, i.originalArtist, i.originalAlbum) : i;
+                ? new Item(i.sourceId, i.catalogId, i.storefront, true, i.preserveOriginal, i.originalTitle, i.originalArtist, i.originalAlbum, i.resourceType) : i;
             Set<String> aliases = new LinkedHashSet<>();
             if (previous != null && previous.acceptsItem(i)) aliases.addAll(previous.sourceIds);
             aliases.add(i.sourceId);
@@ -273,7 +431,7 @@ final class ContentLanguageCache {
         }
         synchronized Entry revokeSource(Ticket ticket, String sourceId, Entry known, Guard guard, Listener withdrawal) throws IOException {
             if (!ticket.account.equals(known.account) || !ticket.language.equals(known.language) || !guard.current(ticket)) return null;
-            Entry current = find(ticket, known.catalogId, known.storefront);
+            Entry current = find(ticket, known.resourceType, known.catalogId, known.storefront);
             if (current == null || !current.allowsSource(sourceId)) return null;
             Set<String> aliases = new LinkedHashSet<>(current.sourceIds); aliases.remove(sourceId);
             Entry revoked = new Entry(current, aliases);
@@ -287,7 +445,7 @@ final class ContentLanguageCache {
             return publish(revoked, ticket, guard, true);
         }
         private Entry publish(Entry e, Ticket ticket, Guard guard, boolean shrinking) throws IOException {
-            File target = activeFile(e.account, e.language, e.catalogId, e.storefront);
+            File target = activeFile(e.account, e.language, e.resourceType, e.catalogId, e.storefront);
             byte[] data = encode(entryProperties(e));
             // Permission revocation only shrinks an existing module record. Permit
             // bounded temporary staging beyond the logical quota; never evict data.
@@ -320,35 +478,46 @@ final class ContentLanguageCache {
                 if (!account.equals(e.account) || !language.equals(e.language) ||
                     (e.outcome != Outcome.VERIFIED && e.outcome != Outcome.SUPPORTED_RESPONSE)) continue;
                 if (sourceIndex != null) indexSources(sourceIndex, e);
-                Entry old = out.get(e.catalogId);
-                if (old != null && !old.storefront.equals(e.storefront)) conflicts.add(e.catalogId);
-                else if (old == null || e.fetchedAt >= old.fetchedAt) out.put(e.catalogId, e);
+                Entry old = out.get(e.identityKey());
+                if (old != null && !old.storefront.equals(e.storefront)) conflicts.add(e.identityKey());
+                else if (old == null || e.fetchedAt >= old.fetchedAt) out.put(e.identityKey(), e);
             } catch (IOException | RuntimeException damaged) { /* Never project corrupt data. */ }
             for (String id : conflicts) out.remove(id); return out;
         }
         synchronized Entry find(Ticket ticket, Item item) {
-            return find(ticket, item.catalogId, item.storefront);
+            return find(ticket, item.resourceType, item.catalogId, item.storefront);
         }
-        private Entry find(Ticket ticket, String catalog, String storefront) {
+        private Entry find(Ticket ticket, String resourceType, String catalog, String storefront) {
             if (!storefront.matches("[a-z]{2}")) return null;
-            File f = activeFile(ticket.account, ticket.language, catalog, storefront); if (!f.isFile()) return null;
+            File f = activeFile(ticket.account, ticket.language, resourceType, catalog, storefront); if (!f.isFile()) return null;
             try {
                 Properties p = read(f); requireSchema(p); Entry e = new Entry(p);
                 if (!e.account.equals(ticket.account) || !e.language.equals(ticket.language) ||
-                    !e.catalogId.equals(catalog) || !e.storefront.equals(storefront) ||
+                    !e.resourceType.equals(resourceType) || !e.catalogId.equals(catalog) || !e.storefront.equals(storefront) ||
                     (e.outcome != Outcome.VERIFIED && e.outcome != Outcome.SUPPORTED_RESPONSE)) return null;
                 return e;
             } catch (IOException | RuntimeException damaged) { return null; }
         }
-        private File activeFile(String account, String language, String catalog, String sf) {
-            return new File(new File(new File(new File(root, "active"), account), language), digest("songs\n" + catalog + "\n" + sf + "\n" + SCHEMA) + ".properties");
+        private File activeFile(String account, String language, String resourceType, String catalog, String sf) {
+            return new File(new File(new File(new File(root, "active"), account), language), digest(resourceType + "\n" + catalog + "\n" + sf + "\n" + SCHEMA) + ".properties");
         }
         private void checkSpace(int length) throws IOException {
             // Staging needs headroom. No eviction of offline records to make a new write succeed.
             if (bytes + length > quota || root.getUsableSpace() < length + 1024L * 1024) throw new SpaceException();
         }
         private void write(File f, Properties p) throws IOException {
-            byte[] data = encode(p); checkSpace(data.length); ensureParent(f);
+            write(f, p, false);
+        }
+        private void writeCheckpoint(File f, Properties p) throws IOException {
+            write(f, p, true);
+        }
+        private void write(File f, Properties p, boolean checkpoint) throws IOException {
+            byte[] data = encode(p);
+            if (checkpoint && data.length <= CHECKPOINT_MAX_BYTES) {
+                if (bytes + data.length > quota + CHECKPOINT_RESERVE_BYTES
+                    || root.getUsableSpace() < data.length + 1024L * 1024) throw new SpaceException();
+            } else checkSpace(data.length);
+            ensureParent(f);
             File stage = new File(f.getParentFile(), f.getName() + ".stage");
             try {
                 syncWrite(stage, data); long old = f.length();
@@ -369,6 +538,11 @@ final class ContentLanguageCache {
         private static void syncDirectory(File dir) {
             try (FileChannel ch = FileChannel.open(dir.toPath(), StandardOpenOption.READ)) { ch.force(true); }
             catch (IOException | UnsupportedOperationException ignored) { /* Some Android filesystems reject directory channels. */ }
+        }
+        private static long metadataSize(File root) {
+            long sum=0; File[] entries=root.listFiles();
+            if(entries!=null)for(File child:entries)if(!"inventory".equals(child.getName())&&!"lyrics".equals(child.getName()))sum+=size(child);
+            return sum;
         }
         private static long size(File f) {
             if (f.isFile()) return f.length();
@@ -392,55 +566,70 @@ final class ContentLanguageCache {
                     store.appendPage(j, page);
                 }
                 if (!eligible(j)) return;
+                // A completed scan may have been paused across native library
+                // changes. Recheck its source revision before absence revocation
+                // or resuming any result acquisition from the saved inventory.
+                source.validateInventory(j.scope,j.cursor);
+                if (!eligible(j)) return;
                 j.state = "BUILDING"; store.save(j);
                 // One index load for the run, including native inventory items whose
                 // storefront is only resolved online. Never rescan every file per row.
                 Set<String> conflicts = new HashSet<>();
                 Map<String, Map<String, Entry>> sourceIndex = new HashMap<>();
                 Map<String, Entry> cached = store.load(j.ticket.account, j.ticket.language, conflicts, sourceIndex);
-                for (File row : store.rows(j)) {
+                List<File> rows=store.rows(j);
+                if ("library".equals(j.scope)) {
+                    Set<String> present=new HashSet<>(),songSources=new HashSet<>();
+                    for(File row:rows) {
+                        if(!eligible(j))return;Item item=store.item(row);
+                        present.add(item.resourceType+"\n"+item.sourceId);
+                        if("songs".equals(item.resourceType))songSources.add(item.sourceId);
+                    }
+                    for(String qualified:new ArrayList<>(sourceIndex.keySet())) {
+                        int split=qualified.indexOf('\n');String type=qualified.substring(0,split),alias=qualified.substring(split+1);
+                        if(Arrays.asList("songs","albums","artists").contains(type) && (alias.startsWith("library:")||alias.startsWith("cloud:")) && !present.contains(qualified)) {
+                            if(!eligible(j))return;
+                            revoke(j,alias,sourceIndex.remove(qualified).values(),cached,conflicts);
+                        }
+                    }
+                    if(!eligible(j))return;source.inventoryComplete(Collections.unmodifiableSet(songSources));
+                    if(!eligible(j))return;
+                }
+                for (File row : rows) {
                     if (!eligible(j)) return;
                     if (!"PENDING".equals(store.rowState(row))) continue;
                     Item item = store.item(row); Result r;
-                    if (item.preserveOriginal) r = Result.unavailable(item, j.ticket.language, Outcome.CUSTOM_PRESERVED);
-                    else if (!item.catalogId.matches("[0-9]+")) r = Result.unavailable(item, j.ticket.language, Outcome.UNMATCHED);
+                    String sourceKey=item.resourceType+"\n"+item.sourceId;
+                    Map<String,Entry> previousMemberships=sourceIndex.get(sourceKey);
+                    if(previousMemberships!=null) {
+                        List<Entry> changed=new ArrayList<>();
+                        for(Entry previous:previousMemberships.values())if(item.preserveOriginal||!previous.acceptsItem(item))changed.add(previous);
+                        if(!changed.isEmpty())revoke(j,item.sourceId,changed,cached,conflicts);
+                    }
+                    if ("lyrics-only".equals(j.ticket.language)) r = Result.unavailable(item,j.ticket.language,Outcome.NOT_REQUESTED);
+                    else if (item.preserveOriginal) r = Result.unavailable(item, j.ticket.language, Outcome.CUSTOM_PRESERVED);
+                    else if (!validResourceId(item.resourceType, item.catalogId)) r = Result.unavailable(item, j.ticket.language, Outcome.UNMATCHED);
                     else {
-                        Entry e = j.force || conflicts.contains(item.catalogId) ? null : cached.get(item.catalogId);
+                        Entry e = j.force || conflicts.contains(item.identityKey()) ? null : cached.get(item.identityKey());
                         if (e != null && (!e.acceptsItem(item)
                                 || (!item.storefront.isEmpty() && !item.storefront.equals(e.storefront)))) e = null;
                         r = e == null ? source.fetch(item, j.ticket.language, j.force) : new Result(e.outcome, e.catalogId,
-                            e.storefront, e.language, e.actualLanguage, e.title, e.artist, e.album, e.provenance);
+                            e.storefront, e.language, e.actualLanguage, e.title, e.artist, e.album, e.provenance, e.resourceType, e.displayStorefront);
                     }
                     if (!eligible(j)) return;
                     if (r == null) throw new IOException("Missing source outcome");
                     if (r.outcome == Outcome.CUSTOM_PRESERVED || r.outcome == Outcome.UNMATCHED) {
-                        Map<String, Entry> affected = sourceIndex.remove(item.sourceId);
-                        IOException persistenceFailure = null;
-                        if (affected != null) for (Entry known : affected.values()) {
-                            if (!eligible(j)) return;
-                            try {
-                                store.revokeSource(j.ticket, item.sourceId, known, t -> {
-                                    try { return eligible(j); } catch (Exception ignored) { return false; }
-                                }, revoked -> {
-                                    if (!conflicts.contains(revoked.catalogId)) cached.put(revoked.catalogId, revoked);
-                                    listener.activated(revoked);
-                                });
-                            } catch (IOException failed) {
-                                // Still withdraw this source from other known catalog
-                                // associations; one failed write must not leave them live.
-                                if (persistenceFailure == null) persistenceFailure = failed;
-                            }
-                        }
-                        if (persistenceFailure != null) throw persistenceFailure;
+                        Map<String, Entry> affected = sourceIndex.remove(sourceKey);
+                        if(affected!=null)revoke(j,item.sourceId,affected.values(),cached,conflicts);
                     }
                     if (r.hasDisplay()) {
                         Entry e = store.activate(j, item, r, t -> {
                             try { return eligible(j); } catch (Exception ignored) { return false; }
                         });
                         if (e == null) return;
-                        Entry previous = cached.get(e.catalogId);
-                        if (previous != null && !previous.storefront.equals(e.storefront)) conflicts.add(e.catalogId);
-                        if (conflicts.contains(e.catalogId)) cached.remove(e.catalogId); else cached.put(e.catalogId, e);
+                        Entry previous = cached.get(e.identityKey());
+                        if (previous != null && !previous.storefront.equals(e.storefront)) conflicts.add(e.identityKey());
+                        if (conflicts.contains(e.identityKey())) cached.remove(e.identityKey()); else cached.put(e.identityKey(), e);
                         indexSources(sourceIndex, e);
                         if (eligible(j)) listener.activated(e);
                     }
@@ -449,32 +638,54 @@ final class ContentLanguageCache {
                         // Remains pending: Resume must not skip an interrupted request.
                         j.state = r.outcome.name(); j.reason = r.outcome.name(); store.save(j); store.recount(j); return;
                     }
-                    store.mark(j, item, r.outcome); j.processed++;
-                    if (r.outcome == Outcome.VERIFIED) j.verified++; else if (r.outcome == Outcome.SUPPORTED_RESPONSE) j.responses++; else j.gaps++;
+                    Outcome lyrics = source.afterItem(item, r, j.force);
+                    if (!eligible(j)) return;
+                    if (lyrics == Outcome.WAITING_NETWORK || lyrics == Outcome.AUTH_REQUIRED) {
+                        j.state = lyrics.name(); j.reason = "LYRICS_" + lyrics.name(); store.save(j); store.recount(j); return;
+                    }
+                    store.mark(j, item, r.outcome, lyrics); j.processed++;
+                    if (lyrics != null) { j.lyricProcessed++; if (lyrics == Outcome.VERIFIED) j.lyricAvailable++; else j.lyricGaps++; }
+                    if (r.outcome == Outcome.VERIFIED) j.verified++; else if (r.outcome == Outcome.SUPPORTED_RESPONSE) j.responses++; else if (r.outcome != Outcome.NOT_REQUESTED) j.gaps++;
                 }
                 if (!eligible(j)) return;
                 store.recount(j);
-                j.state = j.gaps == 0 && j.responses == 0 ? "FINISHED" : "FINISHED_WITH_GAPS";
-                j.reason = j.responses > 0 ? "FIELD_LANGUAGE_UNVERIFIED" : ""; store.save(j);
+                j.state = j.gaps == 0 && j.responses == 0 && j.lyricGaps == 0 ? "FINISHED" : "FINISHED_WITH_GAPS";
+                j.reason = j.responses > 0 ? "FIELD_LANGUAGE_UNVERIFIED" : j.lyricGaps > 0 ? "LYRICS_PARTIAL" : ""; store.save(j);
+            } catch (WaitingNetworkException e) {
+                if (!eligible(j)) return;
+                j.state = "WAITING_NETWORK"; j.reason = "INVENTORY_NETWORK_REQUIRED"; store.save(j); store.recount(j);
             } catch (SpaceException e) {
                 j.state = "SPACE_EXHAUSTED"; j.reason = "SPACE_EXHAUSTED"; try { store.save(j); } catch (IOException ignored) {}
                 throw e;
             }
+        }
+        private void revoke(Job job,String source,Collection<Entry> entries,Map<String,Entry> cached,Set<String> conflicts) throws Exception {
+            IOException first=null;
+            for(Entry known:entries) {
+                if(!eligible(job))return;
+                try {
+                    store.revokeSource(job.ticket,source,known,t->{try{return eligible(job);}catch(Exception ignored){return false;}},revoked->{
+                        if(!conflicts.contains(revoked.identityKey()))cached.put(revoked.identityKey(),revoked);
+                        listener.activated(revoked);
+                    });
+                }catch(IOException failure){if(first==null)first=failure;}
+            }
+            if(first!=null)throw first;
         }
         private boolean eligible(Job j) throws Exception {
             return guard.current(j.ticket) && j.ticket.account.equals(source.accountNamespace());
         }
     }
     private static void indexSources(Map<String, Map<String, Entry>> index, Entry entry) {
-        String key = entry.catalogId + "\n" + entry.storefront;
-        for (String sourceId : entry.sourceIds) index.computeIfAbsent(sourceId, unused -> new HashMap<>()).put(key, entry);
+        String key = entry.identityKey() + "\n" + entry.storefront;
+        for (String sourceId : entry.sourceIds) index.computeIfAbsent(entry.resourceType+"\n"+sourceId, unused -> new HashMap<>()).put(key, entry);
     }
     static boolean terminal(String state) {
         return "FINISHED".equals(state) || "FINISHED_WITH_GAPS".equals(state) || "CANCELLED".equals(state);
     }
     static void validate(Ticket t, Item i, Result r) throws IOException {
-        if (!r.hasDisplay() || i.preserveOriginal || !i.catalogId.matches("[0-9]+") || !i.catalogId.equals(r.catalogId) ||
-            !t.language.equals(r.requestedLanguage) || !r.storefront.matches("[a-z]{2}") ||
+        if (!r.hasDisplay() || i.preserveOriginal || !validResourceId(i.resourceType, i.catalogId) || !i.resourceType.equals(r.resourceType) || !i.catalogId.equals(r.catalogId) ||
+            !t.language.equals(r.requestedLanguage) || !r.storefront.matches("[a-z]{2}") || !r.displayStorefront.matches("[a-z]{2}") ||
             (!i.storefront.isEmpty() && !i.storefront.equals(r.storefront)) || r.title.isEmpty() || r.provenance.isEmpty())
             throw new IOException("Identity or localization provenance mismatch");
         if (r.outcome == Outcome.VERIFIED && !t.language.equals(r.actualLanguage)) throw new IOException("Unverified language claim");
@@ -482,17 +693,17 @@ final class ContentLanguageCache {
     }
     private static Properties itemProperties(Item i) {
         Properties p = new Properties(); put(p, "schema", SCHEMA, "sourceId", i.sourceId, "catalog", i.catalogId,
-            "storefront", i.storefront, "downloaded", i.downloaded, "preserve", i.preserveOriginal,
+            "resourceType", i.resourceType, "storefront", i.storefront, "downloaded", i.downloaded, "preserve", i.preserveOriginal,
             "originalTitle", i.originalTitle, "originalArtist", i.originalArtist, "originalAlbum", i.originalAlbum); return p;
     }
     private static Item itemFrom(Properties p) throws IOException {
         requireSchema(p); return new Item(p.getProperty("sourceId", ""), p.getProperty("catalog", ""), p.getProperty("storefront", ""),
             Boolean.parseBoolean(p.getProperty("downloaded")), Boolean.parseBoolean(p.getProperty("preserve")),
-            p.getProperty("originalTitle", ""), p.getProperty("originalArtist", ""), p.getProperty("originalAlbum", ""));
+            p.getProperty("originalTitle", ""), p.getProperty("originalArtist", ""), p.getProperty("originalAlbum", ""), p.getProperty("resourceType", "songs"));
     }
     private static Properties entryProperties(Entry e) {
         Properties p = new Properties(); put(p, "schema", SCHEMA, "account", e.account, "language", e.language, "catalog", e.catalogId,
-            "storefront", e.storefront, "title", e.title, "artist", e.artist, "album", e.album, "actualLanguage", e.actualLanguage,
+            "resourceType", e.resourceType, "storefront", e.storefront, "displayStorefront", e.displayStorefront, "title", e.title, "artist", e.artist, "album", e.album, "actualLanguage", e.actualLanguage,
             "provenance", e.provenance, "outcome", e.outcome, "downloaded", e.downloaded, "fetchedAt", e.fetchedAt,
             "originalTitle", e.originalTitle, "originalArtist", e.originalArtist, "originalAlbum", e.originalAlbum);
         p.setProperty("sourceCount", Integer.toString(e.sourceIds.size()));
@@ -515,6 +726,24 @@ final class ContentLanguageCache {
             byte[] bytes = MessageDigest.getInstance("SHA-256").digest(input.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             StringBuilder out = new StringBuilder(); for (byte b : bytes) out.append(String.format(Locale.ROOT, "%02x", b & 255)); return out.toString();
         } catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+    static String identityKey(String resourceType, String catalogId) { return "songs".equals(resourceType) ? catalogId : type(resourceType) + ":" + catalogId; }
+    static boolean validResourceId(String resourceType, String id) {
+        if (id == null) return false;
+        return "playlists".equals(resourceType) ? id.matches("pl\\.[A-Za-z0-9_-]{1,125}")
+            : Arrays.asList("songs", "albums", "artists").contains(resourceType) && id.matches("[1-9][0-9]{0,19}");
+    }
+    static boolean validScope(String scope) {
+        if (scope == null) return false;
+        if (Arrays.asList("library", "downloads", "cloud", "cache").contains(scope)) return true;
+        String[] parts=scope.split(":",-1);if(parts.length!=3||!"selected".equals(parts[0]))return false;
+        if(parts[1].startsWith("library-"))return Arrays.asList("library-songs","library-albums","library-artists","library-playlists").contains(parts[1])
+            && parts[2].matches("[A-Za-z0-9][A-Za-z0-9._-]{0,191}");
+        return validResourceId(parts[1],parts[2]);
+    }
+    private static String type(String value) {
+        if (!Arrays.asList("songs", "albums", "artists", "playlists").contains(value)) throw new IllegalArgumentException("Unsupported display resource type");
+        return value;
     }
     private static String bounded(String s, int max) {
         if (s == null) return "";

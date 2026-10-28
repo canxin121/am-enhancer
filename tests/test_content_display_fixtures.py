@@ -47,6 +47,9 @@ public class XC_MethodHook {
         public Object getResult() { return result; }
         public void setResult(Object value) { result = value; }
         public boolean hasThrowable() { return failure != null; }
+        private final java.util.Map<String,Object> extras = new java.util.HashMap<>();
+        public Object getObjectExtra(String key) { return extras.get(key); }
+        public void setObjectExtra(String key, Object value) { extras.put(key, value); }
     }
 }
 ''',
@@ -55,9 +58,9 @@ package de.robv.android.xposed;
 import java.lang.reflect.*;
 import java.util.*;
 public final class XposedBridge {
-    public static final Map<Method, XC_MethodHook> hooks = new HashMap<>();
+    public static final Map<Member, XC_MethodHook> hooks = new HashMap<>();
     public static Object hookMethod(Member member, XC_MethodHook hook) {
-        if (hooks.put((Method) member, hook) != null) throw new AssertionError("duplicate hook");
+        if (hooks.put(member, hook) != null) throw new AssertionError("duplicate hook");
         return hook;
     }
     public static Object read(Object owner, String name) throws Exception {
@@ -86,11 +89,18 @@ public interface PlaybackItem { }
 ''',
 "com/apple/android/music/model/BaseContentItem.java": r'''
 package com.apple.android.music.model;
-public class BaseContentItem {
+public class BaseContentItem implements CollectionItemView {
     public String title = "original-101:title";
     public int notifications;
     public long persistent = 501;
     public long getPersistentId() { return persistent; }
+    public String catalog = "101", artist = "original-101:artist";
+    public int contentType;
+    public boolean inLibrary;
+    public String getId() { return catalog; }
+    public String getArtistName() { return artist; }
+    public int getContentType() { return contentType; }
+    public boolean isInLibrary() { return inLibrary; }
     public String getTitle() { return title; }
     public void notifyChange() { notifications++; }
 }
@@ -112,6 +122,8 @@ public class BasePlaybackItem extends BaseContentItem implements PlaybackItem {
 package com.apple.android.music.model;
 public class Song extends BasePlaybackItem {
     public int contentType = 1;
+    public String subtitle;
+    public String getSubTitle() { return subtitle == null ? artist : subtitle; }
     public int getContentType() { return contentType; }
 }
 ''',
@@ -169,7 +181,27 @@ final class HostRuntime {
 package cn.cxits.amenhancer;
 final class ContentLanguageRuntime {
     static boolean selected = true;
+    static long projectionGeneration() { return 0; }
     static boolean isAuditedHost() { return true; }
+    static String lookupResource(String type, String id, String field, String original) {
+        return type.equals("songs") ? lookup(id, field, original)
+            : selected && (id.equals("101") || id.equals("pl.101")) ? "target-" + type + "-" + id + ":" + field : original;
+    }
+    static String lookupLibraryResource(String type, String id, String sourceId, String field, String original) {
+        if (type.equals("songs")) return lookupLibrary(id, sourceId, field, original);
+        return sourceId.equals("cloud:i.album") && type.equals("albums") && id.equals("101") && original.equals("original-101:" + field)
+            ? lookupResource(type, id, field, original) : original;
+    }
+    // BEGIN_RAW_GROUP_FIXTURE
+    static String[] lookupDisplayFields(String type, String id, String source, String title, String artist, String album) {
+        String[] raw={title,artist,album};
+        if(!("original-"+id+":title").equals(title) || !("original-"+id+":artist").equals(artist)
+                || !(type.equals("songs") ? "original-"+id+":album" : "").equals(album)) return raw;
+        String[] names={"title","artist","album"}, out=new String[3];
+        for(int i=0;i<3;i++)out[i]=source==null ? lookupResource(type,id,names[i],raw[i]) : lookupLibraryResource(type,id,source,names[i],raw[i]);
+        return out;
+    }
+    // END_RAW_GROUP_FIXTURE
     static String lookup(String id, String field, String original) {
         return selected && (id.equals("101") || id.equals("202")) ? "target-" + id + ":" + field : original;
     }
@@ -197,19 +229,34 @@ public final class ContentLanguageDisplayFixtureTests {
     static Object read(Object value, String name) throws Exception { return XposedBridge.read(value, name); }
     public static void main(String[] args) throws Exception {
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
-        equal(12, XposedBridge.hooks.size(), "11 display reads plus converter scope guard");
+        int installed = XposedBridge.hooks.size();
+        equal(true, installed > 12, "typed models and raw conversion boundaries installed");
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
-        equal(12, XposedBridge.hooks.size(), "installation idempotence");
+        equal(installed, XposedBridge.hooks.size(), "installation idempotence");
         Song song = new Song();
         equal("target-101:title", read(song, "getTitle"), "main thread projection");
         equal("target-101:artist", read(song, "getArtistName"), "artist field");
+        equal("target-101:artist", read(song, "getSubTitle"), "song row subtitle follows artist projection");
+        song.subtitle="An editorial subtitle";
+        equal(song.subtitle, read(song,"getSubTitle"), "song editorial subtitle is not an artist name");
+        song.subtitle=null;
         equal("target-101:album", read(song, "getCollectionName"), "album field");
         equal("original-101:title", song.title, "source field unchanged");
+        song.artist="My edited artist";
+        equal(song.title,read(song,"getTitle"),"artist-only edit withdraws library title projection");
+        equal(song.album,read(song,"getCollectionName"),"artist-only edit withdraws whole library display group");
+        equal(song.title,read(new LibraryMediaItem(song),"getTitle"),"library wrapper respects edited companion field");
+        equal(song.title,read(song,"getNowPlayingTitle"),"now-playing title respects edited companion field");
+        song.artist="original-101:artist";song.album="My edited album";
+        equal(song.title,read(song,"getTitle"),"album-only edit withdraws library title projection");
+        song.album="original-101:album";
         song.catalog = "202"; song.persistent = 502; song.title = "original-202:title";
+        equal(song.title,read(song,"getTitle"),"reused model waits for a complete identity-consistent original group");
+        song.artist="original-202:artist";song.album="original-202:album";
         equal("target-202:title", read(song, "getTitle"), "reused object uses new catalog identity");
         song.title = "My edited title";
         equal("My edited title", read(song, "getTitle"), "custom baseline mismatch preserved");
-        song.catalog = "101"; song.persistent = 501; song.title = "original-101:title";
+        song.catalog = "101"; song.persistent = 501; song.title = "original-101:title";song.artist="original-101:artist";song.album="original-101:album";
         song.contentType = 36;
         equal(song.title, read(song, "getTitle"), "classical work/movement excluded");
         song.contentType = 1; song.catalog = "i.101";
@@ -258,12 +305,69 @@ public final class ContentLanguageDisplayFixtureTests {
         equal(store.title, read(store, "getTitle"), "Store import with same catalog and raw text is not authorized");
         store.persistent = 501;
         equal("target-101:title", read(store, "getTitle"), "authorized Store persistent alias is projected");
+        store.artist="My Store artist";
+        equal(store.title,read(store,"getTitle"),"Store artist-only edit withdraws title projection");
+        store.artist="original-101:artist";
         store.cloud = null; store.type = 2;
         equal(store.title, read(store, "getTitle"), "non-song store type excluded");
         ContentLanguageRuntime.selected = false;
         equal(song.title, read(song, "getTitle"), "restoring official display uses original field");
         ContentLanguageRuntime.selected = true;
         equal("target-101:title", read(song, "getTitle"), "selection reuses independent projection");
+        com.apple.android.music.model.Album album = new com.apple.android.music.model.Album();
+        equal("target-albums-101:title", read(album, "getTitle"), "typed album cannot borrow a song title with same numeric id");
+        equal("target-albums-101:artist", read(album, "getArtistName"), "album artist display field uses album metadata");
+        equal("target-albums-101:artist", read(album,"getSubTitle"),"album row subtitle follows artist projection");
+        album.subtitle="2024 · Deluxe edition";
+        equal(album.subtitle, read(album,"getSubTitle"),"album editorial subtitle is preserved");
+        album.subtitle=null;
+        equal("target-artists-101:title", read(new com.apple.android.music.model.Artist(), "getTitle"), "independent artist title");
+        album.inLibrary = true;
+        equal(album.title, read(album, "getTitle"), "unmapped native library album remains raw");
+        album.cloud = "i.album";
+        equal("target-albums-101:title", read(album, "getTitle"), "verified cloud alias for an album");
+        album.artist="My album artist";
+        equal(album.title,read(album,"getTitle"),"library collection artist-only edit preserves album title");
+        album.artist="original-101:artist";
+        album.title = "My album title";
+        equal(album.title, read(album, "getTitle"), "edited library album remains raw");
+        com.apple.android.music.mediaapi.models.Album entity = new com.apple.android.music.mediaapi.models.Album();
+        equal("target-albums-101:title", read(entity, "getTitle"), "direct MediaEntity title projection");
+        equal("target-albums-101:artist", read(entity, "getSubtitle"), "MediaEntity album artist projection");
+        equal(entity.title.hashCode(), read(entity, "hashCode"), "host hashCode remains based on unprojected original");
+        com.apple.android.music.model.Album copied = (com.apple.android.music.model.Album)
+            XposedBridge.invoke(entity.getClass().getMethod("toCollectionItemView", android.os.Bundle.class, boolean.class), entity, null, true);
+        equal(entity.title, copied.title, "Entity conversion leaves persistent model fields original");
+        entity.type = "songs";
+        equal(entity.title, read(entity, "getTitle"), "class and resource type mismatch rejected");
+        entity.type = "albums"; entity.fromLibrary = true;
+        equal(entity.title, read(entity, "getTitle"), "catalog entity flagged library needs authorized alias");
+        com.apple.android.music.mediaapi.models.LibraryAlbum libraryEntity = new com.apple.android.music.mediaapi.models.LibraryAlbum();
+        libraryEntity.id = "i.album";
+        libraryEntity.attributes.params = new com.apple.android.music.mediaapi.models.internals.PlayParams();
+        libraryEntity.attributes.params.catalogId = "101";
+        equal("target-albums-101:title", read(libraryEntity, "getTitle"), "library catalog PlayParams uses explicit cloud alias");
+        libraryEntity.attributes.artist="My cloud album artist";
+        equal(libraryEntity.title,read(libraryEntity,"getTitle"),"cloud album companion-field edit preserves title");
+        libraryEntity.attributes.artist="original-101:artist";
+        com.apple.android.music.mediaapi.models.LibrarySong librarySong=new com.apple.android.music.mediaapi.models.LibrarySong();
+        librarySong.persistent=501L;librarySong.attributes.params=new com.apple.android.music.mediaapi.models.internals.PlayParams();librarySong.attributes.params.catalogId="101";
+        equal("target-101:title",read(librarySong,"getTitle"),"complete verified library entity song group projects");
+        librarySong.attributes.artist="My cloud song artist";
+        equal(librarySong.title,read(librarySong,"getTitle"),"cloud song artist-only edit preserves title");
+        librarySong.attributes.artist="original-101:artist";librarySong.attributes.album="My cloud song album";
+        equal(librarySong.title,read(librarySong,"getTitle"),"cloud song album-only edit preserves title");
+        com.apple.android.music.mediaapi.models.internals.Relationship relation = new com.apple.android.music.mediaapi.models.internals.Relationship();
+        com.apple.android.music.mediaapi.models.Album linked = new com.apple.android.music.mediaapi.models.Album();
+        linked.id = "202"; relation.entities = new com.apple.android.music.mediaapi.models.MediaEntity[] { linked };
+        libraryEntity.relationships.put("catalog", relation);
+        equal(libraryEntity.title, read(libraryEntity, "getTitle"), "conflicting official catalog mappings rejected");
+        linked.id = "101"; relation.entities = new com.apple.android.music.mediaapi.models.MediaEntity[] { linked, linked };
+        equal(libraryEntity.title, read(libraryEntity, "getTitle"), "multiple catalog variants never select first");
+        relation.entities = new com.apple.android.music.mediaapi.models.MediaEntity[] { linked };
+        equal("target-albums-101:title", read(libraryEntity, "getTitle"), "single corroborated catalog mapping");
+        libraryEntity.title = "Hand edited album";
+        equal(libraryEntity.title, read(libraryEntity, "getTitle"), "custom cloud album baseline mismatch stays original");
         int requested = ContentLanguageDisplayHooks.refresh();
         equal(true, requested > 0 && song.notifications > 0, "observed DataBinding models notified on main");
         equal(song.title, converted.title, "refresh never mutates host conversion output");
@@ -273,6 +377,90 @@ public final class ContentLanguageDisplayFixtureTests {
 ''',
 }
 
+fixtures["android/os/Bundle.java"] = "package android.os; public class Bundle { }"
+fixtures["com/apple/android/music/model/CollectionItemView.java"] = "package com.apple.android.music.model; public interface CollectionItemView { }"
+for kind, number in [("Album", 3), ("Artist", 6), ("Playlist", 4)]:
+    fixtures["com/apple/android/music/model/" + kind + "CollectionItem.java"] = """
+package com.apple.android.music.model;
+public class %sCollectionItem extends BaseContentItem {
+    public String cloud, subtitle;
+    public String getSubTitle() { return subtitle == null ? artist : subtitle; }
+    public %sCollectionItem() { persistent=0; contentType=%d; }
+    public String getCloudId() { return cloud; }
+    public String getLibraryPlaylistId() { return cloud; }
+}
+""" % (kind, kind, number)
+    fixtures["com/apple/android/music/model/" + kind + ".java"] = "package com.apple.android.music.model; public class %s extends %sCollectionItem { }" % (kind, kind)
+fixtures["com/apple/android/music/mediaapi/models/internals/PlayParams.java"] = """
+package com.apple.android.music.mediaapi.models.internals;
+public class PlayParams { public String catalogId; public String getCatalogId() { return catalogId; } }
+"""
+fixtures["com/apple/android/music/mediaapi/models/internals/Attributes.java"] = """
+package com.apple.android.music.mediaapi.models.internals;
+public class Attributes {
+    public PlayParams params; public String artist="original-101:artist",album="original-101:album";
+    public PlayParams getPlayParams() { return params; }
+    public String getArtistName(){return artist;} public String getAlbumName(){return album;}
+}
+"""
+fixtures["com/apple/android/music/mediaapi/models/internals/Relationship.java"] = """
+package com.apple.android.music.mediaapi.models.internals;
+import com.apple.android.music.mediaapi.models.MediaEntity;
+public class Relationship { public MediaEntity[] entities; public MediaEntity[] getEntities() { return entities; } }
+"""
+fixtures["com/apple/android/music/mediaapi/models/MediaEntity.java"] = """
+package com.apple.android.music.mediaapi.models;
+import java.util.*;
+import com.apple.android.music.mediaapi.models.internals.*;
+public class MediaEntity {
+    public String id="101", type, title="original-101:title", subtitle="original-101:artist", cloud;
+    public Long persistent;
+    public Boolean fromLibrary;
+    public Attributes attributes = new Attributes();
+    public Map<String,Relationship> relationships = new HashMap<>();
+    public String getId() { return id; }
+    public String getType() { return type; }
+    public String getTitle() { return title; }
+    public Long getPersistentId() { return persistent; }
+    public Boolean isFromLibrary() { return fromLibrary; }
+    public String getUniversalCloudLibraryId() { return cloud; }
+    public Attributes getAttributes() { return attributes; }
+    public Map<String,Relationship> getRelationships() { return relationships; }
+}
+"""
+for kind in ["Song", "Album", "Artist", "Playlist"]:
+    resource = kind.lower() + "s"
+    fixtures["com/apple/android/music/mediaapi/models/" + kind + ".java"] = """
+package com.apple.android.music.mediaapi.models;
+import com.apple.android.music.model.CollectionItemView;
+import de.robv.android.xposed.XposedBridge;
+public class %s extends MediaEntity {
+    public %s() { type="%s"; }
+    public String getSubtitle() { return subtitle; }
+    public CollectionItemView toCollectionItemView(android.os.Bundle bundle, boolean include) throws Exception {
+        com.apple.android.music.model.%s model = new com.apple.android.music.model.%s();
+        model.title = (String) XposedBridge.read(this, "getTitle");
+        return model;
+    }
+    public int hashCode() {
+        try { return XposedBridge.read(this, "getTitle").hashCode(); }
+        catch (Exception e) { throw new RuntimeException(e); }
+    }
+}
+""" % (kind, kind, resource, kind, kind)
+    fixtures["com/apple/android/music/mediaapi/models/Library" + kind + ".java"] = """
+package com.apple.android.music.mediaapi.models;
+public class Library%s extends %s { public Library%s() { type="library-%s"; id="i.101"; } }
+""" % (kind, kind, kind, resource)
+
+fixtures["cn/cxits/amenhancer/ContentLanguageMediaMetadataHooks.java"] = """
+package cn.cxits.amenhancer;
+final class ContentLanguageMediaMetadataHooks {
+    static void install(ClassLoader loader) { }
+    static int refresh() { return 0; }
+    static String diagnostics() { return "fixture-not-loaded"; }
+}
+"""
 files = []
 for name, content in fixtures.items():
     path = src / name

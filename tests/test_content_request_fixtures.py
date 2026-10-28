@@ -330,6 +330,33 @@ public final class ContentLanguageRequestHookFixtureTests {
         check(accountLocalized.containsKey(MARKER),"new account uses fresh capability only for new commands");
         u8.k.beforeNewCall=ContentLanguageRequestHooks::invalidateCapabilities;
         blocked(URL,"GET",accountLocalized,null);
+        String lyricUrl="https://amp-api.music.apple.com/v1/catalog/us/songs/101/syllable-lyrics?extend=ttmlLocalizations&l%5Blyrics%5D=zh-Hans&l%5Bscript%5D=ja-Latn";
+        ContentLanguageRequestHooks.Scope lyric=ContentLanguageRequestHooks.beginReadOnly(lyricUrl);
+        AtomicReference<Object> rawResult=new AtomicReference<>();
+        Thread rawThread=new Thread(()->{try{rawResult.set(call(lyric.requestUrl(),"GET",Collections.emptyMap(),null));}catch(Throwable e){rawResult.set(e);}});
+        rawThread.start();rawThread.join();
+        check(rawResult.get() instanceof Di.e,"exact lyric read scope survives coroutine launch thread switch");
+        check(lyric.finalObserved(),"scoped final client observes real fixture lyric params");
+        equal(lyricUrl,zi.y.last.a.toString(),"internal nonce removed while lyric query preserved");
+        check(!zi.y.last.a.toString().contains(MARKER),"lyric nonce never reaches client");
+        String staleRaw=lyric.requestUrl();lyric.close();blocked(staleRaw,"GET",Collections.emptyMap(),null);
+        ContentLanguageRequestHooks.Scope raw=ContentLanguageRequestHooks.beginReadOnly(lyricUrl);
+        blocked(raw.requestUrl().replace("zh-Hans","en-US"),"GET",Collections.emptyMap(),null);
+        blocked(raw.requestUrl()+"&l%5Blyrics%5D=en-US","GET",Collections.emptyMap(),null);
+        blocked(raw.requestUrl(),"POST",Collections.emptyMap(),null);
+        blocked(raw.requestUrl(),"GET",Collections.emptyMap(),new zi.C());
+        blocked(raw.requestUrl(),"GET",map("l","en-US"),null);
+        blocked(raw.requestUrl().replace("amp-api.music.apple.com","example.invalid"),"GET",Collections.emptyMap(),null);
+        u8.k.replacedUrl=lyricUrl.replace("zh-Hans","en-US");blocked(raw.requestUrl(),"GET",Collections.emptyMap(),null);
+        check(!raw.finalObserved(),"changed downstream lyric target cannot count observed");
+        raw.close();
+        ContentLanguageRequestHooks.Scope cloud=ContentLanguageRequestHooks.beginReadOnly("https://amp-api.music.apple.com/v1/me/library/songs?include=catalog&limit=100&offset=100");
+        call(cloud.requestUrl(),"GET",Collections.emptyMap(),null);check(cloud.finalObserved(),"read-only library pagination uses its exact client boundary");
+        ContentLanguageRequestHooks.invalidateCapabilities();check(!cloud.finalObserved(),"account invalidation withdraws raw read scope");
+        boolean rejectedWrite=false;try{ContentLanguageRequestHooks.beginReadOnly("https://amp-api.music.apple.com/v1/me/library");}catch(IllegalArgumentException expected){rejectedWrite=true;}
+        check(rejectedWrite,"read scope cannot authorize library mutation path");
+        boolean rejectedAuth=false;try{ContentLanguageRequestHooks.beginReadOnly("https://amp-api.music.apple.com/v1/me/account");}catch(IllegalArgumentException expected){rejectedAuth=true;}
+        check(rejectedAuth,"read scope cannot authorize account endpoint");
         System.out.println(checks+" synthetic assembler/newCall callback assertions passed; no Apple implementation, HTTP, Android or LSPosed execution");
     }
 }

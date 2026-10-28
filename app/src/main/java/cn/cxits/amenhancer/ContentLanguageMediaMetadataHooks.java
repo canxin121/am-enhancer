@@ -1,0 +1,610 @@
+package cn.cxits.amenhancer;
+
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import java.lang.ref.WeakReference;
+import java.io.File;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+
+/**
+ * Audited PlayerQueueItem -> Media3 metadata display boundary. It copies only the
+ * title, recording artist and album fields. Playback identity, URI, duration,
+ * artwork, queue ordering, extras, controls and playback state remain host-owned.
+ * Ordinary model getters on player/sync workers still return original labels.
+ */
+final class ContentLanguageMediaMetadataHooks {
+    private static final String PLAYER = "com.apple.android.music.player.";
+    private static final String MODEL = "com.apple.android.music.playback.model.";
+    private static final String PREFIX = "com.apple.android.music.playback.metadata.";
+    private static final String CATALOG = PREFIX + "METADATA_KEY_MEDIA_ID";
+    private static final String PID = PREFIX + "PERSISTENT_ID";
+    private static final String TYPE = PREFIX + "MEDIA_ITEM_TYPE";
+    private static final String QUEUE = PREFIX + "ITEM_QUEUE_ID";
+    private static final ThreadLocal<RefreshWork> schedulingRefresh = new ThreadLocal<>();
+    private static final ThreadLocal<RefreshWork> executingRefresh = new ThreadLocal<>();
+    private static final List<RefreshWork> refreshWork = new ArrayList<>();
+    private static final AtomicInteger staleRefreshes = new AtomicInteger();
+    private static volatile boolean refreshGuardReady;
+    private static final String EXECUTION = "cn.cxits.amenhancer.metadata.execution";
+    private static final String PRIOR = "cn.cxits.amenhancer.metadata.prior";
+    private static final String BEFORE = "cn.cxits.amenhancer.metadata.before";
+    private static final List<WeakReference<Object>> managers = new ArrayList<>();
+    private static final AtomicBoolean refreshPosted = new AtomicBoolean();
+    private static final AtomicInteger projected = new AtomicInteger(), restored = new AtomicInteger();
+    private static final AtomicInteger refreshRequests = new AtomicInteger(), failures = new AtomicInteger();
+    private static final List<WeakReference<Object>> adapters = new ArrayList<>();
+    private static final AtomicBoolean adaptersRefreshPosted = new AtomicBoolean();
+    private static final AtomicInteger queueReads = new AtomicInteger(), queueRebinds = new AtomicInteger();
+    private static Method adapterNotify;
+    private static Class<?> metadataClass, itemClass, libraryClass, storeClass;
+    private static Method metadataBuilder, currentItem, queueItem, queueId, itemType, itemCatalog, itemPid, itemCloud;
+    private static Field metadataTitle, metadataArtist, metadataAlbum, metadataExtras;
+    private static Field builderTitle, builderArtist, builderAlbum, builderExtras;
+    private static Constructor<?> metadataConstructor;
+    private static Field managerSession, managerHandler, sessionController, managerMedia, mediaMetadata;
+    private static Method updateMetadata;
+    private static boolean attempted, installed;
+
+    private ContentLanguageMediaMetadataHooks() { }
+
+    static synchronized void install(ClassLoader loader) {
+        if (attempted) return;
+        attempted = true;
+        try {
+            metadataClass = Class.forName("v3.v", false, loader);
+            Class<?> builder = Class.forName("v3.v$a", false, loader);
+            Class<?> queue = Class.forName(MODEL + "PlayerQueueItem", false, loader);
+            itemClass = Class.forName(MODEL + "PlayerMediaItem", false, loader);
+            libraryClass = Class.forName(MODEL + "LibraryMediaItem", false, loader);
+            storeClass = Class.forName(MODEL + "StoreMediaItem", false, loader);
+            Class<?> controller = Class.forName("com.apple.android.music.playback.controller.MediaPlayerController", false, loader);
+            queueItem = method(queue, "getItem", itemClass);
+            queueId = method(queue, "getPlaybackQueueId", long.class);
+            itemType = method(itemClass, "getType", int.class);
+            itemCatalog = method(itemClass, "getSubscriptionStoreId", String.class);
+            itemPid = method(itemClass, "getPersistentId", long.class);
+            itemCloud = method(itemClass, "getCloudLibraryUniversalId", String.class);
+            metadataBuilder = method(metadataClass, "a", builder);
+            metadataConstructor = metadataClass.getConstructor(builder);
+            metadataTitle = field(metadataClass, "a", CharSequence.class);
+            metadataArtist = field(metadataClass, "b", CharSequence.class);
+            metadataAlbum = field(metadataClass, "c", CharSequence.class);
+            metadataExtras = field(metadataClass, "I", Bundle.class);
+            builderTitle = field(builder, "a", CharSequence.class);
+            builderArtist = field(builder, "b", CharSequence.class);
+            builderAlbum = field(builder, "c", CharSequence.class);
+            builderExtras = field(builder, "I", Bundle.class);
+            String helperName = null;
+            Method construct = null, toPlayback = null;
+            for (String name : new String[] { "O", "P" }) {
+                try {
+                    Class<?> helper = Class.forName(PLAYER + name, false, loader);
+                    Method f = method(helper, "f", metadataClass, controller, queue);
+                    Method b = method(helper, "b", Class.forName("com.apple.android.music.model.PlaybackItem", false, loader), metadataClass);
+                    if (!Modifier.isStatic(f.getModifiers()) || !Modifier.isStatic(b.getModifiers())) continue;
+                    if (construct != null) throw new IllegalStateException("Ambiguous metadata boundary");
+                    construct = f; toPlayback = b; helperName = name;
+                } catch (NoSuchMethodException | ClassNotFoundException ignored) { }
+            }
+            if (construct == null) throw new IllegalStateException("Metadata boundary unavailable");
+            installConstruct(construct);
+            installRestore(toPlayback);
+            installed = true;
+            try { installQueue(loader, helperName.equals("O")); }
+            catch (Throwable failure) { failure("queue_contract", failure); }
+            try { installRefresh(loader, helperName.equals("O") ? "P" : "Q", controller, queue); }
+            catch (Throwable failure) { failure("refresh_contract", failure); }
+            HostRuntime.log("CONTENT_METADATA_INSTALLED", "boundary=player_queue_to_media3 actual_host_acceptance=false");
+        } catch (Throwable failure) { failure("install", failure); }
+    }
+
+    private static void installConstruct(Method construct) {
+        XposedBridge.hookMethod(construct, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                // Prevent pre-existing main-thread generic display hooks from
+                // entering the host metadata's raw baseline in the first place.
+                ContentLanguageDisplayHooks.enterOriginalValues();
+                try {
+                    if (ContentLanguageRuntime.isAuditedHost()) param.setObjectExtra(BEFORE, identity(param.args[1]));
+                } catch (Throwable failure) { failure("identity", failure); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                ContentLanguageDisplayHooks.leaveOriginalValues();
+                if (!ContentLanguageRuntime.isAuditedHost() || !ContentLanguageMetadataProvenance.ready()
+                        || param.hasThrowable() || param.getResult() == null) return;
+                try {
+                    Object before = param.getObjectExtra(BEFORE);
+                    Identity now = identity(param.args[1]);
+                    if (!(before instanceof Identity) || !before.equals(now)) return;
+                    Object raw = param.getResult();
+                    if (!now.sameDisplayIdentity(identity((Bundle) metadataExtras.get(raw)))) return;
+                    CharSequence[] originals = labels(raw);
+                    long epoch = ContentLanguageRuntime.projectionGeneration();
+                    String[] values = ContentLanguageRuntime.lookupDisplayFields("songs", now.catalog, now.source,
+                        text(originals[0]), text(originals[1]), text(originals[2]));
+                    if (epoch != ContentLanguageRuntime.projectionGeneration() || !now.equals(identity(param.args[1]))) return;
+                    Object copy = copyProjected(raw, values, now, originals, epoch);
+                    if (copy != raw) { param.setResult(copy); projected.incrementAndGet(); }
+                } catch (Throwable failure) { failure("project", failure); }
+            }
+        });
+    }
+
+    private static void installRestore(Method convert) {
+        XposedBridge.hookMethod(convert, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                if (!ContentLanguageRuntime.isAuditedHost() || param.args[0] == null) return;
+                try {
+                    ContentLanguageMetadataProvenance.Data data = proof(param.args[0]);
+                    if (data == null) return;
+                    Object raw = restore(param.args[0], data);
+                    if (data.currentRun() && data.generation == ContentLanguageRuntime.projectionGeneration())
+                        param.setObjectExtra(BEFORE, data);
+                    if (raw != param.args[0]) { param.args[0] = raw; restored.incrementAndGet(); }
+                } catch (Throwable failure) { failure("restore", failure); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                if (param.hasThrowable()) return;
+                Object saved = param.getObjectExtra(BEFORE);
+                if (saved instanceof ContentLanguageMetadataProvenance.Data) {
+                    ContentLanguageMetadataProvenance.Data data = (ContentLanguageMetadataProvenance.Data) saved;
+                    ContentLanguageDisplayHooks.registerMetadataModel(param.getResult(), data.catalog, data.source,
+                        data.original, data.generation);
+                }
+            }
+        });
+    }
+
+    /** A copied/Binder/cold-start object proves its own original display group. */
+    private static ContentLanguageMetadataProvenance.Data proof(Object metadata) throws Exception {
+        Bundle extras = (Bundle) metadataExtras.get(metadata);
+        Identity id = identity(extras);
+        if (id == null || !extras.containsKey(ContentLanguageMetadataProvenance.EXTRA)) return null;
+        ContentLanguageMetadataProvenance.Data data = ContentLanguageMetadataProvenance.open(extras.getString(ContentLanguageMetadataProvenance.EXTRA));
+        if (data == null || id.queue != data.queue || id.pid != data.pid || !id.catalog.equals(data.catalog)
+                || !Arrays.equals(strings(labels(metadata)), data.projected)) return null;
+        return data;
+    }
+
+    private static Object restore(Object metadata, ContentLanguageMetadataProvenance.Data data) throws Exception {
+        Object builder = metadataBuilder.invoke(metadata);
+        builderTitle.set(builder, data.original[0]); builderArtist.set(builder, data.original[1]); builderAlbum.set(builder, data.original[2]);
+        Bundle extras = new Bundle((Bundle) metadataExtras.get(metadata));
+        extras.remove(ContentLanguageMetadataProvenance.EXTRA);
+        builderExtras.set(builder, extras);
+        return metadataConstructor.newInstance(builder);
+    }
+
+    private static Object copyProjected(Object metadata, String[] values, Identity id, CharSequence[] originals, long epoch) throws Exception {
+        if (Arrays.equals(strings(originals), values)) return metadata;
+        if (!ContentLanguageMetadataProvenance.ready()) return metadata;
+        ContentLanguageMetadataProvenance.Data data = new ContentLanguageMetadataProvenance.Data(id.queue, id.catalog, id.pid,
+            id.source, epoch, strings(originals), values);
+        String sealed = ContentLanguageMetadataProvenance.seal(data);
+        if (sealed == null || epoch != ContentLanguageRuntime.projectionGeneration()) return metadata;
+        Object builder = metadataBuilder.invoke(metadata);
+        builderTitle.set(builder, values[0]); builderArtist.set(builder, values[1]); builderAlbum.set(builder, values[2]);
+        Bundle extras = new Bundle((Bundle) metadataExtras.get(metadata));
+        // Existing host keys are untouched. The only extra is this module's
+        // authenticated display provenance, with opaque source alias and no key,
+        // account value, credentials, or custom labels.
+        extras.putString(ContentLanguageMetadataProvenance.EXTRA, sealed);
+        builderExtras.set(builder, extras);
+        return metadataConstructor.newInstance(builder);
+    }
+
+    private static CharSequence[] labels(Object metadata) throws Exception {
+        return new CharSequence[] {(CharSequence) metadataTitle.get(metadata), (CharSequence) metadataArtist.get(metadata),
+            (CharSequence) metadataAlbum.get(metadata)};
+    }
+    private static String text(CharSequence value) { return value == null ? null : value.toString(); }
+    private static String[] strings(CharSequence[] values) {
+        return new String[] {text(values[0]), text(values[1]), text(values[2])};
+    }
+
+    private static Identity identity(Object queue) throws Exception {
+        if (queue == null) return null;
+        Object item = queueItem.invoke(queue);
+        if (item == null || (item.getClass() != storeClass && item.getClass() != libraryClass)
+                || ((Integer) itemType.invoke(item)).intValue() != 1) return null;
+        String catalog = catalog(itemCatalog.invoke(item));
+        if (catalog.isEmpty()) return null;
+        long pid = ((Long) itemPid.invoke(item)).longValue();
+        String cloud = (String) itemCloud.invoke(item);
+        String source = pid == 0 ? cloudAlias(cloud) : "library:" + pid;
+        if (pid == 0 && cloud != null && !cloud.isEmpty() && source == null) return null;
+        if (source == null && item.getClass() == libraryClass) return null;
+        return new Identity(((Long) queueId.invoke(queue)).longValue(), catalog, pid, source);
+    }
+
+    private static Identity identity(Bundle bundle) {
+        if (bundle == null || !bundle.containsKey(CATALOG) || !bundle.containsKey(PID)
+                || !bundle.containsKey(TYPE) || !bundle.containsKey(QUEUE) || bundle.getInt(TYPE) != 1) return null;
+        String catalog = catalog(bundle.getString(CATALOG));
+        if (catalog.isEmpty()) return null;
+        long pid = bundle.getLong(PID);
+        return new Identity(bundle.getLong(QUEUE), catalog, pid, pid == 0 ? null : "library:" + pid);
+    }
+
+    private static String catalog(Object value) {
+        if (!(value instanceof String) || !((String) value).matches("[1-9][0-9]{0,19}") || ((String) value).matches("0+")) return "";
+        return (String) value;
+    }
+    private static String cloudAlias(String value) {
+        return value == null || !value.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,191}") ? null : "cloud:" + value;
+    }
+
+    private static final class Identity {
+        final long queue, pid;
+        final String catalog, source;
+        Identity(long queue, String catalog, long pid, String source) {
+            this.queue = queue; this.catalog = catalog; this.pid = pid; this.source = source;
+        }
+        boolean sameDisplayIdentity(Identity other) {
+            return other != null && queue == other.queue && pid == other.pid && catalog.equals(other.catalog);
+        }
+        @Override public boolean equals(Object other) {
+            return other instanceof Identity && sameDisplayIdentity((Identity) other) && Objects.equals(source, ((Identity) other).source);
+        }
+        @Override public int hashCode() { return Objects.hash(queue, pid, catalog, source); }
+    }
+    private static void installQueue(ClassLoader loader, boolean firstProfile) throws Exception {
+        Class<?> adapter = Class.forName(firstProfile ? "Y8.a" : "a9.a", false, loader);
+        Class<?> row = Class.forName(firstProfile ? "Z8.e" : "b9.e", false, loader);
+        Class<?> media = Class.forName("v3.t", false, loader);
+        Class<?> mediaBuilder = Class.forName("v3.t$b", false, loader);
+        Method getRow = method(adapter, "A", Object.class, int.class);
+        if (!getRow.getDeclaringClass().getName().equals("androidx.recyclerview.widget.v"))
+            throw new NoSuchMethodException("Unexpected queue list contract");
+        Field rowItem = field(row, "b", media), rowType = field(row.getSuperclass(), "a", int.class);
+        Field mediaMetadata = field(media, "d", metadataClass);
+        Method copyMedia = method(media, "a", mediaBuilder), buildMedia = method(mediaBuilder, "a", media);
+        Field setMetadata = field(mediaBuilder, "k", metadataClass);
+        Constructor<?> copyRow = row.getConstructor(media, int.class);
+        Method notify = method(adapter, "l", void.class);
+        if (!notify.getDeclaringClass().getName().equals("androidx.recyclerview.widget.RecyclerView$f"))
+            throw new NoSuchMethodException("Unexpected adapter notifier");
+        adapterNotify = notify;
+        XposedBridge.hookMethod(getRow, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                if (!ContentLanguageRuntime.isAuditedHost() || Looper.myLooper() != Looper.getMainLooper()
+                        || ContentLanguageDisplayHooks.originalValuesRequested() || param.hasThrowable()
+                        || param.thisObject == null || param.thisObject.getClass() != adapter
+                        || param.getResult() == null || param.getResult().getClass() != row) return;
+                try {
+                    rememberAdapter(param.thisObject);
+                    Object originalRow = param.getResult();
+                    Object originalItem = rowItem.get(originalRow);
+                    Object metadata = mediaMetadata.get(originalItem);
+                    Object projectedMetadata = projectExisting(metadata);
+                    if (projectedMetadata == metadata) return;
+                    Object builder = copyMedia.invoke(originalItem);
+                    setMetadata.set(builder, projectedMetadata);
+                    Object item = buildMedia.invoke(builder);
+                    param.setResult(copyRow.newInstance(item, rowType.getInt(originalRow)));
+                    queueReads.incrementAndGet();
+                } catch (Throwable failure) { failure("queue_read", failure); }
+            }
+        });
+    }
+
+    private static Object projectExisting(Object metadata) throws Exception {
+        Identity id = identity((Bundle) metadataExtras.get(metadata));
+        if (id == null || !ContentLanguageMetadataProvenance.ready()) return metadata;
+        ContentLanguageMetadataProvenance.Data data = proof(metadata);
+        Object raw = data == null ? metadata : restore(metadata, data);
+        CharSequence[] originals = labels(raw);
+        String source = data == null ? id.source : data.source;
+        // A PID-less object without signed provenance does not preserve whether
+        // it originated as catalog or cloud-library content; do not invent that.
+        if (data == null && source == null) return metadata;
+        long epoch = ContentLanguageRuntime.projectionGeneration();
+        String[] values = ContentLanguageRuntime.lookupDisplayFields("songs", id.catalog, source,
+            text(originals[0]), text(originals[1]), text(originals[2]));
+        if (epoch != ContentLanguageRuntime.projectionGeneration()
+                || !id.sameDisplayIdentity(identity((Bundle) metadataExtras.get(metadata)))) return metadata;
+        Identity origin = new Identity(id.queue, id.catalog, id.pid, source);
+        return copyProjected(raw, values, origin, originals, epoch);
+    }
+
+    private static void rememberAdapter(Object adapter) {
+        synchronized (adapters) {
+            for (int i = adapters.size() - 1; i >= 0; i--) {
+                Object value = adapters.get(i).get();
+                if (value == null) adapters.remove(i); else if (value == adapter) return;
+            }
+            if (adapters.size() >= 16) adapters.remove(0);
+            adapters.add(new WeakReference<>(adapter));
+        }
+    }
+
+    private static int refreshAdapters() {
+        if (adapterNotify == null || !adaptersRefreshPosted.compareAndSet(false, true)) return 0;
+        List<Object> snapshot = new ArrayList<>();
+        synchronized (adapters) {
+            for (WeakReference<Object> reference : adapters) { Object value = reference.get(); if (value != null) snapshot.add(value); }
+        }
+        if (snapshot.isEmpty()) { adaptersRefreshPosted.set(false); return 0; }
+        boolean accepted = new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                if (!ContentLanguageRuntime.isAuditedHost()) return;
+                for (Object adapter : snapshot) {
+                    try { adapterNotify.invoke(adapter); queueRebinds.incrementAndGet(); }
+                    catch (Throwable failure) { failure("queue_rebind", failure); }
+                }
+            } finally { adaptersRefreshPosted.set(false); }
+        });
+        if (!accepted) adaptersRefreshPosted.set(false);
+        return accepted ? snapshot.size() : 0;
+    }
+
+    private static void installRefresh(ClassLoader loader, String managerName, Class<?> controller, Class<?> queue) throws Exception {
+        Class<?> manager = Class.forName(PLAYER + managerName, false, loader);
+        Class<?> session = Class.forName(PLAYER + (managerName.equals("P") ? "k0" : "m0"), false, loader);
+        managerSession = field(manager, "a", session);
+        managerHandler = field(manager, "b", Handler.class);
+        sessionController = field(session, "h", controller);
+        currentItem = method(controller, "getCurrentItem", queue);
+        updateMetadata = method(manager, "onMetadataUpdated", void.class, controller, queue);
+        installRefreshGuard(loader, manager, controller, queue, managerName.equals("P") ? "I" : "F");
+        Constructor<?> constructor = manager.getConstructor(session, Handler.class);
+        XposedBridge.hookMethod(constructor, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                if (param.hasThrowable()) return;
+                synchronized (managers) {
+                    for (int i = managers.size() - 1; i >= 0; i--) if (managers.get(i).get() == null) managers.remove(i);
+                    if (managers.size() >= 4) managers.remove(0);
+                    managers.add(new WeakReference<>(param.thisObject));
+                }
+            }
+        });
+    }
+
+    private static final class RefreshWork {
+        final Object manager, controller, item;
+        final Identity identity;
+        final long epoch;
+        WeakReference<Object> coroutine;
+        Object pendingMetadata, publication;
+        RefreshWork(Object manager, Object controller, Object item, Identity identity, long epoch) {
+            this.manager=manager;this.controller=controller;this.item=item;this.identity=identity;this.epoch=epoch;
+        }
+    }
+    private static RefreshWork workFor(Object coroutine) {
+        synchronized (refreshWork) {
+            for (RefreshWork work : refreshWork) if (work.coroutine != null && work.coroutine.get() == coroutine) return work;
+        }
+        return null;
+    }
+    private static boolean current(RefreshWork work) throws Exception {
+        if (work.epoch != ContentLanguageRuntime.projectionGeneration()) return false;
+        Object session = managerSession.get(work.manager);
+        if (sessionController.get(session) != work.controller) return false;
+        Object item = currentItem.invoke(work.controller);
+        if (item != work.item || !work.identity.equals(identity(item))) return false;
+        Object media = managerMedia.get(work.manager);
+        // The host clones this existing MediaItem before replacing its labels.
+        // A current controller paired with yesterday's MediaItem is not safe:
+        // the clone would retain the other resource's media identity and URI.
+        return media != null && (work.publication == null || work.publication == media)
+            && work.identity.sameDisplayIdentity(identity((Bundle) metadataExtras.get(mediaMetadata.get(media))));
+    }
+
+    /** Only module-origin refresh coroutines are gated. Natural host callbacks
+     * are neither cancelled nor delayed by these hooks. */
+    private static void installRefreshGuard(ClassLoader loader, Class<?> manager, Class<?> controller, Class<?> queue, String replaceName) throws Exception {
+        Class<?> continuation = Class.forName("kotlin.coroutines.Continuation", false, loader);
+        Class<?> coroutine = Class.forName(manager.getName() + "$g", false, loader);
+        Class<?> unitType = Class.forName("kotlin.Unit", false, loader);
+        Object unit = null;
+        for (Field candidate : unitType.getDeclaredFields()) {
+            if (candidate.getType() == unitType && Modifier.isStatic(candidate.getModifiers())) {
+                if (unit != null) throw new IllegalStateException("Ambiguous coroutine Unit");
+                candidate.setAccessible(true); unit = candidate.get(null);
+            }
+        }
+        if (unit == null) throw new IllegalStateException("Missing coroutine Unit");
+        final Object completed = unit;
+        Constructor<?> constructor = coroutine.getConstructor(queue, manager, controller, continuation);
+        Method create = method(coroutine, "create", continuation, Object.class, continuation);
+        Method invoke = method(coroutine, "invokeSuspend", Object.class, Object.class);
+        Class<?> media = Class.forName("v3.t", false, loader);
+        managerMedia = field(manager, "j", media);
+        mediaMetadata = field(media, "d", metadataClass);
+        Method replace = method(manager, replaceName, void.class, media, int.class);
+        Class<?> notification = Class.forName(manager.getName() + "$u", false, loader);
+        Class<?> timeline = Class.forName(PLAYER + (replaceName.equals("I") ? "W0" : "Y0"), false, loader);
+        Constructor<?> notificationConstructor = notification.getConstructor(manager, boolean.class, timeline, media, continuation);
+        Method notificationCreate = method(notification, "create", continuation, Object.class, continuation);
+        Method notificationInvoke = method(notification, "invokeSuspend", Object.class, Object.class);
+        XposedBridge.hookMethod(constructor, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                RefreshWork work = schedulingRefresh.get();
+                if (work == null || param.hasThrowable() || work.coroutine != null || param.args[0] != work.item
+                        || param.args[1] != work.manager || param.args[2] != work.controller) return;
+                synchronized (refreshWork) { if (refreshWork.contains(work)) work.coroutine = new WeakReference<>(param.thisObject); }
+            }
+        });
+        XC_MethodHook transfer = new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                RefreshWork work = workFor(param.thisObject);
+                if (work == null || param.hasThrowable() || param.getResult() == null
+                        || param.getResult().getClass() != param.thisObject.getClass()) return;
+                synchronized (refreshWork) { work.coroutine = new WeakReference<>(param.getResult()); }
+            }
+        };
+        XposedBridge.hookMethod(create, transfer);
+        XposedBridge.hookMethod(notificationCreate, transfer);
+        XposedBridge.hookMethod(invoke, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                RefreshWork work = workFor(param.thisObject);
+                if (work == null) return;
+                // Keep its bounded slot reserved until the second asynchronous
+                // notification has run; never evict an in-flight provenance.
+                synchronized (refreshWork) { work.coroutine = null; }
+                try {
+                    if (!current(work)) {
+                        synchronized (refreshWork) { refreshWork.remove(work); }
+                        staleRefreshes.incrementAndGet(); param.setResult(completed); return;
+                    }
+                    param.setObjectExtra(EXECUTION, work);
+                    param.setObjectExtra(PRIOR, executingRefresh.get());
+                    executingRefresh.set(work);
+                } catch (Throwable failure) {
+                    synchronized (refreshWork) { refreshWork.remove(work); }
+                    staleRefreshes.incrementAndGet(); param.setResult(completed); failure("refresh_generation", failure);
+                }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                Object value = param.getObjectExtra(EXECUTION);
+                if (!(value instanceof RefreshWork)) return;
+                RefreshWork work = (RefreshWork) value;
+                RefreshWork prior = (RefreshWork) param.getObjectExtra(PRIOR);
+                if (prior == null) executingRefresh.remove(); else executingRefresh.set(prior);
+                synchronized (refreshWork) { if (work.coroutine == null) refreshWork.remove(work); }
+            }
+        });
+        XposedBridge.hookMethod(replace, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                RefreshWork work = executingRefresh.get();
+                if (work == null || param.thisObject != work.manager) return;
+                try {
+                    // Recheck immediately before the host publishes its metadata,
+                    // in addition to checking after asynchronous dispatch.
+                    Object next = param.args[0];
+                    if (!current(work) || next == null || !work.identity.sameDisplayIdentity(
+                            identity((Bundle) metadataExtras.get(mediaMetadata.get(next))))) {
+                        staleRefreshes.incrementAndGet(); param.setResult(null); return;
+                    }
+                    work.pendingMetadata = next;
+                    param.setObjectExtra(EXECUTION, work);
+                } catch (Throwable failure) {
+                    staleRefreshes.incrementAndGet(); param.setResult(null); failure("refresh_publish", failure);
+                }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                Object work = param.getObjectExtra(EXECUTION);
+                if (work instanceof RefreshWork) ((RefreshWork) work).pendingMetadata = null;
+            }
+        });
+        XposedBridge.hookMethod(notificationConstructor, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                RefreshWork work = executingRefresh.get();
+                if (work == null || param.hasThrowable() || param.args[0] != work.manager
+                        || work.pendingMetadata == null || param.args[3] != work.pendingMetadata) return;
+                synchronized (refreshWork) {
+                    if (refreshWork.contains(work) && work.coroutine == null) {
+                        work.publication = param.args[3];
+                        work.coroutine = new WeakReference<>(param.thisObject);
+                    }
+                }
+            }
+        });
+        XposedBridge.hookMethod(notificationInvoke, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                RefreshWork work = workFor(param.thisObject);
+                if (work == null) return;
+                synchronized (refreshWork) { refreshWork.remove(work); }
+                try {
+                    if (!current(work)) { staleRefreshes.incrementAndGet(); param.setResult(completed); }
+                } catch (Throwable failure) {
+                    staleRefreshes.incrementAndGet(); param.setResult(completed); failure("refresh_notification", failure);
+                }
+            }
+        });
+        refreshGuardReady = true;
+    }
+
+    static int refresh() {
+        if (!installed || !ContentLanguageRuntime.isAuditedHost()) return 0;
+        int adapterRequests = refreshAdapters();
+        if (updateMetadata == null || !refreshGuardReady || !refreshPosted.compareAndSet(false, true)) return adapterRequests;
+        List<Object> instances = new ArrayList<>();
+        synchronized (managers) {
+            for (WeakReference<Object> reference : managers) {
+                Object instance = reference.get(); if (instance != null) instances.add(instance);
+            }
+        }
+        if (instances.isEmpty()) { refreshPosted.set(false); return adapterRequests; }
+        AtomicInteger pending = new AtomicInteger(instances.size());
+        int posted = 0;
+        for (Object manager : instances) {
+            try {
+                Handler handler = (Handler) managerHandler.get(manager);
+                boolean accepted = handler.post(() -> {
+                    try {
+                        if (!ContentLanguageRuntime.isAuditedHost()) return;
+                        Object session = managerSession.get(manager);
+                        Object controller = sessionController.get(session);
+                        Object current = controller == null ? null : currentItem.invoke(controller);
+                        if (current != null && controller == sessionController.get(session)) {
+                            // Only the host's metadata callback is dispatched, on
+                            // its own handler. No playback or queue mutation API.
+                            Identity id = identity(current);
+                            if (id == null) return;
+                            RefreshWork work = new RefreshWork(manager, controller, current, id, ContentLanguageRuntime.projectionGeneration());
+                            synchronized (refreshWork) {
+                                refreshWork.removeIf(old -> old.coroutine != null && old.coroutine.get() == null);
+                                if (refreshWork.size() >= 32) return;
+                                refreshWork.add(work);
+                            }
+                            RefreshWork prior = schedulingRefresh.get(); schedulingRefresh.set(work);
+                            try { updateMetadata.invoke(manager, controller, current); refreshRequests.incrementAndGet(); }
+                            finally {
+                                if (prior == null) schedulingRefresh.remove(); else schedulingRefresh.set(prior);
+                                if (work.coroutine == null) synchronized (refreshWork) { refreshWork.remove(work); }
+                            }
+                        }
+                    } catch (Throwable failure) { failure("refresh", failure); }
+                    finally { if (pending.decrementAndGet() == 0) refreshPosted.set(false); }
+                });
+                if (accepted) posted++;
+                else if (pending.decrementAndGet() == 0) refreshPosted.set(false);
+            } catch (Throwable failure) {
+                if (pending.decrementAndGet() == 0) refreshPosted.set(false);
+                failure("refresh_post", failure);
+            }
+        }
+        return posted + adapterRequests;
+    }
+
+    private static Method method(Class<?> owner, String name, Class<?> result, Class<?>... parameters) throws Exception {
+        Method method = owner.getMethod(name, parameters);
+        if (method.getReturnType() != result) throw new NoSuchMethodException(name);
+        method.setAccessible(true); return method;
+    }
+    private static Field field(Class<?> owner, String name, Class<?> type) throws Exception {
+        Field field = owner.getDeclaredField(name);
+        if (field.getType() != type || Modifier.isStatic(field.getModifiers())) throw new NoSuchFieldException(name);
+        field.setAccessible(true); return field;
+    }
+    /** Runtime preparation calls this on its worker, never from a display getter. */
+    static void prepareProvenance(File root) {
+        try { ContentLanguageMetadataProvenance.prepare(root); }
+        catch (Exception failure) { failure("provenance_storage", failure); }
+    }
+
+    static String diagnostics() {
+        return "provenance_ready=" + ContentLanguageMetadataProvenance.ready() + " installed=" + installed + " projections=" + projected.get() + " raw_restores=" + restored.get()
+            + " refresh_requests=" + refreshRequests.get() + " guarded_refresh=" + refreshGuardReady + " stale_refreshes=" + staleRefreshes.get()
+            + " queue_projections=" + queueReads.get() + " queue_rebinds=" + queueRebinds.get()
+            + " errors=" + failures.get() + " host_acceptance=unverified";
+    }
+    private static void failure(String stage, Throwable cause) {
+        if (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
+        if (cause instanceof VirtualMachineError || cause instanceof ThreadDeath) throw (Error) cause;
+        if (failures.getAndIncrement() < 6) HostRuntime.log("CONTENT_METADATA_SKIPPED", "stage=" + stage + " cause=" + cause.getClass().getSimpleName());
+    }
+}

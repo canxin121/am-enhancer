@@ -4,11 +4,19 @@ import android.os.Handler;
 import android.os.Looper;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Member;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -38,6 +46,12 @@ final class ContentLanguageDisplayHooks {
     private static final ThreadLocal<Integer> originalValues = new ThreadLocal<>();
     private static volatile Method notifyChange;
     private static volatile Class<?> songClass;
+    private static Method[] songLabels;
+    private static final Map<Class<?>, Identity> contentIdentities = new HashMap<>();
+    private static final Map<Class<?>, Method> observedTypes = new HashMap<>();
+    private static final Set<Member> originalGuards = new HashSet<>();
+    private static final List<ModelOrigin> modelOrigins = new ArrayList<>();
+    private static final String BEFORE_KEY = "cn.cxits.amenhancer.content.before";
     private static int installed;
     private static boolean attempted;
 
@@ -61,19 +75,32 @@ final class ContentLanguageDisplayHooks {
             // videos, playlists, classical work/movement displays and other models.
             songClass = song;
             notifyChange = notify;
+            songLabels = new Method[] {getter(content, "getTitle", String.class),
+                getter(base, "getArtistName", String.class), getter(base, "getCollectionName", String.class)};
+            observedTypes.put(song, notify);
             Identity identity = owner -> owner != null && owner.getClass() == song
                 && ((Integer) type.invoke(owner)).intValue() == 1
                 ? libraryKey(owner, id, persistent) : null;
-            hook(getter(content, "getTitle", String.class), "title", identity, true);
+            contentIdentities.put(song, identity);
+            hook(getter(content, "getTitle", String.class), "title", owner -> {
+                Identity resolver = owner == null ? null : contentIdentities.get(owner.getClass());
+                return resolver == null ? null : resolver.get(owner);
+            }, true);
             hook(getter(base, "getArtistName", String.class), "artist", identity, true);
             hook(getter(base, "getCollectionName", String.class), "album", identity, true);
             hook(getter(base, "getNowPlayingTitle", String.class), "title", identity, true);
             hook(getter(base, "getNowPlayingSubtitle", String.class), "artist", identity, true);
+            hook(getter(song, "getSubTitle", String.class), "artist", identity, true, getter(base, "getArtistName", String.class));
 
             installLibrary(loader, song, id, type, persistent);
         } catch (Throwable failure) { reportFailure("song_contract", failure); }
+        try { installCollections(loader); }
+        catch (Throwable failure) { reportFailure("collection_contract", failure); }
+        try { installEntities(loader); }
+        catch (Throwable failure) { reportFailure("entity_contract", failure); }
         try { installStore(loader); }
         catch (Throwable failure) { reportFailure("store_contract", failure); }
+        ContentLanguageMediaMetadataHooks.install(loader);
         HostRuntime.log("CONTENT_DISPLAY_HOOK_INSTALLED", "methods=" + installed
             + " refresh=observed_song_databinding only_runtime_hits_prove_execution=true");
     }
@@ -107,6 +134,8 @@ final class ContentLanguageDisplayHooks {
         Method type = getter(store, "getType", int.class);
         Method persistentId = getter(store, "getPersistentId", long.class);
         Method cloudId = getter(store, "getCloudLibraryUniversalId", String.class);
+        Method[] rawLabels = {getter(store, "getTitle", String.class), getter(store, "getArtistName", String.class),
+            getter(store, "getAlbumTitle", String.class)};
         Identity identity = owner -> {
             if (owner == null || owner.getClass() != store || ((Integer) type.invoke(owner)).intValue() != 1) return null;
             String catalog = catalogId(id.invoke(owner));
@@ -116,52 +145,261 @@ final class ContentLanguageDisplayHooks {
             // A cloud/library-backed object without the verified persistent ID
             // cannot borrow another source's catalog projection.
             if (local == 0 && cloud instanceof String && !((String) cloud).isEmpty()) return null;
-            return new Key(catalog, local == 0 ? null : "library:" + local);
+            return local == 0 ? new Key(catalog, null)
+                : new Key("songs", catalog, "library:" + local, readLabels(owner, rawLabels), -1);
         };
         for (String[] field : new String[][] {
-                {"getTitle", "title"}, {"getArtistName", "artist"}, {"getAlbumTitle", "album"}}) {
-            Method method = getter(store, field[0], String.class);
-            final String name = field[1];
-            XposedBridge.hookMethod(method, new XC_MethodHook() {
-                @Override protected void afterHookedMethod(MethodHookParam param) {
-                    if (rawValuesRequested() || param.hasThrowable() || !(param.getResult() instanceof String)
-                            || Boolean.TRUE.equals(insideLookup.get())) return;
-                    insideLookup.set(Boolean.TRUE);
-                    try {
-                        Key key = identity.get(param.thisObject);
-                        if (key != null) project(param, key, name);
-                    } catch (Throwable failure) { reportFailure("store_read", failure); }
-                    finally { insideLookup.remove(); }
-                }
-            });
-            installed++;
+                {"getTitle", "title"}, {"getArtistName", "artist"}, {"getAlbumTitle", "album"}})
+            hook(getter(store, field[0], String.class), field[1], identity, false);
+    }
+
+    /** Typed catalog entities never borrow a recording's album/artist labels. */
+    private static void installCollections(ClassLoader loader) throws Exception {
+        Class<?> base = Class.forName(MODEL + "BaseContentItem", false, loader);
+        Method id = getter(base, "getId", String.class);
+        Method pid = getter(base, "getPersistentId", long.class);
+        Method inLibrary = getter(base, "isInLibrary", boolean.class);
+        Method type = getter(base, "getContentType", int.class);
+        Map<Class<?>, Identity> albums = new HashMap<>();
+        for (String[] spec : new String[][] {{"AlbumCollectionItem", "albums", "3"}, {"Album", "albums", "3"},
+                {"ArtistCollectionItem", "artists", "6"}, {"Artist", "artists", "6"},
+                {"PlaylistCollectionItem", "playlists", "4"}, {"Playlist", "playlists", "4"}}) {
+            Class<?> model = Class.forName(MODEL + spec[0], false, loader);
+            final String resourceType = spec[1];
+            final int contentType = Integer.parseInt(spec[2]);
+            Method cloud = getter(model, resourceType.equals("playlists") ? "getLibraryPlaylistId" : "getCloudId", String.class);
+            Method title = getter(model, "getTitle", String.class);
+            Method[] rawLabels = {title, getter(model, "getArtistName", String.class), null};
+            Identity identity = owner -> {
+                if (owner == null || owner.getClass() != model || ((Integer) type.invoke(owner)).intValue() != contentType) return null;
+                String catalog = resourceId(resourceType, id.invoke(owner));
+                if (catalog.isEmpty()) return null;
+                long local = ((Long) pid.invoke(owner)).longValue();
+                String source = local != 0 ? "library:" + local : cloudAlias(cloud.invoke(owner));
+                if (source == null && Boolean.TRUE.equals(inLibrary.invoke(owner))) return null;
+                return new Key(resourceType, catalog, source, source == null ? null : readLabels(owner, rawLabels), -1);
+            };
+            if (title.getDeclaringClass() == base) contentIdentities.put(model, identity);
+            else hook(title, "title", identity, true);
+            if (resourceType.equals("albums")) albums.put(model, identity);
+            observedTypes.put(model, getter(model, "notifyChange", void.class));
         }
+        hook(getter(base, "getArtistName", String.class), "artist", owner -> {
+            Identity resolver = owner == null ? null : albums.get(owner.getClass());
+            return resolver == null ? null : resolver.get(owner);
+        }, true);
+        hook(getter(Class.forName(MODEL + "AlbumCollectionItem", false, loader), "getSubTitle", String.class), "artist", owner -> {
+            Identity resolver = owner == null ? null : albums.get(owner.getClass());
+            return resolver == null ? null : resolver.get(owner);
+        }, true, getter(base, "getArtistName", String.class));
+    }
+
+    private static void installEntities(ClassLoader loader) throws Exception {
+        String prefix = "com.apple.android.music.mediaapi.models.";
+        Class<?> entity = Class.forName(prefix + "MediaEntity", false, loader);
+        Method id = getter(entity, "getId", String.class);
+        Method type = getter(entity, "getType", String.class);
+        Method pid = getter(entity, "getPersistentId", Long.class);
+        Method cloud = getter(entity, "getUniversalCloudLibraryId", String.class);
+        Method fromLibrary = getter(entity, "isFromLibrary", Boolean.class);
+        Method attributes = entity.getMethod("getAttributes");
+        Class<?> attributesClass = attributes.getReturnType();
+        Method playParams = attributesClass.getMethod("getPlayParams");
+        Method playCatalog = getter(playParams.getReturnType(), "getCatalogId", String.class);
+        Method title = getter(entity, "getTitle", String.class);
+        Method artistName = getter(attributesClass, "getArtistName", String.class);
+        Method albumName = getter(attributesClass, "getAlbumName", String.class);
+        Method relationships = entity.getMethod("getRelationships");
+        Class<?> relation = Class.forName(prefix + "internals.Relationship", false, loader);
+        Method entities = relation.getMethod("getEntities");
+        Map<Class<?>, Identity> identities = new HashMap<>();
+        Set<Method> subtitles = new HashSet<>();
+        for (String[] spec : new String[][] {{"Song", "songs"}, {"LibrarySong", "songs"},
+                {"Album", "albums"}, {"LibraryAlbum", "albums"}, {"Artist", "artists"},
+                {"LibraryArtist", "artists"}, {"Playlist", "playlists"}, {"LibraryPlaylist", "playlists"}}) {
+            Class<?> model = Class.forName(prefix + spec[0], false, loader);
+            final String resourceType = spec[1];
+            final boolean libraryClass = spec[0].startsWith("Library");
+            Identity identity = owner -> {
+                if (owner == null || owner.getClass() != model) return null;
+                String declaredType = (String) type.invoke(owner);
+                if (!((libraryClass ? "library-" : "") + resourceType).equals(declaredType)) return null;
+                String ownId = (String) id.invoke(owner);
+                String catalog = resourceId(resourceType, ownId);
+                if (libraryClass) {
+                    // Never interpret a library ID as a catalog ID or select the
+                    // first candidate from an ambiguous catalog relationship.
+                    String linked = "", parameter = "";
+                    Object attrs = attributes.invoke(owner);
+                    Object params = attrs == null ? null : playParams.invoke(attrs);
+                    if (params != null) parameter = resourceId(resourceType, playCatalog.invoke(params));
+                    Object map = relationships.invoke(owner);
+                    Object rel = map instanceof Map ? ((Map<?, ?>) map).get("catalog") : null;
+                    Object values = rel == null ? null : entities.invoke(rel);
+                    if (values instanceof Object[]) {
+                        Object[] rows = (Object[]) values;
+                        if (rows.length != 1 || rows[0] == null || !entity.isInstance(rows[0])
+                                || !resourceType.equals(type.invoke(rows[0]))) return null;
+                        linked = resourceId(resourceType, id.invoke(rows[0]));
+                    }
+                    if (!linked.isEmpty() && !parameter.isEmpty() && !linked.equals(parameter)) return null;
+                    catalog = linked.isEmpty() ? parameter : linked;
+                }
+                if (catalog.isEmpty()) return null;
+                Object local = pid.invoke(owner);
+                long localId = local instanceof Long ? (Long) local : 0;
+                String alias = localId != 0 ? "library:" + localId : cloudAlias(libraryClass ? ownId : cloud.invoke(owner));
+                if (alias == null && (libraryClass || Boolean.TRUE.equals(fromLibrary.invoke(owner)))) return null;
+                String[] raw = alias == null ? null : withOriginalValues(() -> {
+                    Object attrs = attributes.invoke(owner);
+                    return new String[] {(String) title.invoke(owner), attrs == null ? null : (String) artistName.invoke(attrs),
+                        !resourceType.equals("songs") ? "" : attrs == null ? null : (String) albumName.invoke(attrs)};
+                });
+                return new Key(resourceType, catalog, alias, raw, -1);
+            };
+            identities.put(model, identity);
+            if (resourceType.equals("songs") || resourceType.equals("albums")) subtitles.add(getter(model, "getSubtitle", String.class));
+            // All audited model conversions must retain raw labels. This includes
+            // main-thread conversion, where a generic thread check is insufficient.
+            for (Method method : model.getDeclaredMethods()) {
+                Class<?>[] parameters = method.getParameterTypes();
+                if (method.getName().equals("toCollectionItemView")
+                        && method.getReturnType().getName().equals(MODEL + "CollectionItemView")
+                        && parameters.length >= 1 && parameters.length <= 2
+                        && parameters[0].getName().equals("android.os.Bundle")
+                        && (parameters.length == 1 || parameters[1] == boolean.class)) guardOriginal(method);
+                else if ((method.getName().equals("hashCode") && parameters.length == 0 && method.getReturnType() == int.class)
+                        || (method.getName().equals("equals") && parameters.length == 1
+                            && parameters[0] == Object.class && method.getReturnType() == boolean.class)) guardOriginal(method);
+            }
+            for (Constructor<?> constructor : model.getDeclaredConstructors()) {
+                Class<?>[] parameters = constructor.getParameterTypes();
+                if (parameters.length == 1 && (parameters[0].getName().startsWith(MODEL)
+                        || entity.isAssignableFrom(parameters[0]))) guardOriginal(constructor);
+            }
+        }
+        Identity resolve = owner -> {
+            Identity resolver = owner == null ? null : identities.get(owner.getClass());
+            return resolver == null ? null : resolver.get(owner);
+        };
+        hook(title, "title", resolve, false);
+        for (Method subtitle : subtitles) hook(subtitle, "artist", resolve, false);
+    }
+
+    private static String cloudAlias(Object value) {
+        if (!(value instanceof String)) return null;
+        String id = (String) value;
+        if (id.isEmpty() || id.length() > 192 || !id.matches("[A-Za-z0-9][A-Za-z0-9._-]*")) return null;
+        return "cloud:" + id;
+    }
+
+    private static String resourceId(String type, Object candidate) {
+        if (!(candidate instanceof String)) return "";
+        String id = (String) candidate;
+        if (type.equals("playlists"))
+            return id.matches("pl\\.[A-Za-z0-9_-]{1,125}") ? id : "";
+        return catalogId(candidate);
     }
 
     private static final class Key {
-        final String catalog, source;
-        Key(String catalog, String source) { this.catalog = catalog; this.source = source; }
+        final String type, catalog, source;
+        final String[] baseline;
+        final long generation;
+        Key(String catalog, String source) { this("songs", catalog, source); }
+        Key(String type, String catalog, String source) { this(type, catalog, source, null, -1); }
+        Key(String type, String catalog, String source, String[] baseline, long generation) {
+            this.type = type; this.catalog = catalog; this.source = source; this.baseline = baseline; this.generation = generation;
+        }
+        @Override public boolean equals(Object other) {
+            if (!(other instanceof Key)) return false;
+            Key key = (Key) other;
+            return type.equals(key.type) && catalog.equals(key.catalog) && Objects.equals(source, key.source)
+                && generation == key.generation && Arrays.equals(baseline, key.baseline);
+        }
+        @Override public int hashCode() { return Objects.hash(type, catalog, source); }
     }
+
     private interface Identity { Key get(Object owner) throws Exception; }
+    private static String[] readLabels(Object owner, Method[] methods) throws Exception {
+        return withOriginalValues(() -> new String[] {
+            methods[0] == null ? "" : (String) methods[0].invoke(owner),
+            methods[1] == null ? "" : (String) methods[1].invoke(owner),
+            methods[2] == null ? "" : (String) methods[2].invoke(owner)});
+    }
     private static Key libraryKey(Object owner, Method catalog, Method persistent) throws Exception {
         String id = catalogId(catalog.invoke(owner));
         long local = ((Long) persistent.invoke(owner)).longValue();
-        return id.isEmpty() || local == 0 ? null : new Key(id, "library:" + local);
+        if (id.isEmpty()) return null;
+        String[] raw = readLabels(owner, songLabels);
+        synchronized (modelOrigins) {
+            for (int i = modelOrigins.size() - 1; i >= 0; i--) {
+                ModelOrigin origin = modelOrigins.get(i);
+                Object model = origin.model.get();
+                if (model == null || origin.key.generation != ContentLanguageRuntime.projectionGeneration()) modelOrigins.remove(i);
+                else if (model == owner) {
+                    if (local != 0 || !id.equals(origin.key.catalog) || !Arrays.equals(raw, origin.key.baseline))
+                        modelOrigins.remove(i);
+                    else return origin.key;
+                }
+            }
+        }
+        return local == 0 ? null : new Key("songs", id, "library:" + local, raw, -1);
+    }
+
+    private static final class ModelOrigin {
+        final WeakReference<Object> model; final Key key;
+        ModelOrigin(Object model, Key key) { this.model = new WeakReference<>(model); this.key = key; }
+    }
+
+    /** A metadata decode may omit the cloud source alias. Keep provenance beside
+     * its transient display model instead of writing any host identity field. */
+    static void registerMetadataModel(Object model, String catalog, String source, String[] raw, long generation) {
+        if (model == null || model.getClass() != songClass || raw == null || raw.length != 3
+                || catalogId(catalog).isEmpty() || generation != ContentLanguageRuntime.projectionGeneration()) return;
+        synchronized (modelOrigins) {
+            for (int i = modelOrigins.size() - 1; i >= 0; i--)
+                if (modelOrigins.get(i).model.get() == null || modelOrigins.get(i).model.get() == model) modelOrigins.remove(i);
+            if (modelOrigins.size() >= MAX_OBSERVED) modelOrigins.remove(0);
+            modelOrigins.add(new ModelOrigin(model, new Key("songs", catalog, source, raw.clone(), generation)));
+        }
     }
 
     private static void hook(Method method, String field, Identity identity, boolean observeSong) {
+        hook(method, field, identity, observeSong, null);
+    }
+
+    private static void hook(Method method, String field, Identity identity, boolean observeSong, Method matchRaw) {
         XposedBridge.hookMethod(method, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                if (rawValuesRequested() || Boolean.TRUE.equals(insideLookup.get())) return;
+                insideLookup.set(Boolean.TRUE);
+                try { param.setObjectExtra(BEFORE_KEY, identity.get(param.thisObject)); }
+                catch (Throwable failure) { reportFailure("identity_before_read", failure); }
+                finally { insideLookup.remove(); }
+            }
             @Override protected void afterHookedMethod(MethodHookParam param) {
                 if (rawValuesRequested() || param.hasThrowable() || !(param.getResult() instanceof String)
                         || Boolean.TRUE.equals(insideLookup.get())) return;
+                Object before = param.getObjectExtra(BEFORE_KEY);
+                if (!(before instanceof Key)) return;
                 insideLookup.set(Boolean.TRUE);
                 try {
                     Key key = identity.get(param.thisObject);
-                    if (key == null) return;
-                    // Observe even a cache miss: a successful rebuild can then ask
-                    // bindings for the same currently visible original model again.
+                    if (!before.equals(key)) return;
+                    // The identity is checked around the original getter and again
+                    // around the snapshot lookup. Reused rows cannot inherit the
+                    // prior item's asynchronous projection.
                     if (observeSong) remember(param.thisObject);
-                    project(param, key, field);
+                    String original = (String) param.getResult();
+                    if (matchRaw != null && !Objects.equals(original,
+                            withOriginalValues(() -> matchRaw.invoke(param.thisObject)))) return;
+                    String value = project(key, field, original);
+                    if (key.equals(identity.get(param.thisObject)) && value != null && !value.equals(original)) {
+                        param.setResult(value);
+                        if (changes.getAndIncrement() < 4)
+                            HostRuntime.log("CONTENT_DISPLAY_PROJECTION_HIT", "field=" + field
+                                + " source=persistent_language_snapshot visual_acceptance_unverified=true");
+                    }
                 } catch (Throwable failure) { reportFailure("model_read", failure); }
                 finally { insideLookup.remove(); }
             }
@@ -169,17 +407,20 @@ final class ContentLanguageDisplayHooks {
         installed++;
     }
 
-    private static void project(XC_MethodHook.MethodHookParam param, Key key, String field) {
-        String original = (String) param.getResult();
+    private static String project(Key key, String field, String original) {
         hits.incrementAndGet();
-        String value = key.source != null ? ContentLanguageRuntime.lookupLibrary(key.catalog, key.source, field, original)
-            : ContentLanguageRuntime.lookup(key.catalog, field, original);
-        if (value != null && !value.equals(original)) {
-            param.setResult(value);
-            if (changes.getAndIncrement() < 4)
-                HostRuntime.log("CONTENT_DISPLAY_PROJECTION_HIT", "field=" + field
-                    + " source=persistent_language_snapshot visual_acceptance_unverified=true");
+        if (key.baseline != null) {
+            int index = field.equals("title") ? 0 : field.equals("artist") ? 1 : field.equals("album") ? 2 : -1;
+            if (index < 0 || !Objects.equals(key.baseline[index], original)
+                    || (key.generation >= 0 && key.generation != ContentLanguageRuntime.projectionGeneration())) return original;
+            String[] values = ContentLanguageRuntime.lookupDisplayFields(key.type, key.catalog, key.source,
+                key.baseline[0], key.baseline[1], key.baseline[2]);
+            return values[index];
         }
+        // A source alias by itself cannot authorize one unedited field from a
+        // partially hand-edited resource. All library displays require the full
+        // raw group above to match one current account/language cache entry.
+        return key.source == null ? ContentLanguageRuntime.lookupResource(key.type, key.catalog, field, original) : original;
     }
 
     private static Method getter(Class<?> owner, String name, Class<?> result) throws Exception {
@@ -201,17 +442,32 @@ final class ContentLanguageDisplayHooks {
         // This audited conversion copies getter results into persistent/parcelable
         // host fields. It must see the originals, or a language switch could leave
         // the previous projection embedded as the next object's supposed original.
-        XposedBridge.hookMethod(fromPlayback, new XC_MethodHook() {
-            @Override protected void beforeHookedMethod(MethodHookParam param) {
-                Integer depth = originalValues.get();
-                originalValues.set(depth == null ? 1 : depth + 1);
-            }
-            @Override protected void afterHookedMethod(MethodHookParam param) {
-                Integer depth = originalValues.get();
-                if (depth == null || depth <= 1) originalValues.remove();
-                else originalValues.set(depth - 1);
-            }
+        guardOriginal(fromPlayback);
+    }
+
+    private static void guardOriginal(Member member) {
+        if (!originalGuards.add(member)) return;
+        XposedBridge.hookMethod(member, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) { enterOriginal(); }
+            @Override protected void afterHookedMethod(MethodHookParam param) { leaveOriginal(); }
         });
+    }
+
+    static boolean originalValuesRequested() {
+        Integer depth = originalValues.get(); return depth != null && depth > 0;
+    }
+    static void enterOriginalValues() { enterOriginal(); }
+    static void leaveOriginalValues() { leaveOriginal(); }
+
+    private static void enterOriginal() {
+        Integer depth = originalValues.get();
+        originalValues.set(depth == null ? 1 : depth + 1);
+    }
+
+    private static void leaveOriginal() {
+        Integer depth = originalValues.get();
+        if (depth == null || depth <= 1) originalValues.remove();
+        else originalValues.set(depth - 1);
     }
 
     /** Inventory/baseline work must never read a previously projected label. */
@@ -240,6 +496,7 @@ final class ContentLanguageDisplayHooks {
         if (!(candidate instanceof String)) return "";
         String id = (String) candidate;
         if (id.isEmpty() || id.length() > 20) return "";
+        if (id.charAt(0) == '0') return "";
         boolean nonzero = false;
         for (int i = 0; i < id.length(); i++) {
             char c = id.charAt(i);
@@ -267,9 +524,11 @@ final class ContentLanguageDisplayHooks {
      * Returns the number of observed model notifications requested, or -1 when
      * unsupported. Off-main-thread calls enqueue a bounded, coalesced main-thread
      * batch. The return value is NOT a count of visible texts actually repainted.
-     * Player/mini-player/MediaSession refresh is not claimed by this operation.
+     * Media3 metadata and known queue adapters receive separate host refresh
+     * requests; neither count proves a visible repaint on a real device.
      */
     static int refresh() {
+        int metadataRequests = ContentLanguageMediaMetadataHooks.refresh();
         final Method notify = notifyChange;
         final Class<?> song = songClass;
         if (notify == null || song == null) return -1;
@@ -278,7 +537,7 @@ final class ContentLanguageDisplayHooks {
             for (int i = observed.size() - 1; i >= 0; i--) {
                 Object current = observed.get(i).get();
                 if (current == null) observed.remove(i);
-                else if (current.getClass() == song) batch.add(current);
+                else if (observedTypes.containsKey(current.getClass())) batch.add(current);
             }
         }
         if (batch.isEmpty() || !refreshPosted.compareAndSet(false, true)) return 0;
@@ -286,12 +545,12 @@ final class ContentLanguageDisplayHooks {
             int requested = 0;
             try {
                 for (Object current : batch) {
-                    try { notify.invoke(current); requested++; }
+                    try { observedTypes.get(current.getClass()).invoke(current); requested++; }
                     catch (Throwable failure) { reportFailure("model_rebind", failure); }
                 }
                 rebindRequests.addAndGet(requested);
                 HostRuntime.log("CONTENT_DISPLAY_REBIND_REQUESTED", "observed_models=" + requested
-                    + " visual_acceptance_unverified=true player_refresh_unimplemented=true");
+                    + " visual_acceptance_unverified=true metadata_refresh_requested=" + metadataRequests);
             } finally { refreshPosted.set(false); }
         };
         if (Looper.myLooper() == Looper.getMainLooper()) action.run();
@@ -305,7 +564,8 @@ final class ContentLanguageDisplayHooks {
     static String diagnostics() {
         return "installed=" + installed + " getter_hits=" + hits.get()
             + " projections=" + changes.get() + " model_notifications=" + rebindRequests.get()
-            + " errors=" + failures.get() + " host_acceptance=unverified";
+            + " errors=" + failures.get() + " host_acceptance=unverified metadata={"
+            + ContentLanguageMediaMetadataHooks.diagnostics() + "}";
     }
 
     private static void reportFailure(String stage, Throwable failure) {

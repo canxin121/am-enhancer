@@ -33,8 +33,17 @@ final class ContentLanguagePanel {
         addNote(activity,body,"同一首歌曲中的曲名、歌手、专辑暂共用此语言。可用语言取决于当前曲库地区的官方支持及实际返回内容；请求成功不代表一定有目标译名。",12);
         addNote(activity,body,"歌词 · 官方译文目标语言",15);
         Spinner translation=selector(activity,body,tags,names,current.getString("lyricTranslationLanguage",""));
-        addNote(activity,body,"实验偏好：歌词最终请求、显示选择和旧离线歌词尚未完成闭环，保存不代表译文已生效。官方素材缺失时保留原文。",12);
-        addNote(activity,body,"歌词原文：保留作品官方原文，不提供不存在的其他原唱文本。译文与原文并列由 Apple Music 自身歌词界面决定。",13);
+        String[] displayTags={"host","on","off"},displayNames={"跟随 Apple 歌词显示开关","显示（仅素材实际可用时）","隐藏"};
+        Spinner translationDisplay=selector(activity,body,displayTags,displayNames,current.getString("lyricTranslationDisplay","host"));
+        addNote(activity,body,"歌词原文脚本",15);
+        String[] scripts={"","Hans","Hant","Latn","Jpan","Kana","Hang","Cyrl","Arab","Deva"};
+        String[] scriptNames={"保留官方原文脚本","简体汉字 · Hans","繁体汉字 · Hant","拉丁字母 · Latn","日文 · Jpan","假名 · Kana","韩文 · Hang","西里尔字母 · Cyrl","阿拉伯字母 · Arab","天城文 · Deva"};
+        Spinner originalScript=selector(activity,body,scripts,scriptNames,current.getString("lyricOriginalScript",""));
+        addNote(activity,body,"歌词注音语言 / 脚本",15);
+        Spinner pronunciation=selector(activity,body,tags,names,current.getString("lyricPronunciationLanguage",""));
+        Spinner pronunciationScript=selector(activity,body,scripts,scriptNames,current.getString("lyricPronunciationScript",""));
+        Spinner pronunciationDisplay=selector(activity,body,displayTags,displayNames,current.getString("lyricPronunciationDisplay","host"));
+        addNote(activity,body,"原文、官方译文和注音分别选择。仅使用此发行版本的官方素材，保留原始时间轴和手工歌词。官方未提供的目标会报告缺失，不自动翻译或伪造同步。已下载音频无需重下；首次取得目标语言仍需联网重建。",12);
         Button rebuild=new Button(activity);rebuild.setText("重建内容语言缓存");
         rebuild.setOnClickListener(v->ContentLanguageRebuildPanel.show(activity));body.addView(rebuild);
         addNote(activity,body,"重建使用已保存的语言选择；请先保存，再打开重建。",12);
@@ -42,8 +51,16 @@ final class ContentLanguagePanel {
             .setView(scroll).setNegativeButton("取消",null).setNeutralButton("恢复跟随官方",null)
             .setPositiveButton("保存",null).create();
         dialog.setOnShowListener(v->{
-            dialog.getButton(-1).setOnClickListener(btn->save(activity,dialog,tags,catalog.getSelectedItemPosition(),translation.getSelectedItemPosition(),onSaved));
-            dialog.getButton(-3).setOnClickListener(btn->{catalog.setSelection(0);translation.setSelection(0);});
+            dialog.getButton(-1).setOnClickListener(btn->{
+                Bundle extra=new Bundle();extra.putString("lyricOriginalScript",scripts[originalScript.getSelectedItemPosition()]);
+                extra.putString("lyricPronunciationLanguage",tags[pronunciation.getSelectedItemPosition()]);
+                extra.putString("lyricPronunciationScript",scripts[pronunciationScript.getSelectedItemPosition()]);
+                extra.putString("lyricTranslationDisplay",displayTags[translationDisplay.getSelectedItemPosition()]);
+                extra.putString("lyricPronunciationDisplay",displayTags[pronunciationDisplay.getSelectedItemPosition()]);
+                save(activity,dialog,tags,catalog.getSelectedItemPosition(),translation.getSelectedItemPosition(),extra,onSaved);
+            });
+            dialog.getButton(-3).setOnClickListener(btn->{catalog.setSelection(0);translation.setSelection(0);originalScript.setSelection(0);
+                pronunciation.setSelection(0);pronunciationScript.setSelection(0);translationDisplay.setSelection(0);pronunciationDisplay.setSelection(0);});
         });
         dialog.show();return dialog;
     }
@@ -62,9 +79,9 @@ final class ContentLanguagePanel {
         view.setPadding(0,(int)(10*activity.getResources().getDisplayMetrics().density),0,(int)(7*activity.getResources().getDisplayMetrics().density));
         body.addView(view);
     }
-    private static void save(Activity activity,AlertDialog dialog,String[] tags,int catalog,int translation,Consumer<Bundle> callback){
+    private static void save(Activity activity,AlertDialog dialog,String[] tags,int catalog,int translation,Bundle extra,Consumer<Bundle> callback){
         if(catalog<0||catalog>=tags.length||translation<0||translation>=tags.length)return;
-        Bundle selected=new Bundle();selected.putString("catalogLanguage",tags[catalog]);selected.putString("lyricTranslationLanguage",tags[translation]);
+        Bundle selected=new Bundle(extra);selected.putString("catalogLanguage",tags[catalog]);selected.putString("lyricTranslationLanguage",tags[translation]);
         dialog.getButton(-1).setEnabled(false);
         UiCalls.run(activity,"contentLanguages",selected,b->{
             dialog.dismiss();callback.accept(b);

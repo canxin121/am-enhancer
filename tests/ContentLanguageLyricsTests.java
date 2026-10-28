@@ -1,0 +1,373 @@
+package cn.cxits.amenhancer;
+
+import android.os.*;
+import android.view.View;
+import com.apple.android.music.model.*;
+import com.apple.android.music.player.viewmodel.PlayerLyricsViewModel;
+import com.apple.android.music.player.fragment.PlayerLyricsViewFragment;
+import com.apple.android.music.ttml.javanative.model.SongInfo;
+import de.robv.android.xposed.XposedBridge;
+import java.io.*;
+import java.lang.reflect.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.atomic.*;
+import org.json.*;
+
+/** Synthetic fixtures exercise production code; these assertions do not validate Apple JNI or LSPosed. */
+public final class ContentLanguageLyricsTests {
+    private static int passed;
+    private static final String ACCOUNT=ContentLanguageCache.digest("synthetic-account-one"),OTHER=ContentLanguageCache.digest("synthetic-account-two");
+    private static final String RAW="<tt xml:lang='en'><body><p begin='0s' end='1s'>Synthetic original</p></body></tt>";
+    private static final String LOCALIZED="<tt xml:lang='en'><body><p begin='0s' end='1s'>Synthetic original</p></body><metadata>Synthetic localization</metadata></tt>";
+    private static void check(boolean value,String message){if(!value)throw new AssertionError(message);passed++;}
+    private static void equal(Object expected,Object actual,String message){check(Objects.equals(expected,actual),message+" expected="+expected+" actual="+actual);}
+    interface Run{void go()throws Exception;}
+    private static void fails(Class<?> type,Run body,String message)throws Exception{try{body.go();throw new AssertionError(message);}catch(Exception e){check(type.isInstance(e),message+" wrong exception "+e);}}
+    private static ContentLanguageLyricsPolicy.Selection selection(){return new ContentLanguageLyricsPolicy.Selection("fr-FR","Latn","en-US","Latn","host","host");}
+    private static ContentLanguageCache.Item item(){return new ContentLanguageCache.Item("library:91","123","",true,false,"Original title","Original artist","Original album");}
+    private static ContentLanguageLyricsCache.Record record(String account,String selection,ContentLanguageCache.Item item,String storefront,String raw,String localized){
+        return new ContentLanguageLyricsCache.Record(account,selection,item,storefront,raw,localized,"lyric-123","fr","en-Latn","en-Latn","Latn","AVAILABLE","AVAILABLE","AVAILABLE");
+    }
+    private static void policy()throws Exception{
+        Locale before=Locale.getDefault();
+        equal("zh-Hant",ContentLanguageLyricsPolicy.language("zh-hant"),"canonical lyric tag");
+        equal("Latn",ContentLanguageLyricsPolicy.script("latn"),"canonical script");
+        equal("fr",ContentLanguageLyricsPolicy.matchLanguage("fr-FR",Arrays.asList("fr")),"bare advertised language allowed");
+        equal("",ContentLanguageLyricsPolicy.matchLanguage("en-US",Arrays.asList("en-GB")),"different regional language not invented");
+        equal("",ContentLanguageLyricsPolicy.matchLanguage("zh-Hant",Arrays.asList("zh","zh-Hans")),"script not collapsed");
+        equal("en-US",ContentLanguageLyricsPolicy.matchLanguage("en-US",Arrays.asList("en","en-US")),"exact before bare");
+        equal("zh-Hant",ContentLanguageLyricsPolicy.matchScript("Hant",Arrays.asList("zh-Hans","zh-Hant")),"native script name retained");
+        equal("",ContentLanguageLyricsPolicy.matchScript("Latn",Arrays.asList("en-Latn","ja-Latn")),"ambiguous script unavailable");
+        equal("en-Latn",ContentLanguageLyricsPolicy.matchPronunciation(selection(),Arrays.asList("en-Latn","ja-Latn")),"pronunciation target independent");
+        ContentLanguageLyricsPolicy.Selection off=new ContentLanguageLyricsPolicy.Selection("fr-FR","Latn","en-US","Latn","off","host");
+        equal(selection().key(),off.key(),"display switch preserves acquisition namespace");
+        check(!selection().configurationKey().equals(off.configurationKey()),"display intent independent of targets");
+        equal("fr-FR",off.translation,"display off preserves acquisition target");
+        equal(before,Locale.getDefault(),"no global Locale mutation");
+        fails(IllegalArgumentException.class,()->ContentLanguageLyricsPolicy.language("en_US"),"reject malformed language");
+        fails(IllegalArgumentException.class,()->ContentLanguageLyricsPolicy.script("../../"),"reject malformed script");
+        fails(IllegalArgumentException.class,()->ContentLanguageLyricsPolicy.display("yes"),"reject vague display mode");
+    }
+    private static void disk(Path root)throws Exception{
+        Path path=root.resolve("disk");String key=selection().key();ContentLanguageCache.Item item=item();
+        ContentLanguageLyricsCache.Record first=record(ACCOUNT,key,item,"us",RAW,LOCALIZED);
+        try(ContentLanguageLyricsCache.Store store=new ContentLanguageLyricsCache.Store(path.toFile(),1024*1024)){
+            store.commit(first,()->true);
+            Map<String,ContentLanguageLyricsCache.Reference> index=store.index(ACCOUNT,key,()->true);
+            equal(1,index.size(),"index populated");ContentLanguageLyricsCache.Record cold=store.read(index.values().iterator().next(),()->true);
+            equal(RAW,cold.ttml,"original document byte-equivalent");equal(LOCALIZED,cold.localizations,"localizations document byte-equivalent");
+            check(cold.downloaded,"downloaded record retained");equal("lyric-123",cold.lyricsId,"official lyric identity retained");
+            equal(0,store.index(OTHER,key,()->true).size(),"account isolation");
+            equal(0,store.index(ACCOUNT,ContentLanguageCache.digest("other-selection"),()->true).size(),"selection isolation");
+            ContentLanguageCache.Item changed=new ContentLanguageCache.Item("library:91","123","",true,false,"Edited title","Original artist","Original album");
+            check(!cold.accepts(changed),"changed tags not adopted as trusted baseline");
+            ContentLanguageCache.Item nonDownload=new ContentLanguageCache.Item("library:91","123","",false,false,"Original title","Original artist","Original album");
+            check(store.commit(record(ACCOUNT,key,nonDownload,"us",RAW,LOCALIZED),()->true).downloaded,"incremental request cannot demote offline pin");
+            AtomicInteger calls=new AtomicInteger();
+            fails(ContentLanguageLyricsCache.CancelledException.class,()->store.commit(record(ACCOUNT,key,item,"us",RAW+" new",LOCALIZED),()->calls.incrementAndGet()<3),"cancellation before publication");
+            equal(RAW,store.read(index.values().iterator().next(),()->true).ttml,"cancel keeps previous group");
+            Path stage=path.resolve(ACCOUNT).resolve(key).resolve(first.key()+".stage");Files.createDirectories(stage);Files.write(stage.resolve("block"),"fixture".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            fails(IOException.class,()->store.commit(record(ACCOUNT,key,item,"us",RAW+" replacement",LOCALIZED),()->true),"real stage I/O failure");
+            equal(RAW,store.read(index.values().iterator().next(),()->true).ttml,"stage failure retains old docs");
+            Files.delete(stage.resolve("block"));Files.delete(stage);
+            store.commit(record(ACCOUNT,key,item,"jp",RAW,LOCALIZED),()->true);store.commit(record(ACCOUNT,key,item,"gb",RAW,LOCALIZED),()->true);
+            equal(0,store.index(ACCOUNT,key,()->true).size(),"three storefront conflicts remain excluded");
+            store.revoke(ACCOUNT,key,item.sourceId,()->true);equal(0,store.index(ACCOUNT,key,()->true).size(),"revoke changed mapping across storefronts");
+            store.commit(first,()->true);
+        }
+        try(ContentLanguageLyricsCache.Store reopened=new ContentLanguageLyricsCache.Store(path.toFile(),1024*1024)){
+            ContentLanguageLyricsCache.Reference ref=reopened.index(ACCOUNT,key,()->true).values().iterator().next();
+            equal(RAW,reopened.read(ref,()->true).ttml,"cold restart offline documents");
+            Path file=path.resolve(ACCOUNT).resolve(key).resolve(first.key()+".lyrics");byte[] bytes=Files.readAllBytes(file);bytes[bytes.length-1]^=1;Files.write(file,bytes);
+            equal(0,reopened.index(ACCOUNT,key,()->true).size(),"corruption fails closed for damaged resource");
+            equal(1,reopened.corruptRecords(),"corruption reported separately");
+            fails(IOException.class,()->reopened.read(ref,()->true),"old reference cannot read corrupt payload");
+            reopened.commit(first,()->true);equal(1,reopened.index(ACCOUNT,key,()->true).size(),"verified rebuild repairs damaged own record");
+            equal(0,reopened.corruptRecords(),"repair removes corruption count after rescan");
+            ContentLanguageCache.Item cloud=new ContentLanguageCache.Item("cloud:i.abc","123","",false,false,"Original title","Original artist","Original album");
+            ContentLanguageCache.Item catalog=new ContentLanguageCache.Item("catalog:songs:123","123","",false,false,"Original title","Original artist","Original album");
+            ContentLanguageCache.Item cache=new ContentLanguageCache.Item("cache:songs:123","123","",false,false,"Original title","Original artist","Original album");
+            for(ContentLanguageCache.Item source:Arrays.asList(cloud,catalog,cache))reopened.commit(record(ACCOUNT,key,source,"us",RAW,LOCALIZED),()->true);
+            reopened.commit(record(OTHER,key,item,"us",RAW,LOCALIZED),()->true);
+            String otherSelection=ContentLanguageCache.digest("other-reconcile-selection");reopened.commit(record(ACCOUNT,otherSelection,item,"us",RAW,LOCALIZED),()->true);
+            long retainedBytes=reopened.bytes();byte[] exactBefore=Files.readAllBytes(file);
+            reopened.reconcileInventory(ACCOUNT,key,Collections.singleton(item.sourceId),()->true);
+            equal(3,reopened.index(ACCOUNT,key,()->true).size(),"complete inventory withdraws only absent cloud alias");
+            equal(Collections.singleton(cloud.sourceId),reopened.retainedSources(ACCOUNT,key,()->true),"withdrawn cloud data retained without permission to project");
+            equal(1,reopened.index(OTHER,key,()->true).size(),"inventory withdrawal isolated by account");
+            equal(1,reopened.index(ACCOUNT,otherSelection,()->true).size(),"inventory withdrawal isolated by selection");
+            fails(ContentLanguageLyricsCache.CancelledException.class,()->reopened.reconcileInventory(ACCOUNT,key,Collections.emptySet(),()->false),"cancelled inventory cannot withdraw active aliases");
+            equal(3,reopened.index(ACCOUNT,key,()->true).size(),"cancel before inventory mutation retains aliases");
+            reopened.reconcileInventory(ACCOUNT,key,Collections.emptySet(),()->true);
+            equal(2,reopened.index(ACCOUNT,key,()->true).size(),"catalog and recognized cache sources survive library reconciliation");
+            equal(retainedBytes,reopened.bytes(),"withdrawing alias keeps offline capacity reserved");
+            check(Arrays.equals(exactBefore,Files.readAllBytes(file.resolveSibling(first.key()+".retained"))),"withdrawal preserves exact official document bytes");
+            fails(IOException.class,()->reopened.read(ref,()->true),"old reference cannot bypass durable alias withdrawal");
+        }
+        try(ContentLanguageLyricsCache.Store restarted=new ContentLanguageLyricsCache.Store(path.toFile(),1024*1024)){
+            equal(2,restarted.index(ACCOUNT,key,()->true).size(),"cold restart cannot resurrect withdrawn library aliases");
+            check(restarted.retainedSources(ACCOUNT,key,()->true).contains(item.sourceId),"withdrawn source persists across restart");
+            restarted.commit(first,()->true);
+            equal(3,restarted.index(ACCOUNT,key,()->true).size(),"fresh trusted source result can reestablish its alias");
+            check(!restarted.retainedSources(ACCOUNT,key,()->true).contains(item.sourceId),"fresh trusted result reclaims its own retained group");
+        }
+        try(ContentLanguageLyricsCache.Store tiny=new ContentLanguageLyricsCache.Store(root.resolve("tiny").toFile(),64)){
+            fails(ContentLanguageLyricsCache.SpaceException.class,()->tiny.commit(first,()->true),"quota explicit failure");
+            equal(0,tiny.index(ACCOUNT,key,()->true).size(),"quota never claims offline result");
+        }
+    }
+    private static void nativeBoundary()throws Exception{
+        check(ContentLanguageLyricsNative.supportsCatalog("9223372036854775807"),"host signed-long catalog upper bound accepted");
+        check(!ContentLanguageLyricsNative.supportsCatalog("9223372036854775808"),"catalog overflow cannot be relabeled through native signed-long ABI");
+        check(!ContentLanguageLyricsNative.supportsCatalog("0123"),"noncanonical lyric identity rejected");
+        ContentLanguageLyricsNative api=new ContentLanguageLyricsNative(ContentLanguageLyricsTests.class.getClassLoader());
+        try(ContentLanguageLyricsNative.Parsed parsed=api.parse(RAW,"123",77,"official-lyric-id")){
+            ContentLanguageLyricsNative.Choice selected=api.select(parsed.song,selection());
+            check(selected.complete(),"actual native selections accepted");equal("fr",selected.translation,"available translated language used");
+            equal("en-Latn",selected.script,"actual script key selected");equal("en-Latn",selected.pronunciation,"actual pronunciation key selected");
+            equal(77L,ContentLanguageLyricsNative.call(parsed.song,"getQueueId"),"queue supplied without timing changes");
+            equal(123L,ContentLanguageLyricsNative.call(parsed.song,"getAdamId"),"parser identity attached after trusted response");
+            String unchanged=api.timeline(parsed.song);api.select(parsed.song,new ContentLanguageLyricsPolicy.Selection("fr","Hant","en","Latn","off","off"));
+            equal(unchanged,api.timeline(parsed.song),"display selections preserve original clocks");
+        }
+        try(ContentLanguageLyricsNative.Parsed parsed=api.parse(RAW+" missing","123",0,"")){
+            ContentLanguageLyricsNative.Choice selected=api.select(parsed.song,selection());
+            equal("OFFICIAL_UNAVAILABLE",selected.translationStatus,"missing official translation stays missing");
+            equal(0,((SongInfo.SongInfoNative)parsed.song).translationSets,"not call setter for absent translation");
+        }
+        try(ContentLanguageLyricsNative.Parsed parsed=api.parse(RAW+" reject","123",0,"")){
+            ContentLanguageLyricsNative.Choice selected=api.select(parsed.song,selection());
+            equal("SELECTION_REJECTED",selected.translationStatus,"setter rejection is not success");
+        }
+        fails(IllegalStateException.class,()->api.parse(RAW+" embedded-wrong","123",0,""),"embedded other song rejected");
+        fails(IllegalArgumentException.class,()->api.parse("<!DOCTYPE tt>"+RAW,"123",0,""),"external declarations rejected");
+        fails(IllegalArgumentException.class,()->api.parse("<!ENTITY ext 'secret'>"+RAW,"123",0,""),"entity declaration rejected");
+    }
+    private static void clearDisk(Path root)throws Exception{
+        Path path=root.resolve("clear-disk");String key=selection().key(),otherKey=ContentLanguageCache.digest("other-clear-selection");
+        ContentLanguageCache.Item library=item(),catalog=new ContentLanguageCache.Item("catalog:songs:123","123","",false,false,"Original title","Original artist","Original album");
+        ContentLanguageLyricsCache.Record first=record(ACCOUNT,key,library,"us",RAW,LOCALIZED),second=record(ACCOUNT,key,catalog,"us",RAW,LOCALIZED);
+        Path namespace=path.resolve(ACCOUNT).resolve(key),otherStage=path.resolve(OTHER).resolve(key).resolve(ContentLanguageCache.digest("other-stage")+".stage");
+        Path apple=root.resolve("synthetic-Apple-offline-original.ttml"),audio=root.resolve("synthetic-download-audio");
+        Files.write(apple,RAW.getBytes(java.nio.charset.StandardCharsets.UTF_8));Files.write(audio,new byte[]{1,2,3});
+        try(ContentLanguageLyricsCache.Store store=new ContentLanguageLyricsCache.Store(path.toFile(),1024*1024,false)){
+            store.commit(first,()->true);store.reconcileInventory(ACCOUNT,key,Collections.emptySet(),()->true);store.commit(second,()->true);
+            store.commit(record(OTHER,key,library,"us",RAW,LOCALIZED),()->true);store.commit(record(ACCOUNT,otherKey,library,"us",RAW,LOCALIZED),()->true);
+            Path stage=namespace.resolve(ContentLanguageCache.digest("selected-stage")+".stage"),provenance=namespace.resolve("provenance.key"),unknown=namespace.resolve("unknown.txt");
+            Files.write(stage,new byte[]{4,5});Files.write(otherStage,new byte[]{6,7});Files.write(provenance,new byte[]{8,9});Files.write(unknown,new byte[]{10});
+            Path nested=namespace.resolve("unrelated");Files.createDirectories(nested);Path nestedKnown=nested.resolve(first.key()+".lyrics");Files.write(nestedKnown,new byte[]{11});
+            fails(ContentLanguageLyricsCache.CancelledException.class,()->store.clearSelected(ACCOUNT,key,()->false),"cancelled clear cannot remove selected namespace");
+            equal(1,store.index(ACCOUNT,key,()->true).size(),"cancelled clear preserves active group");
+            check(Files.isRegularFile(namespace.resolve(first.key()+".retained")),"cancelled clear preserves retained offline group");
+            ContentLanguageLyricsCache.ClearResult result=store.clearSelected(ACCOUNT,key,()->true);
+            equal(3L,result.removedFiles,"clear includes active, retained, and selected staging files");check(result.removedBytes>0,"clear reports actual released bytes");
+            equal(0L,result.remainingFiles,"clear verifies zero remaining generated files");equal(0L,result.remainingBytes,"clear verifies zero selected retained bytes");
+            equal(1,store.index(OTHER,key,()->true).size(),"clear leaves other account records");equal(1,store.index(ACCOUNT,otherKey,()->true).size(),"clear leaves other language records");
+            check(Files.isRegularFile(otherStage),"clear leaves other account staging file");check(Files.isRegularFile(provenance),"clear never deletes provenance key");
+            check(Files.isRegularFile(unknown)&&Files.isRegularFile(nestedKnown),"clear neither deletes unknown files nor recurses into directories");
+            check(Arrays.equals(RAW.getBytes(java.nio.charset.StandardCharsets.UTF_8),Files.readAllBytes(apple)),"clear cannot touch Apple original offline file");
+            check(Arrays.equals(new byte[]{1,2,3},Files.readAllBytes(audio)),"clear cannot touch downloaded audio");check(store.bytes()>0,"global space still counts retained other namespaces");
+            store.commit(first,()->true);store.commit(second,()->true);
+            Path blocker=namespace.resolve(ContentLanguageCache.digest("nonregular")+".lyrics");Files.createDirectories(blocker);Path keep=blocker.resolve("untouched");Files.write(keep,new byte[]{12});
+            try{store.clearSelected(ACCOUNT,key,()->true);throw new AssertionError("nonregular entry must report partial clear");}
+            catch(ContentLanguageLyricsCache.ClearException partial){equal(2L,partial.result.removedFiles,"partial clear reports successfully removed groups");equal(1L,partial.result.remainingFiles,"partial clear reports blocked entry");equal(-1L,partial.result.remainingBytes,"unmeasurable blocked entry never reports zero bytes");}
+            check(Files.isRegularFile(keep),"partial clear never recursively removes suspicious entry");Files.delete(keep);Files.delete(blocker);
+            store.commit(first,()->true);store.commit(second,()->true);
+            Path earlier=namespace.resolve((first.key().compareTo(second.key())<0?first.key():second.key())+".lyrics");
+            try{store.clearSelected(ACCOUNT,key,()->Files.exists(earlier));throw new AssertionError("mid-clear cancellation must be reported");}
+            catch(ContentLanguageLyricsCache.CancelledException cancelled){check(cancelled.clearing!=null,"cancelled clear supplies partial statistics");equal(1L,cancelled.clearing.removedFiles,"cancel stops immediately after first deletion");equal(1L,cancelled.clearing.remainingFiles,"cancel preserves remaining selected file");}
+            ContentLanguageLyricsCache.ClearResult retry=store.clearSelected(ACCOUNT,key,()->true);equal(1L,retry.removedFiles,"clear retry removes only remaining file");equal(0L,retry.remainingFiles,"clear retry verified complete");
+        }
+        try(ContentLanguageLyricsCache.Store cold=new ContentLanguageLyricsCache.Store(path.toFile(),1024*1024,false)){
+            equal(0,cold.index(ACCOUNT,key,()->true).size(),"cold restart cannot resurrect cleared active records");equal(0,cold.retainedSources(ACCOUNT,key,()->true).size(),"cold restart cannot resurrect cleared retained records");
+            equal(1,cold.index(OTHER,key,()->true).size(),"other account survives clear and cold restart");check(Files.isRegularFile(otherStage),"clear-only opening does not recover stages in other namespaces");
+        }
+    }
+    private static Bundle config(long rev,String translation,String display){
+        Bundle b=new Bundle();b.putLong("revision",rev);b.putString("lyricTranslationLanguage",translation);b.putString("lyricOriginalScript","Latn");
+        b.putString("lyricPronunciationLanguage","en-US");b.putString("lyricPronunciationScript","Latn");b.putString("lyricTranslationDisplay",display);b.putString("lyricPronunciationDisplay","host");
+        Bundle outer=new Bundle();outer.putBundle("contentLanguages",b);return outer;
+    }
+    private static void response(String token,String id,String type,String raw,String localized){
+        JSONObject a=new JSONObject().put("ttml",raw).put("ttmlLocalizations",localized).put("playParams",new JSONObject().put("id","official-lyric-id"));
+        JSONObject.documents.put(token,new JSONObject().put("data",new JSONArray().put(new JSONObject().put("id",id).put("type",type).put("attributes",a))));
+    }
+    private static void drainUntil(java.util.function.BooleanSupplier done)throws Exception{
+        long until=System.nanoTime()+3_000_000_000L;while(!done.getAsBoolean()&&System.nanoTime()<until){Handler.drain();Thread.sleep(5);}Handler.drain();check(done.getAsBoolean(),"asynchronous lyric read completed");
+    }
+    private static void hooks(Path root)throws Exception{
+        ContentLanguageLyricsHooks.install(ContentLanguageLyricsTests.class.getClassLoader());
+        check(XposedBridge.hooks.size()==16,"sixteen actual hook callbacks installed");
+        ContentLanguageLyricsHooks.onConfig(config(1,"fr-FR","host"));check(ContentLanguageLyricsHooks.enabled(),"lyric targets independent");
+        Path path=root.resolve("runtime");ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,10);
+        ContentLanguageHostSource source=new ContentLanguageHostSource();response("good","123","syllable-lyrics",RAW,LOCALIZED);
+        ContentLanguageCache.Ticket ticket=new ContentLanguageCache.Ticket(ACCOUNT,"en-US",1,"lyric-test");
+        ContentLanguageCache.Item item=item();
+        equal(ContentLanguageCache.Outcome.WAITING_NETWORK,ContentLanguageLyricsHooks.rebuild(source,item,false,false,t->true,ticket),"never obtained target waits offline");
+        equal(0,source.calls,"no acquisition when offline");
+        equal(ContentLanguageCache.Outcome.VERIFIED,ContentLanguageLyricsHooks.rebuild(source,item,false,true,t->true,ticket),"native-validated material cached");
+        check(source.path.contains("l%5Blyrics%5D=fr-FR"),"dedicated translation request");
+        check(source.path.contains("l%5Bscript%5D=en-Latn"),"script follows inspected original language");
+        check(source.path.contains("extend=ttmlLocalizations"),"localization document requested");
+        int calls=source.calls;
+        equal(ContentLanguageCache.Outcome.VERIFIED,ContentLanguageLyricsHooks.rebuild(source,item,false,false,t->true,ticket),"offline cache revalidated without network");
+        equal(calls,source.calls,"offline reuse makes zero network calls");
+        Song song=new Song();PlayerLyricsViewModel vm=new PlayerLyricsViewModel();PlayerLyricsViewFragment fragment=new PlayerLyricsViewFragment(vm);
+        Method load=PlayerLyricsViewModel.class.getMethod("loadLyrics",PlaybackItem.class),update=PlayerLyricsViewFragment.class.getMethod("R2",SongInfo.SongInfoPtr.class);
+        vm.lyrics.listener=value->{try{SongInfo.SongInfoPtr ptr=(SongInfo.SongInfoPtr)((kotlin.Pair<?,?>)value).getFirst();XposedBridge.invoke(update,fragment,ptr);}catch(Exception e){throw new RuntimeException(e);}};
+        XposedBridge.invoke(load,vm,song);drainUntil(()->vm.mapped>0);
+        equal(0,vm.originalLoads,"cached reader replaces original stale-file path");
+        SongInfo.SongInfoPtr ptr=(SongInfo.SongInfoPtr)((kotlin.Pair<?,?>)vm.lyrics.value).getFirst();
+        equal("fr",ptr.get().translation,"actual parsed translation selected");equal("en-Latn",ptr.get().script,"original script selected independently");
+        check(Boolean.TRUE.equals(vm.translationAvailable.value),"native availability repairs system-equals-source branch");
+        check(fragment.i0.d&&fragment.i0.e,"fragment adapter rebound for selected material");equal(View.VISIBLE,fragment.g0.j0.visibility,"native translation control availability restored");
+        check(fragment.a.a0&&fragment.a.b0,"host menu receives true parser availability");check(fragment.i0.a.notifications>0,"adapter gets explicit rebind request");
+        check(Boolean.TRUE.equals(XposedBridge.invoke(PlayerLyricsViewFragment.class.getMethod("G2",SongInfo.SongInfoPtr.class),fragment,ptr)),"display predicate uses verified selected material");
+        com.apple.android.music.lyrics.StaticLyricsFragment staticPage=new com.apple.android.music.lyrics.StaticLyricsFragment(vm,song);staticPage.other=new PlayerLyricsViewModel();
+        Method staticUpdate=com.apple.android.music.lyrics.StaticLyricsFragment.class.getDeclaredMethod("w1",com.apple.android.music.lyrics.StaticLyricsFragment.class,SongInfo.SongInfoPtr.class);
+        Method staticBind=com.apple.android.music.lyrics.a.class.getDeclaredMethod("p",androidx.recyclerview.widget.RecyclerView.D.class,int.class);
+        Method staticMenu=com.apple.android.music.lyrics.StaticLyricsFragment.class.getDeclaredMethod("onPrepareOptionsMenu",android.view.Menu.class);
+        XposedBridge.invoke(staticUpdate,null,staticPage,ptr);equal("fr",ptr.get().translation,"static page keeps actual selected target");
+        check(staticPage.g.translations!=null,"static page receives official native translated lines");equal("en-US",vm.getCurrentSystemLyricsLanguage(),"custom getter target never escapes static binding scope");
+        equal("en-US",staticPage.otherTarget,"nested unrelated ViewModel not localized");
+        android.view.Menu menu=new android.view.Menu();XposedBridge.invoke(staticMenu,staticPage,menu);check(menu.visible,"static menu reflects requested native availability");
+        XposedBridge.invoke(staticBind,staticPage.e,new androidx.recyclerview.widget.RecyclerView.D(),1);check(staticPage.e.boundTranslation,"static row uses host display switch");
+        staticPage.fail=true;fails(IllegalStateException.class,()->XposedBridge.invoke(staticUpdate,null,staticPage,ptr),"static host exception propagated");staticPage.fail=false;
+        equal("en-US",vm.getCurrentSystemLyricsLanguage(),"exception closes static target scope");
+        Method untimed=PlayerLyricsViewFragment.class.getDeclaredMethod("N2",SongInfo.SongInfoPtr.class,boolean.class);
+        XposedBridge.invoke(untimed,fragment,ptr,true);
+        com.apple.android.music.player.M textAdapter=(com.apple.android.music.player.M)fragment.g0.Y.getAdapter();
+        check(textAdapter.e.toString().contains("translated first"),"untimed body shows native translated lines");
+        equal(0,com.apple.android.music.utils.AppSharedPreferences.writes,"read projections never write Apple preferences");
+        com.apple.android.music.utils.AppSharedPreferences.setLyricsTranslationSelected(false);Handler.drain();
+        check(!textAdapter.e.toString().contains("translated first"),"host hide control refreshes untimed body");
+        Method setValue=androidx.lifecycle.MutableLiveData.class.getMethod("setValue",Object.class),buildMap=PlayerLyricsViewModel.class.getMethod("buildTimeRangeToLyricsMap",SongInfo.SongInfoPtr.class);
+        SongInfo.SongInfoNative lateSong=new SongInfo.SongInfoNative(RAW);lateSong.setAdamId(123);lateSong.setQueueId(7);SongInfo.SongInfoPtr late=new SongInfo.SongInfoPtr(lateSong);
+        Object accepted=vm.lyrics.value;int acceptedMap=vm.mapped;
+        XposedBridge.invoke(setValue,vm.lyrics,new kotlin.Pair<>(late,null));equal(accepted,vm.lyrics.value,"late same-song host result cannot replace rebuilt document");
+        XposedBridge.invoke(setValue,vm.lyrics,new kotlin.Pair<>(null,new IOException("synthetic previous request failed")));equal(accepted,vm.lyrics.value,"late previous request error cannot erase selected lyrics");
+        XposedBridge.invoke(buildMap,vm,late);equal(acceptedMap,vm.mapped,"late host result cannot overwrite current timeline map");
+        androidx.lifecycle.MutableLiveData unrelated=new androidx.lifecycle.MutableLiveData(null);XposedBridge.invoke(setValue,unrelated,"unrelated");equal("unrelated",unrelated.value,"other LiveData untouched");
+        Song secondSong=new Song();secondSong.queue=8;PlayerLyricsViewModel secondVm=new PlayerLyricsViewModel();XposedBridge.invoke(load,secondVm,secondSong);
+        drainUntil(()->secondVm.mapped>0);SongInfo.SongInfoPtr secondPtr=(SongInfo.SongInfoPtr)((kotlin.Pair<?,?>)secondVm.lyrics.value).getFirst();
+        equal(8L,secondPtr.get().getQueueId(),"second ViewModel keeps its own queue identity");
+        equal(null,ContentLanguageLyricsHooks.trustedNative(vm,secondPtr),"other ViewModel cannot borrow current pointer projection");
+        equal(null,ContentLanguageLyricsHooks.trustedNative(secondVm,ptr),"same song pointer cannot cross ViewModel ownership");
+        int secondMapped=secondVm.mapped;secondSong.queue=9;ContentLanguageLyricsHooks.refreshIfNeeded(secondVm,secondSong);drainUntil(()->secondVm.mapped>secondMapped);
+        equal(9L,((SongInfo.SongInfoPtr)((kotlin.Pair<?,?>)secondVm.lyrics.value).getFirst()).get().getQueueId(),"static resume detects reused song with new queue identity");
+        equal(null,ContentLanguageLyricsHooks.trustedNative(secondVm,secondPtr),"old queue pointer cannot be reassociated with reused owner");
+        XposedBridge.invoke(PlayerLyricsViewModel.class.getMethod("onCleared"),secondVm);
+        vm.translationSelected.value=false;
+        check(Boolean.FALSE.equals(XposedBridge.invoke(PlayerLyricsViewFragment.class.getMethod("G2",SongInfo.SongInfoPtr.class),fragment,ptr)),"host user's hide control remains effective");vm.translationSelected.value=true;
+        String acquisition=ContentLanguageLyricsHooks.selectionKey();
+        ContentLanguageLyricsHooks.onConfig(config(2,"fr-FR","on"));equal(acquisition,ContentLanguageLyricsHooks.selectionKey(),"show switch keeps disk namespace");
+        vm.translationSelected.value=false;int oldMap=vm.mapped;XposedBridge.invoke(load,vm,song);final int beforeShow=oldMap;drainUntil(()->vm.mapped>beforeShow);
+        check(fragment.i0.d,"module show preference independent of acquisition target");equal(false,vm.translationSelected.value,"module show does not write Apple preference");
+        SongInfo.SongInfoPtr shown=(SongInfo.SongInfoPtr)((kotlin.Pair<?,?>)vm.lyrics.value).getFirst();XposedBridge.invoke(staticUpdate,null,staticPage,shown);
+        XposedBridge.invoke(staticBind,staticPage.e,new androidx.recyclerview.widget.RecyclerView.D(),1);check(staticPage.e.boundTranslation,"static forced-show is local to verified row");
+        equal(false,com.apple.android.music.utils.AppSharedPreferences.isLyricsTranslationSelected(),"static display scope never changes global preference getter");
+        ContentLanguageLyricsHooks.onConfig(config(3,"fr-FR","off"));oldMap=vm.mapped;XposedBridge.invoke(load,vm,song);final int beforeHide=oldMap;drainUntil(()->vm.mapped>beforeHide);
+        check(!fragment.i0.d,"module hide preference applied to actual adapter");equal(acquisition,ContentLanguageLyricsHooks.selectionKey(),"hide switch keeps offline material");
+        SongInfo.SongInfoPtr hidden=(SongInfo.SongInfoPtr)((kotlin.Pair<?,?>)vm.lyrics.value).getFirst();XposedBridge.invoke(staticUpdate,null,staticPage,hidden);
+        XposedBridge.invoke(staticBind,staticPage.e,new androidx.recyclerview.widget.RecyclerView.D(),1);check(!staticPage.e.boundTranslation,"static hide preference independent of native target");
+        equal(1,com.apple.android.music.utils.AppSharedPreferences.writes,"only explicit host test toggle wrote preference");
+        ContentLanguageLyricsHooks.onConfig(config(4,"fr-FR","host"));vm.translationSelected.value=true;
+        oldMap=vm.mapped;XposedBridge.invoke(load,vm,song);final int beforeHost=oldMap;drainUntil(()->vm.mapped>beforeHost);
+        check(fragment.i0.d,"follow host restored without acquisition");
+        int mapped=vm.mapped;song.id="999";XposedBridge.invoke(load,vm,song);equal(1,vm.originalLoads,"reused object other song not projected");equal(mapped,vm.mapped,"no old song pointer published for new identity");
+        song.id="123";song.custom=true;XposedBridge.invoke(load,vm,song);equal(2,vm.originalLoads,"manual lyrics preserved");song.custom=false;
+        XposedBridge.invoke(setValue,vm.lyrics,new kotlin.Pair<>(null,null));check(vm.lyrics.value instanceof kotlin.Pair,"custom lyric result path is not blocked by previous owner");
+        song.title="User edited";XposedBridge.invoke(load,vm,song);equal(3,vm.originalLoads,"edited baseline not overridden");song.title="Original title";
+        response("wrong","999","syllable-lyrics",RAW,LOCALIZED);source.response="wrong";
+        equal(ContentLanguageCache.Outcome.UNMATCHED,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"wrong release refused");
+        source.response="wrongtype";response("wrongtype","123","lyrics",RAW,LOCALIZED);
+        equal(ContentLanguageCache.Outcome.UNMATCHED,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"unexpected resource type refused");
+        source.response="clock";response("clock","123","syllable-lyrics",RAW,LOCALIZED+" changed-clock");
+        equal(ContentLanguageCache.Outcome.UNMATCHED,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"different localization timeline refused");
+        source.response="missing";response("missing","123","syllable-lyrics",RAW+" missing",LOCALIZED+" missing");
+        equal(ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"no translation reports material gap");
+        int afterMissing=source.calls;
+        equal(ContentLanguageCache.Outcome.VERIFIED,ContentLanguageLyricsHooks.rebuild(source,item,false,false,t->true,ticket),"new negative result retains valid offline target group");
+        equal(afterMissing,source.calls,"retained target remains offline");
+        source.response="good";
+        PlayerLyricsViewModel closing=new PlayerLyricsViewModel();
+        com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.entered=new java.util.concurrent.CountDownLatch(1);
+        com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.release=new java.util.concurrent.CountDownLatch(1);
+        XposedBridge.invoke(load,closing,new Song());
+        check(com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.entered.await(1,java.util.concurrent.TimeUnit.SECONDS),"module parser entered on worker");
+        XposedBridge.invoke(PlayerLyricsViewModel.class.getMethod("onCleared"),closing);
+        SongInfo.SongInfoPtr previousPointer=com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.last;
+        com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.release.countDown();
+        drainUntil(()->com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.last!=previousPointer&&com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.last.dead);
+        equal(null,closing.lyrics.value,"cleared VM receives no delayed native pointer");
+        com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.entered=null;com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.release=null;
+        PlayerLyricsViewModel publicationRace=new PlayerLyricsViewModel();java.util.concurrent.atomic.AtomicReference<SongInfo.SongInfoPtr> refused=new java.util.concurrent.atomic.AtomicReference<>();
+        publicationRace.lyrics.beforeSet=value->{refused.set((SongInfo.SongInfoPtr)((kotlin.Pair<?,?>)value).getFirst());ContentLanguageLyricsHooks.invalidateAccount();};
+        XposedBridge.invoke(load,publicationRace,new Song());drainUntil(()->refused.get()!=null);
+        equal(null,publicationRace.lyrics.value,"account invalidated at setter boundary cannot receive pending document");
+        check(refused.get().dead,"native ownership retained and released when publication hook rejects delivery");
+        ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,10);
+        AtomicBoolean current=new AtomicBoolean(true);source.afterRead=()->current.set(false);
+        fails(ContentLanguageLyricsCache.CancelledException.class,()->ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->current.get(),ticket),"cancel after async response rejects stale result");source.afterRead=null;
+        source.auth=true;equal(ContentLanguageCache.Outcome.AUTH_REQUIRED,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"auth need is separate");source.auth=false;
+        source.missing=true;equal(ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"missing official resource truthful");source.missing=false;
+        ContentLanguageLyricsHooks.invalidateAccount();ContentLanguageRuntime.generation=11;
+        ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,10);
+        Field active=ContentLanguageLyricsHooks.class.getDeclaredField("active");active.setAccessible(true);equal(0,((Map<?,?>)active.get(null)).size(),"stale runtime epoch cannot republish account");
+        ContentLanguageLyricsHooks.ready(path.toFile(),OTHER,11);equal(0,((Map<?,?>)active.get(null)).size(),"new account does not inherit prior documents");
+        ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,11);equal(1,((Map<?,?>)active.get(null)).size(),"cold index reload restores prior account only");
+        fails(ContentLanguageLyricsCache.CancelledException.class,()->ContentLanguageLyricsHooks.reconcileInventory(Collections.emptySet(),t->false,ticket),"cancelled runtime inventory cannot withdraw mapping");
+        equal(1,((Map<?,?>)active.get(null)).size(),"cancelled reconciliation preserves memory mapping");
+        ContentLanguageLyricsHooks.reconcileInventory(Collections.emptySet(),t->true,ticket);
+        equal(0,((Map<?,?>)active.get(null)).size(),"complete inventory withdraws old library memory mapping");
+        PlayerLyricsViewModel absent=new PlayerLyricsViewModel();XposedBridge.invoke(load,absent,new Song());equal(1,absent.originalLoads,"deleted library source cannot use cached lyric projection");
+        ContentLanguageLyricsHooks.invalidateAccount();ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,11);
+        equal(0,((Map<?,?>)active.get(null)).size(),"withdrawn runtime mapping stays inactive at cold prepare");
+        equal(ContentLanguageCache.Outcome.WAITING_NETWORK,ContentLanguageLyricsHooks.rebuild(source,item,false,false,t->true,ticket),"retained bytes alone do not reauthorize stale source alias");
+        equal(ContentLanguageCache.Outcome.VERIFIED,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"fresh trusted inventory item can rebuild withdrawn alias");
+        equal(1,((Map<?,?>)active.get(null)).size(),"verified resource restores only its own current alias");
+        ContentLanguageLyricsHooks.onConfig(config(10,"de-DE","host"));equal(0,((Map<?,?>)active.get(null)).size(),"rapid language switch withdraws old lyric data");
+        ContentLanguageLyricsHooks.onConfig(config(9,"fr-FR","host"));equal(new ContentLanguageLyricsPolicy.Selection("de-DE","Latn","en-US","Latn","host","host").key(),ContentLanguageLyricsHooks.selectionKey(),"older config ignored");
+        ContentLanguageLyricsHooks.onConfig(config(11,"","on"));ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,11);
+        PlayerLyricsViewModel hostTargetVm=new PlayerLyricsViewModel();XposedBridge.invoke(load,hostTargetVm,new Song());
+        SongInfo.SongInfoNative hostTargetSong=new SongInfo.SongInfoNative(RAW);hostTargetSong.setAdamId(123);hostTargetSong.setQueueId(7);hostTargetSong.setTranslation("fr");
+        SongInfo.SongInfoPtr hostTargetPtr=new SongInfo.SongInfoPtr(hostTargetSong);ContentLanguageLyricsHooks.NativeSelection followed=ContentLanguageLyricsHooks.trustedNative(hostTargetVm,hostTargetPtr);
+        check(followed!=null&&followed.current(),"unchanged host translation can be associated with exact source");
+        equal("fr",followed.translation(),"follow-host acquisition uses native selected translation for plain rendering");
+        check(followed.showTranslation(false),"explicit display-on can show an available host-selected target without replacing target");
+        ContentLanguageLyricsHooks.onConfig(config(12,"fr-FR","host"));ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,11);
+        equal(1,((Map<?,?>)active.get(null)).size(),"clear fixture restores selected cached namespace");
+        fails(ContentLanguageLyricsCache.CancelledException.class,()->ContentLanguageLyricsHooks.clearSelected(path.toFile(),ACCOUNT,10,t->true,ticket),"stale source epoch cannot clear lyrics");
+        fails(ContentLanguageLyricsCache.CancelledException.class,()->ContentLanguageLyricsHooks.clearSelected(path.toFile(),OTHER,11,t->true,ticket),"wrong account cannot clear lyrics");
+        fails(ContentLanguageLyricsCache.CancelledException.class,()->ContentLanguageLyricsHooks.clearSelected(path.toFile(),ACCOUNT,11,t->false,ticket),"cancelled runtime request cannot clear lyrics");
+        equal(1,((Map<?,?>)active.get(null)).size(),"rejected clear requests retain memory authorization");
+        Path clearBlock=path.resolve("lyrics").resolve(ACCOUNT).resolve(ContentLanguageLyricsHooks.selectionKey()).resolve(ContentLanguageCache.digest("runtime-clear-block")+".stage");
+        Files.createDirectories(clearBlock);Path protectedChild=clearBlock.resolve("protected");Files.write(protectedChild,new byte[]{1});
+        fails(ContentLanguageLyricsCache.ClearException.class,()->ContentLanguageLyricsHooks.clearSelected(path.toFile(),ACCOUNT,11,t->true,ticket),"runtime partial clear does not report success");
+        equal(0,((Map<?,?>)active.get(null)).size(),"partial clear withdraws current cached display authorization first");
+        equal("CLEAR_PARTIAL",ContentLanguageLyricsHooks.status().getString("state",""),"partial runtime clear reported explicitly");
+        equal(1L,ContentLanguageLyricsHooks.status().getBundle("lastClear").getLong("remainingFiles",-1),"runtime reports remaining failed entry");
+        Files.delete(protectedChild);Files.delete(clearBlock);
+        Bundle cleared=ContentLanguageLyricsHooks.clearSelected(path.toFile(),ACCOUNT,11,t->true,ticket);equal(0L,cleared.getLong("remainingFiles",-1),"runtime clear retry verifies zero files");
+        equal(0L,cleared.getLong("remainingBytes",-1),"runtime clear retry verifies zero retained bytes");equal("CLEARED",ContentLanguageLyricsHooks.status().getString("state",""),"only completed clear reports CLEARED");
+        Bundle emptyPolicy=new Bundle(),outer=new Bundle();emptyPolicy.putLong("revision",13);emptyPolicy.putString("lyricTranslationDisplay","on");outer.putBundle("contentLanguages",emptyPolicy);
+        ContentLanguageLyricsHooks.onConfig(outer);ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,11);
+        equal(ContentLanguageCache.Outcome.VERIFIED,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"display-only namespace can retain official material");
+        emptyPolicy.putLong("revision",14);emptyPolicy.putString("lyricTranslationDisplay","host");ContentLanguageLyricsHooks.onConfig(outer);check(!ContentLanguageLyricsHooks.enabled(),"clear remains available with lyric overrides disabled");
+        int beforeClearCalls=source.calls;Bundle disabledCleared=ContentLanguageLyricsHooks.clearSelected(path.toFile(),ACCOUNT,11,t->true,ticket);
+        equal(1L,disabledCleared.getLong("removedFiles",-1),"disabled lyric policy can clear its current materials namespace");equal(0L,disabledCleared.getLong("remainingBytes",-1),"disabled clear confirms no retained bytes");equal(beforeClearCalls,source.calls,"clear itself performs no network request");
+        ContentLanguageLyricsHooks.onConfig(config(15,"fr-FR","host"));ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,11);
+        equal(ContentLanguageCache.Outcome.VERIFIED,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"fresh rebuild after clear restores selected source");
+        Path cancelFile=path.resolve("lyrics").resolve(ACCOUNT).resolve(ContentLanguageLyricsHooks.selectionKey()).resolve(record(ACCOUNT,ContentLanguageLyricsHooks.selectionKey(),item,"us",RAW,LOCALIZED).key()+".lyrics");
+        fails(ContentLanguageLyricsCache.CancelledException.class,()->ContentLanguageLyricsHooks.clearSelected(path.toFile(),ACCOUNT,11,t->Files.exists(cancelFile),ticket),"runtime cancellation at deletion boundary cannot report completed action");
+        equal("CLEAR_CANCELLED",ContentLanguageLyricsHooks.status().getString("state",""),"cancelled runtime clear has explicit status");
+        equal(1L,ContentLanguageLyricsHooks.status().getBundle("lastClear").getLong("removedFiles",-1),"cancelled runtime clear reports work already completed");
+        equal(0L,ContentLanguageLyricsHooks.status().getBundle("lastClear").getLong("remainingFiles",-1),"cancelled runtime clear reports measured remaining files without claiming success");
+    }
+    public static void main(String[] args)throws Exception{
+        Path root=Paths.get(args[0]);if(Files.exists(root))try(java.util.stream.Stream<Path> files=Files.walk(root)){for(Path p:files.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.delete(p);}
+        Files.createDirectories(root);policy();disk(root);clearDisk(root);nativeBoundary();hooks(root);
+        System.out.println("Content lyric production fixtures: "+passed+" assertions; synthetic host/JNI only; real LSPosed validation not performed");
+    }
+}

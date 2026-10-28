@@ -1,6 +1,9 @@
 package cn.cxits.amenhancer;
 
 import java.util.*;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 
 /** Pure, deliberately conservative decisions shared by the host adapter and regression tests. */
 final class ContentLanguageSourcePolicy {
@@ -42,13 +45,219 @@ final class ContentLanguageSourcePolicy {
         return "und".equals(tag) ? "" : tag;
     }
 
+    /** Candidate read locations, never a fabricated supported-language capability list. */
+    static List<String> readStorefrontCandidates(String requested,String accountStorefront) {
+        LinkedHashSet<String> result=new LinkedHashSet<>();
+        if(accountStorefront!=null && accountStorefront.matches("[a-z]{2}"))result.add(accountStorefront);
+        String desired=tag(requested);if(desired.isEmpty())return new ArrayList<>(result);
+        Locale locale=Locale.forLanguageTag(desired);
+        String region=locale.getCountry().toLowerCase(Locale.ROOT);
+        if(region.matches("[a-z]{2}"))result.add(region);
+        if(desired.equals("zh-Hans")){result.add("cn");result.add("sg");}
+        if(desired.equals("zh-Hant")){result.add("tw");result.add("hk");}
+        // All other shipped preferences specify their intended region. An unsupported
+        // or unavailable candidate is reported; no account/Bag/locale value is changed.
+        return new ArrayList<>(result);
+    }
+
     static boolean baselineMatches(String title, String artist, String album, String officialTitle, String officialArtist, String officialAlbum) {
         return title != null && !title.isEmpty() && title.equals(officialTitle)
-            && (artist == null || artist.isEmpty() || artist.equals(officialArtist))
-            && (album == null || album.isEmpty() || album.equals(officialAlbum));
+            && Objects.equals(artist == null ? "" : artist, officialArtist == null ? "" : officialArtist)
+            && Objects.equals(album == null ? "" : album, officialAlbum == null ? "" : officialAlbum);
     }
 
     static boolean catalogId(String value) { return value != null && value.matches("[1-9][0-9]{0,19}"); }
+
+    static boolean resourceId(String type, String value) {
+        if ("songs".equals(type) || "albums".equals(type) || "artists".equals(type)) return catalogId(value);
+        return "playlists".equals(type) && value != null && value.matches("pl\\.[A-Za-z0-9_-]{1,125}");
+    }
+
+    static boolean libraryId(String value) { return value != null && value.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,191}"); }
+
+    static final class Scope {
+        final String name, type, id;
+        final boolean selected, library;
+        Scope(String encoded) {
+            name=encoded==null?"":encoded; type=""; id=""; selected=false; library=false;
+            if (!Arrays.asList("library","downloads","cloud","cache").contains(name)) throw new IllegalArgumentException("Unsupported inventory scope");
+        }
+        private Scope(String name,String type,String id) {
+            this.name=name;this.type=type;this.id=id;selected=true;library=type.startsWith("library-");
+            String catalogType=library?type.substring(8):type;
+            if (!Arrays.asList("songs","albums","artists","playlists").contains(catalogType)
+                || !(library?libraryId(id):resourceId(catalogType,id))) throw new IllegalArgumentException("Invalid selected resource identity");
+        }
+        String catalogType() { return library?type.substring(8):type; }
+        boolean tracks() { return selected && ("albums".equals(catalogType()) || "playlists".equals(catalogType())); }
+    }
+
+    static Scope scope(String value) {
+        if(value!=null && value.startsWith("selected:")) {
+            String[] parts=value.split(":",-1);
+            if(parts.length!=3) throw new IllegalArgumentException("Invalid selected resource scope");
+            return new Scope(value,parts[1],parts[2]);
+        }
+        return new Scope(value);
+    }
+    static boolean validScope(String value) { try { scope(value);return true; } catch(IllegalArgumentException e) {return false;} }
+
+    /** Versioned phase + inner checkpoint. Old native cursors remain resumable. */
+    static final class ScanCursor {
+        final int phase; final String inner;
+        final boolean nativeKnown;
+        final int nativeCloud, nativeDownloads;
+        ScanCursor(String value) {
+            if(value!=null && value.startsWith("v3:")) {
+                String[] parts=value.split(":",5);
+                if(parts.length!=5)throw new IllegalArgumentException("Invalid native checkpoint");
+                phase=Integer.parseInt(parts[1]);nativeCloud=Integer.parseInt(parts[2]);nativeDownloads=Integer.parseInt(parts[3]);nativeKnown=true;
+                if(phase<0 || phase>8 || parts[4].length()>3900)throw new IllegalArgumentException("Invalid native checkpoint size");
+                try{inner=new String(Base64.getUrlDecoder().decode(parts[4]),StandardCharsets.UTF_8);}catch(IllegalArgumentException e){throw new IllegalArgumentException("Invalid native checkpoint");}
+                return;
+            }
+            nativeKnown=false;nativeCloud=nativeDownloads=0;
+            if(value==null || value.isEmpty()) {phase=0;inner="";return;}
+            if(!value.startsWith("v2:")) { new Cursor(value);phase=0;inner=value;return; }
+            String[] parts=value.split(":",3);
+            if(parts.length!=3)throw new IllegalArgumentException("Invalid scan checkpoint");
+            phase=Integer.parseInt(parts[1]);
+            if(phase<0 || phase>8 || parts[2].length()>7000)throw new IllegalArgumentException("Invalid scan phase");
+            try {inner=new String(Base64.getUrlDecoder().decode(parts[2]),StandardCharsets.UTF_8);}
+            catch(IllegalArgumentException e){throw new IllegalArgumentException("Invalid scan checkpoint");}
+        }
+        static String next(int phase,String inner) {
+            if(phase<0 || phase>8 || inner.length()>2900)throw new IllegalArgumentException("Unbounded scan checkpoint");
+            return "v2:"+phase+":"+Base64.getUrlEncoder().withoutPadding().encodeToString(inner.getBytes(StandardCharsets.UTF_8));
+        }
+        static String nextNative(int phase,String inner,int cloud,int downloads) {
+            if(phase<0 || phase>8 || inner.length()>2900)throw new IllegalArgumentException("Unbounded native checkpoint");
+            return "v3:"+phase+":"+cloud+":"+downloads+":"+Base64.getUrlEncoder().withoutPadding().encodeToString(inner.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    static boolean requiresNetworkScan(String scope,String cursor) {
+        Scope selected=scope(scope);ScanCursor page=new ScanCursor(cursor);
+        return selected.selected || "cloud".equals(scope) || ("library".equals(scope) && page.phase>=2);
+    }
+
+    /** The complete inventory retains its native revision even after pagination ends. */
+    static ScanCursor completedNativeCursor(String scope,String cursor) {
+        Scope selected=scope(scope);int terminal;
+        if("library".equals(scope))terminal=5;
+        else if("downloads".equals(scope))terminal=1;
+        else if("cloud".equals(scope))terminal=3;
+        else if(selected.selected && selected.library)terminal=selected.tracks()?2:1;
+        else return null;
+        ScanCursor checkpoint=new ScanCursor(cursor);
+        if(!checkpoint.nativeKnown || checkpoint.phase!=terminal || !checkpoint.inner.isEmpty())
+            throw new IllegalArgumentException("Completed inventory revision is missing");
+        return checkpoint;
+    }
+
+    /** Strict module-owned read request validation; never accepts arbitrary URLs or write paths. */
+    static String rawReadUrl(String candidate) {
+        if(candidate==null || candidate.length()>8192)throw new IllegalArgumentException("Invalid read path");
+        URI uri;
+        try {uri=new URI(candidate.startsWith("/")?"https://amp-api.music.apple.com"+candidate:candidate);}
+        catch(Exception e){throw new IllegalArgumentException("Invalid read URI");}
+        if(!"https".equals(uri.getScheme()) || !"amp-api.music.apple.com".equals(uri.getHost()) || uri.getPort()!=-1
+            || uri.getRawUserInfo()!=null || uri.getRawFragment()!=null)throw new IllegalArgumentException("Read origin refused");
+        String path=uri.getRawPath();
+        if(path==null || path.indexOf('%')>=0 || !path.matches("/[A-Za-z0-9/._-]+") || path.contains(".."))throw new IllegalArgumentException("Read path refused");
+        String[] parts=path.substring(1).split("/");
+        boolean storefront=parts.length==3 && parts[0].equals("v1") && parts[1].equals("storefronts") && parts[2].matches("[a-z]{2}");
+        boolean library=parts.length>=4 && parts.length<=6 && parts[0].equals("v1") && parts[1].equals("me") && parts[2].equals("library")
+            && Arrays.asList("songs","albums","artists","playlists").contains(parts[3])
+            && (parts.length<5 || libraryId(parts[4]))
+            && (parts.length<6 || Arrays.asList("tracks","catalog").contains(parts[5]));
+        boolean catalog=parts.length>=5 && parts.length<=6 && parts[0].equals("v1") && parts[1].equals("catalog") && parts[2].matches("[a-z]{2}")
+            && resourceId(parts[3],parts[4]) && (parts.length<6 || "tracks".equals(parts[5]) || ("songs".equals(parts[3]) && "syllable-lyrics".equals(parts[5])));
+        if(!storefront && !library && !catalog)throw new IllegalArgumentException("Read resource refused");
+        boolean lyrics=catalog && parts.length==6 && "syllable-lyrics".equals(parts[5]);
+        Map<String,String> query=query(uri.getRawQuery());
+        for(Map.Entry<String,String> parameter:query.entrySet()) {
+            String key=parameter.getKey(),value=parameter.getValue();
+            boolean allowed=key.equals("limit") && value.matches("[1-9][0-9]{0,2}") && Integer.parseInt(value)<=100;
+            allowed|=key.equals("offset") && value.matches("[A-Za-z0-9._~+-]{1,1024}");
+            allowed|=key.equals("include") && value.equals("catalog") && library;
+            allowed|=key.equals("l") && !library && !tag(value).isEmpty();
+            allowed|=lyrics && key.equals("extend") && value.equals("ttmlLocalizations");
+            allowed|=lyrics && (key.equals("l[lyrics]") || key.equals("l[script]")) && value.matches("[A-Za-z0-9,-]{1,200}");
+            if(!allowed || storefront)throw new IllegalArgumentException("Read query refused");
+        }
+        return uri.toASCIIString();
+    }
+
+    static Map<String,String> query(String raw) {
+        Map<String,String> result=new LinkedHashMap<>();
+        if(raw==null || raw.isEmpty())return result;
+        for(String part:raw.split("&",-1)) {
+            int sep=part.indexOf('=');
+            if(sep<1)throw new IllegalArgumentException("Invalid query");
+            String key=decode(part.substring(0,sep)),value=decode(part.substring(sep+1));
+            if(result.put(key,value)!=null || key.indexOf('%')>=0 || value.indexOf('%')>=0)throw new IllegalArgumentException("Duplicate or double-encoded query");
+        }
+        return result;
+    }
+    private static String decode(String value) { try {return URLDecoder.decode(value,"UTF-8");}catch(Exception e){throw new IllegalArgumentException("Invalid query encoding");} }
+
+    /** Follow only the same collection. Server next links cannot escape the read allowlist. */
+    static String nextPage(String current,String next,int requestedLimit) {
+        if(next==null || next.isEmpty())return "";
+        URI before=URI.create(rawReadUrl(current)),after=URI.create(rawReadUrl(next));
+        if(!before.getRawPath().equals(after.getRawPath()))throw new IllegalArgumentException("Pagination changed resource");
+        Map<String,String> prior=query(before.getRawQuery()),following=query(after.getRawQuery());
+        String offset=following.get("offset"),old=prior.get("offset");
+        if(offset==null || offset.equals(old))throw new IllegalArgumentException("Pagination did not advance");
+        if(offset.matches("[0-9]{1,10}") && (old==null || old.matches("[0-9]{1,10}"))
+            && Long.parseLong(offset)<=(old==null?0L:Long.parseLong(old)))throw new IllegalArgumentException("Pagination moved backwards");
+        if(following.containsKey("include") && !Objects.equals(following.get("include"),prior.get("include")))throw new IllegalArgumentException("Pagination changed relationship");
+        String result=before.getRawPath()+"?limit="+requestedLimit;
+        if(prior.containsKey("include"))result+="&include="+prior.get("include");
+        // Offset alphabet is validated by rawReadUrl; preserve raw escaping for '+' tokens.
+        try {result+="&offset="+java.net.URLEncoder.encode(offset,"UTF-8");}catch(Exception e){throw new IllegalArgumentException("Invalid offset");}
+        return rawReadUrl(result);
+    }
+
+    static final class RemoteCursor {
+        final String url, history, token; final int page, received, total;
+        RemoteCursor(String encoded,String first) {
+            if(encoded==null || encoded.isEmpty()) {url=rawReadUrl(first);history="";token=UUID.randomUUID().toString();page=0;received=0;total=-1;return;}
+            String[] p=encoded.split("\\n",-1);
+            if(p.length!=6)throw new IllegalArgumentException("Invalid remote checkpoint");
+            page=Integer.parseInt(p[0]);received=Integer.parseInt(p[1]);total=Integer.parseInt(p[2]);history=p[3];url=rawReadUrl(p[4]);token=p[5];
+            if(!token.matches("[a-f0-9-]{36}"))throw new IllegalArgumentException("Invalid scan token");
+            if(page<0 || page>100000 || received<0 || received>10000000 || total < -1 || total>10000000
+                || !history.matches("(?:[a-f0-9]{32},){0,16}"))throw new IllegalArgumentException("Unbounded remote checkpoint");
+            if(!URI.create(rawReadUrl(first)).getRawPath().equals(URI.create(url).getRawPath()))throw new IllegalArgumentException("Remote checkpoint changed resource");
+        }
+        String advance(String next,int count,int observedTotal,int limit) {
+            if(count<0 || count>limit || observedTotal < -1 || observedTotal>10000000 || (total>=0 && observedTotal>=0 && total!=observedTotal))
+                throw new IllegalArgumentException("Remote collection changed");
+            int size=total>=0?total:observedTotal,seen=Math.addExact(received,count);
+            String following=nextPage(url,next,limit);
+            if(following.isEmpty()) {
+                if(size>=0 && seen!=size)throw new IllegalArgumentException("Remote collection incomplete");
+                return "";
+            }
+            if(count==0 || (size>=0 && seen>=size) || page>=100000)throw new IllegalArgumentException("Remote collection made no progress");
+            String digest=fingerprint(following)+",";
+            if(history.contains(digest) || url.equals(following))throw new IllegalArgumentException("Remote pagination loop");
+            String revised=history+fingerprint(url)+",";
+            if(revised.length()>16*33)revised=revised.substring(revised.length()-16*33);
+            return (page+1)+"\n"+seen+"\n"+size+"\n"+revised+"\n"+following+"\n"+token;
+        }
+    }
+
+    private static String fingerprint(String value) {
+        try {
+            byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder text=new StringBuilder();
+            for(int i=0;i<16;i++)text.append(String.format(java.util.Locale.ROOT,"%02x",hash[i]&255));
+            return text.toString();
+        } catch(java.security.NoSuchAlgorithmException e) {throw new AssertionError(e);}
+    }
 
     static boolean explicitSubscription(int nativeEndpoint,long nativeCatalogId,String modelCatalogId) {
         // PlaybackEndpointType.SUBSCRIPTION is 3. The native converter also falls back

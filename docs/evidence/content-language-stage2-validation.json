@@ -1,0 +1,223 @@
+{
+  "schema": 1,
+  "checkedAtUtc": "2026-10-28T15:41:36.423994+00:00",
+  "validationPhase": "stage2-working-tree-before-commit",
+  "baseCommit": "28f32c27c7eadb74e5cb143dd5bca259faf437ca",
+  "moduleBuildId": "24d6fe5d1bacf2337f9b5e5d0dd47dfc1578cc2db4f243e4211517cc87690ec6",
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "offlineAssertions": [
+    {
+      "suite": "ContentLanguagePolicy",
+      "passed": 25,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageCache",
+      "passed": 81,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguagePipeline",
+      "passed": 68,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageSourcePolicy",
+      "passed": 110,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageSelection",
+      "passed": 13,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageMetadataProvenance",
+      "passed": 35,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageRequestPolicyAndScope",
+      "passed": 86,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageRequestCallbacks",
+      "passed": 110,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageDisplayCallbacks",
+      "passed": 70,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageMediaMetadataCallbacks",
+      "passed": 98,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageInventoryAdapter",
+      "passed": 63,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageLyrics",
+      "passed": 211,
+      "runtimeHostValidated": false
+    },
+    {
+      "suite": "ContentLanguageRuntime",
+      "passed": 66,
+      "runtimeHostValidated": false
+    }
+  ],
+  "nativeOfflineCtest": {
+    "passed": 2,
+    "physicalDacValidated": false
+  },
+  "moduleBuild": {
+    "command": "bash build.sh",
+    "exitCode": 0,
+    "signingVerified": true,
+    "zipAlignmentBytes": 16384,
+    "redIconChecksPassed": 17
+  },
+  "instrumentationBuild": {
+    "command": "bash tests/android/build-test.sh",
+    "exitCode": 0,
+    "abis": [
+      "arm64-v8a",
+      "armeabi-v7a",
+      "x86_64"
+    ],
+    "settingsScope": "MODULE_SETTINGS_ONLY",
+    "executed": false
+  },
+  "staticAudits": [
+    {
+      "kind": "host-source",
+      "file": "content-language-stage2-host-source-audit.json",
+      "sha256": "d8d47b613cfb2bfbef638be407dad0c20cc2d5265a186fffca7d954e6d607ccc"
+    },
+    {
+      "kind": "display",
+      "file": "content-language-stage2-display-audit.json",
+      "sha256": "117896b650170a3d300e68ce93526ae54e2d4c5ff4b6221c940a87c04e3b51ab"
+    },
+    {
+      "kind": "lyrics",
+      "file": "content-language-stage2-lyrics-audit.json",
+      "sha256": "6b3b821b3ba956133bc0c1a6ea60409bd942dd02dfcca923f417849344206029"
+    }
+  ],
+  "environment": {
+    "adb": {
+      "daemonStartedByTask": false,
+      "transportCount": 0,
+      "status": "existing-daemon-read-only"
+    },
+    "emulatorProcessCount": 0,
+    "emulatorStarted": false,
+    "apkInstalled": false
+  },
+  "acceptance": [
+    {
+      "id": "R01",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R02",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R03",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R04",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R05",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R06",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R07",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R08",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R09",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R10",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R11",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R12",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R13",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R14",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R15",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R16",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R17",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    },
+    {
+      "id": "R18",
+      "status": "NOT_EXECUTED",
+      "reason": "No connected Android transport / LSPosed host / authenticated account runtime validation available"
+    }
+  ],
+  "realLsposedValidated": false,
+  "realAccountNetworkValidated": false,
+  "downloadedOfflineColdStartValidated": false,
+  "realUsbPlaybackValidated": false,
+  "published": false,
+  "finalArtifacts": "Rebuild after commit; commit-named artifact manifest stored outside Git in workspace apks directory"
+}

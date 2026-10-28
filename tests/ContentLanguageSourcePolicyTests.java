@@ -26,7 +26,8 @@ public final class ContentLanguageSourcePolicyTests {
         check(!ContentLanguageSourcePolicy.baselineMatches("Original","Personal artist","Album","Original","Artist","Album"),"custom artist preserved");
         check(!ContentLanguageSourcePolicy.baselineMatches("Original","Artist","Personal album","Original","Artist","Album"),"custom album preserved");
         check(!ContentLanguageSourcePolicy.baselineMatches("","Artist","Album","Original","Artist","Album"),"missing baseline not proof");
-        check(ContentLanguageSourcePolicy.baselineMatches("Original","","","Original","Artist","Album"),"empty optional original fields safe");
+        check(!ContentLanguageSourcePolicy.baselineMatches("Original","","","Original","Artist","Album"),"missing original fields cannot authorize a different full group");
+        check(ContentLanguageSourcePolicy.baselineMatches("Artist",null,"","Artist","",null),"absent optional fields match only an equally absent official field");
         check(ContentLanguageSourcePolicy.catalogId("1234567890"),"numeric official catalog identity");
         check(!ContentLanguageSourcePolicy.catalogId("i.123456"),"library id is not catalog id");
         check(!ContentLanguageSourcePolicy.catalogId("0"),"zero id refused");
@@ -50,6 +51,65 @@ public final class ContentLanguageSourcePolicyTests {
         check(invalid,"negative offset rejected");
         invalid=false;try{new ContentLanguageSourcePolicy.Cursor("100:7:8:extra");}catch(IllegalArgumentException expected){invalid=true;}
         check(invalid,"ambiguous checkpoint rejected");
+        for(String scope:Arrays.asList("library","downloads","cloud","cache","selected:songs:123","selected:albums:456","selected:artists:789","selected:playlists:pl.u-ABC","selected:library-playlists:p.ABC","selected:library-albums:l.Album"))
+            check(ContentLanguageSourcePolicy.validScope(scope),"explicit resource scope "+scope);
+        for(String scope:Arrays.asList("","all","selected:songs:0","selected:songs:123/lyrics","selected:playlists:123","selected:library-songs:../../me","selected:songs:1:2","selected:stations:123"))
+            check(!ContentLanguageSourcePolicy.validScope(scope),"unsafe scope refused "+scope);
+        ContentLanguageSourcePolicy.ScanCursor nativeResume=new ContentLanguageSourcePolicy.ScanCursor("100:7:8");
+        check(nativeResume.phase==0 && nativeResume.inner.equals("100:7:8"),"legacy native cursor resumes");
+        ContentLanguageSourcePolicy.ScanCursor nativePhase=new ContentLanguageSourcePolicy.ScanCursor(ContentLanguageSourcePolicy.ScanCursor.nextNative(2,"cloud-page",7,8));
+        check(nativePhase.phase==2 && nativePhase.nativeKnown && nativePhase.nativeCloud==7 && nativePhase.nativeDownloads==8 && nativePhase.inner.equals("cloud-page"),"native revisions persist across phase and cold restart");
+        String phase=ContentLanguageSourcePolicy.ScanCursor.next(2,"page-checkpoint");
+        check(new ContentLanguageSourcePolicy.ScanCursor(phase).inner.equals("page-checkpoint"),"versioned phase survives process restart");
+        check(!ContentLanguageSourcePolicy.requiresNetworkScan("library",""),"native inventory available offline");
+        check(ContentLanguageSourcePolicy.requiresNetworkScan("library",phase),"cloud phase observes network policy");
+        check(!ContentLanguageSourcePolicy.requiresNetworkScan("cache",""),"existing cache scan does not need HTTP");
+        check(ContentLanguageSourcePolicy.requiresNetworkScan("selected:albums:123",""),"selected catalog inventory requires HTTP");
+        String library="https://amp-api.music.apple.com/v1/me/library/songs?limit=100&include=catalog";
+        check(library.equals(ContentLanguageSourcePolicy.rawReadUrl(library)),"authorized library read accepted");
+        check(ContentLanguageSourcePolicy.rawReadUrl("/v1/catalog/jp/songs/123/syllable-lyrics?l%5Blyrics%5D=zh-Hans&l%5Bscript%5D=ja-Jpan&extend=ttmlLocalizations").contains("syllable-lyrics"),"independent lyric query allowlist");
+        for(String path:Arrays.asList("http://amp-api.music.apple.com/v1/me/library/songs","https://amp-api.music.apple.com.evil.test/v1/me/library/songs","https://amp-api.music.apple.com:443/v1/me/library/songs","https://u@amp-api.music.apple.com/v1/me/library/songs","/v1/me/library/songs#fragment","/v1/me/library/songs?limit=1000","/v1/me/library/songs?l=ja","/v1/me/library/songs?include=catalog&%69nclude=artists","/v1/me/library/songs?offset=%252F","/v1/me/library/songs/i.x/play","/v1/catalog/us/songs/123/playback","/v1/me/storefront","/v1/catalog/us/songs/%31","/v1/me/library/../songs","/v1/catalog/us/songs/123?token=x")) {
+            invalid=false;try{ContentLanguageSourcePolicy.rawReadUrl(path);}catch(IllegalArgumentException expected){invalid=true;}
+            check(invalid,"read escape refused "+path);
+        }
+        String next=ContentLanguageSourcePolicy.nextPage(library,"/v1/me/library/songs?offset=100",100);
+        check(next.contains("include=catalog") && next.contains("offset=100") && next.contains("limit=100"),"server pagination preserves relationship and bound");
+        for(String escaped:Arrays.asList("/v1/me/library/albums?offset=100","/v1/me/library/songs?offset=0","/v1/me/library/songs?offset=100&include=tracks","https://evil.test/v1/me/library/songs?offset=100")) {
+            invalid=false;try{ContentLanguageSourcePolicy.nextPage(library,escaped,100);}catch(IllegalArgumentException expected){invalid=true;}
+            check(invalid,"pagination path injection refused");
+        }
+        ContentLanguageSourcePolicy.RemoteCursor remote=new ContentLanguageSourcePolicy.RemoteCursor("",library);
+        String second=remote.advance("/v1/me/library/songs?offset=100",100,201,100);
+        ContentLanguageSourcePolicy.RemoteCursor restored=new ContentLanguageSourcePolicy.RemoteCursor(second,library);
+        check(restored.received==100 && restored.page==1 && restored.total==201 && restored.token.equals(remote.token),"remote cursor persists counts and scan identity");
+        String third=restored.advance("/v1/me/library/songs?offset=200",100,201,100);
+        check(new ContentLanguageSourcePolicy.RemoteCursor(third,library).advance("",1,201,100).isEmpty(),"final short page counted");
+        invalid=false;try{restored.advance("",1,201,100);}catch(IllegalArgumentException expected){invalid=true;}
+        check(invalid,"incomplete remote result is not completion");
+        invalid=false;try{restored.advance("/v1/me/library/songs?offset=200",100,202,100);}catch(IllegalArgumentException expected){invalid=true;}
+        check(invalid,"changed remote total rejects snapshot");
+        invalid=false;try{restored.advance("/v1/me/library/songs?offset=200",0,201,100);}catch(IllegalArgumentException expected){invalid=true;}
+        check(invalid,"empty intermediate page cannot loop");
+        String opaqueFirst=library+"&offset=tokenA";
+        ContentLanguageSourcePolicy.RemoteCursor opaque=new ContentLanguageSourcePolicy.RemoteCursor("",opaqueFirst);
+        ContentLanguageSourcePolicy.RemoteCursor opaqueB=new ContentLanguageSourcePolicy.RemoteCursor(opaque.advance("/v1/me/library/songs?offset=tokenB",100,-1,100),opaqueFirst);
+        invalid=false;try{opaqueB.advance("/v1/me/library/songs?offset=tokenA",100,-1,100);}catch(IllegalArgumentException expected){invalid=true;}
+        check(invalid,"opaque A B A loop detected across saved checkpoints");
+        check(ContentLanguageSourcePolicy.readStorefrontCandidates("zh-Hans","us").equals(Arrays.asList("us","cn","sg")),"Chinese read candidates keep source storefront first");
+        check(ContentLanguageSourcePolicy.readStorefrontCandidates("ja-JP","us").equals(Arrays.asList("us","jp")),"language-region read candidate is separate from actual capabilities");
+        check(ContentLanguageSourcePolicy.readStorefrontCandidates("ja-JP","jp").equals(Collections.singletonList("jp")),"read candidates deduplicate account region");
+        check(ContentLanguageSourcePolicy.negotiate("zh-Hans",Arrays.asList("en-US")).isEmpty(),"candidate preference never fabricates supported capability");
+        String[] completedScopes={"downloads","cloud","library","selected:library-songs:i.one","selected:library-albums:l.one","selected:library-playlists:p.one"};
+        int[] completedPhases={1,3,5,1,2,2};
+        for(int i=0;i<completedScopes.length;i++) {
+            String completed=ContentLanguageSourcePolicy.ScanCursor.nextNative(completedPhases[i],"",7,8);
+            check(ContentLanguageSourcePolicy.completedNativeCursor(completedScopes[i],completed).nativeDownloads==8,"complete native revision retained for "+completedScopes[i]);
+            invalid=false;try{ContentLanguageSourcePolicy.completedNativeCursor(completedScopes[i],"");}catch(IllegalArgumentException expected){invalid=true;}
+            check(invalid,"missing complete native evidence rejected for "+completedScopes[i]);
+        }
+        invalid=false;try{ContentLanguageSourcePolicy.completedNativeCursor("library",ContentLanguageSourcePolicy.ScanCursor.nextNative(5,"unfinished-page",7,8));}catch(IllegalArgumentException expected){invalid=true;}
+        check(invalid,"unfinished native cursor cannot authorize completion");
+        check(ContentLanguageSourcePolicy.completedNativeCursor("cache","")==null&&ContentLanguageSourcePolicy.completedNativeCursor("selected:songs:123","")==null,"non-native snapshots do not fabricate native revision requirements");
         System.out.println("ContentLanguageSourcePolicyTests: "+checks+" offline checks passed; no host validation");
     }
 }

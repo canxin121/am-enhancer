@@ -1,0 +1,777 @@
+{
+  "schema": 1,
+  "verification": "static-original-dex-only",
+  "runtimeProven": false,
+  "results": [
+    {
+      "apkSha256": "a05a36a5678015fd49d8c73aed2087e7a2f8f3232376733a2cf2f82623895736",
+      "hostVersion": "6.5.2",
+      "runtimeProven": false,
+      "checked": 94,
+      "passed": 94,
+      "checks": [
+        {
+          "check": "com/apple/android/music/ttml/javanative/TTMLParser$TTMLParserNative.<init>()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/TTMLParser$TTMLParserNative.songInfoFromTTML(Ljava/lang/String;)Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr.get()Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative;",
+          "passed": true
+        },
+        {
+          "check": "org/bytedeco/javacpp/Pointer.deallocate()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getTranslationLanguages()Lcom/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.hasTranslation(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setTranslation(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getScriptLanguages()Lcom/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.hasScript(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setScript(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getPronunciationLanguages()Lcom/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.hasPronunciation(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setPronunciation(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getAdamId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setAdamId(J)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getQueueId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setQueueId(J)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getLanguage()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getTranslation()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.generateLegacyLyricsLines(Ljava/lang/String;)Lcom/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.generateLegacyLyricsLinesTranslations(Ljava/lang/String;Ljava/lang/String;)Lcom/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setLyricsId(Ljava/lang/String;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getDuration()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getTiming()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getSections()Lcom/apple/android/music/ttml/javanative/model/LyricsSectionVector;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative.size()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative.get(J)Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSectionVector.size()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSectionVector.get(J)Lcom/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionPtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionPtr.get()Lcom/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionNative.getBegin()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionNative.getEnd()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLineVector.size()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLineVector.get(J)Lcom/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLinePtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLinePtr.get()Lcom/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLineNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLineNative.getBegin()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLineNative.getEnd()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWordVector.size()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWordVector.get(J)Lcom/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordPtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordPtr.get()Lcom/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordNative.getBegin()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordNative.getEnd()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionNative.getLines()Lcom/apple/android/music/ttml/javanative/model/LyricsLineVector;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLineNative.getLineId()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLineNative.getWords()Lcom/apple/android/music/ttml/javanative/model/LyricsWordVector;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordNative.getWordId()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.loadLyrics(Lcom/apple/android/music/model/PlaybackItem;)V",
+          "passed": true
+        },
+        {
+          "check": "host_load_uses_separate_system_script_and_lyric_language",
+          "passed": true
+        },
+        {
+          "check": "host_native_lyric_identity_is_signed_long",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.buildTimeRangeToLyricsMap(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.onCleared()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.getCurrentSystemLyricsLanguage()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.mLyricsResult:Landroidx/lifecycle/MutableLiveData;",
+          "passed": true
+        },
+        {
+          "check": "getLyricsResult_reads_mutable_result_field",
+          "passed": true
+        },
+        {
+          "check": "androidx/lifecycle/MutableLiveData.setValue(Ljava/lang/Object;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.getTranslationSelectedLiveResult",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.getPronunciationSelectedLiveResult",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.getTranslationAvailableLiveResult",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.getPronunciationAvailableLiveResult",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.R2(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.F2(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.G2(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.N2(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;Z)V",
+          "passed": true
+        },
+        {
+          "check": "fragment_update_compares_system_and_source_language",
+          "passed": true
+        },
+        {
+          "check": "fragment_update_selects_native_translation_and_pronunciation",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.h1:Lcom/apple/android/music/player/viewmodel/PlayerLyricsViewModel;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.i0:audited_type",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.g0:audited_type",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.a:audited_type",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/g1.d:Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/g1.e:Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/g1.a:audited_type",
+          "passed": true
+        },
+        {
+          "check": "androidx/recyclerview/widget/RecyclerView$g.b()V",
+          "passed": true
+        },
+        {
+          "check": "l7/l5.j0:audited_type",
+          "passed": true
+        },
+        {
+          "check": "translation_control_is_android_view",
+          "passed": true
+        },
+        {
+          "check": "l7/l5.Y:Landroidx/recyclerview/widget/RecyclerView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/b1.a0:Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/b1.b0:Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.w1(Lcom/apple/android/music/lyrics/StaticLyricsFragment;Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.onPrepareOptionsMenu(Landroid/view/Menu;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.onResume()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.onDestroy()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.h:Lcom/apple/android/music/player/viewmodel/PlayerLyricsViewModel;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.j:Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.e:Lcom/apple/android/music/lyrics/a;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.a:Lcom/apple/android/music/model/PlaybackItem;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/a.p(Landroidx/recyclerview/widget/RecyclerView$D;I)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/utils/AppSharedPreferences.isLyricsTranslationSelected()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/utils/AppSharedPreferences.setLyricsTranslationSelected(Z)V",
+          "passed": true
+        },
+        {
+          "check": "static_lyrics_selects_translation_through_local_viewmodel_getter",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/M.e:Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/M.g:J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/M.l()V",
+          "passed": true
+        },
+        {
+          "check": "androidx/recyclerview/widget/RecyclerView.getAdapter()Landroidx/recyclerview/widget/RecyclerView$f;",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+      "hostVersion": "6.5.3",
+      "runtimeProven": false,
+      "checked": 94,
+      "passed": 94,
+      "checks": [
+        {
+          "check": "com/apple/android/music/ttml/javanative/TTMLParser$TTMLParserNative.<init>()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/TTMLParser$TTMLParserNative.songInfoFromTTML(Ljava/lang/String;)Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr.get()Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative;",
+          "passed": true
+        },
+        {
+          "check": "org/bytedeco/javacpp/Pointer.deallocate()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getTranslationLanguages()Lcom/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.hasTranslation(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setTranslation(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getScriptLanguages()Lcom/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.hasScript(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setScript(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getPronunciationLanguages()Lcom/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.hasPronunciation(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setPronunciation(Ljava/lang/String;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getAdamId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setAdamId(J)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getQueueId()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setQueueId(J)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getLanguage()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getTranslation()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.generateLegacyLyricsLines(Ljava/lang/String;)Lcom/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.generateLegacyLyricsLinesTranslations(Ljava/lang/String;Ljava/lang/String;)Lcom/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.setLyricsId(Ljava/lang/String;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getDuration()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getTiming()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/SongInfo$SongInfoNative.getSections()Lcom/apple/android/music/ttml/javanative/model/LyricsSectionVector;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative.size()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/mediaservices/javanative/common/StringVector$StringVectorNative.get(J)Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSectionVector.size()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSectionVector.get(J)Lcom/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionPtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionPtr.get()Lcom/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionNative.getBegin()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionNative.getEnd()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLineVector.size()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLineVector.get(J)Lcom/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLinePtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLinePtr.get()Lcom/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLineNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLineNative.getBegin()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLineNative.getEnd()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWordVector.size()J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWordVector.get(J)Lcom/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordPtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordPtr.get()Lcom/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordNative;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordNative.getBegin()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordNative.getEnd()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsSection$LyricsSectionNative.getLines()Lcom/apple/android/music/ttml/javanative/model/LyricsLineVector;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLineNative.getLineId()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsLine$LyricsLineNative.getWords()Lcom/apple/android/music/ttml/javanative/model/LyricsWordVector;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/ttml/javanative/model/LyricsWord$LyricsWordNative.getWordId()I",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.loadLyrics(Lcom/apple/android/music/model/PlaybackItem;)V",
+          "passed": true
+        },
+        {
+          "check": "host_load_uses_separate_system_script_and_lyric_language",
+          "passed": true
+        },
+        {
+          "check": "host_native_lyric_identity_is_signed_long",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.buildTimeRangeToLyricsMap(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.onCleared()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.getCurrentSystemLyricsLanguage()Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.mLyricsResult:Landroidx/lifecycle/MutableLiveData;",
+          "passed": true
+        },
+        {
+          "check": "getLyricsResult_reads_mutable_result_field",
+          "passed": true
+        },
+        {
+          "check": "androidx/lifecycle/MutableLiveData.setValue(Ljava/lang/Object;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.getTranslationSelectedLiveResult",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.getPronunciationSelectedLiveResult",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.getTranslationAvailableLiveResult",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.getPronunciationAvailableLiveResult",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.R2(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.F2(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.G2(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.N2(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;Z)V",
+          "passed": true
+        },
+        {
+          "check": "fragment_update_compares_system_and_source_language",
+          "passed": true
+        },
+        {
+          "check": "fragment_update_selects_native_translation_and_pronunciation",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.h1:Lcom/apple/android/music/player/viewmodel/PlayerLyricsViewModel;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.i0:audited_type",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.g0:audited_type",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.a:audited_type",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/i1.d:Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/i1.e:Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/i1.a:audited_type",
+          "passed": true
+        },
+        {
+          "check": "androidx/recyclerview/widget/RecyclerView$g.b()V",
+          "passed": true
+        },
+        {
+          "check": "n7/j5.j0:audited_type",
+          "passed": true
+        },
+        {
+          "check": "translation_control_is_android_view",
+          "passed": true
+        },
+        {
+          "check": "n7/j5.Y:Landroidx/recyclerview/widget/RecyclerView;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/d1.a0:Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/d1.b0:Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.w1(Lcom/apple/android/music/lyrics/StaticLyricsFragment;Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.onPrepareOptionsMenu(Landroid/view/Menu;)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.onResume()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.onDestroy()V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.h:Lcom/apple/android/music/player/viewmodel/PlayerLyricsViewModel;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.j:Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.e:Lcom/apple/android/music/lyrics/a;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/StaticLyricsFragment.a:Lcom/apple/android/music/model/PlaybackItem;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/lyrics/a.p(Landroidx/recyclerview/widget/RecyclerView$D;I)V",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/utils/AppSharedPreferences.isLyricsTranslationSelected()Z",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/utils/AppSharedPreferences.setLyricsTranslationSelected(Z)V",
+          "passed": true
+        },
+        {
+          "check": "static_lyrics_selects_translation_through_local_viewmodel_getter",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/L.e:Ljava/lang/String;",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/L.g:J",
+          "passed": true
+        },
+        {
+          "check": "com/apple/android/music/player/L.l()V",
+          "passed": true
+        },
+        {
+          "check": "androidx/recyclerview/widget/RecyclerView.getAdapter()Landroidx/recyclerview/widget/RecyclerView$f;",
+          "passed": true
+        }
+      ]
+    }
+  ]
+}
