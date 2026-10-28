@@ -1,4 +1,4 @@
-package org.research.amhifi.tests;
+package cn.cxits.amenhancer.tests;
 import android.app.*;
 import android.content.*;
 import android.media.session.MediaSession;
@@ -36,30 +36,30 @@ public final class FailureChecks extends Instrumentation {
    if(m.getName().equals("toString"))return "failure fixture";return null;
   });
   Constructor<?> ctor=adapter.getDeclaredConstructor(Object.class,ClassLoader.class,factoryType);ctor.setAccessible(true);Object handler=ctor.newInstance(renderer,host,factory);
-  Class<?> bridge=Class.forName("org.research.amhifi.MemoryBridge",false,module);
+  Class<?> bridge=Class.forName("cn.cxits.amenhancer.MemoryBridge",false,module);
   return call(bridge,"create",new Class<?>[]{InvocationHandler.class,ClassLoader.class},null,(InvocationHandler)handler,host);
  }
  void configure(Object sink)throws Exception{iface.getMethod("configure",int.class,int.class,int.class,int.class,int[].class,int.class,int.class).invoke(sink,2,2,44100,0,null,0,0);}
- Bundle state(){return c.getContentResolver().call(android.net.Uri.parse("content://org.research.amhifi.config/control"),"read",null,null);}
+ Bundle state(){return c.getContentResolver().call(android.net.Uri.parse("content://cn.cxits.amenhancer.config/control"),"read",null,null);}
  public void onStart(){
   Bundle result=new Bundle();File target=null;
   try{
    c=getTargetContext();module=c.getClassLoader();String scenario=args==null?"open":args.getString("scenario","open");
    state(); // Ensure provider migration completes before this genuine-USB-fault scenario is armed.
    c.getSharedPreferences("hifi_v2",Context.MODE_PRIVATE).edit().putString("mode","usb").putBoolean("armed",true).putBoolean("hardwareConfirmed",true).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").commit();
-   Class<?> runtime=Class.forName("org.research.amhifi.HostRuntime",true,module);Field context=runtime.getDeclaredField("context");context.setAccessible(true);context.set(null,c);Field path=runtime.getDeclaredField("moduleApk");path.setAccessible(true);path.set(null,c.getApplicationInfo().sourceDir);
+   Class<?> runtime=Class.forName("cn.cxits.amenhancer.HostRuntime",true,module);Field context=runtime.getDeclaredField("context");context.setAccessible(true);context.set(null,c);Field path=runtime.getDeclaredField("moduleApk");path.setAccessible(true);path.set(null,c.getApplicationInfo().sourceDir);
    call(runtime,"applyConfiguration",new Class<?>[]{Bundle.class},null,state());
-   safety=Class.forName("org.research.amhifi.PlaybackSafety",true,module);ok(!blocked(),"new process has no fault latch");
+   safety=Class.forName("cn.cxits.amenhancer.PlaybackSafety",true,module);ok(!blocked(),"new process has no fault latch");
    Player player=new Player();call(safety,"registerPlayer",new Class<?>[]{Object.class},null,player);
    worker=new HandlerThread("TestApplePlaybackOwner");worker.start();Player workerPlayer=new Player(worker.getLooper());call(safety,"registerPlayer",new Class<?>[]{Object.class},null,workerPlayer);
    CountDownLatch mediaPaused=new CountDownLatch(1);
-   runOnMainSync(()->{session=new MediaSession(c,"AMHiFi failure test ONLY");session.setCallback(new MediaSession.Callback(){public void onPause(){mediaPaused.countDown();}},new Handler(Looper.getMainLooper()));});
+   runOnMainSync(()->{session=new MediaSession(c,"AMEnhancer failure test ONLY");session.setCallback(new MediaSession.Callback(){public void onPause(){mediaPaused.countDown();}},new Handler(Looper.getMainLooper()));});
    call(safety,"registerSession",new Class<?>[]{MediaSession.class},null,session);
    File dir=new File(c.getCodeCacheDir(),"failure-653");dir.mkdirs();target=new File(dir,"host.apk");if(target.exists()&&!target.delete())throw new IOException("stale test file");
    try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand("cat /data/local/tmp/amhifi-apple-6.5.3.apk"));FileOutputStream out=new FileOutputStream(target)){
     ok(target.setReadOnly(),"read-only actual 6.5.3 DEX");byte[] b=new byte[131072];int k;while((k=in.read(b))!=-1)out.write(b,0,k);
    }
-   host=new DexClassLoader(target.getPath(),dir.getPath(),null,module);iface=Class.forName("com.google.android.exoplayer2.audio.AudioSink",false,host);adapter=Class.forName("org.research.amhifi.AppleSinkAdapter",false,module);factoryType=Class.forName("org.research.amhifi.SinkEngine$Factory",false,module);
+   host=new DexClassLoader(target.getPath(),dir.getPath(),null,module);iface=Class.forName("com.google.android.exoplayer2.audio.AudioSink",false,host);adapter=Class.forName("cn.cxits.amenhancer.AppleSinkAdapter",false,module);factoryType=Class.forName("cn.cxits.amenhancer.SinkEngine$Factory",false,module);
    call(adapter,"validate",new Class<?>[]{Class.class},null,iface);ok(true,"real Apple Music 6.5.3 interface accepted");
    Renderer renderer=new Renderer();renderer.isSoundCheckEnabled=true;
    Object sink=make(renderer,!scenario.equals("broker"));
@@ -92,7 +92,7 @@ public final class FailureChecks extends Instrumentation {
    if(!scenario.equals("restore")){
     Bundle before=null;for(int k=0;k<30;k++){before=state();if(before.getBoolean("faultBlocking"))break;Thread.sleep(50);}
     ok(before!=null&&before.getBoolean("faultBlocking"),"first fault persisted to broker");String first=before.getString("faultDetail");
-    Bundle report=new Bundle();report.putString("status","later success must not hide the error");c.getContentResolver().call(android.net.Uri.parse("content://org.research.amhifi.config/control"),"report",null,report);
+    Bundle report=new Bundle();report.putString("status","later success must not hide the error");c.getContentResolver().call(android.net.Uri.parse("content://cn.cxits.amenhancer.config/control"),"report",null,report);
     Bundle after=state();ok(first.equals(after.getString("faultDetail")),"later status cannot overwrite first cause");ok(!after.getBoolean("armed"),"fault prevents new USB acquisition");
     if(scenario.equals("broker"))ok(after.getString("faultDetail","").contains("usb_permission_lease"),"asynchronous missing-authorization error preserves its original setup phase in diagnostic detail");
    }

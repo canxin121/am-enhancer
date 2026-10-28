@@ -1,4 +1,8 @@
-# AM HiFi · 0.1.0
+> **Project:** AM Enhancer · Android package: `cn.cxits.amenhancer` · Version pinned to `0.1.0 / 4008`.
+>
+> Apple Music 原生设置页直接提供检查更新、安装更新、项目 GitHub、作者 GitHub、博客三个独立链接。参考 [项目身份与更新机制](docs/AM_ENHANCER_IDENTITY_AND_UPDATES.md)。
+>
+# AM Enhancer · 0.1.0
 
 **Private LSPosed module for Apple Music Android.** 界面全部在 Apple Music 自己的设置中；模块没有单独的启动器或设置页。
 
@@ -8,7 +12,7 @@
 
 ## 同版本服务连接修复
 
-当前0.1.0修订修复`Unknown authority org.research.amhifi.config`。真实Apple不声明模块查询权限；首次进入USB HiFi时点“USB独占播放”完成受限服务连接，返回后正常选择DAC。连接权持久保存，USB设备授权仍独立进行。没有重建单独设置页。详见[修复与复现](docs/PROVIDER_VISIBILITY_FIX.md)。
+当前0.1.0修订修复`Unknown authority cn.cxits.amenhancer.config`。真实Apple不声明模块查询权限；首次进入USB HiFi时点“USB独占播放”完成受限服务连接，返回后正常选择DAC。连接权持久保存，USB设备授权仍独立进行。没有重建单独设置页。详见[修复与复现](docs/PROVIDER_VISIBILITY_FIX.md)。
 
 ## DAC即时切换与后台播放修复
 
@@ -30,7 +34,7 @@ USB独占播放现在按真实生命周期登记到Android AudioService的extern
 
 ## Android 系统 USB 默认应用（当前实现）
 
-**不再在模块内提供“连接 DAC 时打开 Apple Music”的假开关。** 当 USB 独占需要申请控制 DAC 权限时，若Android认定本模块可处理该USB设备，系统授权弹窗可显示「连接此USB设备时始终打开AM HiFi」勾选项。是否自动打开由Android自身保存的默认USB应用决定，模块不冒充或修改其状态。Android在接入时确实选择模块且授权USB后，模块安全核对DAC并打开 Apple Music，**不自动播放音乐**；独占开关始终独立记住用户想要自动接管的状态，拔出不会关闭。详见[Android 系统 USB 默认处理](docs/ANDROID_SYSTEM_USB_DEFAULT.md)。
+**不再在模块内提供“连接 DAC 时打开 Apple Music”的假开关。** 当 USB 独占需要申请控制 DAC 权限时，若Android认定本模块可处理该USB设备，系统授权弹窗可显示「连接此USB设备时始终打开AM Enhancer」勾选项。是否自动打开由Android自身保存的默认USB应用决定，模块不冒充或修改其状态。Android在接入时确实选择模块且授权USB后，模块安全核对DAC并打开 Apple Music，**不自动播放音乐**；独占开关始终独立记住用户想要自动接管的状态，拔出不会关闭。详见[Android 系统 USB 默认处理](docs/ANDROID_SYSTEM_USB_DEFAULT.md)。
 
 ## 实时输出与原生音质页面
 

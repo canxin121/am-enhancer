@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import os,sys,re,json,hashlib,subprocess,zipfile
-r=Path(__file__).resolve().parents[1];apk=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else r/'dist/applemusic-usb-hifi-0.1.0.apk';e=Path(os.environ.get('AMHIFI_USB_EXIT_EVIDENCE',str(r/'evidence/usb-disable')));bt=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'))/'build-tools/34.0.0'
+r=Path(__file__).resolve().parents[1];apk=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else r/'dist/am-enhancer-0.1.0.apk';e=Path(os.environ.get('AMHIFI_USB_EXIT_EVIDENCE',str(r/'evidence/usb-disable')));bt=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'))/'build-tools/34.0.0'
 def run(*a):return subprocess.check_output([str(v) for v in a],text=True,stderr=subprocess.STDOUT,timeout=60)
 run('python3',r/'tools/check_version.py');sha=hashlib.sha256(apk.read_bytes()).hexdigest();sig=run(bt/'apksigner','verify','--print-certs',apk);assert 'certificate SHA-256 digest: e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5' in sig;run(bt/'zipalign','-c','16384',apk);badging=run(bt/'aapt','dump','badging',apk);assert "versionName='0.1.0'" in badging and "versionCode='4008'" in badging and 'launchable-activity:' not in badging
 baseline=(e/'baseline-old-apk.txt').read_text();assert 'after disable the REAL Apple sink primes PCM BEFORE play' in baseline and 'FAILED' in baseline

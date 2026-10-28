@@ -26,7 +26,7 @@ def main():
         'audio_flinger':['shell','dumpsys','media.audio_flinger'],
         'audio_policy':['shell','dumpsys','media.audio_policy'],
         'audio_service':['shell','dumpsys','audio'], 'usb_service':['shell','dumpsys','usb'],
-        'module_log':['logcat','-d','-t','1200','-s','AMHiFi:I','*:S']}
+        'module_log':['logcat','-d','-t','1200','-s','AMEnhancer:I','*:S']}
     if a.root:
         for k in ('audio_flinger','audio_policy','audio_service','usb_service'):
             commands[k]=['shell','su','-c',' '.join(commands[k][1:])]

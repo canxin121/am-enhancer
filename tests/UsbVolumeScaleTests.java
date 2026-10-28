@@ -1,4 +1,4 @@
-package org.research.amhifi;
+package cn.cxits.amenhancer;
 public final class UsbVolumeScaleTests {
  static int n;static void ok(boolean yes,String why){n++;if(!yes)throw new AssertionError(why);}
  public static void main(String[] a){

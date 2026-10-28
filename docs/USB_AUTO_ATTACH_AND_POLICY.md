@@ -1,11 +1,11 @@
 > 本文记录上一版的实现。当前已删除模块本地的自动打开开关；Android 系统USB授权弹窗中的「始终打开」才是唯一默认应用设置。请以[当前Android系统USB默认处理](ANDROID_SYSTEM_USB_DEFAULT.md)为准。
 
-# AM HiFi 0.1.0 — USB DAC 接入启动 Apple Music 与持久自动接管
+# AM Enhancer 0.1.0 — USB DAC 接入启动 Apple Music 与持久自动接管
 
 ## 原生设置新增两项独立开关
 
 - **USB 独占**：持久偏好`usbAutoEnabled`。开启后没有DAC也保持开启，当前会话使用瞬态`mode`/`armed`/`leased`；拔掉DAC只停止会话并还原系统输出，重插自动重新扫描授权和接管。它不负责强制启动 Apple Music。
-- **连接 DAC 时打开 Apple Music**：持久偏好`launchAppleOnDacAttach`，**默认关闭**。启用后由Android的USB设备接入Activity过滤器注册系统处理入口；用户首次插入并选择“AM HiFi · USB DAC”时可选择系统提供的“始终”默认处理选项，得到USB访问许可后模块会打开同一用户/资料中的正版包名`com.apple.android.music`主界面。它**只打开App，不擅自播放音乐**；即使USB独占关着也独立有效。
+- **连接 DAC 时打开 Apple Music**：持久偏好`launchAppleOnDacAttach`，**默认关闭**。启用后由Android的USB设备接入Activity过滤器注册系统处理入口；用户首次插入并选择“AM Enhancer · USB DAC”时可选择系统提供的“始终”默认处理选项，得到USB访问许可后模块会打开同一用户/资料中的正版包名`com.apple.android.music`主界面。它**只打开App，不擅自播放音乐**；即使USB独占关着也独立有效。
 
 Android官方参考：https://developer.android.com/develop/connectivity/usb/host 。`USB_DEVICE_ATTACHED`属于由系统分发到Activity的USB设备接入Intent，普通动态BroadcastReceiver不能保证模块进程已被系统冻结/杀死时收到。模块新增**默认禁用**的`UsbAutoAttachActivity`，仅用户启用上述任一开关时通过`PackageManager.setComponentEnabledSetting`注册。过滤器只匹配USB Audio Streaming (`class=1, subclass=2`) 接口，不匹配每一个USB外设。Activity检查系统实际枚举的设备/VID/PID及音频输出接口；启动 Apple Music 还要该设备的系统USB权限和用户已启用独立启动选项，不接受Caller Intent指定其它App，重复插入短时间内去重，失败安全退出。任何OEM/其他默认USB应用的系统选择仍由用户控制，不能绕开系统权限对话框或保证所有机型无提示。
 
@@ -19,7 +19,7 @@ Android官方参考：https://developer.android.com/develop/connectivity/usb/hos
 
 ## 重要限制
 
-- Android系统首先识别的处理应用是本模块“**AM HiFi · USB DAC**”，它再打开Apple Music；**不是**向系统假冒Apple Music应用或修改苹果原APK的Manifest。
+- Android系统首先识别的处理应用是本模块“**AM Enhancer · USB DAC**”，它再打开Apple Music；**不是**向系统假冒Apple Music应用或修改苹果原APK的Manifest。
 - 只有用户选择系统USB处理方式、Android允许访问设备、且已在设置启用“连接DAC时打开Apple Music”，才会自动打开。部分ROM默认应用/后台启动政策不同，需在系统弹窗中选择默认处理，不能保证首次静默启动。
 - 没插DAC时不会假装音频独占成功，声音输出及系统音量保持原样；再次插入若需要USB授权，必须由用户确认。可以继续把USB独占开关保持为开启，授权/错误属于另一个状态。
 - 系统实际输入/输出仍由原有原生UAC和Android PCM桥处理。本次未更改DSP、音频增益、音乐播放队列、蓝牙路由或版本号。App名固定`com.apple.android.music`，不根据签名、应用商店或未知包名猜测其它目标。

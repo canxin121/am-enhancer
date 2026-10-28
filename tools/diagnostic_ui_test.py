@@ -25,7 +25,7 @@ def save(name,required=()):
  with (OUT/(name+'.png')).open('wb') as f:subprocess.run(ADB+['exec-out','screencap','-p'],stdout=f,check=True,timeout=15)
  checks.append({'name':name,'passed':True})
 assert run('shell','getprop','ro.kernel.qemu').strip()=='1','Refuse a real phone'
-run('shell','am','start','-W','-n','org.research.amhifi/.MainActivity');time.sleep(1);tap('设置')
+run('shell','am','start','-W','-n','cn.cxits.amenhancer/.MainActivity');time.sleep(1);tap('设置')
 for attempt in range(7):
  current=tree();switch=next((n for n in current.iter('node') if n.get('content-desc')=='详细日志15分钟'),None)
  if switch is not None:break
@@ -37,7 +37,7 @@ save('detailed-logging-enabled',['详细记录 15 分钟'])
 tap('查看近期日志');save('recent-events-dialog',['近期本地事件','关闭']);tap('关闭')
 tap('导出完整日志包（ZIP）');save('export-consent',['导出本地诊断包','选择保存位置']);tap('选择保存位置');save('document-picker')
 t=tree();edits=[n for n in t.iter('node') if n.get('class')=='android.widget.EditText'];assert edits,'No save-file name in document picker'
-filename=edits[0].get('text','');assert filename.startswith('AMHiFi-0.3.4-rc6-') and filename.endswith('.zip'),filename
+filename=edits[0].get('text','');assert filename.startswith('AMEnhancer-0.3.4-rc6-') and filename.endswith('.zip'),filename
 button=next((n for n in t.iter('node') if n.get('resource-id','').endswith('/button1') and n.get('enabled')=='true'),None)
 if button is None:button=next((n for n in t.iter('node') if n.get('text') in ('SAVE','Save','保存')),None)
 assert button is not None,'No document picker save action';tapnode(button)
@@ -58,7 +58,7 @@ with zipfile.ZipFile(local) as z:
  for item in manifest['entries']:assert hashlib.sha256(z.read(item['name'])).hexdigest()==item['sha256']
  assert json.loads(z.read('environment.json'))['android_api']==int(run('shell','getprop','ro.build.version.sdk').strip())
 checks.append({'name':'actual_saf_zip_saved_and_manifest_verified','passed':True,'bytes':local.stat().st_size})
-run('shell','am','start','-W','-n','org.research.amhifi/.MainActivity');tap('设置');tap('清除历史日志');save('clear-history-confirmation',['清除本地历史日志？','取消']);tap('取消')
+run('shell','am','start','-W','-n','cn.cxits.amenhancer/.MainActivity');tap('设置');tap('清除历史日志');save('clear-history-confirmation',['清除本地历史日志？','取消']);tap('取消')
 # Restore normal logging; preserve first-error state and user-selected data (this is a synthetic emulator).
 t=tree();switch=next((n for n in t.iter('node') if n.get('content-desc')=='详细日志15分钟'),None)
 if switch is not None and switch.get('checked')=='true':tapnode(switch)

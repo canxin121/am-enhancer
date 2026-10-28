@@ -10,7 +10,7 @@ python3 tools/check_version.py
 bash build.sh
 ```
 
-The output is `dist/applemusic-usb-hifi-0.1.0.apk`. `build.sh` runs the version lock check before compilation. VersionName0.1.0 and versionCode4008 are fixed until an explicit user request; no date-based, commit-based or patch auto-increment is allowed. Git SHA and SHA-256 distinguish builds.
+The output is `dist/am-enhancer-0.1.0.apk`. `build.sh` runs the version lock check before compilation. VersionName0.1.0 and versionCode4008 are fixed until an explicit user request; no date-based, commit-based or patch auto-increment is allowed. Git SHA and SHA-256 distinguish builds.
 
 `signing/` is local-only. Rebuilding without the original private development key creates a different signing identity and will not update an installed module signed with the original key. Do not uninstall/clear Apple Music to work around module signatures. Never commit private keys.
 

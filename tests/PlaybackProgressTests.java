@@ -1,4 +1,4 @@
-package org.research.amhifi;
+package cn.cxits.amenhancer;
 import java.nio.*;
 public final class PlaybackProgressTests {
  static int assertions;static void check(boolean v,String s){assertions++;if(!v)throw new AssertionError(s);}

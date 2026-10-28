@@ -1,4 +1,4 @@
-package org.research.amhifi;
+package cn.cxits.amenhancer;
 public final class CompatibilityTests {
     private static int n;
     private static void check(boolean b,String why){n++;if(!b)throw new AssertionError(why);}

@@ -1,4 +1,4 @@
-# AM HiFi 0.1.0 — 使用 Android 自己的「连接此 USB 设备时始终打开」选项
+# AM Enhancer 0.1.0 — 使用 Android 自己的「连接此 USB 设备时始终打开」选项
 
 ## 事实与上一版问题
 
@@ -13,7 +13,7 @@ Android 的 `UsbManager.requestPermission(device, PendingIntent)` 是临时USB�
 - **打开 USB 独占并连接DAC**：Android 若尚未授权模块，则系统授权对话框在满足条件时会提供「连接时始终打开」选项。用户自行决定是否勾选；模块无权代选，也不调用隐藏的系统默认应用接口。
 - **下一次插入**：如果用户已在 Android 系统选择此模块作为默认 USB 程序，Android 会将真实 DAC 的 `USB_DEVICE_ATTACHED` 事件发送到 `UsbAutoAttachActivity`。该 Activity 在核对系统实际枚举的设备、音频输出接口、VID/PID 与系统 USB 权限后启动真正安装的 `com.apple.android.music` 主界面。不能自动开始播放，也不会要求音量全开。
 - **不管系统是否设置默认打开**：模块的 `usbAutoEnabled` 独立记住长期自动独占意愿。拔出DAC只暂停/停止本次物理 USB，释放设备和过期授权；重新插入后重新扫描并尝试接管，不把持续偏好写成关闭。
-- 因为 Android USB 处理器始终在包管理器里有资格匹配，即使USB独占关掉，只要用户仍将AM HiFi设为系统默认USB处理应用，系统依旧可能启动Apple Music；取消须由用户在Android设置中清除USB默认应用，而不是用隐藏的模块开关绕过。
+- 因为 Android USB 处理器始终在包管理器里有资格匹配，即使USB独占关掉，只要用户仍将AM Enhancer设为系统默认USB处理应用，系统依旧可能启动Apple Music；取消须由用户在Android设置中清除USB默认应用，而不是用隐藏的模块开关绕过。
 
 ## 旧版本升级修复
 

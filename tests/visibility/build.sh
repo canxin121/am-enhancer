@@ -12,8 +12,8 @@ for ROLE in host unrelated; do
  python3 - <<'INNER'
 import os
 from pathlib import Path
-role=os.environ['ROLE'];pkg='com.apple.android.music' if role=='host' else 'org.research.amhifi.unrelated'
-Path('build/visibility/'+role+'.xml').write_text(f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{pkg}" android:versionCode="1599" android:versionName="6.5.3"><uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/><application android:label="NO QUERIES TEST - NOT APPLE" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar"><activity android:name="org.research.amhifi.visibilitytest.VisibilityProbeActivity" android:exported="true"/><activity android:name="org.research.amhifi.visibilitytest.SecondaryProbeActivity" android:process=":secondary" android:exported="true"/></application></manifest>')
+role=os.environ['ROLE'];pkg='com.apple.android.music' if role=='host' else 'cn.cxits.amenhancer.unrelated'
+Path('build/visibility/'+role+'.xml').write_text(f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{pkg}" android:versionCode="1599" android:versionName="6.5.3"><uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/><application android:label="NO QUERIES TEST - NOT APPLE" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar"><activity android:name="cn.cxits.amenhancer.visibilitytest.VisibilityProbeActivity" android:exported="true"/><activity android:name="cn.cxits.amenhancer.visibilitytest.SecondaryProbeActivity" android:process=":secondary" android:exported="true"/></application></manifest>')
 INNER
  "$BT/aapt2" link -o "build/visibility/$ROLE-resources.apk" -I "$ANDROID" --manifest "build/visibility/$ROLE.xml"
  python3 - <<'INNER'

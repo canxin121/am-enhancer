@@ -4,7 +4,7 @@ R=Path('/home/canxin/Git/android_research/projects/applemusic-hifi-lsposed-v4');
 URL='https://dl.google.com/android/repository/sys-img/android/x86_64-37.0_r06.zip';EXPECTED='8842a57a6b146423debb46c1496a9c0986aa1b9e';SIZE=907680404
 p=T/'x86_64-37.0_r06.zip';deadline=time.monotonic()+360
 if not p.exists():
- with urllib.request.urlopen(urllib.request.Request(URL,headers={'User-Agent':'AMHiFi emulator compatibility check'}),timeout=30) as response, p.with_suffix('.zip.part').open('wb') as out:
+ with urllib.request.urlopen(urllib.request.Request(URL,headers={'User-Agent':'AMEnhancer emulator compatibility check'}),timeout=30) as response, p.with_suffix('.zip.part').open('wb') as out:
   total=0
   while True:
    block=response.read(1024*1024)

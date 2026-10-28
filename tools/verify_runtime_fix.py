@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import os,subprocess,hashlib,json,re,zipfile,struct,sys
-r=Path(__file__).resolve().parents[1];apk=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else r/'dist/applemusic-usb-hifi-0.1.0.apk';e=r/'evidence/runtime-fix';bt=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'))/'build-tools/34.0.0'
+r=Path(__file__).resolve().parents[1];apk=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else r/'dist/am-enhancer-0.1.0.apk';e=r/'evidence/runtime-fix';bt=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'))/'build-tools/34.0.0'
 def run(*args):return subprocess.check_output([str(a) for a in args],text=True,stderr=subprocess.STDOUT,timeout=60)
 run('python3',r/'tools/check_version.py');sha=hashlib.sha256(apk.read_bytes()).hexdigest();signature=run(bt/'apksigner','verify','--print-certs',apk)
 assert 'certificate SHA-256 digest: e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5' in signature

@@ -1,4 +1,4 @@
-package org.research.amhifi;
+package cn.cxits.amenhancer;
 import java.nio.*;
 import java.io.*;
 import java.util.*;
@@ -89,5 +89,5 @@ public final class CoreTests {
         check(opened.get(0).accepted==5,"new configuration has its own trim");e.reset();
     }
     static void timeline(){FrameTimeline t=new FrameTimeline();check(t.position(0,0)==Long.MIN_VALUE,"unknown before anchor");t.anchor(0,1000000,1000);t.anchor(100,5000000,1000);check(t.position(50,200)==1050000,"old segment");check(t.position(101,200)==5001000,"new segment");check(t.position(10000,200)==5100000,"cannot advance past accepted frames");t.reset();check(t.position(0,0)==Long.MIN_VALUE,"reset");}
-    public static void main(String[] x){formats();trimmer();stateMachine();pendingInputGuard();repeatedFlushRegression();timeline();System.out.println("AMHiFi core: "+assertions+" assertions passed");}
+    public static void main(String[] x){formats();trimmer();stateMachine();pendingInputGuard();repeatedFlushRegression();timeline();System.out.println("AM Enhancer core: "+assertions+" assertions passed");}
 }

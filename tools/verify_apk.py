@@ -6,7 +6,7 @@ root=Path(__file__).resolve().parents[1]
 sdk=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'))
 ndk=Path(os.environ.get('ANDROID_NDK_HOME','/home/canxin/Git/android_research/tools/android-ndk-r30'))
 bt=sdk/'build-tools/34.0.0';llvm=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
-apk=root/'dist/applemusic-usb-hifi-0.3.4-rc6.apk'
+apk=root/'dist/am-enhancer-0.3.4-rc6.apk'
 def run(*args):return subprocess.check_output([str(x) for x in args],text=True,stderr=subprocess.STDOUT,timeout=60)
 def check(ok,why):
  if not ok:raise AssertionError(why)
@@ -15,14 +15,14 @@ run(bt/'zipalign','-c','16384',apk)
 badging=run(bt/'aapt','dump','badging',apk)
 permissions=run(bt/'aapt','dump','permissions',apk)
 check('android.permission.INTERNET' not in permissions,'unexpected network permission')
-check("name='org.research.amhifi'" in badging,"wrong package")
+check("name='cn.cxits.amenhancer'" in badging,"wrong package")
 check("versionCode='3046'" in badging,"wrong version")
-expected=set(re.findall(r'static native [\w\[\]]+ (native\w+)\(', (root/'app/src/main/java/org/research/amhifi/NativeUsb.java').read_text()))
+expected=set(re.findall(r'static native [\w\[\]]+ (native\w+)\(', (root/'app/src/main/java/cn/cxits/amenhancer/NativeUsb.java').read_text()))
 check(len(expected)>=20,'JNI extraction failed')
 report={'version':'0.3.4-rc6','versionCode':3046,'verified_utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'apk_path':str(apk),'apk_bytes':apk.stat().st_size,'apk_sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'native':{},'jni_methods_checked':len(expected),'no_internet_permission':True,'apk_signature_verified':True,'zip_alignment':16384,'physical_device_connected':False,'device_playback_validated':False,'physical_bit_perfect_validated':False,'apple_static_and_art_baselines':['4.9.7 / 1464','5.1.1 / 1514','6.5.2 / 1586','6.5.3 / 1599']}
 with apk.open('rb') as raw,zipfile.ZipFile(apk) as z:
  check(z.testzip() is None,'corrupt ZIP member')
- check(z.read('assets/xposed_init').strip()==b'org.research.amhifi.HookEntry','Xposed entrypoint wrong')
+ check(z.read('assets/xposed_init').strip()==b'cn.cxits.amenhancer.HookEntry','Xposed entrypoint wrong')
  check('assets/licenses/GPL-3.0.txt' in z.namelist(),'license missing')
  for abi,machine in [('arm64-v8a',183),('armeabi-v7a',40),('x86_64',62)]:
   name='lib/'+abi+'/libamhifi_usb.so';i=z.getinfo(name);data=z.read(name)
@@ -41,13 +41,13 @@ with apk.open('rb') as raw,zipfile.ZipFile(apk) as z:
     align=struct.unpack_from('<Q' if is64 else '<I',data,p+(48 if is64 else 28))[0];alignments.append(align);check(align>=16384,'ELF load segment not 16K capable')
   lib=root/'build/libs'/abi/'libamhifi_usb.so'
   exports=run(llvm/'llvm-nm','--dynamic','--defined-only',lib)
-  for method in expected:check('Java_org_research_amhifi_NativeUsb_'+method in exports,'missing JNI '+method)
+  for method in expected:check('Java_cn_cxits_amenhancer_NativeUsb_'+method in exports,'missing JNI '+method)
   dynamic=run(llvm/'llvm-readelf','--dynamic',lib)
   check('libc++_shared.so' not in dynamic,'unexpected external C++ runtime dependency')
   report['native'][abi]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'apk_data_offset':offset,'elf_load_alignments':alignments,'needed_libraries':re.findall(r'Shared library: \[(.*?)\]',dynamic)}
  check(len([n for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')])==3,'unexpected packaged library')
 log=(root/'evidence/build-verified.log').read_text()
-m=re.search(r'AMHiFi core: (\d+) assertions passed',log);check(m is not None,'JVM test result missing');report['java_assertions_passed']=int(m.group(1))
+m=re.search(r'AM Enhancer core: (\d+) assertions passed',log);check(m is not None,'JVM test result missing');report['java_assertions_passed']=int(m.group(1))
 asan=(root/'evidence/native-asan-31.log').read_text();check('100% tests passed, 0 tests failed out of 31' in asan,'ASan/UBSan suite not passed');report['native_sanitizer_tests_passed']=31
 precision=run(root/'build/host/amhifi_precision_test');m=re.search(r'(\d+) bytes passed',precision);check(m is not None,'precision test failed');report['exact_pcm_bytes_compared']=int(m.group(1))
 report['support_script_tests']={'run_in_this_release':False,'excluded':5,'reason':'Upstream repository automation scripts are not USB engine tests; no fresh pass/fail claim is made for them.'}
@@ -70,7 +70,7 @@ report['unauthorized_provider_read_rejected']=True
 report['lsposed_live_injection_verified']=False
 report['physical_usb_playback_verified']=False
 # Runtime admission must no longer contain certificate-specific acceptance logic.
-java_root=root/'app/src/main/java/org/research/amhifi'
+java_root=root/'app/src/main/java/cn/cxits/amenhancer'
 for src in java_root.glob('*.java'):
  code=src.read_text()
  for forbidden in ('signedApple','GET_SIGNING_CERTIFICATES','getApkContentsSigners','88ba590ec2e1ea33','未找到签名匹配','appleSignerValid'):

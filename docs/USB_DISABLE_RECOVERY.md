@@ -2,7 +2,7 @@
 
 ## 已复现的问题
 
-旧APK `AMHiFi-0.1.0-847985f8.apk` 在关闭USB后把AudioSink设为held，并把普通sink的configure/handleBuffer/hasPendingData/position请求一起拦住。原版播放器通常先向暂停的AudioTrack预填缓冲，再变为READY并调用play；旧逻辑却等待play才解除held，构成循环等待。旧测试直接调用play再检查PCM，没覆盖真实顺序。
+旧APK `AM-Enhancer-0.1.0-847985f8.apk` 在关闭USB后把AudioSink设为held，并把普通sink的configure/handleBuffer/hasPendingData/position请求一起拦住。原版播放器通常先向暂停的AudioTrack预填缓冲，再变为READY并调用play；旧逻辑却等待play才解除held，构成循环等待。旧测试直接调用play再检查PCM，没覆盖真实顺序。
 
 本次在API37加载实际Apple6.5.3的DefaultAudioSink，旧APK确实无法在play前预填缓冲。修复版使用同一实际类和真实Android AudioTrack通过了预填、READY所需pending状态、单次play后的真实帧消费及后续音轨重建。并非仅把UI按钮改成“已关闭”。
 

@@ -15,7 +15,7 @@ import json,os,re,hashlib,zipfile,subprocess
 r=Path(os.environ['ROOT']);folder=Path(os.environ['INPUT']).resolve();out=Path(os.environ['OUT']).resolve();info=json.loads((folder/'BUILD.json').read_text())
 assert info['signed'] is False and info['sourceIncluded'] is False and info['versionName']=='0.1.0' and info['versionCode']==4008
 assert re.fullmatch(r'[0-9a-f]{40}',info['sourceCommit']) and re.fullmatch(r'[0-9a-f]{40}',info['pipelineCommit'])
-assert re.fullmatch(r'AMHiFi-0\.1\.0-[0-9a-f]{12}-unsigned\.apk',info['apkFile'])
+assert re.fullmatch(r'AM-Enhancer-0\.1\.0-[0-9a-f]{12}-unsigned\.apk',info['apkFile'])
 subprocess.run(['git','merge-base','--is-ancestor',info['sourceCommit'],'refs/remotes/origin/main'],cwd=r,check=True)
 file=folder/info['apkFile'];assert file.stat().st_size==info['bytes'];assert hashlib.sha256(file.read_bytes()).hexdigest()==info['sha256']
 with zipfile.ZipFile(file) as z:
@@ -27,7 +27,7 @@ out.mkdir(parents=True,exist_ok=True);(out/'unsigned-path.txt').write_text(str(f
 print('CI commit, frozen version, input digest and native binaries verified')
 PY_CHECK
 APK="$(cat "$OUT/unsigned-path.txt")"
-SIGNED="$OUT/applemusic-usb-hifi-0.1.0.apk"
+SIGNED="$OUT/am-enhancer-0.1.0.apk"
 test -f "$KEYSTORE" || { echo 'Original local signing key is missing; refusing to generate a new one'; exit 1; }
 export AMHIFI_SIGNING_PASSWORD="${AMHIFI_SIGNING_PASSWORD:-android}"
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$ALIAS" --ks-pass env:AMHIFI_SIGNING_PASSWORD --key-pass env:AMHIFI_SIGNING_PASSWORD --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out "$SIGNED" "$APK"
@@ -37,7 +37,7 @@ grep -q "certificate SHA-256 digest: $EXPECTED_SIGNER" "$OUT/signature.txt"
 python3 - <<'PY_CHECK'
 from pathlib import Path
 import json,hashlib,os,zipfile
-folder=Path(os.environ['INPUT']).resolve();out=Path(os.environ['OUT']).resolve();info=json.loads((folder/'BUILD.json').read_text());signed=out/'applemusic-usb-hifi-0.1.0.apk';original=folder/info['apkFile']
+folder=Path(os.environ['INPUT']).resolve();out=Path(os.environ['OUT']).resolve();info=json.loads((folder/'BUILD.json').read_text());signed=out/'am-enhancer-0.1.0.apk';original=folder/info['apkFile']
 with zipfile.ZipFile(original) as a,zipfile.ZipFile(signed) as b:
  assert a.namelist()==b.namelist()
  assert all(a.read(name)==b.read(name) for name in a.namelist()),'Signing must not modify the compiled payload'

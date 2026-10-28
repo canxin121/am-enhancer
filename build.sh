@@ -19,24 +19,24 @@ CLEAN
 mkdir -p build/{classes,generated,dex,test-java,libs} dist
 python3 tools/write_build_info.py
 (cd deps && sha256sum -c SHA256SUMS)
-javac -parameters --release 8 -d build/test-java app/src/main/java/org/research/amhifi/{PcmFormat,PcmGate,FrameTimeline,Transport,SinkEngine,VolumePolicy,StreamState,ProgressGuard}.java tests/CoreTests.java
-java -cp build/test-java org.research.amhifi.CoreTests
+javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/{PcmFormat,PcmGate,FrameTimeline,Transport,SinkEngine,VolumePolicy,StreamState,ProgressGuard}.java tests/CoreTests.java
+java -cp build/test-java cn.cxits.amenhancer.CoreTests
 javac -parameters --release 8 -cp build/test-java -d build/test-java tests/PlaybackProgressTests.java
-java -cp build/test-java org.research.amhifi.PlaybackProgressTests
-javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/org/research/amhifi/PcmArbiter.java app/src/main/java/org/research/amhifi/UsbLeaseBusyException.java app/src/main/java/org/research/amhifi/UsbDrainPendingException.java app/src/main/java/org/research/amhifi/UsbPresenceGuard.java tests/RendererArbitrationTests.java
-java -cp build/test-java org.research.amhifi.RendererArbitrationTests
-javac -parameters --release 8 -cp build/test-java -d build/test-java app/src/main/java/org/research/amhifi/UsbVolumeScale.java tests/UsbVolumeScaleTests.java
-java -cp build/test-java org.research.amhifi.UsbVolumeScaleTests
-javac --release 8 -d build/test-java app/src/main/java/org/research/amhifi/AudioActivityState.java app/src/main/java/org/research/amhifi/SystemGainEnvelope.java tests/AudioActivityPolicyTests.java
-java -cp build/test-java org.research.amhifi.AudioActivityPolicyTests
-javac --release 8 -d build/test-java app/src/main/java/org/research/amhifi/PcmOutputPolicy.java tests/PcmOutputPolicyTests.java
-java -cp build/test-java org.research.amhifi.PcmOutputPolicyTests
-javac -parameters --release 8 -d build/test-java app/src/main/java/org/research/amhifi/LogPrivacy.java tests/LogPrivacyTests.java
-java -cp build/test-java org.research.amhifi.LogPrivacyTests
-javac -parameters --release 8 -d build/test-java app/src/main/java/org/research/amhifi/Compatibility.java tests/CompatibilityTests.java
-java -cp build/test-java org.research.amhifi.CompatibilityTests
-javac -parameters --release 8 -d build/test-java app/src/main/java/org/research/amhifi/FailureLatch.java tests/FailureLatchTests.java
-java -cp build/test-java org.research.amhifi.FailureLatchTests
+java -cp build/test-java cn.cxits.amenhancer.PlaybackProgressTests
+javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/PcmArbiter.java app/src/main/java/cn/cxits/amenhancer/UsbLeaseBusyException.java app/src/main/java/cn/cxits/amenhancer/UsbDrainPendingException.java app/src/main/java/cn/cxits/amenhancer/UsbPresenceGuard.java tests/RendererArbitrationTests.java
+java -cp build/test-java cn.cxits.amenhancer.RendererArbitrationTests
+javac -parameters --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/UsbVolumeScale.java tests/UsbVolumeScaleTests.java
+java -cp build/test-java cn.cxits.amenhancer.UsbVolumeScaleTests
+javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/AudioActivityState.java app/src/main/java/cn/cxits/amenhancer/SystemGainEnvelope.java tests/AudioActivityPolicyTests.java
+java -cp build/test-java cn.cxits.amenhancer.AudioActivityPolicyTests
+javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/PcmOutputPolicy.java tests/PcmOutputPolicyTests.java
+java -cp build/test-java cn.cxits.amenhancer.PcmOutputPolicyTests
+javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/LogPrivacy.java tests/LogPrivacyTests.java
+java -cp build/test-java cn.cxits.amenhancer.LogPrivacyTests
+javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/Compatibility.java tests/CompatibilityTests.java
+java -cp build/test-java cn.cxits.amenhancer.CompatibilityTests
+javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/FailureLatch.java tests/FailureLatchTests.java
+java -cp build/test-java cn.cxits.amenhancer.FailureLatchTests
 cmake -S native -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/host -j "${AMHIFI_BUILD_JOBS:-4}"
 ctest --test-dir build/host --output-on-failure
@@ -51,7 +51,7 @@ mkdir -p build/bridge/{stubs,classes,dex}
 mapfile -t STUBS < <(find bridge/stubs -name '*.java' -type f | sort)
 javac -parameters --release 8 -d build/bridge/stubs "${STUBS[@]}"
 jar cf build/bridge/compile-only-api.jar -C build/bridge/stubs .
-javac -parameters --release 8 -cp build/bridge/compile-only-api.jar -d build/bridge/classes bridge/src/org/research/amhifi/bridge/LegacyAudioSinkBridge.java
+javac -parameters --release 8 -cp build/bridge/compile-only-api.jar -d build/bridge/classes bridge/src/cn/cxits/amenhancer/bridge/LegacyAudioSinkBridge.java
 jar cf build/bridge/implementation.jar -C build/bridge/classes .
 "$BT/d8" --min-api 30 --lib "$ANDROID" --classpath build/bridge/compile-only-api.jar --output build/bridge/dex build/bridge/implementation.jar
 cp build/bridge/dex/classes.dex app/src/main/assets/legacy-sink.dex
@@ -72,9 +72,9 @@ INNER
 # 16K-align all uncompressed entries; works with build-tools 34 and supports direct ZIP dlopen.
 "$BT/zipalign" -f 16384 build/unsigned.apk build/aligned.apk
 if [[ "${AMHIFI_UNSIGNED_ONLY:-0}" == 1 ]]; then
- cp build/aligned.apk dist/applemusic-usb-hifi-0.1.0-unsigned.apk
- "$BT/zipalign" -c 16384 dist/applemusic-usb-hifi-0.1.0-unsigned.apk
- sha256sum dist/applemusic-usb-hifi-0.1.0-unsigned.apk
+ cp build/aligned.apk dist/am-enhancer-0.1.0-unsigned.apk
+ "$BT/zipalign" -c 16384 dist/am-enhancer-0.1.0-unsigned.apk
+ sha256sum dist/am-enhancer-0.1.0-unsigned.apk
  printf '\nCloud compilation complete: unsigned APK only; no signing key accessed.\n'
  exit 0
 fi
@@ -84,8 +84,8 @@ if ! test -f signing/lab-development.jks; then
  keytool -genkeypair -keystore signing/lab-development.jks -storepass android -keypass android -alias hifi-lab -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=HiFi Lab Local Development,OU=Experimental" -noprompt
  chmod 600 signing/lab-development.jks
 fi
-"$BT/apksigner" sign --ks signing/lab-development.jks --ks-key-alias hifi-lab --ks-pass pass:android --key-pass pass:android --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out dist/applemusic-usb-hifi-0.1.0.apk build/aligned.apk
-"$BT/apksigner" verify --verbose --print-certs dist/applemusic-usb-hifi-0.1.0.apk
-"$BT/zipalign" -c 16384 dist/applemusic-usb-hifi-0.1.0.apk
-sha256sum dist/applemusic-usb-hifi-0.1.0.apk
+"$BT/apksigner" sign --ks signing/lab-development.jks --ks-key-alias hifi-lab --ks-pass pass:android --key-pass pass:android --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out dist/am-enhancer-0.1.0.apk build/aligned.apk
+"$BT/apksigner" verify --verbose --print-certs dist/am-enhancer-0.1.0.apk
+"$BT/zipalign" -c 16384 dist/am-enhancer-0.1.0.apk
+sha256sum dist/am-enhancer-0.1.0.apk
 printf '\nBuilt the actual USB-backend module. USB hardware output still requires physical validation.\n'

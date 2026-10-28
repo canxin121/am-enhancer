@@ -1,8 +1,8 @@
-# 0.1.0 同版本修复：Unknown authority org.research.amhifi.config
+# 0.1.0 同版本修复：Unknown authority cn.cxits.amenhancer.config
 
 ## 原因与真实复现
 
-用户截图显示原生Apple设置项已成功注入，但调用模块配置服务时系统返回`Unknown authority org.research.amhifi.config`。本次使用API37普通Activity、独立测试签名、没有`<queries>`、没有`QUERY_ALL_PACKAGES`、没有测试仪器预授权，在旧APK上复现完全相同的错误。模块UID查询、ContentProvider客户端和音量订阅同时不可用。
+用户截图显示原生Apple设置项已成功注入，但调用模块配置服务时系统返回`Unknown authority cn.cxits.amenhancer.config`。本次使用API37普通Activity、独立测试签名、没有`<queries>`、没有`QUERY_ALL_PACKAGES`、没有测试仪器预授权，在旧APK上复现完全相同的错误。模块UID查询、ContentProvider客户端和音量订阅同时不可用。
 
 之前的host-settings测试夹具额外声明了模块包和provider查询，这与真实Apple Music不一致，掩盖了冷安装可见性问题。此声明已移除，新增独立无queries测试，不能再用该便利条件当作真实兼容证明。
 
@@ -11,7 +11,7 @@ Android11+会过滤跨应用包/provider可见性；显式启动另一个应用�
 ## 修复
 
 - 只增加一个显式服务连接入口`HostBootstrapActivity`，无启动器、无设置界面。它必须收到系统提供的真实`getCallingPackage/getCallingActivity`，且调用方为当前用户安装的`com.apple.android.music`；不信任Intent额外字段、referrer或调用者自报包名。
-- 只给Apple确切的`content://org.research.amhifi.config/control`读取/可持久URI授权，不开放任意路径，不请求全包查询权限，不修改Apple APK，不全局Hook包管理器。
+- 只给Apple确切的`content://cn.cxits.amenhancer.config/control`读取/可持久URI授权，不开放任意路径，不请求全包查询权限，不修改Apple APK，不全局Hook包管理器。
 - 生产宿主代码取得该授权后保存读取权，模块进程重启/Apple其他进程及实际模拟器重启后仍可用。异常系统不支持持久化时保持临时访问，必要时允许重新连接。
 - 设置页把该错误改为“点击连接模块服务”，点击后短暂完成服务握手并返回Apple设置；不再误导用户去打开不存在的模块设置页。
 - 初次配置读取失败后仍启动轮询；服务恢复时补做USB音量观察者订阅，避免设置恢复但后台音量状态仍失联。

@@ -1,4 +1,4 @@
-package org.research.amhifi;
+package cn.cxits.amenhancer;
 public final class AudioActivityPolicyTests {
  static int n;static void ok(boolean b,String m){n++;if(!b)throw new AssertionError(m);}
  public static void main(String[] args){

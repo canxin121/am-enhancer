@@ -1,4 +1,4 @@
-package org.research.amhifi;
+package cn.cxits.amenhancer;
 import java.nio.*;import java.io.*;import java.util.*;import java.util.concurrent.*;
 /** Reproduces simultaneous 16/24-bit renderer priming without inventing a second DAC. */
 public final class RendererArbitrationTests {

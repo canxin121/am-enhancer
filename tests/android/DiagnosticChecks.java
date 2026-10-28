@@ -1,4 +1,4 @@
-package org.research.amhifi.tests;
+package cn.cxits.amenhancer.tests;
 import android.app.*;import android.content.*;import android.net.Uri;import android.os.*;
 import org.json.*;import java.io.*;import java.lang.reflect.*;import java.nio.charset.StandardCharsets;import java.security.MessageDigest;import java.util.*;import java.util.zip.*;
 /** Tests only module-local synthetic diagnostics. No user app data or global logcat is exported. */
@@ -7,14 +7,14 @@ public final class DiagnosticChecks extends Instrumentation {
  public void onCreate(Bundle b){super.onCreate(b);args=b;start();}
  void ok(boolean yes,String message){n++;if(!yes)throw new AssertionError(message);if(n<30||n%100==0)report.append("PASS ").append(message).append('\n');}
  Object call(Class<?> cls,Object target,String method,Class<?>[] types,Object... values)throws Throwable{Method m=cls.getDeclaredMethod(method,types);m.setAccessible(true);try{return m.invoke(target,values);}catch(InvocationTargetException e){throw e.getCause();}}
- Bundle control(String method,Bundle extra){return c.getContentResolver().call(Uri.parse("content://org.research.amhifi.config/control"),method,null,extra);}
+ Bundle control(String method,Bundle extra){return c.getContentResolver().call(Uri.parse("content://cn.cxits.amenhancer.config/control"),method,null,extra);}
  void record(String type,String detail)throws Throwable{call(storeClass,store,"record",new Class<?>[]{String.class,String.class,String.class,String.class,int.class,int.class},type,detail,"I","module",android.os.Process.myUid(),android.os.Process.myPid());}
  Object snapshot()throws Throwable{return call(storeClass,store,"snapshot",new Class<?>[0]);}
  @SuppressWarnings("unchecked") LinkedHashMap<String,byte[]> files(Object snap)throws Exception{Field f=snap.getClass().getDeclaredField("files");f.setAccessible(true);return (LinkedHashMap<String,byte[]>)f.get(snap);}
  Bundle stats()throws Throwable{return (Bundle)call(storeClass,store,"stats",new Class<?>[0]);}
  static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte x:b)s.append(String.format(Locale.ROOT,"%02x",x&255));return s.toString();}
  public void onStart(){Bundle output=new Bundle();try{
-  c=getTargetContext();control("read",null);storeClass=Class.forName("org.research.amhifi.DiagnosticLog",true,c.getClassLoader());exportClass=Class.forName("org.research.amhifi.DiagnosticExport",true,c.getClassLoader());store=call(storeClass,null,"get",new Class<?>[]{Context.class},c);
+  c=getTargetContext();control("read",null);storeClass=Class.forName("cn.cxits.amenhancer.DiagnosticLog",true,c.getClassLoader());exportClass=Class.forName("cn.cxits.amenhancer.DiagnosticExport",true,c.getClassLoader());store=call(storeClass,null,"get",new Class<?>[]{Context.class},c);
   String mode=args==null?"full":args.getString("mode","full");
   if(mode.equals("reopen")){
    boolean marker=false;for(byte[] data:files(snapshot()).values())marker|=new String(data,StandardCharsets.UTF_8).contains("PERSIST_ACROSS_PROCESS");ok(marker,"events remain readable after target process restart");

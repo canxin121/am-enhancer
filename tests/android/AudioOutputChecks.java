@@ -1,4 +1,4 @@
-package org.research.amhifi.tests;
+package cn.cxits.amenhancer.tests;
 import android.app.*;import android.content.*;import android.media.*;import android.os.*;
 import java.io.*;import java.lang.reflect.*;import java.nio.*;import java.security.MessageDigest;import java.util.*;import dalvik.system.DexClassLoader;
 /** Real Apple interface -> real SinkEngine -> production native PCM pipeline -> measured PCM/clock.
@@ -42,11 +42,11 @@ public final class AudioOutputChecks extends Instrumentation {
  void set(Object sink,String name,Class<?>[] types,Object... args)throws Throwable{try{iface.getMethod(name,types).invoke(sink,args);}catch(InvocationTargetException e){throw e.getCause();}}
  long position(Object sink)throws Exception{return (Long)iface.getMethod("getCurrentPositionUs",boolean.class).invoke(sink,false);}
  public void onStart(){Bundle result=new Bundle();File file=null;try{
-  context=getTargetContext();module=context.getClassLoader();Class<?> runtime=Class.forName("org.research.amhifi.HostRuntime",true,module);Field c=runtime.getDeclaredField("context");c.setAccessible(true);c.set(null,context);Field apk=runtime.getDeclaredField("moduleApk");apk.setAccessible(true);apk.set(null,context.getApplicationInfo().sourceDir);
+  context=getTargetContext();module=context.getClassLoader();Class<?> runtime=Class.forName("cn.cxits.amenhancer.HostRuntime",true,module);Field c=runtime.getDeclaredField("context");c.setAccessible(true);c.set(null,context);Field apk=runtime.getDeclaredField("moduleApk");apk.setAccessible(true);apk.set(null,context.getApplicationInfo().sourceDir);
   System.load(getContext().getApplicationInfo().sourceDir+"!/lib/x86_64/libamhifi_pcm_probe.so");
   File dir=new File(context.getCodeCacheDir(),"audio-653");dir.mkdirs();file=new File(dir,"host.apk");if(file.exists())file.delete();
   try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand("cat /data/local/tmp/amhifi-apple-6.5.3.apk"));FileOutputStream out=new FileOutputStream(file)){ok(file.setReadOnly(),"read-only actual host DEX");byte[] b=new byte[131072];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}
-  host=new DexClassLoader(file.getPath(),dir.getPath(),null,module);iface=Class.forName("com.google.android.exoplayer2.audio.AudioSink",false,host);adapter=Class.forName("org.research.amhifi.AppleSinkAdapter",false,module);transport=Class.forName("org.research.amhifi.Transport",false,module);streamType=Class.forName("org.research.amhifi.StreamState",false,module);Class<?> factory=Class.forName("org.research.amhifi.SinkEngine$Factory",false,module);Class<?> bridge=Class.forName("org.research.amhifi.MemoryBridge",false,module);
+  host=new DexClassLoader(file.getPath(),dir.getPath(),null,module);iface=Class.forName("com.google.android.exoplayer2.audio.AudioSink",false,host);adapter=Class.forName("cn.cxits.amenhancer.AppleSinkAdapter",false,module);transport=Class.forName("cn.cxits.amenhancer.Transport",false,module);streamType=Class.forName("cn.cxits.amenhancer.StreamState",false,module);Class<?> factory=Class.forName("cn.cxits.amenhancer.SinkEngine$Factory",false,module);Class<?> bridge=Class.forName("cn.cxits.amenhancer.MemoryBridge",false,module);
   staticCall(adapter,"validate",new Class<?>[]{Class.class},iface);
   for(int bits:new int[]{16,24,32})for(int rate:new int[]{44100,48000,96000,192000})for(float gain:new float[]{0f,.2f,.5f,.8f,1f,1.4f}){
    final Endpoint[] ep=new Endpoint[1];Object make=Proxy.newProxyInstance(module,new Class<?>[]{factory},(p,m,a)->{if(!m.getName().equals("open"))return null;ep[0]=new Endpoint(a[0]);return Proxy.newProxyInstance(module,new Class<?>[]{transport},ep[0]);});
@@ -54,7 +54,7 @@ public final class AudioOutputChecks extends Instrumentation {
    int enc=bits==16?2:bits==24?0x20000000:0x30000000;
    set(sink,"setVolume",new Class<?>[]{float.class},gain);set(sink,"configure",new Class<?>[]{int.class,int.class,int.class,int.class,int[].class,int.class,int.class},enc,2,rate,0,null,0,0);set(sink,"play",new Class<?>[0]);
    ByteBuffer pcm=input(bits,256);Object accepted=iface.getMethod("handleBuffer",ByteBuffer.class,long.class).invoke(sink,pcm,1000000L);ok(Boolean.TRUE.equals(accepted)&&!pcm.hasRemaining(),"actual Apple bridge accepts PCM");
-   Class<?> safety=Class.forName("org.research.amhifi.PlaybackSafety",false,module);ok(!((Boolean)staticCall(safety,"blocked",new Class<?>[0])),"Sound Check enabled never triggers output-fault latch");
+   Class<?> safety=Class.forName("cn.cxits.amenhancer.PlaybackSafety",false,module);ok(!((Boolean)staticCall(safety,"blocked",new Class<?>[0])),"Sound Check enabled never triggers output-fault latch");
    ok(position(sink)==1000000,"queued PCM does not fake playback position");Endpoint out=ep[0];ByteBuffer rendered=out.render(256);ok(rendered.remaining()==256*out.frame,"all accepted PCM consumed even at zero volume");boolean signal=false;
    for(int i=0;i<512;i++){long value=read(rendered,bits);ok(value==expected(sample(bits,i),gain),"native output sample matches requested host gain");signal|=value!=0;}
    ok(gain==0?!signal:signal,"nonzero host volume outputs nonzero PCM");ok(position(sink)==1000000+256000000L/rate,"actual consumed frames advance host clock");

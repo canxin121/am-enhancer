@@ -1,4 +1,4 @@
-# AM HiFi 0.4.0-rc8：Apple Music 内音量键与后台 USB 音量
+# AM Enhancer 0.4.0-rc8：Apple Music 内音量键与后台 USB 音量
 
 ## 这版做了什么
 
@@ -41,7 +41,7 @@ API34后台限制来自系统对无关联远程路由的MediaSession音量键资
 1. 覆盖安装模块APK，LSPosed作用域仍只勾选Apple Music；重启手机以确保新Hook加载。
 2. 摘下耳机，低硬件音量，重新选择/授权DAC。升级会关闭旧USB配置。
 3. 打开Apple Music播放立体声音乐，按音量键，看到“USB音量”条及数值变化；滑块可直接拖动，扬声器图标切换静音。
-4. 再回桌面或熄屏测试音量键。此时由系统面板显示，通常无须打开AM HiFi模块。
+4. 再回桌面或熄屏测试音量键。此时由系统面板显示，通常无须打开AM Enhancer模块。
 5. 若前台可以而后台不行，先检查是否由其他媒体会话接管；导出日志查USB_VOLUME_ROUTE、USB_MEDIA_VOLUME_ATTACHED、USB_USER_VOLUME及usb_volume字段。不要添加Android系统作用域或关闭SELinux。
 
 已验证停止独占后恢复普通音量路由、Cast会话不被改写、未授权/过期连接不能调节USB、静音不冻结PCM时间轴、滑动与物理式按键不会触发双重系统衰减。

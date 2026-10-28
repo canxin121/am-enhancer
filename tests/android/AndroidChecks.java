@@ -1,4 +1,4 @@
-package org.research.amhifi.tests;
+package cn.cxits.amenhancer.tests;
 import android.app.*;
 import android.content.*;
 import android.content.pm.*;
@@ -43,7 +43,7 @@ public final class AndroidChecks extends Instrumentation {
         }
         DexClassLoader cl=new DexClassLoader(file.getAbsolutePath(),dir.getAbsolutePath(),null,c.getClassLoader());
         Class<?> iface=Class.forName("com.google.android.exoplayer2.audio.AudioSink",false,cl);
-        Class<?> adapter=Class.forName("org.research.amhifi.AppleSinkAdapter",false,c.getClassLoader());
+        Class<?> adapter=Class.forName("cn.cxits.amenhancer.AppleSinkAdapter",false,c.getClassLoader());
         invoke(adapter,"validate",new Class<?>[]{Class.class},iface);check(true,"ART AudioSink full ABI accepted "+version);
         Class<?> renderer=Class.forName("com.apple.android.music.playback.renderer.SVAudioRendererV2",false,cl);
         check(renderer.getDeclaredField("audioSink").getType()==iface,"ART renderer audioSink type "+version);
@@ -61,7 +61,7 @@ public final class AndroidChecks extends Instrumentation {
         iface.getMethod("configure",int.class,int.class,int.class,int.class,int[].class,int.class,int.class).invoke(proxy,2,2,44100,0,null,2,0);
         check(fake.session>0,"real-ABI session callback "+version);
         iface.getMethod("flush").invoke(proxy);iface.getMethod("flush").invoke(proxy);iface.getMethod("reset").invoke(proxy);
-        check(proxy.getClass().getName().equals("org.research.amhifi.bridge.LegacyAudioSinkBridge"),"concrete host-interface bridge loaded "+version);
+        check(proxy.getClass().getName().equals("cn.cxits.amenhancer.bridge.LegacyAudioSinkBridge"),"concrete host-interface bridge loaded "+version);
         iface.getMethod("reset").invoke(proxy);
         Class<?> simple=Class.forName("com.google.android.exoplayer2.SimpleExoPlayer",false,cl);
         check(simple.getMethod("setPlayWhenReady",boolean.class).getReturnType()==void.class,"actual player pause/play hook signature "+version);
@@ -84,14 +84,14 @@ public final class AndroidChecks extends Instrumentation {
     }
     public void onStart(){
         Bundle result=new Bundle();try{
-            Context c=getTargetContext();check(c.getPackageName().equals("org.research.amhifi"),"instrumentation target package");
-            Bundle status=c.getContentResolver().call(android.net.Uri.parse("content://org.research.amhifi.config/control"),"read",null,null);check(status!=null,"same-UID provider config read");
+            Context c=getTargetContext();check(c.getPackageName().equals("cn.cxits.amenhancer"),"instrumentation target package");
+            Bundle status=c.getContentResolver().call(android.net.Uri.parse("content://cn.cxits.amenhancer.config/control"),"read",null,null);check(status!=null,"same-UID provider config read");
             check(!status.getBoolean("armed"),"default output is disarmed");
-            ActivityInfo receiver=c.getPackageManager().getReceiverInfo(new ComponentName(c,"org.research.amhifi.UsbPermissionReceiver"),0);check(!receiver.exported,"USB callback receiver is non-exported");
+            ActivityInfo receiver=c.getPackageManager().getReceiverInfo(new ComponentName(c,"cn.cxits.amenhancer.UsbPermissionReceiver"),0);check(!receiver.exported,"USB callback receiver is non-exported");
             permission(false);permission(true);
-            ClassLoader loader=c.getClassLoader();Class<?> runtime=Class.forName("org.research.amhifi.HostRuntime",true,loader);Field context=runtime.getDeclaredField("context");context.setAccessible(true);context.set(null,c);Field path=runtime.getDeclaredField("moduleApk");path.setAccessible(true);path.set(null,c.getApplicationInfo().sourceDir);
+            ClassLoader loader=c.getClassLoader();Class<?> runtime=Class.forName("cn.cxits.amenhancer.HostRuntime",true,loader);Field context=runtime.getDeclaredField("context");context.setAccessible(true);context.set(null,c);Field path=runtime.getDeclaredField("moduleApk");path.setAccessible(true);path.set(null,c.getApplicationInfo().sourceDir);
             invoke(runtime,"loadNative",new Class<?>[0]);check(true,"real native library dlopen from aligned APK");
-            Class<?> nativeClass=Class.forName("org.research.amhifi.NativeUsb",true,loader);
+            Class<?> nativeClass=Class.forName("cn.cxits.amenhancer.NativeUsb",true,loader);
             check(((Long)invoke(nativeClass,"nativeOpen",new Class<?>[]{int.class,int.class,int.class,int.class,int.class},-1,44100,2,16,2))==0,"native invalid-FD fail closed");
             check(!((Boolean)invoke(nativeClass,"nativeHealthy",new Class<?>[]{long.class},0L)),"native invalid-handle health false");
             check(invoke(nativeClass,"nativeFormat",new Class<?>[]{long.class},0L)==null,"native invalid-handle format null");

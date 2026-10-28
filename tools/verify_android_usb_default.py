@@ -27,7 +27,7 @@ assert 'android:enabled(0x0101000e)=(type 0x12)0xffffffff' in manifest
 filterxml=call(bt/'aapt','dump','xmltree',apk,'res/xml/usb_audio_device_filter.xml')
 assert 'usb-device' in filterxml and '0x1' in filterxml and '0x2' in filterxml
 assert not call('git','diff','d54ccef','--','native','bridge','third_party').strip()
-assert not call('git','diff','d54ccef','--','app/src/main/java/org/research/amhifi/LogPanel.java').strip(),'Existing log viewer must be unchanged'
+assert not call('git','diff','d54ccef','--','app/src/main/java/cn/cxits/amenhancer/LogPanel.java').strip(),'Existing log viewer must be unchanged'
 counts={}
 for api in (37,34):
  for name,prefix in [('UsbAttachPolicyChecks','USB_ATTACH_POLICY_CHECKS_PASSED'),('AutomaticDacChecks','AUTOMATIC_DAC_CHECKS_PASSED'),('HostSettingsChecks','HOST_SETTINGS_CHECKS_PASSED'),('UsbDisableChecks','USB_DISABLE_CHECKS_PASSED')]:

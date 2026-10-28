@@ -1,4 +1,4 @@
-package org.research.amhifi.tests;
+package cn.cxits.amenhancer.tests;
 import android.app.Instrumentation;
 import android.content.*;
 import android.content.pm.*;
@@ -12,7 +12,7 @@ import java.util.*;
 
 /** Verifies Android's package-default eligibility, not a local boolean that pretends to own system USB defaults. */
 public final class UsbAttachPolicyChecks extends Instrumentation {
- private static final Uri CONTROL=Uri.parse("content://org.research.amhifi.config/control");
+ private static final Uri CONTROL=Uri.parse("content://cn.cxits.amenhancer.config/control");
  private Context app;private SharedPreferences prefs;private ContentProviderClient client;private int count;
  private StringBuilder output=new StringBuilder();
  public void onCreate(Bundle b){super.onCreate(b);start();}
@@ -26,8 +26,8 @@ public final class UsbAttachPolicyChecks extends Instrumentation {
  private boolean componentEnabled(ComponentName id)throws Exception {return app.getPackageManager().getActivityInfo(id,PackageManager.GET_META_DATA|PackageManager.MATCH_DISABLED_COMPONENTS).enabled;}
  public void onStart(){Bundle result=new Bundle();ComponentName attach=null;try{
   app=getTargetContext();prefs=app.getSharedPreferences("hifi_v2",0);client=app.getContentResolver().acquireContentProviderClient(CONTROL);ok(client!=null,"real module provider exists");
-  Class<?> type=Class.forName("org.research.amhifi.UsbAttachLaunchPolicy",true,app.getClassLoader());
-  attach=new ComponentName(app,"org.research.amhifi.UsbAutoAttachActivity");
+  Class<?> type=Class.forName("cn.cxits.amenhancer.UsbAttachLaunchPolicy",true,app.getClassLoader());
+  attach=new ComponentName(app,"cn.cxits.amenhancer.UsbAutoAttachActivity");
   ActivityInfo info=app.getPackageManager().getActivityInfo(attach,PackageManager.GET_META_DATA);
   ok(info.exported&&info.enabled,"Android USB handler is eligible even before enabling USB exclusive");
   ok(info.metaData!=null&&info.metaData.getInt(UsbManager.ACTION_USB_DEVICE_ATTACHED)!=0,"handler declares actual USB_DEVICE_ATTACHED metadata");
@@ -67,7 +67,7 @@ public final class UsbAttachPolicyChecks extends Instrumentation {
   int override=pm.getComponentEnabledSetting(attach);
   // Newer Android may return DEFAULT immediately if an active provider re-enables this handler.
   ok(override==PackageManager.COMPONENT_ENABLED_STATE_DISABLED||override==PackageManager.COMPONENT_ENABLED_STATE_DEFAULT||override==PackageManager.COMPONENT_ENABLED_STATE_ENABLED,"legacy disabled-state simulation reports a recognized PackageManager override");
-  Class<?> receiver=Class.forName("org.research.amhifi.UsbPackageUpdatedReceiver",true,app.getClassLoader());
+  Class<?> receiver=Class.forName("cn.cxits.amenhancer.UsbPackageUpdatedReceiver",true,app.getClassLoader());
   android.content.BroadcastReceiver upgrade=(android.content.BroadcastReceiver)receiver.newInstance();
   upgrade.onReceive(app,new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
   ok(componentEnabled(attach)&&pm.getComponentEnabledSetting(attach)==PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,"package-replaced receiver restores OS default-app candidate eligibility");

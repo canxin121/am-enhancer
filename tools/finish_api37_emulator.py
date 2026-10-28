@@ -10,7 +10,7 @@ if not archive.exists():
   for attempt in range(3):
    if time.monotonic()>deadline:raise TimeoutError('bounded tool download')
    try:
-    with urlopen(Request(url,headers={'Range':f'bytes={a}-{b}','User-Agent':'AMHiFi emulator compatibility validation'}),timeout=25) as r:
+    with urlopen(Request(url,headers={'Range':f'bytes={a}-{b}','User-Agent':'AMEnhancer emulator compatibility validation'}),timeout=25) as r:
      assert r.status==206 and r.headers.get('Content-Range','').startswith(f'bytes {a}-{b}/')
      data=r.read(b-a+2)
     assert len(data)==b-a+1;p.write_bytes(data);return

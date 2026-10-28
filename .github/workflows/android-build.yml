@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   compile:
-    uses: canxin121/amhifi-releases/.github/workflows/build.yml@60d50a3708364ab181c583c15bf1e9738ca7a0f6
+    uses: canxin121/am-enhancer-releases/.github/workflows/build.yml@74ee939c028d8d359b851be0bbea52303c0e8a44
     with:
       source_ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || github.sha }}
-      pipeline_commit: 60d50a3708364ab181c583c15bf1e9738ca7a0f6
+      pipeline_commit: 74ee939c028d8d359b851be0bbea52303c0e8a44

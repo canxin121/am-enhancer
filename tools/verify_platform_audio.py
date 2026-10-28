@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import subprocess,hashlib,json,re,zipfile,os,sys
-r=Path(__file__).resolve().parents[1];apk=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else r/'dist/applemusic-usb-hifi-0.1.0.apk';ev=r/'evidence/audio-activity';bt=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'))/'build-tools/34.0.0'
+r=Path(__file__).resolve().parents[1];apk=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else r/'dist/am-enhancer-0.1.0.apk';ev=r/'evidence/audio-activity';bt=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'))/'build-tools/34.0.0'
 def run(*a):return subprocess.check_output([str(x) for x in a],text=True,stderr=subprocess.STDOUT,timeout=60)
 run('python3',r/'tools/check_version.py');sha=hashlib.sha256(apk.read_bytes()).hexdigest();sig=run(bt/'apksigner','verify','--print-certs',apk);assert 'certificate SHA-256 digest: e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5' in sig;run(bt/'zipalign','-c','16384',apk)
 badging=run(bt/'aapt','dump','badging',apk);assert "versionName='0.1.0'" in badging and "versionCode='4008'" in badging and 'launchable-activity:' not in badging
-code='\n'.join(p.read_text() for p in (r/'app/src/main/java/org/research/amhifi').glob('*.java'))
+code='\n'.join(p.read_text() for p in (r/'app/src/main/java/cn/cxits/amenhancer').glob('*.java'))
 for forbidden in ('cn.myflv','noactive','NoActive','new AudioTrack','new AudioTrack.Builder','setHiddenApiExemptions(', 'addHiddenApiExemptions(', '/sys/fs/cgroup','kill -19','kill -STOP'):
  assert forbidden not in code,'Forbidden policy/keepalive code: '+forbidden
 result={'apkSha256':sha,'versionName':'0.1.0','versionCode':4008,'sameSigner':True,'freezerSpecificCode':False,'silentAudioTrack':False,'globalHiddenApiPolicyChanged':False,'tests':{}}

@@ -1,4 +1,4 @@
-package org.research.amhifi.tests;
+package cn.cxits.amenhancer.tests;
 import android.app.*;
 import android.content.*;
 import android.content.pm.*;
@@ -13,7 +13,7 @@ public final class PolicyChecks extends Instrumentation {
     public void onCreate(Bundle b){super.onCreate(b);args=b;start();}
     void check(boolean b,String s){if(!b)throw new AssertionError(s);n++;report.append("PASS ").append(s).append('\n');}
     Object invoke(String clazz,String method,Class<?>[] signature,Object... values)throws Throwable{
-        Class<?> c=Class.forName("org.research.amhifi."+clazz,false,getTargetContext().getClassLoader());
+        Class<?> c=Class.forName("cn.cxits.amenhancer."+clazz,false,getTargetContext().getClassLoader());
         Method m=c.getDeclaredMethod(method,signature);m.setAccessible(true);
         try{return m.invoke(null,values);}catch(InvocationTargetException e){throw e.getCause();}
     }
@@ -22,7 +22,7 @@ public final class PolicyChecks extends Instrumentation {
         boolean previous=prefs.getBoolean("compatibleOptIn",false);
         try{
             String scenario=args.getString("scenario","absent");
-            Bundle state=c.getContentResolver().call(android.net.Uri.parse("content://org.research.amhifi.config/control"),"read",null,null);
+            Bundle state=c.getContentResolver().call(android.net.Uri.parse("content://cn.cxits.amenhancer.config/control"),"read",null,null);
             check(state!=null,"module provider responds");
             check("not_pinned".equals(state.getString("hostSignaturePolicy")),"runtime reports no host certificate pinning");
             check(!state.containsKey("appleSignerValid"),"no misleading signature-valid status remains");

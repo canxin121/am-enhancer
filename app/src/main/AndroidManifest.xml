@@ -1,17 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.research.amhifi" android:versionCode="4008" android:versionName="0.1.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.cxits.amenhancer" android:versionCode="4008" android:versionName="0.1.0">
  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/>
  <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <queries><package android:name="com.apple.android.music"/></queries>
- <application android:label="AM HiFi" android:icon="@drawable/app_icon" android:allowBackup="false" android:extractNativeLibs="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:supportsRtl="true">
+ <application android:label="AM Enhancer" android:icon="@drawable/app_icon" android:allowBackup="false" android:extractNativeLibs="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:supportsRtl="true">
   <meta-data android:name="xposedmodule" android:value="true"/>
-  <meta-data android:name="xposeddescription" android:value="Apple renderer AudioSink replacement with a native UAC USB backend. Experimental: device validation required."/>
+  <meta-data android:name="xposeddescription" android:value="Enhancements for Apple Music, including optional USB DAC audio output."/>
   <meta-data android:name="xposedminversion" android:value="82"/>
   <meta-data android:name="xposedscope" android:resource="@array/xposed_scope"/>
   <activity android:name=".HostBootstrapActivity" android:exported="true" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+  <activity android:name=".EnhancerUpdateInstaller" android:exported="false" android:excludeFromRecents="true" android:launchMode="singleTop" android:theme="@android:style/Theme.Material.Light.NoActionBar"/>
   <activity android:name=".SettingsBridgeActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <!-- USB handling is an Android SystemUI user choice: its USB permission dialog owns "Always open". -->
-  <activity android:name=".UsbAutoAttachActivity" android:label="AM HiFi · USB DAC" android:exported="true" android:enabled="true"
+  <activity android:name=".UsbAutoAttachActivity" android:label="AM Enhancer · USB DAC" android:exported="true" android:enabled="true"
     android:excludeFromRecents="true" android:launchMode="singleTop" android:theme="@android:style/Theme.Translucent.NoTitleBar">
     <intent-filter><action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/></intent-filter>
     <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/usb_audio_device_filter"/>
@@ -20,6 +23,6 @@
    <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
   </receiver>
   <receiver android:name=".UsbPermissionReceiver" android:exported="false"/>
-  <provider android:name=".ConfigProvider" android:authorities="org.research.amhifi.config" android:exported="true" android:grantUriPermissions="true"/>
+  <provider android:name=".ConfigProvider" android:authorities="cn.cxits.amenhancer.config" android:exported="true" android:grantUriPermissions="true"/>
  </application>
 </manifest>

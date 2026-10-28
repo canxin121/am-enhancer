@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import subprocess,json,re,hashlib,zipfile,struct,datetime,os
-R=Path(__file__).resolve().parents[1];OLD=R.parent/'applemusic-hifi-lsposed-v3.5';APK=R/'dist/applemusic-usb-hifi-0.4.0-rc8.apk'
+R=Path(__file__).resolve().parents[1];OLD=R.parent/'applemusic-hifi-lsposed-v3.5';APK=R/'dist/am-enhancer-0.4.0-rc8.apk'
 SDK=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'));BT=SDK/'build-tools/34.0.0';LLVM=Path(os.environ.get('ANDROID_NDK_HOME','/home/canxin/Git/android_research/tools/android-ndk-r30'))/'toolchains/llvm/prebuilt/linux-x86_64/bin'
 def run(*args):return subprocess.check_output([str(x) for x in args],text=True,stderr=subprocess.STDOUT,timeout=60)
 def check(value,message):
  if not value:raise AssertionError(message)
-sha=hashlib.sha256(APK.read_bytes()).hexdigest();sig=run(BT/'apksigner','verify','--verbose','--print-certs',APK);previous=run(BT/'apksigner','verify','--print-certs',OLD/'dist/applemusic-usb-hifi-0.3.5-rc7.apk')
+sha=hashlib.sha256(APK.read_bytes()).hexdigest();sig=run(BT/'apksigner','verify','--verbose','--print-certs',APK);previous=run(BT/'apksigner','verify','--print-certs',OLD/'dist/am-enhancer-0.3.5-rc7.apk')
 cert=re.search(r'certificate SHA-256 digest: ([a-f0-9]+)',sig).group(1);check(cert==re.search(r'certificate SHA-256 digest: ([a-f0-9]+)',previous).group(1),'Module signer changed')
-run(BT/'zipalign','-c','16384',APK);badging=run(BT/'aapt','dump','badging',APK);check("versionCode='4008'" in badging and "name='org.research.amhifi'" in badging,'Wrong package/version')
+run(BT/'zipalign','-c','16384',APK);badging=run(BT/'aapt','dump','badging',APK);check("versionCode='4008'" in badging and "name='cn.cxits.amenhancer'" in badging,'Wrong package/version')
 permission=run(BT/'aapt','dump','permissions',APK)
 for forbidden in ('android.permission.INTERNET','SYSTEM_ALERT_WINDOW','BIND_ACCESSIBILITY_SERVICE','MANAGE_EXTERNAL_STORAGE','RECORD_AUDIO','MODIFY_PHONE_STATE'):check(forbidden not in permission,'Unexpected privileged/global permission: '+forbidden)
 report={'version':'0.4.0-rc8','versionCode':4008,'created_utc_server':datetime.datetime.now(datetime.timezone.utc).isoformat(),'apk':str(APK),'apk_bytes':APK.stat().st_size,'apk_sha256':sha,'same_module_signer':True,'signer_sha256':cert,'no_overlay_accessibility_or_global_system_permissions_added':True,'native':{}}
-expected=set(re.findall(r'static native [\w\[\]]+ (native\w+)\(', (R/'app/src/main/java/org/research/amhifi/NativeUsb.java').read_text()))
+expected=set(re.findall(r'static native [\w\[\]]+ (native\w+)\(', (R/'app/src/main/java/cn/cxits/amenhancer/NativeUsb.java').read_text()))
 with APK.open('rb') as raw,zipfile.ZipFile(APK) as z:
- check(z.testzip() is None,'APK ZIP invalid');check(z.read('assets/xposed_init').strip()==b'org.research.amhifi.HookEntry','Hook entrypoint')
+ check(z.testzip() is None,'APK ZIP invalid');check(z.read('assets/xposed_init').strip()==b'cn.cxits.amenhancer.HookEntry','Hook entrypoint')
  check(struct.unpack_from('<I',z.read('assets/legacy-sink.dex'),96)[0]==1,'Unexpected bridge class count')
  check(b'88ba590ec2e1ea33' not in z.read('classes.dex'),'Host certificate pin reintroduced')
  for abi,machine in [('arm64-v8a',183),('armeabi-v7a',40),('x86_64',62)]:
@@ -25,7 +25,7 @@ with APK.open('rb') as raw,zipfile.ZipFile(APK) as z:
    pos=phoff+n*ent
    if struct.unpack_from('<I',data,pos)[0]==1:check(struct.unpack_from('<Q' if is64 else '<I',data,pos+(48 if is64 else 28))[0]>=16384,'ELF alignment')
   symbols=run(LLVM/'llvm-nm','--dynamic','--defined-only',R/'build/libs'/abi/'libamhifi_usb.so')
-  for method in expected:check('Java_org_research_amhifi_NativeUsb_'+method in symbols,'JNI missing '+method)
+  for method in expected:check('Java_cn_cxits_amenhancer_NativeUsb_'+method in symbols,'JNI missing '+method)
   report['native'][abi]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'jni_methods_verified':len(expected),'alignment_verified':True}
  check(len([n for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')])==3,'Test native probe leaked into APK')
 unchanged=json.loads((R/'evidence/NATIVE_UNCHANGED.json').read_text())
@@ -57,7 +57,7 @@ report['caller_isolation_and_no_lease_volume_rejection_verified']=True
 report['diagnostic_export_backend_regression_passed']=True
 report['host_signature_pinning']=False
 log=(R/'evidence/build-verified.log').read_text();report['pure_java_assertions']={}
-for name,pattern in [('playback',r'AMHiFi core: (\d+) assertions passed'),('gain_clock',r'Playback gain/clock/flush: (\d+) assertions passed'),('usb_user_volume',r'USB user volume: (\d+) assertions passed'),('privacy',r'Log privacy: (\d+) assertions passed')]:report['pure_java_assertions'][name]=int(re.search(pattern,log).group(1))
+for name,pattern in [('playback',r'AM Enhancer core: (\d+) assertions passed'),('gain_clock',r'Playback gain/clock/flush: (\d+) assertions passed'),('usb_user_volume',r'USB user volume: (\d+) assertions passed'),('privacy',r'Log privacy: (\d+) assertions passed')]:report['pure_java_assertions'][name]=int(re.search(pattern,log).group(1))
 check('100% tests passed, 0 tests failed out of 2' in log,'Native PCM regression failed')
 report.update({'foreground_hud_is_host_window_not_system_overlay':True,'existing_media_session_reused':True,'new_user_volume_default':35,'reconnect_volume_cap':60,'key_step':2,'digital_attenuation_not_bitperfect_below_unity':True,'system_music_stream_not_written_by_module':True,'api37_emulator_tested':True,'physical_device_key_or_dac_tested':False,'real_apple_lsposed_injection_tested':False,'api34_background_limitation_explicit':True})
 (R/'evidence/apk-signature.txt').write_text(sig);(R/'evidence/apk-badging.txt').write_text(badging);(R/'evidence/VERIFICATION.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n');print(json.dumps(report,ensure_ascii=False,indent=2))

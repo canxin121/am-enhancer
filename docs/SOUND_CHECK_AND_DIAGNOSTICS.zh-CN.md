@@ -1,4 +1,4 @@
-# AM HiFi 0.3.4-rc6：Sound Check 与完整日志导出
+# AM Enhancer 0.3.4-rc6：Sound Check 与完整日志导出
 
 ## 这次日志明确指出什么
 

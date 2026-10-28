@@ -1,4 +1,4 @@
-package org.research.amhifi;
+package cn.cxits.amenhancer;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 public final class FailureLatchTests {

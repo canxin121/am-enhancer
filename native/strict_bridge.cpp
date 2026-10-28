@@ -5,13 +5,13 @@
 #include <mutex>
 using namespace neri::usb::exclusive;
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeHealthy(JNIEnv*,jclass,jlong value) {
+Java_cn_cxits_amenhancer_NativeUsb_nativeHealthy(JNIEnv*,jclass,jlong value) {
     const auto h=acquireHandle(value);
     return h && !h->recovery.closing.load() && h->recovery.deviceOnline.load() &&
         !h->recovery.transportFailed.load() ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeExactFormat(JNIEnv*,jclass,jlong value,jint rate,jint channels,jint encoding) {
+Java_cn_cxits_amenhancer_NativeUsb_nativeExactFormat(JNIEnv*,jclass,jlong value,jint rate,jint channels,jint encoding) {
     const auto h=acquireHandle(value);
     if(!h)return JNI_FALSE;
     std::lock_guard<std::mutex> lock(h->apiLock);
@@ -28,7 +28,7 @@ Java_org_research_amhifi_NativeUsb_nativeExactFormat(JNIEnv*,jclass,jlong value,
         h->device.subslotBytes*8>=h->device.bitsPerSample ? JNI_TRUE:JNI_FALSE;
 }
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_org_research_amhifi_NativeUsb_nativeFormat(JNIEnv* e,jclass,jlong value) {
+Java_cn_cxits_amenhancer_NativeUsb_nativeFormat(JNIEnv* e,jclass,jlong value) {
     const auto h=acquireHandle(value);if(!h)return nullptr;
     std::lock_guard<std::mutex> lock(h->apiLock);
     const jlong vals[]={h->device.sampleRate,h->device.channelCount,h->device.bitsPerSample,h->device.subslotBytes};
@@ -36,7 +36,7 @@ Java_org_research_amhifi_NativeUsb_nativeFormat(JNIEnv* e,jclass,jlong value) {
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_org_research_amhifi_NativeUsb_nativeOutputStats(JNIEnv* env,jclass,jlong value) {
+Java_cn_cxits_amenhancer_NativeUsb_nativeOutputStats(JNIEnv* env,jclass,jlong value) {
     const auto h=acquireHandle(value);if(!h)return nullptr;
     const auto pcm=h->player.pcmPipeline.snapshot();
     const jlong data[]={h->transfer.running.load()?1:0,h->player.playbackEnabled.load()?1:0,
@@ -48,7 +48,7 @@ Java_org_research_amhifi_NativeUsb_nativeOutputStats(JNIEnv* env,jclass,jlong va
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_research_amhifi_NativeUsb_nativeAllowManualResampling(JNIEnv*,jclass,jlong value,jboolean enabled) {
+Java_cn_cxits_amenhancer_NativeUsb_nativeAllowManualResampling(JNIEnv*,jclass,jlong value,jboolean enabled) {
     const auto h=acquireHandle(value);if(!h)return JNI_FALSE;
     std::lock_guard<std::mutex> lock(h->apiLock);
     if(h->recovery.closing.load() || h->transfer.running.load())return JNI_FALSE;

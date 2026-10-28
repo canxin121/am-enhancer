@@ -1,4 +1,4 @@
-package org.research.amhifi;
+package cn.cxits.amenhancer;
 public final class LogPrivacyTests {
  static int n;static void check(boolean b,String name){n++;if(!b)throw new AssertionError(name);}
  public static void main(String[] args){

@@ -1,4 +1,4 @@
-package org.research.amhifi.tests;
+package cn.cxits.amenhancer.tests;
 import java.nio.ByteBuffer;
 /** Test-only binding; its native library is not part of the release module. */
 final class NativePcmProbe {

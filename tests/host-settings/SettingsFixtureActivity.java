@@ -1,4 +1,4 @@
-package org.research.amhifi.fixture;
+package cn.cxits.amenhancer.fixture;
 import android.app.Activity;import android.content.res.*;import android.os.Bundle;
 /** Test APK only, not Apple Music and never included in the release. */
 public final class SettingsFixtureActivity extends Activity {
