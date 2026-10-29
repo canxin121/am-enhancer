@@ -41,12 +41,19 @@ final class ContentLanguageRenderHooks {
     private static final int MAX_VISIBLE_REBINDS=64,MAX_DEFERRED_RETRIES=3;
     private static int installed;
     private static boolean attempted, profileResolved;
-    private static volatile boolean profileReady;
+    private static volatile boolean profileReady,attributeReady;
     private enum Mode { REQUEST, PASSIVE, REBIND, PAGED }
     private static final class Scope {
         int depth=1;
         final long generation=ContentLanguageRuntime.projectionGeneration();
         final IdentityHashMap<Object,Object> attributes=new IdentityHashMap<>();
+        final Object onlyOwner;
+        Scope(){this(null);}
+        Scope(Object owner){onlyOwner=owner;}
+    }
+    private static final class LibraryScope {
+        final Scope prior,current;
+        LibraryScope(Scope prior,Object owner){this.prior=prior;current=new Scope(owner);}
     }
     private static final class AttributeOwner {
         final Object owner, proof;
@@ -90,6 +97,8 @@ final class ContentLanguageRenderHooks {
         try{installAttributes(loader);}catch(Throwable e){failure("attribute_contract",e);}
         ContentLanguageHeaderDisplayHooks.installVerified653(loader);
         ContentLanguageBiographyDisplayHooks.installVerified653(loader);
+        ContentLanguageLibraryDisplayHooks.installVerified653(loader);
+        ContentLanguageQueueDisplayHooks.installVerified653(loader,context);
         // These concrete descriptors were checked against actual 6.5.3 DEX.
         controller(loader,"com.apple.android.music.profiles.ArtistEpoxyController",Mode.PASSIVE,ENTITY,"boolean","java.util.Set");
         controller(loader,"com.apple.android.music.collection.mediaapi.controller.AlbumPageController",Mode.PASSIVE,"com.apple.android.music.mediaapi.models.Album","java.util.Set");
@@ -170,6 +179,17 @@ final class ContentLanguageRenderHooks {
     }
     private static void enter(){Scope s=scope.get();if(s==null)scope.set(new Scope());else s.depth++;}
     private static void leave(){Scope s=scope.get();if(s==null||--s.depth==0)scope.remove();}
+    /** An exact library row gets its own ownership map; nested host scopes are restored. */
+    static Object beginLibraryRender(Object owner){
+        if(owner==null||!profileReady||!attributeReady||!ContentLanguageRuntime.isAuditedHost()
+                ||Looper.getMainLooper()==null||Looper.myLooper()!=Looper.getMainLooper())return null;
+        LibraryScope token=new LibraryScope(scope.get(),owner);scope.set(token.current);return token;
+    }
+    static void endLibraryRender(Object value){
+        if(!(value instanceof LibraryScope))return;LibraryScope token=(LibraryScope)value;
+        if(scope.get()!=token.current)return;
+        if(token.prior==null)scope.remove();else scope.set(token.prior);
+    }
     static boolean isScoped(){return scope.get()!=null;}
     static boolean isActive(){Scope s=scope.get();return profileReady&&s!=null&&ContentLanguageRuntime.isAuditedHost()&&s.generation==ContentLanguageRuntime.projectionGeneration();}
     private static void installAttributes(ClassLoader loader)throws Exception{
@@ -178,7 +198,9 @@ final class ContentLanguageRenderHooks {
         XposedBridge.hookMethod(get,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p){
                 if(p.hasThrowable()||p.getResult()==null||!isActive()||!ContentLanguageDisplayHooks.renderAttributeAccessAllowed())return;
-                Scope s=scope.get();Object key=p.getResult(),previous=s.attributes.get(key);
+                Scope s=scope.get();
+                if(s.onlyOwner!=null&&s.onlyOwner!=p.thisObject)return;
+                Object key=p.getResult(),previous=s.attributes.get(key);
                 if(previous==AMBIGUOUS)return;
                 Object proof=ContentLanguageDisplayHooks.captureRenderedIdentity(p.thisObject,key);
                 if(proof==null){if(previous!=null)s.attributes.put(key,AMBIGUOUS);return;}
@@ -201,7 +223,7 @@ final class ContentLanguageRenderHooks {
                     if(isActive()&&value!=null&&!value.equals(original))p.setResult(value);
                 }
             });
-        }installed+=5;
+        }installed+=5;attributeReady=true;
     }
     private static void installRecycler(ClassLoader loader)throws Exception{
         Class<?> recycler=type(loader,"androidx.recyclerview.widget.RecyclerView");
@@ -245,7 +267,12 @@ final class ContentLanguageRenderHooks {
     private static void refreshAttached(){
         long serial=refreshSerial.get();boolean deferred=false;
         try{
-            if(!profileReady||!ContentLanguageRuntime.isAuditedHost()||Looper.myLooper()!=Looper.getMainLooper())return;
+            if(!profileReady||Looper.myLooper()!=Looper.getMainLooper())return;
+            // The independently audited Compose UI may subscribe before Runtime
+            // preparation. Its module state can invalidate only original reads;
+            // actual display projection remains behind Runtime's audited gate.
+            ContentLanguageLibraryDisplayHooks.refreshAttached(serial);
+            if(!ContentLanguageRuntime.isAuditedHost())return;
             ContentLanguageHeaderDisplayHooks.refreshAttached();
             ContentLanguageBiographyDisplayHooks.refreshAttached();
             List<View> visible=new ArrayList<>();

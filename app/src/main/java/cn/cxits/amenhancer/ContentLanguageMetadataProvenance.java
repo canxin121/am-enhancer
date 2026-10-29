@@ -23,8 +23,10 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Authenticated, bounded provenance for module-emitted display labels. Only
- * public official baselines validated by the caller may enter this envelope.
+ * Authenticated, bounded provenance for an exact host-origin label group. An
+ * unchanged origin-only envelope permits acquisition, never official-name or
+ * native-source authorization. Runtime independently verifies the entire raw
+ * group, account, source alias and edition before activating target fields.
  * The private key is generated on the runtime worker and never logged/exported.
  * Verification and source-alias matching are memory-only on display threads.
  */
@@ -109,7 +111,8 @@ final class ContentLanguageMetadataProvenance {
         boolean currentRun() { return RUN.equals(run); }
     }
 
-    /** The caller validates identity, raw official field group, and policy epoch first. */
+    /** The caller validates exact host identity, complete raw group and epoch first.
+     * Sealing does not turn host labels into verified official catalog material. */
     static String seal(Data data) {
         if (key == null || !valid(data)) return null;
         try {

@@ -52,7 +52,7 @@ final class ContentLanguageLyricsHooks {
             boolean materialChanged=!next.key().equals(selection.key()),changed=!next.configurationKey().equals(selection.configurationKey());selection=next;revision=incoming;
             if(changed){
                 epoch.incrementAndGet();lastClear=null;if(materialChanged){active=Collections.emptyMap();conflicts=Collections.emptySet();revokedSources=Collections.emptySet();}pointers.clear();
-                ContentLanguageLyricsHooks.state=next.active()?(account.isEmpty()||materialChanged?"WAITING_REBUILD":"READY"):"DISABLED";refreshObserved();
+                ContentLanguageLyricsHooks.state=next.active()?(account.isEmpty()||materialChanged?"WAITING_RESOURCE":"READY"):"DISABLED";refreshObserved();
             }
         }catch(IllegalArgumentException invalid){lastFailure="INVALID_LYRIC_POLICY";}
     }
@@ -320,6 +320,21 @@ final class ContentLanguageLyricsHooks {
     private static ContentLanguageLyricsNative.Parsed parseRecord(ContentLanguageLyricsCache.Record record,long queue)throws Exception{
         return nativeApi.parse(record.localizations.isEmpty()?record.ttml:record.localizations,record.catalogId,queue,record.lyricsId);
     }
+    /** In-memory owner evidence only; the content worker verifies native provenance. */
+    static synchronized boolean observedCurrent(ContentLanguageCache.Item item,String materialKey) {
+        if(item==null || !enabled() || !materialKey.equals(selection.key()) || !ContentLanguageRuntime.isAuditedHost())return false;
+        for(Owner owner:owners)if(owner.generation==epoch.get() && isCurrent(owner) && same(owner.identity,item)
+                && (owner.namespace.isEmpty() || owner.namespace.equals(account)))return true;
+        return false;
+    }
+    static boolean hasCached(ContentLanguageCache.Item item) {
+        if(item==null || !enabled() || account.isEmpty())return false;
+        ContentLanguageLyricsCache.Reference ref=active.get(item.sourceId+"\n"+item.catalogId);
+        return ref!=null && account.equals(ref.account) && selection.key().equals(ref.selection) && ref.accepts(item);
+    }
+    /** Re-read the current owners on the main thread; never replay a stored acquisition task. */
+    static void retryObserved(){refreshObserved();}
+
     private static void beforeLoad(XC_MethodHook.MethodHookParam p,Method original){
         if(!enabled()||!ContentLanguageRuntime.isAuditedHost()||nativeApi==null||p.args.length!=1)return;
         try{
@@ -327,7 +342,9 @@ final class ContentLanguageLyricsHooks {
             long queue=((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue();
             Owner owner=observe(p.thisObject,item,identity,queue);loads.incrementAndGet();
             ContentLanguageLyricsCache.Reference ref=active.get(identity.sourceId+"\n"+identity.catalogId);
-            if(ref==null||!ref.accepts(identity)||account.isEmpty())return;
+            if(ref==null||!ref.accepts(identity)||account.isEmpty()){
+                ContentLanguageRuntime.observeVisibleLyrics(identity);return;
+            }
             final long token=epoch.get();final String namespace=account,key=selection.key();
             owner.moduleManaged=true;
             p.setResult(null);
@@ -483,7 +500,9 @@ final class ContentLanguageLyricsHooks {
             ContentLanguageCache.Item current=identity(item);if(current==null)return;
             long queue=((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue();
             synchronized(ContentLanguageLyricsHooks.class){
-                for(Owner owner:owners)if(owner.vm.get()==vm&&owner.generation==epoch.get()&&owner.queue==queue&&same(owner.identity,current))return;
+                for(Owner owner:owners)if(owner.vm.get()==vm&&owner.generation==epoch.get()&&owner.queue==queue&&same(owner.identity,current)){
+                    if(!hasCached(current))ContentLanguageRuntime.observeVisibleLyrics(current);return;
+                }
             }
             loadMethod.invoke(vm,item);
         }catch(Throwable failure){fatal(failure);recordFailure("LYRICS_REFRESH_CHECK",failure);}

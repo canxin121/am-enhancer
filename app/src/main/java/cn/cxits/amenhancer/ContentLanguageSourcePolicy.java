@@ -75,6 +75,16 @@ final class ContentLanguageSourcePolicy {
 
     static boolean libraryId(String value) { return value != null && value.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,191}"); }
 
+    /** Admission syntax only. A display alias never establishes catalog/source trust. */
+    static boolean visibleLibraryAlias(String type,String source) {
+        if (!("songs".equals(type)||"albums".equals(type)||"artists".equals(type)) || source==null) return false;
+        if (source.startsWith("library:")) {
+            try { long pid=Long.parseLong(source.substring(8));return pid!=0&&source.equals("library:"+pid); }
+            catch (NumberFormatException invalid) { return false; }
+        }
+        return source.startsWith("cloud:")&&libraryId(source.substring(6));
+    }
+
     static final class Scope {
         final String name, type, id;
         final boolean selected, library;

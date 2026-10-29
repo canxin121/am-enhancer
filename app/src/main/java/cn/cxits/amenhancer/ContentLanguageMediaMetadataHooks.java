@@ -46,9 +46,7 @@ final class ContentLanguageMediaMetadataHooks {
     private static final AtomicInteger projected = new AtomicInteger(), restored = new AtomicInteger();
     private static final AtomicInteger refreshRequests = new AtomicInteger(), failures = new AtomicInteger();
     private static final List<WeakReference<Object>> adapters = new ArrayList<>();
-    private static final AtomicBoolean adaptersRefreshPosted = new AtomicBoolean();
     private static final AtomicInteger queueReads = new AtomicInteger(), queueRebinds = new AtomicInteger();
-    private static Method adapterNotify;
     private static Class<?> metadataClass, itemClass, libraryClass, storeClass;
     private static Method metadataBuilder, currentItem, queueItem, queueId, itemType, itemCatalog, itemPid, itemCloud;
     private static Field metadataTitle, metadataArtist, metadataAlbum, metadataExtras;
@@ -56,6 +54,7 @@ final class ContentLanguageMediaMetadataHooks {
     private static Constructor<?> metadataConstructor;
     private static Field managerSession, managerHandler, sessionController, managerMedia, mediaMetadata;
     private static Method updateMetadata;
+    private static Method[] itemLabels;
     private static boolean attempted, installed;
 
     private ContentLanguageMediaMetadataHooks() { }
@@ -77,6 +76,7 @@ final class ContentLanguageMediaMetadataHooks {
             itemCatalog = method(itemClass, "getSubscriptionStoreId", String.class);
             itemPid = method(itemClass, "getPersistentId", long.class);
             itemCloud = method(itemClass, "getCloudLibraryUniversalId", String.class);
+            itemLabels = new Method[]{method(itemClass,"getTitle",String.class),method(itemClass,"getArtistName",String.class),method(itemClass,"getAlbumTitle",String.class)};
             metadataBuilder = method(metadataClass, "a", builder);
             metadataConstructor = metadataClass.getConstructor(builder);
             metadataTitle = field(metadataClass, "a", CharSequence.class);
@@ -124,6 +124,7 @@ final class ContentLanguageMediaMetadataHooks {
             }
             @Override protected void afterHookedMethod(MethodHookParam param) {
                 ContentLanguageDisplayHooks.leaveOriginalValues();
+                if (ContentLanguageDisplayHooks.originalValuesRequested()) return;
                 if (!ContentLanguageRuntime.isAuditedHost()) {traceGuard("unaudited_host",null);return;}
                 if (!ContentLanguageMetadataProvenance.ready()) {
                     if (!param.hasThrowable() && param.getResult() != null) try {
@@ -140,11 +141,19 @@ final class ContentLanguageMediaMetadataHooks {
                     if (!now.sameDisplayIdentity(identity((Bundle) metadataExtras.get(raw)))) {traceGuard("host_metadata_identity_mismatch",now);return;}
                     CharSequence[] originals = labels(raw);
                     long epoch = ContentLanguageRuntime.projectionGeneration();
+                    // Constructing every queued MediaItem does not mean its row is
+                    // visible. Only the current item demands here; other rows demand
+                    // at their exact display binding when they enter the viewport.
+                    if(currentItem!=null && param.args[0]!=null && currentItem.invoke(param.args[0])==param.args[1])
+                        demand(now,strings(originals),true);
                     String[] values = ContentLanguageRuntime.lookupDisplayFields("songs", now.catalog, now.source,
                         text(originals[0]), text(originals[1]), text(originals[2]));
                     if (epoch != ContentLanguageRuntime.projectionGeneration() || !now.equals(identity(param.args[1]))) {traceGuard("identity_or_policy_changed_after_lookup",now);return;}
-                    Object copy = copyProjected(raw, values, now, originals, epoch);
-                    if (copy != raw) { param.setResult(copy); projected.incrementAndGet(); }
+                    // Preserve host origin even on a cold cache miss. This envelope
+                    // does not prove official names or library ownership: Runtime
+                    // still validates the whole source group before any activation.
+                    Object copy = copyProjected(raw, values, now, originals, epoch,true);
+                    if (copy != raw) { param.setResult(copy); if(!Arrays.equals(strings(originals),values))projected.incrementAndGet(); }
                 } catch (Throwable failure) { failure("project", failure); }
             }
         });
@@ -200,7 +209,10 @@ final class ContentLanguageMediaMetadataHooks {
     }
 
     private static Object copyProjected(Object metadata, String[] values, Identity id, CharSequence[] originals, long epoch) throws Exception {
-        if (Arrays.equals(strings(originals), values)) {
+        return copyProjected(metadata,values,id,originals,epoch,false);
+    }
+    private static Object copyProjected(Object metadata,String[] values,Identity id,CharSequence[] originals,long epoch,boolean preserveOrigin)throws Exception {
+        if (!preserveOrigin && Arrays.equals(strings(originals), values)) {
             ContentLanguageTrace.event("CONTENT_METADATA_LOOKUP","resource",traceResource(id),"changed_mask","0","reason","unchanged_or_unavailable");return metadata;
         }
         if (!ContentLanguageMetadataProvenance.ready()) {traceGuard("provenance_unavailable",id);return metadata;}
@@ -213,7 +225,7 @@ final class ContentLanguageMediaMetadataHooks {
         Bundle extras = new Bundle((Bundle) metadataExtras.get(metadata));
         // Existing host keys are untouched. The only extra is this module's
         // authenticated display provenance, with opaque source alias and no key,
-        // account value, credentials, or custom labels.
+        // account value or credentials. Origin-only labels are not official proof.
         extras.putString(ContentLanguageMetadataProvenance.EXTRA, sealed);
         builderExtras.set(builder, extras);
         Object copy=metadataConstructor.newInstance(builder);
@@ -290,10 +302,6 @@ final class ContentLanguageMediaMetadataHooks {
         Method copyMedia = method(media, "a", mediaBuilder), buildMedia = method(mediaBuilder, "a", media);
         Field setMetadata = field(mediaBuilder, "k", metadataClass);
         Constructor<?> copyRow = row.getConstructor(media, int.class);
-        Method notify = method(adapter, "l", void.class);
-        if (!notify.getDeclaringClass().getName().equals("androidx.recyclerview.widget.RecyclerView$f"))
-            throw new NoSuchMethodException("Unexpected adapter notifier");
-        adapterNotify = notify;
         XposedBridge.hookMethod(getRow, new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam param) {
                 if (!ContentLanguageRuntime.isAuditedHost() || Looper.myLooper() != Looper.getMainLooper()
@@ -318,23 +326,39 @@ final class ContentLanguageMediaMetadataHooks {
         });
     }
 
-    private static Object projectExisting(Object metadata) throws Exception {
+    static Object projectExisting(Object metadata) throws Exception {
+        if(!installed||!ContentLanguageRuntime.isAuditedHost()||ContentLanguageDisplayHooks.originalValuesRequested()
+                ||metadata==null||metadata.getClass()!=metadataClass)return metadata;
         Identity id = identity((Bundle) metadataExtras.get(metadata));
         if (id == null || !ContentLanguageMetadataProvenance.ready()) {traceGuard(id==null?"existing_identity_missing":"provenance_unavailable",id);return metadata;}
         ContentLanguageMetadataProvenance.Data data = proof(metadata);
+        if(data==null && ((Bundle)metadataExtras.get(metadata)).containsKey(ContentLanguageMetadataProvenance.EXTRA)){
+            traceGuard("invalid_display_provenance",id);return metadata;
+        }
         Object raw = data == null ? metadata : restore(metadata, data);
         CharSequence[] originals = labels(raw);
-        String source = data == null ? id.source : data.source;
+        if(data!=null&&id.source!=null&&!ContentLanguageMetadataProvenance.matchesSource(data.source,id.source)){
+            traceGuard("display_source_mismatch",id);return metadata;
+        }
+        String source = id.source!=null?id.source:data==null?null:data.source;
         // A PID-less object without signed provenance does not preserve whether
         // it originated as catalog or cloud-library content; do not invent that.
         if (data == null && source == null) {traceGuard("pidless_source_unverified",id);return metadata;}
         long epoch = ContentLanguageRuntime.projectionGeneration();
+        Identity origin = new Identity(id.queue,id.catalog,id.pid,source);
+        demand(origin,strings(originals),true);
         String[] values = ContentLanguageRuntime.lookupDisplayFields("songs", id.catalog, source,
             text(originals[0]), text(originals[1]), text(originals[2]));
         if (epoch != ContentLanguageRuntime.projectionGeneration()
                 || !id.sameDisplayIdentity(identity((Bundle) metadataExtras.get(metadata)))) {traceGuard("existing_identity_or_policy_changed",id);return metadata;}
-        Identity origin = new Identity(id.queue, id.catalog, id.pid, source);
+        if(Arrays.equals(strings(labels(metadata)),values))return metadata;
         return copyProjected(raw, values, origin, originals, epoch);
+    }
+
+    /** Memory-only acquisition signal; unknown provenance never reaches this call. */
+    private static void demand(Identity id,String[] raw,boolean rendered){
+        if(!ContentLanguageRuntime.isAuditedHost()||ContentLanguageDisplayHooks.originalValuesRequested())return;
+        ContentLanguageRuntime.observeVisible("songs",id.catalog,id.source,raw,rendered);
     }
 
     private static void rememberAdapter(Object adapter) {
@@ -350,24 +374,10 @@ final class ContentLanguageMediaMetadataHooks {
     }
 
     private static int refreshAdapters() {
-        if (adapterNotify == null || !adaptersRefreshPosted.compareAndSet(false, true)) return 0;
-        List<Object> snapshot = new ArrayList<>();
-        synchronized (adapters) {
-            for (WeakReference<Object> reference : adapters) { Object value = reference.get(); if (value != null) snapshot.add(value); }
-        }
-        if (snapshot.isEmpty()) { adaptersRefreshPosted.set(false);ContentLanguageTrace.event("CONTENT_METADATA_QUEUE","stage","refresh_skipped","reason","no_observed_adapters");return 0; }
-        boolean accepted = new Handler(Looper.getMainLooper()).post(() -> {
-            try {
-                if (!ContentLanguageRuntime.isAuditedHost()) return;
-                for (Object adapter : snapshot) {
-                    try { adapterNotify.invoke(adapter); queueRebinds.incrementAndGet();ContentLanguageTrace.event("CONTENT_METADATA_QUEUE","stage","adapter_notified","visual_verified","false"); }
-                    catch (Throwable failure) { failure("queue_rebind", failure); }
-                }
-            } finally { adaptersRefreshPosted.set(false); }
-        });
-        if (!accepted) adaptersRefreshPosted.set(false);
-        ContentLanguageTrace.event("CONTENT_METADATA_QUEUE","stage",accepted?"refresh_posted":"refresh_rejected","count",Integer.toString(snapshot.size()),"visual_verified","false");
-        return accepted ? snapshot.size() : 0;
+        // The actual queue is a ListAdapter. A whole-list notification loses
+        // its incremental/scroll behavior and restarts row artwork work. Only
+        // current, identity-checked DataBinding label controls are refreshed.
+        return ContentLanguageQueueDisplayHooks.refreshAttached();
     }
 
     private static void installRefresh(ClassLoader loader, String managerName, Class<?> controller, Class<?> queue) throws Exception {
@@ -399,7 +409,8 @@ final class ContentLanguageMediaMetadataHooks {
         final Identity identity;
         final long epoch;
         WeakReference<Object> coroutine;
-        Object pendingMetadata, publication;
+        Object pendingMetadata, publication, baseMedia;
+        String[] expected;
         RefreshWork(Object manager, Object controller, Object item, Identity identity, long epoch) {
             this.manager=manager;this.controller=controller;this.item=item;this.identity=identity;this.epoch=epoch;
         }
@@ -608,9 +619,34 @@ final class ContentLanguageMediaMetadataHooks {
             ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage",accepted?"provenance_retry_posted":"provenance_retry_rejected","visual_verified","false");
         } catch (Throwable failure) { failure("provenance_retry_post",failure); }
     }
+    /** Read on the host metadata handler. No HTTP, native scan, queue mutation,
+     * callback replay or metadata publication when the current labels are equal. */
+    private static boolean needsRefresh(RefreshWork work)throws Exception {
+        if(!current(work)||!ContentLanguageRuntime.isAuditedHost()||!ContentLanguageMetadataProvenance.ready())return false;
+        Object media=managerMedia.get(work.manager),metadata=mediaMetadata.get(media),item=queueItem.invoke(work.item);
+        if(item==null)return false;
+        String[] original=ContentLanguageDisplayHooks.withOriginalValues(()->new String[]{
+            (String)itemLabels[0].invoke(item),(String)itemLabels[1].invoke(item),(String)itemLabels[2].invoke(item)});
+        ContentLanguageMetadataProvenance.Data data=proof(metadata);
+        if(data==null&&((Bundle)metadataExtras.get(metadata)).containsKey(ContentLanguageMetadataProvenance.EXTRA))return false;
+        String[] publishedOriginal=data==null?strings(labels(metadata)):data.original;
+        if(!Arrays.equals(original,publishedOriginal)){traceGuard("refresh_original_group_changed",work.identity);return false;}
+        demand(work.identity,original,true);
+        String[] target=ContentLanguageRuntime.lookupDisplayFields("songs",work.identity.catalog,work.identity.source,original[0],original[1],original[2]);
+        if(!current(work)||media!=managerMedia.get(work.manager))return false;
+        if(Arrays.equals(strings(labels(metadata)),target)){
+            ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","LABELS_UNCHANGED","resource",traceResource(work.identity));return false;
+        }
+        work.expected=target.clone();work.baseMedia=media;return true;
+    }
     private static void dispatchRefresh(RefreshWork work) throws Exception {
+        if(!needsRefresh(work))return;
         synchronized (refreshWork) {
             refreshWork.removeIf(old -> old.coroutine != null && old.coroutine.get() == null);
+            for(RefreshWork old:refreshWork)if(old.manager==work.manager&&old.controller==work.controller&&old.item==work.item
+                    &&old.epoch==work.epoch&&old.baseMedia==work.baseMedia&&old.identity.equals(work.identity)&&Arrays.equals(old.expected,work.expected)){
+                ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","SAME_PENDING_LABELS");return;
+            }
             if (refreshWork.size() >= 32) {ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","pending_limit","count",Integer.toString(refreshWork.size()));return;}
             refreshWork.add(work);
         }

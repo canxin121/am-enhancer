@@ -65,10 +65,12 @@ python3 tests/test_content_request_fixtures.py
 python3 tests/test_content_preferences_fixtures.py
 python3 tests/test_content_display_fixtures.py
 python3 tests/test_content_render_fixtures.py
+python3 tests/test_content_library_display_fixtures.py
 python3 tests/test_content_header_fixtures.py
 python3 tests/test_content_biography_fixtures.py
 python3 tests/test_content_album_editorial_fixtures.py
 python3 tests/test_content_metadata_fixtures.py
+python3 tests/test_content_queue_display_fixtures.py
 python3 tests/test_content_inventory_fixtures.py
 python3 tests/test_content_lyrics_fixtures.py
 python3 tests/test_content_runtime_fixtures.py

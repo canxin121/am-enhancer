@@ -117,6 +117,100 @@ public final class ContentLanguageLyricsTests {
             equal(0,tiny.index(ACCOUNT,key,()->true).size(),"quota never claims offline result");
         }
     }
+    private static void originalScripts()throws Exception{
+        ContentLanguageLyricsNative api=new ContentLanguageLyricsNative(ContentLanguageLyricsTests.class.getClassLoader());
+        ContentLanguageLyricsPolicy.Selection hans=new ContentLanguageLyricsPolicy.Selection("fr","Hans","en","Latn","on","on");
+        ContentLanguageLyricsPolicy.Selection hant=new ContentLanguageLyricsPolicy.Selection("fr","Hant","en","Latn","on","on");
+        try(ContentLanguageLyricsNative.Parsed parsed=api.parse(RAW+" original-script-hant","123",77,"official-lyric-id")){
+            SongInfo.SongInfoNative song=(SongInfo.SongInfoNative)parsed.song;
+            String clocks=api.timeline(song),untouched=song.data;
+            ContentLanguageLyricsNative.Choice extra=api.select(song,hans);
+            equal("AVAILABLE",extra.scriptStatus,"advertised Hans selected independently from original Hant");
+            equal("zh-Hans",song.getScript(),"extra script is actual native selection");
+            int checks=song.scriptChecks;
+            ContentLanguageLyricsNative.Choice original=api.select(song,hant);
+            equal("AVAILABLE",original.scriptStatus,"explicit original Hant is available outside extra-script vector");
+            equal("zh-Hant",original.script,"original script diagnostic retains official source language");
+            check(original.scriptAvailable&&original.complete(),"original script availability is independently complete");
+            equal("",song.getScript(),"native empty-script contract restores original lines");
+            equal(checks,song.scriptChecks,"original restoration does not fake or query hasScript for absent extra");
+            equal(1,song.scriptResets,"extra to original uses exact native reset once");
+            equal("fr",song.translation,"original script reset preserves selected translation");
+            equal("en-Latn",song.pronunciation,"original script reset preserves selected pronunciation");
+            equal(clocks,api.timeline(song),"original and extra script choices preserve native source clocks");
+            equal(untouched,song.data,"original document stays byte-equivalent");
+            equal(123L,song.getAdamId(),"script reset preserves catalog identity");
+            equal(77L,song.getQueueId(),"script reset preserves queue identity");
+            api.select(song,hant);equal(1,song.scriptResets,"already-original selection avoids repeated native allocation");
+            api.select(song,hans);equal("zh-Hans",song.getScript(),"original can switch back to advertised extra script");
+            int before=song.scriptSets;
+            api.select(song,new ContentLanguageLyricsPolicy.Selection("","","","","host","host"));
+            equal("zh-Hans",song.getScript(),"follow-host keeps native selected script");
+            equal(before,song.scriptSets,"follow-host does not clear another host selection");
+        }
+        try(ContentLanguageLyricsNative.Parsed parsed=api.parse(RAW+" original-script-hans original-script-noextras","123",0,"")){
+            SongInfo.SongInfoNative song=(SongInfo.SongInfoNative)parsed.song;
+            ContentLanguageLyricsNative.Choice result=api.select(song,hans);
+            equal("AVAILABLE",result.scriptStatus,"original Hans remains available with no extra scripts");
+            equal("zh-Hans",result.script,"original Hans is not substituted with another script");
+            equal(0,song.scriptSets,"fresh original pointer needs no setter");
+            equal(0,song.scriptChecks,"fresh original does not consult extra-script availability");
+        }
+        for(String marker:Arrays.asList("original-script-region","original-script-malformed")){
+            try(ContentLanguageLyricsNative.Parsed parsed=api.parse(RAW+" "+marker+" original-script-noextras","123",0,"")){
+                SongInfo.SongInfoNative song=(SongInfo.SongInfoNative)parsed.song;song.script="zh-Hans";
+                ContentLanguageLyricsNative.Choice result=api.select(song,hant);
+                equal("OFFICIAL_UNAVAILABLE",result.scriptStatus,"bare region or malformed tag cannot prove original script");
+                equal("zh-Hans",song.script,"unproved original request cannot mutate current native script");
+                equal(0,song.scriptResets,"unproved original request cannot invoke reset");
+            }
+        }
+        for(String marker:Arrays.asList("script-reset-reject","script-reset-noeffect")){
+            try(ContentLanguageLyricsNative.Parsed parsed=api.parse(RAW+" original-script-hant "+marker,"123",0,"")){
+                SongInfo.SongInfoNative song=(SongInfo.SongInfoNative)parsed.song;song.script="zh-Hans";
+                ContentLanguageLyricsNative.Choice result=api.select(song,new ContentLanguageLyricsPolicy.Selection("","Hant","","","host","host"));
+                equal("SELECTION_REJECTED",result.scriptStatus,"native rejection or unchanged readback cannot claim original script available");
+                check(!result.scriptAvailable&&!result.complete(),"failed original restoration remains an incomplete axis");
+                equal("zh-Hans",song.script,"rejected or ineffective reset retains host script");
+            }
+        }
+    }
+    private static void originalScriptVersionGate()throws Exception{
+        ContentLanguageLyricsPolicy.Selection original=new ContentLanguageLyricsPolicy.Selection("","Hant","","","host","host");
+        String version=android.content.pm.PackageManager.versionName;int code=android.content.pm.PackageManager.versionCode;
+        android.content.Context context=HostRuntime.context;
+        try{
+            for(String unsupported:Arrays.asList("6.5.2","6.5.4")){
+                android.content.pm.PackageManager.versionName=unsupported;
+                ContentLanguageLyricsNative api=new ContentLanguageLyricsNative(ContentLanguageLyricsTests.class.getClassLoader());
+                try(ContentLanguageLyricsNative.Parsed parsed=api.parse(RAW+" original-script-hant","123",0,"")){
+                    SongInfo.SongInfoNative song=(SongInfo.SongInfoNative)parsed.song;song.script="zh-Hans";
+                    equal("SELECTION_REJECTED",api.select(song,original).scriptStatus,"unaudited native version cannot reset an existing script");
+                    equal(0,song.scriptResets,"unsupported version makes no native reset call");
+                    equal("zh-Hans",song.script,"unsupported version preserves current host overlay");
+                }
+            }
+            android.content.pm.PackageManager.versionName=version;android.content.pm.PackageManager.versionCode=1600;
+            ContentLanguageLyricsNative otherBuild=new ContentLanguageLyricsNative(ContentLanguageLyricsTests.class.getClassLoader());
+            try(ContentLanguageLyricsNative.Parsed parsed=otherBuild.parse(RAW+" original-script-hant","123",0,"")){
+                SongInfo.SongInfoNative song=(SongInfo.SongInfoNative)parsed.song;song.script="zh-Hans";
+                check(!otherBuild.select(song,original).scriptAvailable,"same public host version with unaudited build cannot mutate script");
+                equal(0,song.scriptResets,"unaudited build makes no reset call");
+            }
+            android.content.pm.PackageManager.versionCode=code;HostRuntime.context=null;
+            ContentLanguageLyricsNative delayed=new ContentLanguageLyricsNative(ContentLanguageLyricsTests.class.getClassLoader());
+            try(ContentLanguageLyricsNative.Parsed parsed=delayed.parse(RAW+" original-script-hant","123",0,"")){
+                SongInfo.SongInfoNative song=(SongInfo.SongInfoNative)parsed.song;song.script="zh-Hans";
+                check(!delayed.select(song,original).scriptAvailable,"no initialized host context cannot authorize native reset");
+                equal(0,song.scriptResets,"missing context leaves native overlay intact");
+                HostRuntime.context=context;int before=android.content.pm.PackageManager.calls;
+                check(delayed.select(song,original).scriptAvailable,"normal context readiness permits audited reset later");
+                equal(1,android.content.pm.PackageManager.calls-before,"audited package lookup occurs once per native adapter");
+                song.script="zh-Hans";check(delayed.select(song,original).scriptAvailable,"same audited adapter can restore another existing overlay");
+                equal(1,android.content.pm.PackageManager.calls-before,"subsequent selection avoids PackageManager work");
+            }
+        }finally{HostRuntime.context=context;android.content.pm.PackageManager.versionName=version;android.content.pm.PackageManager.versionCode=code;}
+    }
     private static void nativeBoundary()throws Exception{
         check(ContentLanguageLyricsNative.supportsCatalog("9223372036854775807"),"host signed-long catalog upper bound accepted");
         check(!ContentLanguageLyricsNative.supportsCatalog("9223372036854775808"),"catalog overflow cannot be relabeled through native signed-long ABI");
@@ -188,12 +282,12 @@ public final class ContentLanguageLyricsTests {
         equal(1,song.translationReads,"diagnostics reuse translation vector rather than reacquiring native ownership");
         equal(1,song.scriptReads,"diagnostics reuse script vector");equal(1,song.pronunciationReads,"diagnostics reuse pronunciation vector");
         check(song.translations.dead&&song.scripts.dead&&song.pronunciations.dead,"all three native vectors remain released exactly through existing read boundary");
-        check(choice.translationAvailable&&!choice.scriptAvailable&&!choice.pronunciationAvailable&&!choice.complete(),"three-axis AND remains unchanged despite one available translation");
+        check(choice.translationAvailable&&choice.scriptAvailable&&!choice.pronunciationAvailable&&!choice.complete(),"missing pronunciation keeps aggregate incomplete despite translation and original script availability");
         List<String> rows=selectionRows(job);String translation=axis(rows,"translation"),script=axis(rows,"script"),pronunciation=axis(rows,"pronunciation");
         check(translation.contains("state=AVAILABLE")&&translation.contains("translation_available=true")&&translation.contains("selection=on"),"translation status, material and display choice are distinct");
         check(translation.contains("lyrics_language=fr,en-US,de,es,it,pt,ja,ko "),"offered keys stop at eight legal native entries");
         check(translation.contains("count=13")&&translation.contains("loaded=8")&&translation.contains("rejected=2")&&translation.contains("reason=KEYS_FILTERED_AND_TRUNCATED"),"filtered and omitted keys have truthful bounded counters");
-        check(script.contains("actual_language=zh-Hans")&&script.contains("requested_language=Hans")&&script.contains("state=OFFICIAL_UNAVAILABLE")&&script.contains("script_available=false"),"original Hans is not mislabeled as an advertised alternative script");
+        check(script.contains("actual_language=zh-Hans")&&script.contains("requested_language=Hans")&&script.contains("state=AVAILABLE")&&script.contains("script_available=true")&&script.contains("reason=ORIGINAL_SCRIPT")&&script.contains("count=0"),"original Hans availability is distinct from absent advertised alternative scripts");
         check(pronunciation.contains("requested_language=zh-Hans")&&pronunciation.contains("script_language=Hans")&&pronunciation.contains("pronunciation_available=false"),"pronunciation language and script are independent request diagnostics");
         for(String row:rows){check(row.contains("complete=false")&&row.contains("visual_verified=false"),"axis records carry aggregate material result without claiming visible success");
             check(!row.contains("PRIVATE_LYRIC")&&!row.contains("5685129")&&!row.contains("<tt"),"illegal native keys cannot expose lyrics or resource values");}
@@ -461,7 +555,7 @@ public final class ContentLanguageLyricsTests {
     }
     public static void main(String[] args)throws Exception{
         Path root=Paths.get(args[0]);if(Files.exists(root))try(java.util.stream.Stream<Path> files=Files.walk(root)){for(Path p:files.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.delete(p);}
-        Files.createDirectories(root);policy();disk(root);clearDisk(root);nativeBoundary();selectionDiagnostics();hooks(root);
+        Files.createDirectories(root);policy();disk(root);clearDisk(root);nativeBoundary();originalScripts();originalScriptVersionGate();selectionDiagnostics();hooks(root);
         System.out.println("Content lyric production fixtures: "+passed+" assertions; synthetic host/JNI only; real LSPosed validation not performed");
     }
 }

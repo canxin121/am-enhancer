@@ -1,0 +1,159 @@
+{
+  "schema": 1,
+  "topic": "Original lyric script is separate from native alternative script languages",
+  "host": {
+    "versionName": "6.5.3",
+    "versionCode": 1599,
+    "baseApkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+    "nativeLibrary": "lib/arm64-v8a/libandroidappmusic.so",
+    "nativeSha256": "b8593fd8da565db7013ae504fff698a544ea2d2887a5eabced10f30544dfe760",
+    "architecture": "AArch64"
+  },
+  "nativeFacts": {
+    "emptySetScript": {
+      "lengthBranch": "0x2f863c",
+      "clearCall": "0x2f86e8",
+      "trueReturnValue": "0x2f86ec",
+      "contract": "Empty script calls clearLineTranslations then returns true."
+    },
+    "clearLineTranslations": {
+      "emptyTextApply": "0x2f890c",
+      "newEmptyLine": "0x2f894c",
+      "emptyWordOverlayApply": "0x2f8958",
+      "selectedScriptClear": "0x2f8a34",
+      "assignedLiteralAddress": "0x173d28",
+      "assignedLiteralLength": 0,
+      "contract": "Clears script text and script word overlays for each original line and clears the selected script marker."
+    },
+    "fieldSeparation": {
+      "songSourceLanguage": "0x50",
+      "songSelectedScript": "0xc8",
+      "lineOriginalText": "0x48",
+      "lineScriptText": "0x60",
+      "lineOriginalWords": "0x78",
+      "lineScriptWords": "0x90",
+      "contract": "The reviewed clearing helpers modify script overlays only. Original source fields, source clock objects, and separate translation/pronunciation selection storage remain intact."
+    },
+    "readBehavior": {
+      "getWords": "When the script-word vector is empty, reads the original-word vector.",
+      "getHtmlLineText": "When script text and script-word overlays are empty, uses the original text and original word rendering.",
+      "getScript": "Returns the selected-script marker; empty is the reset readback sentinel."
+    }
+  },
+  "functions": [
+    {
+      "name": "LyricsLine::applyScript(std::__ndk1::shared_ptr<LyricsLine>)",
+      "address": "0x2efc50",
+      "size": 388,
+      "body_sha256": "30a8df0b9fe00f70e9fae3ea50a790c36356702a06901c5b7116ae3dd7be8b06"
+    },
+    {
+      "name": "LyricsLine::applyScript(std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char>>)",
+      "address": "0x2ef968",
+      "size": 248,
+      "body_sha256": "e745f5f307f9336e8ab71289323da84f8a5d45318d91222adb9b6cd88e4e2109"
+    },
+    {
+      "name": "LyricsLine::getHtmlLineText()",
+      "address": "0x2eba98",
+      "size": 716,
+      "body_sha256": "245a18e4755b9366e084ebfae42a72fb4e5922151956a357ba6794f67df5919f"
+    },
+    {
+      "name": "LyricsLine::getTranslatedWords()",
+      "address": "0x2ec4dc",
+      "size": 364,
+      "body_sha256": "31fce49043b5227113a72fc8c2b8f2a0667449f2486fe962ac0528a38b151551"
+    },
+    {
+      "name": "LyricsLine::getPronunciationWords()",
+      "address": "0x2ec8cc",
+      "size": 364,
+      "body_sha256": "c12055608527534e46be32be1fec2ae16a565bf339c734fb37e1d5f9da8bb9c7"
+    },
+    {
+      "name": "LyricsLine::make(int, int, std::__ndk1::shared_ptr<ParseContext>)",
+      "address": "0x2fc910",
+      "size": 352,
+      "body_sha256": "1bf0dfe0f6cf0ac3f63c49df00ee01a7109a752eeb5508d9af7e70bb1e48f761"
+    },
+    {
+      "name": "LyricsLine::getWords()",
+      "address": "0x2ebd64",
+      "size": 400,
+      "body_sha256": "86f7ad3b02ec31bd85c0dae1db8b0184bd260a6aceefc0a56a7464408fff8d2b"
+    },
+    {
+      "name": "LyricsLine::LyricsLine(std::__ndk1::shared_ptr<LyricsTiming>, std::__ndk1::shared_ptr<ParseContext>)",
+      "address": "0x2eb76c",
+      "size": 128,
+      "body_sha256": "6f940a7269b0a03e49206c24df54b7006ea3c1218c245c4b14fedb304698bc9d"
+    },
+    {
+      "name": "LyricsLine::LyricsLine(std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char>> const&, std::__ndk1::vector<std::__ndk1::shared_ptr<LyricsWord>, std::__ndk1::allocator<std::__ndk1::shared_ptr<LyricsWord>>>&, int, int, std::__ndk1::shared_ptr<ParseContext>)",
+      "address": "0x2ec0d8",
+      "size": 488,
+      "body_sha256": "7760a96592d952b05afa16df4fa4634fd9f801dcfcf1517ca23f87f32e10bef1"
+    },
+    {
+      "name": "LyricsLine::LyricsLine(std::__ndk1::shared_ptr<LyricsLine>&, std::__ndk1::shared_ptr<ParseContext>)",
+      "address": "0x2eb7ec",
+      "size": 676,
+      "body_sha256": "37972292eb51b4ebacd348293a063056e8fe1121ac82551a97bc5b0432a20c39"
+    },
+    {
+      "name": "SongInfo::getLanguage()",
+      "address": "0x2f64b8",
+      "size": 44,
+      "body_sha256": "751201d7f59ba06d239dc56437c175cdd139ab5415f7ea0e8cc523e22de6c91c"
+    },
+    {
+      "name": "SongInfo::clearLineTranslations()",
+      "address": "0x2f8888",
+      "size": 564,
+      "body_sha256": "fc8a00e91b6b160349970c9f815eab37c5b51fb40e74fd1e90f31464b42c77b3"
+    },
+    {
+      "name": "SongInfo::getScript()",
+      "address": "0x2fc694",
+      "size": 44,
+      "body_sha256": "74a47ecb68b24385628abdb6341050671ed9a5fcb61ecc673de588213bede17f"
+    },
+    {
+      "name": "SongInfo::setScript(std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char>>)",
+      "address": "0x2f8604",
+      "size": 644,
+      "body_sha256": "0f9bd687c5c53f1941c0584c39061bcc1361047a78d4b666a79e69fc72cad73a"
+    }
+  ],
+  "productionBoundary": {
+    "originalProof": "Only an explicit requested script in the native parser source-language tag can identify the original script. No script inference from a bare language or region.",
+    "alternativeProof": "Other scripts still require an advertised key, hasScript and successful native setScript.",
+    "resetGate": "Mutating reset requires Apple Music versionName 6.5.3 and versionCode 1599. Other host versions cannot reset an already active overlay in this revision. The package lookup is cached per adapter; absent bootstrap context can retry.",
+    "resetReadback": "An already empty selected-script marker needs no mutation. An active overlay requires native setScript(empty) to return true and getScript() to read back empty.",
+    "diagnostic": "AVAILABLE with reason ORIGINAL_SCRIPT identifies source material availability, not visual acceptance. Missing translation remains independent.",
+    "notModified": [
+      "Global Locale",
+      "Apple account or storefront",
+      "Original TTML",
+      "Playback identity",
+      "Source clocks",
+      "USB routing",
+      "Native memory directly"
+    ]
+  },
+  "validation": {
+    "negative": "Old production selector failed explicit-original-Hant regression with OFFICIAL_UNAVAILABLE.",
+    "positiveAssertions": 306,
+    "controlledRefreshOverlap": 1,
+    "ownershipAssertions": 11,
+    "realHostValidation": false,
+    "native652Audit": "Pending; mutating reset is gated out for 6.5.2."
+  },
+  "limitations": [
+    "The native reset audit is from the identified arm64 library.",
+    "Availability and successful native readback do not prove rendered glyphs; Hans/Hant page contrast and cold/offline reads require device validation.",
+    "Source tags without an explicit script cannot authorize original-script restoration."
+  ],
+  "rawAppleImplementationCommitted": false
+}

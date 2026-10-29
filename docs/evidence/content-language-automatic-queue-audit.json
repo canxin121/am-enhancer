@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "status": "PRODUCTION_AND_SYNTHETIC_TESTS_COMPLETE_DEVICE_NOT_RUN",
+  "host": {
+    "version": "6.5.3",
+    "code": 1599,
+    "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733"
+  },
+  "bindingContracts": [
+    {
+      "owner": "Ln7/ze;",
+      "name": "l",
+      "signature": "()V",
+      "access": 17,
+      "privateDisassemblySha256": "b535fa1541778d1cecf749056497ed9252f7de05236444acf3b123ee8130698c"
+    },
+    {
+      "owner": "Ln7/xe;",
+      "name": "l",
+      "signature": "()V",
+      "access": 17,
+      "privateDisassemblySha256": "febb8671d5218020489875f2313ed1f24aad402e6483e87379bb0cac5878bac8"
+    },
+    {
+      "owner": "Ln7/l2;",
+      "name": "b",
+      "signature": "(Lcom/apple/android/music/common/views/CustomTextView;ZLjava/lang/CharSequence;)V",
+      "access": 25,
+      "privateDisassemblySha256": "2656c407754bf5d36eeb0954ace2add268dc190755cdb1b7468cf23418049c9a"
+    }
+  ],
+  "queue": {
+    "wholeAdapterNotification": false,
+    "hostModelMutation": false,
+    "rowBindReplay": false,
+    "artworkRebind": false,
+    "scrollCommands": false,
+    "playbackCommands": false,
+    "maxBindings": 128,
+    "actualViewportRequired": true,
+    "fullOriginalGroupRequired": true
+  },
+  "metadata": {
+    "coldOriginEnvelopeIsOfficialProof": false,
+    "currentSongAutoDemand": true,
+    "opaqueAliasRequiresCurrentNativeEvidence": true,
+    "changeOnlyPublication": true,
+    "samePendingUpdateCoalesced": true,
+    "latePublicationGuardsRetained": true
+  },
+  "tests": {
+    "metadata-auto-old-verified": {
+      "exit": 1,
+      "logSha256": "d5436c07fd342aeba20ed27dbe49e0e6cb3a1046108390e40f9c35ac842bd0cd"
+    },
+    "metadata-opaque-source-old": {
+      "exit": 1,
+      "logSha256": "037e1e3abaa63e9cb2515f3083cd08f4ab0e2a3add765723b20d4ec7fc4f3d19"
+    },
+    "metadata-complete-metadata-v2": {
+      "exit": 0,
+      "logSha256": "687890d3642e90a2885de6f8d83f8c58f1bd9c9a9f3f1c26b9756d55eb3cfac4"
+    },
+    "metadata-complete-inventory-v2": {
+      "exit": 0,
+      "logSha256": "5cd41ffc8aa5259b7c5e18d792141e90c43ed48c68e6e0d14c04e6b17c506a19"
+    },
+    "metadata-complete-runtime-v2": {
+      "exit": 0,
+      "logSha256": "d9dc6b2366add60e881fe24616063d412d028d5eca37cd6031cd8f8643e172cb"
+    },
+    "metadata-complete-queue_display-v2": {
+      "exit": 0,
+      "logSha256": "0a1bef825f7152dd68178dc5146226088cd9068d991a50b4d799105b6092cd90"
+    },
+    "library-capacity-fixed-1908": {
+      "exit": 0,
+      "logSha256": "2f4c28848658520d5fe0dc61db7137e1dbe466561d6c47c28e2c13dd2aa0046d"
+    },
+    "lyrics-ticket-fixed-1911": {
+      "exit": 0,
+      "logSha256": "20d8d3e4c879f4adbeb62d8edd53abb4c9380640856fe0fb3ed37af1a4f942ae"
+    }
+  },
+  "assertions": {
+    "automaticMetadata": 30,
+    "metadataRaces": 98,
+    "provenanceReadinessRaces": 29,
+    "opaqueSource": 16,
+    "queueBinding": 51,
+    "queueReleaseGate": 4,
+    "runtime": 327,
+    "failureIsolation": 31
+  },
+  "realHostAcceptance": false,
+  "rawImplementationCommitted": false
+}

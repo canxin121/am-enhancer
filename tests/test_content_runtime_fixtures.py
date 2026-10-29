@@ -104,7 +104,8 @@ package cn.cxits.amenhancer;
 import java.util.concurrent.Callable;
 final class ContentLanguageDisplayHooks{
     static final java.util.concurrent.atomic.AtomicInteger refreshes=new java.util.concurrent.atomic.AtomicInteger();
-    static void install(ClassLoader loader){}static int refresh(){return refreshes.incrementAndGet();}static String diagnostics(){return "synthetic";}
+    static volatile Runnable onRefresh;
+    static void install(ClassLoader loader){}static int refresh(){int n=refreshes.incrementAndGet();Runnable r=onRefresh;if(r!=null)r.run();return n;}static String diagnostics(){return "synthetic";}
     static <T>T withOriginalValues(Callable<T> read)throws Exception{return read.call();}
 }
 ''',
@@ -121,6 +122,7 @@ final class ContentLanguageHostSource implements Source {
     static volatile Outcome fetchOutcome=Outcome.VERIFIED;
     static volatile String identity="account-A";
     static volatile CountDownLatch accountEntered,accountRelease,fetchEntered,fetchRelease;
+    static volatile java.util.function.BooleanSupplier lastFetchGuard;
     static volatile List<Item> inventory=Collections.emptyList();
     ContentLanguageHostSource(ClassLoader loader,String salt,java.io.File inventoryRoot){constructors.incrementAndGet();if(constructorFailures>0){constructorFailures--;throw new IllegalStateException("synthetic constructor failure");}}
     static void install(ClassLoader loader){}
@@ -139,6 +141,29 @@ final class ContentLanguageHostSource implements Source {
         return new Page(items.subList(start,end),end==items.size()?"":Integer.toString(end),end==items.size());
     }
     Item verifiedVisibleItem(Item item){return item.sourceId.startsWith("catalog:") ? item : null;}
+    static final AtomicInteger lyricBaselineCalls=new AtomicInteger();
+    static volatile Outcome lyricBaseline=Outcome.VERIFIED;static volatile String lyricThread="";
+    static volatile CountDownLatch lyricEntered,lyricRelease;
+    Outcome verifyVisibleLyricsSource(Item item,java.util.function.BooleanSupplier allowed)throws Exception {
+        lyricBaselineCalls.incrementAndGet();lyricThread=Thread.currentThread().getName();
+        if(!ContentLanguageRuntime.sourceGenerationCurrent(ContentLanguageRuntime.sourceGeneration()))throw new AssertionError("visible lyric source permit missing");
+        if(!allowed.getAsBoolean())throw new CancellationException();
+        CountDownLatch entered=lyricEntered,release=lyricRelease;
+        if(entered!=null){lyricEntered=null;entered.countDown();if(!release.await(5,TimeUnit.SECONDS))throw new TimeoutException();}
+        if(!allowed.getAsBoolean())throw new CancellationException();return lyricBaseline;
+    }
+    static final Map<String,Item> aliasProofs=new ConcurrentHashMap<>();
+    static final AtomicInteger aliasResolutions=new AtomicInteger();
+    static volatile String aliasThread="";static volatile CountDownLatch aliasEntered,aliasRelease;
+    Item resolveVisibleLibraryItem(Item item)throws Exception{
+        aliasThread=Thread.currentThread().getName();aliasResolutions.incrementAndGet();
+        CountDownLatch entered=aliasEntered,release=aliasRelease;
+        if(entered!=null){aliasEntered=null;entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
+        Item proof=aliasProofs.get(item.resourceType+"\n"+item.sourceId);
+        if(!item.catalogId.isEmpty()||proof==null||!Objects.equals(proof.originalTitle,item.originalTitle)
+                ||!Objects.equals(proof.originalArtist,item.originalArtist)||!Objects.equals(proof.originalAlbum,item.originalAlbum))return null;
+        return proof;
+    }
     static final AtomicInteger warmCalls=new AtomicInteger(),warmPublished=new AtomicInteger();
     static volatile boolean warmFailure;static volatile String warmRegion="",warmThread="",publishedRegion="";
     static volatile java.util.function.BooleanSupplier warmGuard;
@@ -154,8 +179,14 @@ final class ContentLanguageHostSource implements Source {
         publishedRegion=region;warmPublished.incrementAndGet();return true;
     }
     static final AtomicInteger largestBatch=new AtomicInteger();
+    static final AtomicInteger observedBatchCalls=new AtomicInteger();
+    static volatile java.util.List<Item> lastObservedBatch;
     static volatile java.util.function.BooleanSupplier lastBatchGuard;
     static volatile Runnable onPrefetch;
+    void prefetchVisibleObserved(java.util.List<Item> items,String language,java.util.function.BooleanSupplier allowed){
+        observedBatchCalls.incrementAndGet();lastObservedBatch=new java.util.ArrayList<>(items);
+        prefetchVisibleCatalog(items,language,allowed);
+    }
     void prefetchVisibleCatalog(java.util.List<Item> items,String language,java.util.function.BooleanSupplier allowed){
         if(!allowed.getAsBoolean())throw new AssertionError("prefetch entered without its scoped runtime/network permit");
         largestBatch.accumulateAndGet(items.size(),Math::max);lastBatchGuard=allowed;
@@ -168,6 +199,10 @@ final class ContentLanguageHostSource implements Source {
         return new Result(Outcome.VERIFIED,i.catalogId,i.storefront.isEmpty()?"us":i.storefront,lang,lang,
             "target-"+i.catalogId+"-"+(i.storefront.isEmpty()?"us":i.storefront),"artist","album","synthetic-runtime",i.resourceType,
             i.storefront.isEmpty()?"us":i.storefront,new Extra(Extra.VERSION,false,"",Collections.emptySet(),"PRESERVED_OFFICIAL_CREDIT","PRESERVED_OFFICIAL_CREDIT","NOT_APPLICABLE"));
+    }
+    Result fetch(Item i,String lang,boolean force,java.util.function.BooleanSupplier allowed)throws Exception{
+        lastFetchGuard=allowed;if(!allowed.getAsBoolean())throw new CancellationException();
+        Result result=fetch(i,lang,force);if(!allowed.getAsBoolean())throw new CancellationException();return result;
     }
     static final class AuthorizationRequiredException extends Exception{}static final class InventoryChangedException extends Exception{}
     static final class AccountChangedException extends Exception{}static final class HostNotReadyException extends Exception{}
@@ -190,12 +225,28 @@ package cn.cxits.amenhancer;
 final class ContentLanguageLyricsHooks {
     static volatile boolean active,lastPreserve;static final java.util.concurrent.atomic.AtomicInteger rebuildCalls=new java.util.concurrent.atomic.AtomicInteger();
     static volatile Runnable onRebuild;
+    static volatile String materialKey="synthetic-default-material";static volatile ContentLanguageCache.Item visibleOwner;
+    static volatile boolean storageFailure,ownerProbeFailure;
+    static final java.util.Set<String> visibleCached=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    static String selectionKey(){return materialKey;}
+    static boolean observedCurrent(ContentLanguageCache.Item item,String key){ContentLanguageCache.Item owner=visibleOwner;
+        if(ownerProbeFailure)throw new IllegalStateException("synthetic current owner read failure");
+        return active&&owner!=null&&key.equals(materialKey)&&owner.sourceId.equals(item.sourceId)&&owner.catalogId.equals(item.catalogId)
+            &&owner.originalTitle.equals(item.originalTitle)&&owner.originalArtist.equals(item.originalArtist)&&owner.originalAlbum.equals(item.originalAlbum);}
+    static boolean hasCached(ContentLanguageCache.Item item){return visibleCached.contains(materialKey+"\n"+item.sourceId);}
+    static void retryObserved(){ContentLanguageCache.Item owner=visibleOwner;if(owner!=null)ContentLanguageRuntime.observeVisibleLyrics(owner);}
     static boolean enabled(){return active;}static void invalidateAccount(){}static void ready(java.io.File root,String account,long epoch){}
     static android.os.Bundle status(){return new android.os.Bundle();}
     static void reconcileInventory(java.util.Set<String> sources,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket){}
     static android.os.Bundle clearSelected(java.io.File root,String account,long epoch,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket){return new android.os.Bundle();}
-    static ContentLanguageCache.Outcome rebuild(ContentLanguageHostSource source,ContentLanguageCache.Item item,boolean force,boolean online,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket){
+    static ContentLanguageCache.Outcome rebuild(ContentLanguageHostSource source,ContentLanguageCache.Item item,boolean force,boolean online,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket)throws Exception{
         if(!active)return null;Runnable action=onRebuild;if(action!=null){onRebuild=null;action.run();}
+        if(ticket.jobId.startsWith("visible-lyrics-")){
+            if(!guard.current(ticket))throw new ContentLanguageLyricsCache.CancelledException();
+            if(!ContentLanguageRuntime.sourceGenerationCurrent(ContentLanguageRuntime.sourceGeneration()))throw new AssertionError("visible lyric material permit missing");
+            if(storageFailure)throw new ContentLanguageLyricsCache.StorageException("synthetic persistent write failure");
+            if(!item.preserveOriginal&&online)visibleCached.add(materialKey+"\n"+item.sourceId);
+        }
         rebuildCalls.incrementAndGet();lastPreserve=item.preserveOriginal;return item.preserveOriginal?ContentLanguageCache.Outcome.CUSTOM_PRESERVED:ContentLanguageCache.Outcome.VERIFIED;
     }
 }
@@ -205,6 +256,11 @@ package cn.cxits.amenhancer;
 final class ContentLanguageSourcePolicy {
     static boolean validScope(String scope){return ContentLanguageCache.validScope(scope);}
     static boolean resourceId(String type,String id){return id!=null && (("songs".equals(type)||"albums".equals(type)||"artists".equals(type)) ? id.matches("[1-9][0-9]{0,19}") : "playlists".equals(type)&&id.startsWith("pl."));}
+    static boolean visibleLibraryAlias(String type,String source){
+        if(!java.util.Arrays.asList("songs","albums","artists").contains(type)||source==null)return false;
+        if(source.startsWith("library:")){try{long pid=Long.parseLong(source.substring(8));return pid!=0&&source.equals("library:"+pid);}catch(NumberFormatException invalid){return false;}}
+        return source.startsWith("cloud:")&&source.substring(6).matches("[A-Za-z0-9][A-Za-z0-9._-]{0,191}");
+    }
     static boolean requiresNetworkScan(String scope,String cursor){return "cloud".equals(scope)||scope.startsWith("selected:");}
 }
 ''',
@@ -283,6 +339,117 @@ public final class ContentLanguageRuntimeFixtureTests {
         equal("target-889999-us",ContentLanguageRuntime.lookupResource("songs","889999","title",ORIGINAL),"priority still commits through durable verified display activation");
         check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey("889999")),"render priority uses the same persistent language cache");
     }
+    static void observedLibrary(String type,String alias,String[] raw,boolean rendered)throws Exception{
+        try{ContentLanguageRuntime.class.getDeclaredMethod("observeVisibleLibrary",String.class,String.class,String[].class,boolean.class)
+            .invoke(null,type,alias,raw,rendered);}
+        catch(NoSuchMethodException oldProduction){/* Missing old admission is the behavior under regression. */}
+        catch(java.lang.reflect.InvocationTargetException wrapped){Throwable cause=wrapped.getCause();if(cause instanceof Exception)throw (Exception)cause;throw wrapped;}
+    }
+    static Item libraryProof(String type,String alias,String catalog,String[] raw){
+        Item proof=new Item(alias,catalog,"us",false,false,raw[0],raw[1],raw[2],type);
+        ContentLanguageHostSource.aliasProofs.put(type+"\n"+alias,proof);return proof;
+    }
+    static void automaticLibraryRequests(String[] raw)throws Exception{
+        String alias="library:910001",catalog="885001";libraryProof("songs",alias,catalog,raw);
+        int before=ContentLanguageHostSource.fetches.get(),resolved=ContentLanguageHostSource.aliasResolutions.get();
+        CountDownLatch heldEntered=new CountDownLatch(1),heldRelease=new CountDownLatch(1);
+        Future<?> held=worker().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        check(heldEntered.await(3,TimeUnit.SECONDS),"hold owner to distinguish UI observation from source IO");
+        CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+        ContentLanguageHostSource.aliasEntered=entered;ContentLanguageHostSource.aliasRelease=release;
+        for(int n=0;n<250;n++)observedLibrary("songs",alias,raw,true);
+        equal(resolved,ContentLanguageHostSource.aliasResolutions.get(),"catalog-missing display observation performs no source IO on its calling thread");
+        equal(before,ContentLanguageHostSource.fetches.get(),"memory-only alias admission performs no HTTP");
+        heldRelease.countDown();held.get(3,TimeUnit.SECONDS);
+        try{check(entered.await(3,TimeUnit.SECONDS),"catalog-missing library observation reaches worker without manual rebuild");}
+        finally{release.countDown();}
+        until(()->catalog.equals(ContentLanguageRuntime.resolveLibraryCatalog("songs",alias,raw[0],raw[1],raw[2])),"proved native alias becomes available to current row");barrier();
+        equal(resolved+1,ContentLanguageHostSource.aliasResolutions.get(),"repeated unknown-catalog getters coalesce one source lookup");
+        equal(before+1,ContentLanguageHostSource.fetches.get(),"native catalog proof reaches exactly one normal metadata fetch");
+        equal("AMEnhancer-content-language",ContentLanguageHostSource.aliasThread,"alias source IO is owned by existing coordinator thread");
+        equal("target-885001-us",ContentLanguageRuntime.lookupLibraryResource("songs",catalog,alias,"title",raw[0]),"new native source uses guarded library display projection");
+        check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(catalog).allowsSource(alias)),"automatic source alias is durably authorized in target-language cache");
+        int warm=ContentLanguageHostSource.fetches.get(),warmResolve=ContentLanguageHostSource.aliasResolutions.get();
+        observedLibrary("songs",alias,raw,true);barrier();
+        equal(warm,ContentLanguageHostSource.fetches.get(),"warm missing-catalog page adds no metadata HTTP");
+        equal(warmResolve,ContentLanguageHostSource.aliasResolutions.get(),"warm authorized alias adds no native resolution");
+        for(String type:new String[]{"albums","artists"}){
+            libraryProof(type,alias,catalog,raw);observedLibrary(type,alias,raw,true);
+            until(()->catalog.equals(ContentLanguageRuntime.resolveLibraryCatalog(type,alias,raw[0],raw[1],raw[2])),"typed alias independently resolves "+type);barrier();
+            check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey(type+":"+catalog)),"same PID/catalog cannot cross resource type "+type);
+        }
+        int invalidBefore=ContentLanguageHostSource.aliasResolutions.get();
+        for(String value:new String[]{"library:0","library:+1","library:01","library:9223372036854775808","unknown:1","cloud:","cloud:a/b"})observedLibrary("songs",value,raw,true);
+        observedLibrary("playlists",alias,raw,true);observedLibrary("songs",alias,new String[]{"",raw[1],raw[2]},true);barrier();
+        equal(invalidBefore,ContentLanguageHostSource.aliasResolutions.get(),"malformed aliases and unsupported source types never enter native code");
+        libraryProof("songs","library:910002","885002",raw);
+        int guardedBefore=ContentLanguageHostSource.fetches.get();observedLibrary("songs","library:910002",new String[]{"Edited",raw[1],raw[2]},true);barrier();
+        equal(guardedBefore,ContentLanguageHostSource.fetches.get(),"alias resolution cannot authorize changed original groups");
+        observedLibrary("songs","cloud:i.unknown",raw,true);barrier();
+        equal(guardedBefore,ContentLanguageHostSource.fetches.get(),"unproved cloud alias cannot start catalog replacement");
+        libraryProof("songs","library:910003","885003",raw);
+        android.net.ConnectivityManager.online=false;int offline=ContentLanguageHostSource.aliasResolutions.get();
+        observedLibrary("songs","library:910003",raw,true);barrier();
+        equal(offline,ContentLanguageHostSource.aliasResolutions.get(),"offline unknown alias waits without source queries");
+        ContentLanguageDisplayHooks.onRefresh=()->{try{observedLibrary("songs","library:910003",raw,true);}catch(Exception failure){throw new AssertionError(failure);}};
+        android.net.ConnectivityManager.online=true;android.os.SystemClock.advance(1000);
+        Bundle repeated=new Bundle(),same=new Bundle();same.putString("catalogLanguage","zh-Hans");same.putLong("revision",revision);repeated.putBundle("contentLanguages",same);
+        try {
+            ContentLanguageRuntime.onConfig(repeated);
+            until(()->"885003".equals(ContentLanguageRuntime.resolveLibraryCatalog("songs","library:910003",raw[0],raw[1],raw[2])),"network recovery refreshes the already visible row without manual re-entry or a new generation");barrier();
+            // Cache publication precedes the bounded 750 ms trailing UI refresh.
+            // Drain that real window before attribution to the next unchanged poll.
+            ((ScheduledExecutorService)worker()).schedule(()->{},800,TimeUnit.MILLISECONDS).get(15,TimeUnit.SECONDS);
+            check(!((java.util.concurrent.atomic.AtomicBoolean)field("refreshPending")).get(),"network result's trailing display refresh completed before the idle-poll assertion");
+            int settled=ContentLanguageDisplayHooks.refreshes.get();ContentLanguageRuntime.onConfig(repeated);
+            ((ScheduledExecutorService)worker()).schedule(()->{},800,TimeUnit.MILLISECONDS).get(15,TimeUnit.SECONDS);
+            check(!((java.util.concurrent.atomic.AtomicBoolean)field("refreshPending")).get(),"unchanged online poll cannot leave a deferred invalidation");
+            equal(settled,ContentLanguageDisplayHooks.refreshes.get(),"unchanged online polls do not keep invalidating the page");
+        } finally {ContentLanguageDisplayHooks.onRefresh=null;}
+        libraryProof("songs","library:910004","885004",raw);entered=new CountDownLatch(1);release=new CountDownLatch(1);
+        ContentLanguageHostSource.aliasEntered=entered;ContentLanguageHostSource.aliasRelease=release;
+        observedLibrary("songs","library:910004",raw,true);check(entered.await(3,TimeUnit.SECONDS),"late alias reaches controlled source boundary");
+        selected("ja-JP");release.countDown();barrier();
+        check(!work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey("885004")),"late old-language alias resolution never commits metadata");
+        selected("zh-Hans");barrier();android.net.ConnectivityManager.online=false;
+        ContentLanguageRuntime.invalidateAccount();
+        until(()->catalog.equals(ContentLanguageRuntime.resolveLibraryCatalog("songs",alias,raw[0],raw[1],raw[2])),"automatic alias recovers after memory loss while offline");barrier();
+        equal("target-885001-us",ContentLanguageRuntime.lookupLibraryResource("songs",catalog,alias,"title",raw[0]),"cold offline library lookup reads persistent target fields");
+        android.net.ConnectivityManager.online=true;ContentLanguageHostSource.aliasProofs.clear();
+    }
+    static void automaticLibraryBatch(String[] raw)throws Exception{
+        int before=ContentLanguageHostSource.fetches.get(),resolved=ContentLanguageHostSource.aliasResolutions.get();
+        int batches=ContentLanguageHostSource.observedBatchCalls.get();ContentLanguageHostSource.lastObservedBatch=null;
+        for(int n=1;n<=8;n++)libraryProof("songs","library:"+(920000+n),"88600"+n,raw);
+        CountDownLatch heldEntered=new CountDownLatch(1),heldRelease=new CountDownLatch(1);
+        Future<?> held=worker().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        check(heldEntered.await(3,TimeUnit.SECONDS),"hold owner while the missing-catalog page forms one bounded snapshot");
+        ContentLanguageHostSource.onPrefetch=()->{
+            try{
+                equal(7,((ContentLanguageVisibleQueue)field("visibleQueue")).size(),"prefetch keeps all seven pending tasks in their original queue");
+                equal(resolved+1,ContentLanguageHostSource.aliasResolutions.get(),"only the polled row has consumed its normal source verification");
+                equal(before,ContentLanguageHostSource.fetches.get(),"prefetch cannot itself complete or fetch a row");
+                java.util.List<Item> snapshot=ContentLanguageHostSource.lastObservedBatch;
+                if(snapshot!=null){
+                    equal(8,snapshot.size(),"new observed prefetch receives current row and seven pending observations");
+                    equal("library:920001",snapshot.get(0).sourceId,"verified head retains its library ownership");
+                    for(int n=1;n<8;n++)check(snapshot.get(n).catalogId.isEmpty(),"pending alias resolution remains local to source material preparation");
+                }
+            }catch(Exception failure){throw new AssertionError(failure);}
+        };
+        for(int n=1;n<=8;n++)observedLibrary("songs","library:"+(920000+n),raw,true);
+        heldRelease.countDown();held.get(3,TimeUnit.SECONDS);
+        until(()->"886008".equals(ContentLanguageRuntime.resolveLibraryCatalog("songs","library:920008",raw[0],raw[1],raw[2])),"all pending aliases still complete through their own tasks");barrier();
+        equal(batches+8,ContentLanguageHostSource.observedBatchCalls.get(),"runtime uses the source-verifying prefetch entry for every library task");
+        equal(before+8,ContentLanguageHostSource.fetches.get(),"batch material never replaces per-row fetch outcomes");
+        equal(resolved+8,ContentLanguageHostSource.aliasResolutions.get(),"each queued row retains its independent source verification");
+        for(int n=1;n<=8;n++){
+            final String id="88600"+n,alias="library:"+(920000+n);
+            check(work(()->{Entry entry=store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(id);return entry!=null&&entry.allowsSource(alias);}),"each alias commits under its own durable guard");
+        }
+        check(!ContentLanguageHostSource.lastBatchGuard.getAsBoolean(),"batch read authority expires when the owner task finishes");
+        ContentLanguageHostSource.aliasProofs.clear();
+    }
     static void visibleRequests(java.io.File root)throws Exception{
         work(()->{store().close();setField("store",new Store(root,DEFAULT_LIMIT));return null;});
         ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;ContentLanguageLyricsHooks.active=false;
@@ -290,6 +457,8 @@ public final class ContentLanguageRuntimeFixtureTests {
         String oldJob=work(()->store().current().ticket.jobId);
         String[] raw={ORIGINAL,"original-artist","original-album"};
         renderedPriority(raw);
+        automaticLibraryRequests(raw);
+        automaticLibraryBatch(raw);
         int before=ContentLanguageHostSource.fetches.get();
         ContentLanguageHostSource.fetchEntered=new CountDownLatch(1);ContentLanguageHostSource.fetchRelease=new CountDownLatch(1);
         CountDownLatch entered=ContentLanguageHostSource.fetchEntered,release=ContentLanguageHostSource.fetchRelease;
@@ -481,6 +650,25 @@ public final class ContentLanguageRuntimeFixtureTests {
         ContentLanguageHostSource.inventory=Collections.singletonList(item("race:"+id,id,"us",true));
         CountDownLatch entered=new CountDownLatch(1);ContentLanguageHostSource.fetchEntered=entered;ContentLanguageHostSource.fetchRelease=new CountDownLatch(1);
         ContentLanguageRuntime.command("start","library",true,true);check(entered.await(10,TimeUnit.SECONDS),"fetch reaches controlled async boundary");
+    }
+    static void bulkNetworkTransition()throws Exception {
+        android.net.ConnectivityManager.online=true;android.net.ConnectivityManager.wifi=true;
+        ContentLanguageHostSource.lastFetchGuard=null;blockedFetch("905551");
+        try {
+            check(ContentLanguageHostSource.lastFetchGuard!=null,"bulk rebuild passes a live guard into related-material acquisition");
+            check(ContentLanguageHostSource.lastFetchGuard.getAsBoolean(),"bulk material guard starts with current job and allowed Wi-Fi");
+            android.net.ConnectivityManager.wifi=false;
+            check(!ContentLanguageHostSource.lastFetchGuard.getAsBoolean(),"bulk material guard rejects Wi-Fi loss before additional related requests");
+        }finally {ContentLanguageHostSource.fetchRelease.countDown();}
+        until(()->"WAITING_NETWORK".equals(state()),"network change retains a resumable bulk checkpoint");barrier();
+        equal(0,work(()->store().current().processed),"network-interrupted bulk row remains pending");
+        check(work(()->!store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey("905551")),"interrupted bulk material result cannot activate on disk");
+        equal(ORIGINAL,lookup("905551"),"interrupted bulk material result cannot project on screen");
+        android.net.ConnectivityManager.wifi=true;
+        ContentLanguageRuntime.command("resume","library",true,true);
+        until(()->"FINISHED".equals(state()),"bulk material job resumes on restored Wi-Fi");barrier();
+        equal(1,work(()->store().current().processed),"resumed bulk row is completed once");
+        equal("target-905551-us",lookup("905551"),"resumed verified material activates its original resource");
     }
     static Item typedItem(String type,String catalog,String source,String title,String artist) {
         return new Item(source,catalog,"us",false,false,title,artist,"",type);
@@ -770,6 +958,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         equal("target-6-us",lookup("6"),"resumed work uses newly allowed network policy");
         ContentLanguageRuntime.command("retry","library",true,true);until(()->"FINISHED".equals(state()),"retry updates policy");barrier();
         equal(true,work(()->store().current().wifiOnly),"retry wifi preference persisted");
+        bulkNetworkTransition();
         int accountReads=ContentLanguageHostSource.accountReads.get();ContentLanguageHostSource.signedOut=true;
         originalRefreshes=ContentLanguageDisplayHooks.refreshes.get();android.os.SystemClock.advance(2000);selected("");
         until(()->"ORIGINAL_DISPLAY".equals(state()),"restore original display without account");barrier();
@@ -853,6 +1042,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         biographyProjection();
         editorialProjection();
         editorialCapabilityWarm();
+        ContentLanguageAutomaticLyricsRuntimeTests.run();
         System.out.println(checks+" actual Runtime/disk assertions passed with synthetic host; no Android, LSPosed, Apple HTTP or actual UI acceptance");
     }
 }
@@ -863,6 +1053,7 @@ fixtures["cn/cxits/amenhancer/ContentLanguageTrace.java"] = Path("app/src/main/j
 # Exercise the real storage exception types and disk operations at Runtime item isolation.
 fixtures["cn/cxits/amenhancer/ContentLanguageLyricsCache.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsCache.java").read_text(encoding="utf-8")
 fixtures["cn/cxits/amenhancer/ContentLanguageFailureIsolationTests.java"] = Path("tests/ContentLanguageFailureIsolationTests.java").read_text(encoding="utf-8")
+fixtures["cn/cxits/amenhancer/ContentLanguageAutomaticLyricsRuntimeTests.java"] = Path("tests/ContentLanguageAutomaticLyricsRuntimeTests.java").read_text(encoding="utf-8")
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleQueue.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageVisibleQueue.java").read_text(encoding="utf-8")
 
 files = []

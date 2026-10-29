@@ -181,6 +181,13 @@ final class HostRuntime {
 package cn.cxits.amenhancer;
 final class ContentLanguageRuntime {
     static int visibleObservations, renderedObservations, aliasReads;
+    static int libraryObservations, renderedLibraryObservations;
+    static String lastLibraryType, lastLibrarySource; static String[] lastLibraryRaw;
+    static void observeVisibleLibrary(String type,String source,String[] raw,boolean rendered) {
+        if(raw==null||raw.length!=3||source==null)throw new AssertionError("missing library observation");
+        libraryObservations++;if(rendered)renderedLibraryObservations++;
+        lastLibraryType=type;lastLibrarySource=source;lastLibraryRaw=raw.clone();
+    }
     static boolean aliasAvailable=true, aliasAmbiguous;
     static long displayGeneration;
     static void observeVisible(String type,String id,String source,String[] raw){visibleObservations++;if(raw==null||raw.length!=3)throw new AssertionError("missing raw observation");}
@@ -189,7 +196,8 @@ final class ContentLanguageRuntime {
     static boolean accountKnown = true;
     static int currentPolicy = 1, cachedPolicy = 1;
     static long projectionGeneration() { return displayGeneration; }
-    static boolean isAuditedHost() { return true; }
+    static boolean auditedHost=true;
+    static boolean isAuditedHost() { return auditedHost; }
     static String lookupResource(String type, String id, String field, String original) {
         return type.equals("songs") ? lookup(id, field, original)
             : selected && (id.equals("101") || id.equals("pl.101")) ? "target-" + type + "-" + id + ":" + field : original;
@@ -494,6 +502,121 @@ public final class ContentLanguageDisplayFixtureTests {
         finally{ContentLanguageRenderHooks.active.remove();}
         equal(prior,ContentLanguageRuntime.renderedObservations,"raw conversion remains excluded even inside an audited render scope");
     }
+    static void automaticLibraryEvidence() throws Exception {
+        ContentLanguageRuntime.aliasAvailable=false;
+        try {
+            Song cold=new Song();cold.catalog=null;
+            int queued=ContentLanguageRuntime.libraryObservations;
+            equal(cold.title,read(cold,"getTitle"),"cold missing-catalog native song stays original while acquisition is pending");
+            equal(true,ContentLanguageRuntime.libraryObservations>queued,"cold native library alias automatically enters the worker queue without a manual job");
+            equal("songs",ContentLanguageRuntime.lastLibraryType,"song alias retains its resource namespace");
+            equal("library:501",ContentLanguageRuntime.lastLibrarySource,"native alias is observed without inventing catalog identity");
+            equal(cold.artist,ContentLanguageRuntime.lastLibraryRaw[1],"worker receives the complete original artist baseline");
+            equal(cold.album,ContentLanguageRuntime.lastLibraryRaw[2],"worker receives the complete original album baseline");
+            ContentLanguageRuntime.aliasAvailable=true;ContentLanguageDisplayHooks.refresh();
+            equal(true,cold.notifications>0,"model seen before alias resolution is notified when persistent data becomes available");
+            equal("target-101:title",read(cold,"getTitle"),"same native object adopts the verified alias after cache activation");
+            equal(null,cold.catalog,"automatic discovery never writes a catalog ID into the host song");
+
+            ContentLanguageRuntime.aliasAvailable=false;Song wrapped=new Song();wrapped.catalog="";
+            queued=ContentLanguageRuntime.libraryObservations;
+            equal(wrapped.title,read(new LibraryMediaItem(wrapped),"getTitle"),"cold library playback wrapper remains original during acquisition");
+            equal(true,ContentLanguageRuntime.libraryObservations>queued,"LibraryMediaItem forwards a cold native alias to automatic acquisition");
+            AlbumCollectionItem album=new AlbumCollectionItem();album.catalog="";album.persistent=601;
+            queued=ContentLanguageRuntime.libraryObservations;read(album,"getTitle");
+            equal(true,ContentLanguageRuntime.libraryObservations>queued,"native album missing catalog enters automatic acquisition");
+            equal("albums",ContentLanguageRuntime.lastLibraryType,"native album cannot borrow the song namespace");
+            ArtistCollectionItem artist=new ArtistCollectionItem();artist.catalog=null;artist.persistent=701;
+            queued=ContentLanguageRuntime.libraryObservations;read(artist,"getTitle");
+            equal(true,ContentLanguageRuntime.libraryObservations>queued,"native artist missing catalog enters automatic acquisition");
+            equal("artists",ContentLanguageRuntime.lastLibraryType,"artist original group retains its own namespace");
+            ContentLanguageRuntime.aliasAvailable=true;ContentLanguageDisplayHooks.refresh();
+            equal(true,album.notifications>0&&artist.notifications>0,"cold native collection objects refresh after alias activation");
+            equal("target-albums-101:title",read(album,"getTitle"),"same native album projects after verified acquisition");
+            equal("target-artists-101:title",read(artist,"getTitle"),"same native artist projects after verified acquisition");
+
+            ContentLanguageRuntime.aliasAvailable=false;
+            LibraryAlbum apiAlbum=new LibraryAlbum();apiAlbum.id="i.album";
+            AlbumLibraryAttributes association=new AlbumLibraryAttributes();association.persistentId=601;apiAlbum.libraryAttributes=association;
+            queued=ContentLanguageRuntime.libraryObservations;read(apiAlbum,"getTitle");
+            equal(true,ContentLanguageRuntime.libraryObservations>queued,"native-backed library API album can resolve an initially absent association");
+            LibraryArtist apiArtist=new LibraryArtist();apiArtist.id="i.artist";
+            queued=ContentLanguageRuntime.libraryObservations;read(apiArtist,"getTitle");
+            equal(true,ContentLanguageRuntime.libraryObservations>queued,"cloud library alias is observed without treating its ID as catalog ID");
+            equal("cloud:i.artist",ContentLanguageRuntime.lastLibrarySource,"cloud alias identity is retained for worker proof");
+
+            for(String invalid:new String[]{"0","i.invalid","bad-catalog"}) {
+                cold.catalog=invalid;queued=ContentLanguageRuntime.libraryObservations;read(cold,"getTitle");
+                equal(queued,ContentLanguageRuntime.libraryObservations,"explicit malformed song identity does not become automatic alias fallback");
+            }
+            association.storeId="0";queued=ContentLanguageRuntime.libraryObservations;read(apiAlbum,"getTitle");
+            equal(queued,ContentLanguageRuntime.libraryObservations,"explicit invalid album association is still a refusal");
+            apiArtist.meta=new Meta();apiArtist.meta.catalogIds=new String[]{"101","202"};
+            queued=ContentLanguageRuntime.libraryObservations;read(apiArtist,"getTitle");
+            equal(queued,ContentLanguageRuntime.libraryObservations,"ambiguous official artist relationship is not treated as missing identity");
+            cold.catalog=null;cold.title="";queued=ContentLanguageRuntime.libraryObservations;read(cold,"getTitle");
+            equal(queued,ContentLanguageRuntime.libraryObservations,"empty original group cannot start discovery");
+
+            Song workerSong=new Song();workerSong.catalog=null;
+            AtomicReference<Throwable> error=new AtomicReference<>();
+            queued=ContentLanguageRuntime.libraryObservations;
+            Thread background=new Thread(()->{try{read(workerSong,"getTitle");}catch(Throwable failure){error.set(failure);}});
+            background.start();background.join();equal(null,error.get(),"background raw getter completed");
+            equal(queued,ContentLanguageRuntime.libraryObservations,"ordinary worker reads do not launch display acquisition");
+            int rendered=ContentLanguageRuntime.renderedLibraryObservations;
+            Thread scoped=new Thread(()->{ContentLanguageRenderHooks.active.set(Boolean.TRUE);
+                try{read(workerSong,"getTitle");}catch(Throwable failure){error.set(failure);}finally{ContentLanguageRenderHooks.active.remove();}});
+            scoped.start();scoped.join();equal(null,error.get(),"audited render worker read completed");
+            equal(true,ContentLanguageRuntime.renderedLibraryObservations>rendered,"audited native render scope admits a cold alias at visible priority");
+            ContentLanguageRuntime.aliasAvailable=true;ContentLanguageDisplayHooks.refresh();
+            equal(true,workerSong.notifications>0,"native model observed on an audited build worker is refreshed on main");
+            ContentLanguageRuntime.aliasAvailable=false;
+            queued=ContentLanguageRuntime.libraryObservations;
+            ContentLanguageRenderHooks.active.set(Boolean.TRUE);
+            try{ContentLanguageDisplayHooks.withOriginalValues(()->read(workerSong,"getTitle"));}
+            finally{ContentLanguageRenderHooks.active.remove();}
+            equal(queued,ContentLanguageRuntime.libraryObservations,"native scans and conversion guards never become display observations");
+        } finally {ContentLanguageRuntime.aliasAvailable=true;ContentLanguageRenderHooks.active.remove();}
+    }
+
+    // The independent library hook applies the real original-values guard before
+    // normal DisplayHooks. Its snapshot subscription is tested with the real
+    // adapter in test_content_library_display_fixtures.py, not a mock observer.
+    static void libraryOriginalAdmissionEvidence() throws Exception {
+        Song cold=new Song();cold.catalog=null;
+        ContentLanguageRuntime.aliasAvailable=false;
+        ContentLanguageRenderHooks.active.set(Boolean.TRUE);
+        try {
+            ContentLanguageRuntime.auditedHost=false;
+            int queued=ContentLanguageRuntime.libraryObservations;
+            equal(cold.title,read(cold,"getTitle"),"visible getter before Runtime readiness stays original");
+            equal(queued,ContentLanguageRuntime.libraryObservations,"early row never acquires before Runtime audit");
+            ContentLanguageRuntime.auditedHost=true;
+            ContentLanguageDisplayHooks.enterOriginalValues();
+            try {
+                equal(cold.title,read(cold,"getTitle"),"hidden library row original guard preserves uncached labels");
+                equal(queued,ContentLanguageRuntime.libraryObservations,"hidden library row cannot enqueue alias acquisition");
+                ContentLanguageDisplayHooks.enterOriginalValues();
+                try {equal(cold.title,read(cold,"getTitle"),"nested original guard preserves raw labels");}
+                finally {ContentLanguageDisplayHooks.leaveOriginalValues();}
+                ContentLanguageRuntime.aliasAvailable=true;cold.catalog="101";
+                equal(cold.title,read(cold,"getTitle"),"outer original guard still wins when target fields are cached");
+                equal(false,ContentLanguageDisplayHooks.renderAttributeAccessAllowed(),"raw owner guard also blocks attribute projection");
+            } finally {ContentLanguageDisplayHooks.leaveOriginalValues();}
+            equal("target-101:title",read(cold,"getTitle"),"visible current owner projects after its original guard is released");
+            equal(true,ContentLanguageDisplayHooks.renderAttributeAccessAllowed(),"released row leaves no raw scope");
+            ContentLanguageRuntime.aliasAvailable=false;cold.catalog=null;
+            queued=ContentLanguageRuntime.libraryObservations;read(cold,"getTitle");
+            equal(true,ContentLanguageRuntime.libraryObservations>queued,"visible unguarded row starts automatic missing-alias acquisition");
+            queued=ContentLanguageRuntime.libraryObservations;
+            ContentLanguageDisplayHooks.withOriginalValues(()->read(cold,"getTitle"));
+            equal(queued,ContentLanguageRuntime.libraryObservations,"baseline conversions never enqueue automatic library data");
+        } finally {
+            ContentLanguageRuntime.aliasAvailable=true;ContentLanguageRuntime.auditedHost=true;
+            ContentLanguageRenderHooks.active.remove();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
         int installed = XposedBridge.hooks.size();
@@ -656,6 +779,8 @@ public final class ContentLanguageDisplayFixtureTests {
         trustedSourceEvidence();
         renderedOwnerEvidence();
         renderedAdmissionEvidence();
+        automaticLibraryEvidence();
+        libraryOriginalAdmissionEvidence();
         int requested = ContentLanguageDisplayHooks.refresh();
         equal(true, requested > 0 && song.notifications > 0, "observed DataBinding models notified on main");
         equal(song.title, converted.title, "refresh never mutates host conversion output");

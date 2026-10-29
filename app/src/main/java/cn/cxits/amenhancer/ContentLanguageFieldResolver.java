@@ -69,6 +69,30 @@ final class ContentLanguageFieldResolver {
         final Set<String> editorialBaselines=new LinkedHashSet<>();
         Selection(Resource target){artist=target.artist;album=target.album;}
     }
+    static final class ReadNeed {
+        final String type,id;final boolean target;
+        ReadNeed(String type,String id,boolean target){this.type=type;this.id=id;this.target=target;}
+    }
+    /** Exactly the canonical reads the resolver can request; no new relationship or display authority. */
+    static List<ReadNeed> relatedReads(Resource source,Resource target) {
+        if(!source.type.equals(target.type)||!source.id.equals(target.id))throw new IllegalArgumentException("Owner identity changed");
+        List<ReadNeed> reads=new ArrayList<>();
+        for(boolean selected:new boolean[]{false,true}) {
+            if(source.type.equals("songs")||source.type.equals("albums"))
+                relatedRead(reads,source.artists,target.artists,"artists",source.artist,target.artist,selected);
+            if(source.type.equals("songs"))relatedRead(reads,source.albums,target.albums,"albums",source.album,target.album,selected);
+        }
+        return Collections.unmodifiableList(reads);
+    }
+    private static void relatedRead(List<ReadNeed> reads,Relation from,Relation to,String type,String sourceCredit,String targetCredit,boolean target) {
+        Link original=from.single(type),selected=to.single(type);
+        if(original==null||selected==null||!original.id.equals(selected.id))return;
+        Link chosen=target?selected:original;
+        if(chosen.name.isEmpty()||canonicalPair(original,selected,sourceCredit,targetCredit))reads.add(new ReadNeed(type,chosen.id,target));
+    }
+    private static boolean canonicalPair(Link original,Link selected,String sourceCredit,String targetCredit) {
+        return !original.name.isEmpty()&&!selected.name.isEmpty()&&original.name.equals(selected.name)&&sourceCredit.equals(targetCredit);
+    }
     private ContentLanguageFieldResolver(){}
     static boolean valid(String type,String id) {
         return ("songs".equals(type)||"albums".equals(type)||"artists".equals(type))&&id!=null&&id.matches("[1-9][0-9]{0,19}");
@@ -125,8 +149,7 @@ final class ContentLanguageFieldResolver {
         if(original==null||selected==null)throw new Rejected("RELATION_NOT_SINGLE_COMPLETE");
         if(!original.id.equals(selected.id))throw new Rejected("RELATION_IDENTITY_CHANGED");
         String sourceName=name(original,false,reader,current),targetName=name(selected,true,reader,current);
-        if(!original.name.isEmpty()&&!selected.name.isEmpty()&&original.name.equals(selected.name)
-                &&sourceCredit.equals(targetCredit)){
+        if(canonicalPair(original,selected,sourceCredit,targetCredit)){
             // Embedded relationship names can remain in the owner's old language
             // while the same related resource has an official localized name.
             // Both complete canonical documents still have to identify this exact

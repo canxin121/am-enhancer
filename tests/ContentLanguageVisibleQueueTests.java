@@ -55,6 +55,28 @@ public final class ContentLanguageVisibleQueueTests {
   check(originals.size()==3,"priority never merges distinct aliases or original groups");
   check(originals.poll(14).item.sourceId.equals("library:6"),"current alias ordering remains independent of equal catalog ID");
  }
+ static int retryNetwork(ContentLanguageVisibleQueue q,long generation){
+  try{return ((Integer)ContentLanguageVisibleQueue.class.getDeclaredMethod("retryAfterNetwork",long.class).invoke(q,generation)).intValue();}
+  catch(NoSuchMethodException oldProduction){return 0;}
+  catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
+ }
+ static void reconnect(){
+  ContentLanguageVisibleQueue q=new ContentLanguageVisibleQueue();
+  ContentLanguageCache.Item transientItem=item(701,"library:701","raw"),negative=item(702,"library:702","raw"),busy=item(703,"library:703","raw");
+  q.offer(21,transientItem,0);Task retry=q.poll(21);q.finish(retry,0,true);
+  q.offer(21,negative,1);Task absent=q.poll(21);q.finish(absent,1,false);
+  q.offer(21,busy,2);Task running=q.poll(21);
+  check(retryNetwork(q,20)==0,"stale network callback cannot alter current cooldowns");
+  check(q.offer(21,transientItem,3)==Admission.BACKOFF,"ordinary repeated getters retain transient cooldown");
+  check(retryNetwork(q,21)==1,"network recovery releases only retryable observations");
+  check(q.size()==0,"network recovery never replays an old hidden row task");
+  check(q.offer(21,transientItem,4)==Admission.ADDED,"fresh current row may retry immediately after reconnect");
+  check(q.offer(21,negative,4)==Admission.BACKOFF,"official absence and source rejection remain protected");
+  check(q.offer(21,busy,4)==Admission.COALESCED,"network wakeup cannot duplicate an in-flight owner");
+  check(retryNetwork(q,21)==0,"repeated wakeup has no effect without another failed attempt");
+  q.finish(running,5,true);q.poll(22);
+  check(retryNetwork(q,21)==0&&retryNetwork(q,22)==0,"policy switch drops stale retry permission");
+ }
  public static void main(String[]args){
   ContentLanguageVisibleQueue q=new ContentLanguageVisibleQueue();ContentLanguageCache.Item first=item(1,"catalog:songs:1","original");
   check(q.offer(1,first,0)==Admission.ADDED,"first visible item admitted");
@@ -90,7 +112,7 @@ public final class ContentLanguageVisibleQueueTests {
   check(delayed.queuedFor(50)==0,"queue timing never becomes negative after a clock discontinuity");
   batch.offer(6,item(4,"catalog:songs:4","original"),600);batch.finish(running,700,false);
   check(batch.size()==1&&snapshot.size()==2,"later policy and stale completions cannot mutate captured batch or new queue");
-  priority();
+  priority();reconnect();
   System.out.println("Visible resource queue: "+count+" admission/deduplication/epoch/bounds checks; no network or host acceptance implied");
  }
 }

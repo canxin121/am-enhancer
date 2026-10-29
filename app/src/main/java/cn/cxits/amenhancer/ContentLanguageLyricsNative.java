@@ -9,6 +9,7 @@ final class ContentLanguageLyricsNative {
     static final String SONG = "com.apple.android.music.ttml.javanative.model.SongInfo$SongInfoNative";
     static final String POINTER = "com.apple.android.music.ttml.javanative.model.SongInfo$SongInfoPtr";
     private final ClassLoader loader;
+    private volatile Boolean originalScriptResetAudited;
     ContentLanguageLyricsNative(ClassLoader loader) throws Exception {
         this.loader = loader;
         Class<?> parser = Class.forName(PARSER, false, loader), pointer = Class.forName(POINTER, false, loader), song = Class.forName(SONG, false, loader);
@@ -21,7 +22,9 @@ final class ContentLanguageLyricsNative {
                     || song.getDeclaredMethod("set" + name, String.class).getReturnType() != boolean.class)
                 throw new NoSuchMethodException("Lyric selection ABI");
         }
-        song.getDeclaredMethod("getLanguage"); song.getDeclaredMethod("getAdamId"); song.getDeclaredMethod("getQueueId");
+        song.getDeclaredMethod("getLanguage");
+        if (song.getDeclaredMethod("getScript").getReturnType() != String.class) throw new NoSuchMethodException("Lyric script readback ABI");
+        song.getDeclaredMethod("getAdamId"); song.getDeclaredMethod("getQueueId");
         song.getDeclaredMethod("setAdamId", long.class); song.getDeclaredMethod("setQueueId", long.class);
         song.getDeclaredMethod("setLyricsId", String.class); song.getDeclaredMethod("getSections");
     }
@@ -93,20 +96,68 @@ final class ContentLanguageLyricsNative {
         String sourceLanguage = Objects.toString(call(song, "getLanguage"), "");
         List<String> translations = languages(song, "Translation"), scripts = languages(song, "Script"), pronunciations = languages(song, "Pronunciation");
         String translation = ContentLanguageLyricsPolicy.matchLanguage(selection.translation, translations);
-        String script = ContentLanguageLyricsPolicy.matchScript(selection.script, scripts);
+        String originalScript = originalScript(selection.script, sourceLanguage);
+        String script = originalScript.isEmpty() ? ContentLanguageLyricsPolicy.matchScript(selection.script, scripts) : originalScript;
         String pronunciation = ContentLanguageLyricsPolicy.matchPronunciation(selection, pronunciations);
-        boolean translated = choose(song, "Translation", translation), scripted = choose(song, "Script", script), pronounced = choose(song, "Pronunciation", pronunciation);
+        boolean translated = choose(song, "Translation", translation);
+        boolean scripted = originalScript.isEmpty() ? choose(song, "Script", script) : restoreOriginalScript(song);
+        boolean pronounced = choose(song, "Pronunciation", pronunciation);
         Choice choice = new Choice(sourceLanguage, translation, script, pronunciation,
             state(!selection.translation.isEmpty(), translation, translated), state(!selection.script.isEmpty(), script, scripted),
             state(!selection.pronunciation.isEmpty() || !selection.pronunciationScript.isEmpty(), pronunciation, pronounced), translated, scripted, pronounced);
-        traceChoice("translation", translations, selection.translation, "", translation, sourceLanguage, choice.translationStatus, translated, selection.translationDisplay, choice.complete());
-        traceChoice("script", scripts, selection.script, selection.script, script, sourceLanguage, choice.scriptStatus, scripted, "not_applicable", choice.complete());
-        traceChoice("pronunciation", pronunciations, selection.pronunciation, selection.pronunciationScript, pronunciation, sourceLanguage, choice.pronunciationStatus, pronounced, selection.pronunciationDisplay, choice.complete());
+        traceChoice("translation", translations, selection.translation, "", translation, sourceLanguage, choice.translationStatus, translated, selection.translationDisplay, choice.complete(), "");
+        traceChoice("script", scripts, selection.script, selection.script, script, sourceLanguage, choice.scriptStatus, scripted, "not_applicable", choice.complete(), originalScript.isEmpty() ? "" : "ORIGINAL_SCRIPT");
+        traceChoice("pronunciation", pronunciations, selection.pronunciation, selection.pronunciationScript, pronunciation, sourceLanguage, choice.pronunciationStatus, pronounced, selection.pronunciationDisplay, choice.complete(), "");
         return choice;
+    }
+    /** The original script is separate from getScriptLanguages(), which lists alternatives.
+     * Only an explicit script in the parser's source tag proves this branch. A bare
+     * language/region is not a script promise and is never inferred from Locale.
+     */
+    private static String originalScript(String requested, String sourceLanguage) {
+        if (requested.isEmpty()) return "";
+        try {
+            String source = ContentLanguageLyricsPolicy.language(sourceLanguage);
+            return !source.isEmpty() && requested.equals(Locale.forLanguageTag(source).getScript()) ? source : "";
+        } catch (IllegalArgumentException malformedSource) { return ""; }
+    }
+    /** Audited native empty-script operation removes only script overlays. It does
+     * not clear original TTML, translation/pronunciation selections or source clocks.
+     * A true setter result alone is insufficient; read back the original sentinel.
+     */
+    private boolean restoreOriginalScript(Object song) throws Exception {
+        Object current = call(song, "getScript");
+        if (!(current instanceof String)) return false;
+        if (!((String) current).isEmpty()) {
+            if (!originalScriptResetSupported()
+                    || !Boolean.TRUE.equals(call(song, "setScript", new Class<?>[]{String.class}, ""))) return false;
+        }
+        return "".equals(call(song, "getScript"));
+    }
+    /** This mutating native contract was audited on the installed 6.5.3/1599 arm64
+     * host. Cache the package lookup once; missing bootstrap context can retry later.
+     * Other versions may still use a fresh original pointer without this operation.
+     */
+    private boolean originalScriptResetSupported() {
+        Boolean known = originalScriptResetAudited;
+        if (known != null) return known;
+        android.content.Context context = HostRuntime.context;
+        if (context == null) return false;
+        try {
+            android.content.pm.PackageInfo info = context.getPackageManager().getPackageInfo("com.apple.android.music", 0);
+            boolean allowed = "6.5.3".equals(info.versionName) && info.versionCode == 1599;
+            originalScriptResetAudited = allowed;
+            if (!allowed) ContentLanguageTrace.event("CONTENT_LYRIC_ORIGINAL_SCRIPT", "state", "UNSUPPORTED_HOST",
+                "reason", "NATIVE_RESET_NOT_AUDITED", "visual_verified", "false");
+            return allowed;
+        } catch (Exception unavailable) {
+            ContentLanguageTrace.failure("LYRICS_SCRIPT_RESET_VERSION", unavailable);
+            return false;
+        }
     }
     /** Uses already copied/released native vectors; diagnostic sampling never changes selection. */
     private static void traceChoice(String field, List<String> offered, String requested, String requestedScript,
-            String selected, String sourceLanguage, String status, boolean available, String display, boolean complete) {
+            String selected, String sourceLanguage, String status, boolean available, String display, boolean complete, String origin) {
         try {
             List<String> safe = new ArrayList<>(); int valid = 0, rejected = 0;
             for (String key : offered) {
@@ -115,6 +166,7 @@ final class ContentLanguageLyricsNative {
             }
             String reason = rejected > 0 ? valid > 8 ? "KEYS_FILTERED_AND_TRUNCATED" : "KEYS_FILTERED"
                 : valid > 8 ? "KEYS_TRUNCATED" : "NATIVE_KEYS";
+            if (!origin.isEmpty()) reason = origin;
             ContentLanguageTrace.event("CONTENT_LYRIC_SELECTION", "field", field, "source", "native_selection",
                 "lyrics_language", String.join(",", safe), "requested_language", requested, "script_language", requestedScript,
                 "negotiated_language", selected, "actual_language", sourceLanguage,

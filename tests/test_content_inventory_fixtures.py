@@ -286,10 +286,19 @@ exec(compile(Path("tests/fixtures/content_native_collections.py").read_text(), "
 add_native_collection_fixtures(fixtures)
 exec(compile(Path("tests/fixtures/content_visible_native_lookup.py").read_text(), "visible_native_lookup_contracts", "exec"))
 add_visible_native_lookup_fixtures(fixtures)
+exec(compile(Path("tests/fixtures/content_material_reads.py").read_text(), "material_read_contracts", "exec"))
+add_material_read_fixtures(fixtures)
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleNativeLookupTests.java"] = Path("tests/ContentLanguageVisibleNativeLookupTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageNativeCollectionsTests.java"] = Path("tests/ContentLanguageNativeCollectionsTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageNativeMemberSnapshotTests.java"] = Path("tests/ContentLanguageNativeMemberSnapshotTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleSourceProofTests.java"] = Path("tests/ContentLanguageVisibleSourceProofTests.java").read_text()
+fixtures["cn/cxits/amenhancer/ContentLanguageVisibleLibraryResolutionTests.java"] = Path("tests/ContentLanguageVisibleLibraryResolutionTests.java").read_text()
+fixtures["cn/cxits/amenhancer/ContentLanguageMaterialConcurrencyTests.java"] = Path("tests/ContentLanguageMaterialConcurrencyTests.java").read_text()
+fixtures["cn/cxits/amenhancer/ContentLanguageVisibleLibraryBatchTests.java"] = Path("tests/ContentLanguageVisibleLibraryBatchTests.java").read_text()
+fixtures["cn/cxits/amenhancer/ContentLanguageVisibleLyricsSourceTests.java"] = Path("tests/ContentLanguageVisibleLyricsSourceTests.java").read_text()
+
+fixtures["cn/cxits/amenhancer/ContentLanguageMetadataProvenance.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageMetadataProvenance.java").read_text()
+fixtures["cn/cxits/amenhancer/ContentLanguageVisibleMetadataSourceTests.java"] = Path("tests/ContentLanguageVisibleMetadataSourceTests.java").read_text()
 
 files=[]
 for name,content in fixtures.items():
@@ -307,3 +316,9 @@ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVi
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageEditorialWarmTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleNativeLookupTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleSourceProofTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleLibraryResolutionTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageMaterialConcurrencyTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleLibraryBatchTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleLyricsSourceTests'],check=True)
+
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleMetadataSourceTests'],check=True)

@@ -3,8 +3,9 @@
 No network, account, emulator, Apple implementation or runtime acceptance.
 """
 from pathlib import Path
-import shutil, subprocess
-root=Path('build/content-render-fixtures'); src=root/'src'; classes=root/'classes'
+import argparse, shutil, subprocess
+parser=argparse.ArgumentParser();parser.add_argument("--build-dir",default="build/content-render-fixtures");args=parser.parse_args()
+root=Path(args.build_dir); src=root/'src'; classes=root/'classes'
 if root.exists(): shutil.rmtree(root)
 src.mkdir(parents=True); classes.mkdir()
 fixtures={
@@ -15,23 +16,25 @@ fixtures={
 'cn/cxits/amenhancer/HostRuntime.java':r'''package cn.cxits.amenhancer;final class HostRuntime{static android.content.Context context;}''',
 'android/os/Looper.java':r'''package android.os; public final class Looper {private static final Thread main=Thread.currentThread();private static final Looper value=new Looper();public static Looper getMainLooper(){return value;}public static Looper myLooper(){return Thread.currentThread()==main?value:null;}}''',
 'android/os/Handler.java':r'''package android.os;import java.util.concurrent.*;public final class Handler{static final ConcurrentLinkedQueue<Runnable> q=new ConcurrentLinkedQueue<>();public Handler(Looper l){}public boolean postDelayed(Runnable r,long d){q.add(r);return true;}public static void drain(){int n=0;Runnable r;while((r=q.poll())!=null){if(++n>500)throw new AssertionError("refresh loop");r.run();}}public static int size(){return q.size();}}''',
-'android/view/View.java':r'''package android.view;import java.util.*;public class View{public int position;public boolean attached=true,shown=true;private final List<OnAttachStateChangeListener> listeners=new ArrayList<>();public boolean isAttachedToWindow(){return attached;}public boolean isShown(){return shown;}public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){listeners.add(l);}public void attach(boolean b){attached=b;for(OnAttachStateChangeListener l:listeners)if(b)l.onViewAttachedToWindow(this);else l.onViewDetachedFromWindow(this);}public interface OnAttachStateChangeListener{void onViewAttachedToWindow(View v);void onViewDetachedFromWindow(View v);}}''',
+'android/view/View.java':r'''package android.view;import java.util.*;public class View{public int position;public boolean attached=true,shown=true;private final List<OnAttachStateChangeListener> listeners=new ArrayList<>();public boolean isAttachedToWindow(){return attached;}public boolean isShown(){return shown;}public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){listeners.add(l);}public void removeOnAttachStateChangeListener(OnAttachStateChangeListener l){listeners.remove(l);}public int attachListenerCount(){return listeners.size();}public void attach(boolean b){attached=b;for(OnAttachStateChangeListener l:new ArrayList<>(listeners))if(b)l.onViewAttachedToWindow(this);else l.onViewDetachedFromWindow(this);}public interface OnAttachStateChangeListener{void onViewAttachedToWindow(View v);void onViewDetachedFromWindow(View v);}}''',
 'androidx/recyclerview/widget/RecyclerView.java':r'''package androidx.recyclerview.widget;import android.view.View;import java.util.*;public class RecyclerView extends View{public static class f{public int notifications,illegalCalls,count=10;public boolean allowed;public Runnable rebind;public final List<Integer> notified=new ArrayList<>();public int i(){return count;}public void notifyDataSetChanged(){illegalCalls++;throw new IllegalStateException("Epoxy direct notify forbidden");}public void notifySingle(int p){if(!allowed)throw new IllegalStateException("Epoxy notification guard");if(p<0||p>=count)throw new IndexOutOfBoundsException();notifications++;notified.add(p);if(rebind!=null)rebind.run();}}public static class Adapter extends f{}private f adapter;public final List<View> children=new ArrayList<>();public RecyclerView(){children.add(new View());}public f getAdapter(){return adapter;}public void setAdapter(f a){adapter=a;}public int getChildCount(){return children.size();}public View getChildAt(int i){return children.get(i);}public static int M(View child){return child.position;}}''',
 'de/robv/android/xposed/XC_MethodHook.java':r'''package de.robv.android.xposed;import java.lang.reflect.*;import java.util.*;public class XC_MethodHook{protected void beforeHookedMethod(MethodHookParam p)throws Throwable{}protected void afterHookedMethod(MethodHookParam p)throws Throwable{}public static class MethodHookParam{public Object thisObject;public Object[] args;public Member method;Object result;Throwable error;private final Map<String,Object> extras=new HashMap<>();public Object getResult(){return result;}public void setResult(Object v){result=v;error=null;}public boolean hasThrowable(){return error!=null;}public void setObjectExtra(String k,Object v){extras.put(k,v);}public Object getObjectExtra(String k){return extras.get(k);}}}''',
 'de/robv/android/xposed/XposedBridge.java':r'''package de.robv.android.xposed;import java.lang.reflect.*;import java.util.*;public final class XposedBridge{public static final Map<Method,XC_MethodHook> hooks=new HashMap<>();public static Object hookMethod(Member m,XC_MethodHook h){if(hooks.put((Method)m,h)!=null)throw new AssertionError("duplicate hook");return h;}public static Object invoke(Method m,Object o,Object...args)throws Exception{XC_MethodHook.MethodHookParam p=new XC_MethodHook.MethodHookParam();p.method=m;p.thisObject=o;p.args=args;XC_MethodHook h=hooks.get(m);try{if(h!=null)h.beforeHookedMethod(p);try{m.setAccessible(true);p.result=m.invoke(o,p.args);}catch(InvocationTargetException e){p.error=e.getCause();}if(h!=null)h.afterHookedMethod(p);if(p.error!=null)throw p.error;return p.result;}catch(Exception e){throw e;}catch(Error e){throw e;}catch(Throwable e){throw new RuntimeException(e);}}}''',
 'cn/cxits/amenhancer/ContentLanguageHeaderDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageHeaderDisplayHooks{static int installs,refreshes;static void installVerified653(ClassLoader l){installs++;}static void refreshAttached(){refreshes++;}}''',
 'cn/cxits/amenhancer/ContentLanguageBiographyDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageBiographyDisplayHooks{static int installs,refreshes;static void installVerified653(ClassLoader l){installs++;}static void refreshAttached(){refreshes++;}}''',
+'cn/cxits/amenhancer/ContentLanguageLibraryDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageLibraryDisplayHooks{static int installs,refreshes;static void installVerified653(ClassLoader l){installs++;}static void refreshAttached(long revision){refreshes++;}}''',
+'cn/cxits/amenhancer/ContentLanguageQueueDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageQueueDisplayHooks{static int installs;static android.content.Context context;static void installVerified653(ClassLoader l,android.content.Context c){installs++;context=c;}}''',
 'cn/cxits/amenhancer/ContentLanguageRuntime.java':r'''package cn.cxits.amenhancer;final class ContentLanguageRuntime{static volatile boolean audited=true;static volatile long generation=1;static boolean isAuditedHost(){return audited;}static long projectionGeneration(){return generation;}}''',
 'cn/cxits/amenhancer/ContentLanguageTrace.java':r'''package cn.cxits.amenhancer;import java.util.*;final class ContentLanguageTrace{static final List<String> errors=new ArrayList<>();static final List<String> events=new ArrayList<>();static synchronized void event(String event,String...kv){events.add(event+Arrays.toString(kv));}static synchronized void failure(String stage,Throwable t){errors.add(stage+":"+t.getClass().getSimpleName());}}''',
 'cn/cxits/amenhancer/ContentLanguageDisplayHooks.java':r'''
 package cn.cxits.amenhancer;
 import com.apple.android.music.mediaapi.models.MediaEntity;import java.util.Arrays;
 final class ContentLanguageDisplayHooks {
- static final ThreadLocal<Boolean> raw=new ThreadLocal<>();static Runnable duringProject;
+ static final ThreadLocal<Boolean> raw=new ThreadLocal<>();static Runnable duringProject;static int captures;
  static boolean renderAttributeAccessAllowed(){return !Boolean.TRUE.equals(raw.get());}
  static final class Proof{final MediaEntity owner;final Object attrs;final String id;final String[] labels;final long generation;
   Proof(MediaEntity e,Object attrs){owner=e;this.attrs=attrs;id=e.id;labels=e.attributes.raw.clone();generation=ContentLanguageRuntime.generation;}}
- static Object captureRenderedIdentity(Object owner,Object attrs){MediaEntity e=(MediaEntity)owner;
+ static Object captureRenderedIdentity(Object owner,Object attrs){captures++;MediaEntity e=(MediaEntity)owner;
   return e.eligible&&e.attributes==attrs&&renderAttributeAccessAllowed()?new Proof(e,attrs):null;}
  static boolean sameRenderedIdentity(Object a,Object b){if(!(a instanceof Proof)||!(b instanceof Proof))return false;Proof x=(Proof)a,y=(Proof)b;
   return x.owner==y.owner&&x.attrs==y.attrs&&x.id.equals(y.id)&&x.generation==y.generation&&Arrays.equals(x.labels,y.labels);}
@@ -157,6 +160,9 @@ public final class ContentLanguageRenderFixtureTests {
   ArtistEpoxyController artist=new ArtistEpoxyController();MediaEntity e=new MediaEntity();artist.setData(e,Boolean.FALSE,new HashSet<>());
   equal("6.5.3".equals(version)?TARGET:RAW,artist.rendered,"profile controls actual scoped attribute projection");
   equal(1,android.content.pm.PackageManager.reads,"display reads do not call PackageManager");
+  equal("6.5.3".equals(version)?1:0,ContentLanguageLibraryDisplayHooks.installs,"library state adapter shares the exact verified release gate");
+  equal("6.5.3".equals(version)?1:0,ContentLanguageQueueDisplayHooks.installs,"queue adapter shares the exact verified release gate");
+  if("6.5.3".equals(version))check(ContentLanguageQueueDisplayHooks.context==context,"deferred queue install receives the observed Application context");
   System.out.println("Render release gate "+version+(deferred?" deferred":"")+": "+checks+" synthetic assertions");
  }
  public static void main(String[] args)throws Exception{
@@ -221,6 +227,11 @@ public final class ContentLanguageRenderFixtureTests {
   equal(1,search.dataCalls,"guard retries never replay the search page");
   y9.l other=new y9.l();other.entity=e;fixture.Render.call(other,"I",new Class<?>[]{y9.c.class},holder);equal(TARGET,holder.text,"second audited row binder");
   ContentLanguageRuntime.audited=false;artist.setData(e,Boolean.FALSE,selected);equal(RAW,artist.rendered,"unaudited host no projection");before=artist.builds;refresh();equal(before,artist.builds,"unaudited host no refresh");ContentLanguageRuntime.audited=true;
+  int libraryRefreshes=ContentLanguageLibraryDisplayHooks.refreshes;
+  for(int i=0;i<20;i++)ContentLanguageRenderHooks.requestRefresh();equal(1,Handler.size(),"library and renderer refresh requests coalesce into one main task");
+  Handler.drain();equal(libraryRefreshes+1,ContentLanguageLibraryDisplayHooks.refreshes,"one coalesced serial reaches the independent library adapter once");
+  ContentLanguageRuntime.audited=false;libraryRefreshes=ContentLanguageLibraryDisplayHooks.refreshes;refresh();
+  equal(libraryRefreshes+1,ContentLanguageLibraryDisplayHooks.refreshes,"verified library adapter can withdraw labels before Runtime readiness");ContentLanguageRuntime.audited=true;
   paged();
   for(int i=0;i<100;i++){ArtistEpoxyController temp=new ArtistEpoxyController();temp.setData(e,Boolean.FALSE,selected);attach(temp);}Field cs=ContentLanguageRenderHooks.class.getDeclaredField("controllers");cs.setAccessible(true);Field vs=ContentLanguageRenderHooks.class.getDeclaredField("views");vs.setAccessible(true);check(((List<?>)cs.get(null)).size()<=48,"controllers bounded");check(((List<?>)vs.get(null)).size()<=64,"recycler observers bounded");
   equal(0,ContentLanguageTrace.errors.size(),"no silent synthetic contract or refresh failures");equal(RAW,fixture.Render.draw(e),"outside render still raw after all refreshes");
@@ -229,6 +240,8 @@ public final class ContentLanguageRenderFixtureTests {
 }
 '''
 }
+# Compose row state, restart-group, lifecycle and ownership assertions execute
+# against the real independent adapter in test_content_library_display_fixtures.py.
 for name in ['SearchHintsEpoxyController','SearchLibraryTopHintsEpoxyController']:
  fixtures['com/apple/android/music/search/fragments/viewpager/'+name+'.java']='package com.apple.android.music.search.fragments.viewpager;import com.apple.android.music.mediaapi.models.MediaEntity;public class '+name+' extends com.airbnb.epoxy.r{public MediaEntity entity=new MediaEntity();public int builds;public String rendered;public void buildModels(){builds++;rendered=fixture.Render.draw(entity);}}'
 fixtures['com/apple/android/music/search2/RecentlySearchedEpoxyController.java']='package com.apple.android.music.search2;public class RecentlySearchedEpoxyController extends com.airbnb.epoxy.r{public void buildModels(){}}'

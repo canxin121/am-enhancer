@@ -16,6 +16,8 @@ exec(compile(base, "display_fixture_contracts", "exec"), namespace)
 sys.argv = original_argv
 fixtures = namespace["fixtures"]
 fixtures.pop("cn/cxits/amenhancer/ContentLanguageMediaMetadataHooks.java")
+fixtures["cn/cxits/amenhancer/ContentLanguageQueueDisplayHooks.java"] = r'''package cn.cxits.amenhancer;final class ContentLanguageQueueDisplayHooks {static boolean visible;static int calls;static boolean posted;static int refreshAttached(){calls++;if(!visible||posted)return 0;posted=true;if(!new android.os.Handler(android.os.Looper.getMainLooper()).post(()->posted=false)){posted=false;return 0;}return 1;}}'''
+
 fixtures["android/os/Bundle.java"] = r'''
 package android.os;
 import java.util.*;
@@ -223,6 +225,7 @@ runtime=fixtures["cn/cxits/amenhancer/ContentLanguageRuntime.java"]
 generation_accessor = "static long projectionGeneration() { return displayGeneration; }"
 assert runtime.count(generation_accessor) == 1, "Shared runtime generation contract changed"
 runtime = runtime.replace(generation_accessor, "static long projectionGeneration() { return epoch; }")
+runtime = runtime.replace("observeVisible(type,id,source,raw);if(rendered)renderedObservations++;", "observeVisible(type,id,source,raw);if(rendered)renderedObservations++;recordMetadataDemand(type,id,source,raw,rendered);")
 start=runtime.index("    // BEGIN_RAW_GROUP_FIXTURE")
 end=runtime.index("    // END_RAW_GROUP_FIXTURE")+len("    // END_RAW_GROUP_FIXTURE")
 fixtures["cn/cxits/amenhancer/ContentLanguageRuntime.java"] = (runtime[:start]+runtime[end:]).replace(
@@ -231,11 +234,18 @@ fixtures["cn/cxits/amenhancer/ContentLanguageRuntime.java"] = (runtime[:start]+r
     static long epoch;
     static String language="zh";
     static boolean switchInsideLookup;
+    static boolean metadataReady=true;static final java.util.List<String> metadataSources=new java.util.ArrayList<>();
+    static int metadataDemands;
+    static void recordMetadataDemand(String type,String id,String source,String[] raw,boolean rendered){
+        metadataDemands++;metadataSources.add(source==null?"catalog":source);
+        if(raw.length!=3||!type.equals("songs"))throw new AssertionError("invalid metadata demand");
+    }
+
     static String[] lookupDisplayFields(String type,String id,String source,String title,String artist,String album) {
         String[] raw={title,artist,album};
         boolean allowed=source==null || source.equals("library:501") || source.equals("cloud:i.101")
             || ContentLanguageMetadataProvenance.matchesSource(source,"library:501") || ContentLanguageMetadataProvenance.matchesSource(source,"cloud:i.101");
-        if(!selected || !id.equals("101") || !allowed || !"original-101:title".equals(title)
+        if(!selected || !metadataReady || !id.equals("101") || !allowed || !"original-101:title".equals(title)
                 || !"original-101:artist".equals(artist) || !"original-101:album".equals(album)) return raw;
         String[] values={"target-"+language+"-101:title","target-"+language+"-101:artist","target-"+language+"-101:album"};
         if(switchInsideLookup) { switchInsideLookup=false;epoch++; }
@@ -285,6 +295,12 @@ public class ContentLanguageMetadataFixtureTests {
         return (v3.v)XposedBridge.invoke(P.class.getMethod("f",MediaPlayerController.class,PlayerQueueItem.class),null,controller,item);
     }
     static Song decode(v3.v metadata) throws Exception {return (Song)XposedBridge.invoke(P.class.getMethod("b",v3.v.class),null,metadata);}
+    static int dirtyRefresh(Q manager)throws Exception {
+        if(manager.j!=null){v3.v.a copy=manager.j.d.a();copy.a="original-101:title";copy.b="original-101:artist";copy.c="original-101:album";
+            copy.I=new Bundle(copy.I);copy.I.remove(ContentLanguageMetadataProvenance.EXTRA);
+            manager.j=new v3.t(manager.j.a,manager.j.uri,new v3.v(copy));}
+        return ContentLanguageMediaMetadataHooks.refresh();
+    }
     static void provenanceRetry(String mode) throws Exception {
         ContentLanguageDisplayHooks.install(ContentLanguageMetadataFixtureTests.class.getClassLoader());
         StoreMediaItem item=new StoreMediaItem();item.persistent=501;
@@ -401,19 +417,20 @@ public class ContentLanguageMetadataFixtureTests {
         rawWorker.start();rawWorker.join();equal(item.title,offMain.get(),"unrelated worker getters stay original");
         m0 session=new m0(controller);
         Q manager=(Q)XposedBridge.construct(Q.class.getConstructor(m0.class,Handler.class),session,new Handler(Looper.getMainLooper()));
-        equal(1,ContentLanguageMediaMetadataHooks.refresh(),"metadata refresh posts to host handler");
+        equal(1,dirtyRefresh(manager),"metadata refresh posts to host handler");
         equal(0,manager.metadataRequests,"refresh not run on caller thread");
-        equal(0,ContentLanguageMediaMetadataHooks.refresh(),"refresh coalesces while pending");
+        equal(0,dirtyRefresh(manager),"refresh coalesces while pending");
         Handler.drain();equal(1,manager.metadataRequests,"host metadata callback executed");
         equal("target-ja-101:title",manager.last.a,"metadata callback publishes current projection");
         MediaPlayerController replacement=new MediaPlayerController();replacement.current=new Queue(item);
-        ContentLanguageMediaMetadataHooks.refresh();session.h=replacement;
+        dirtyRefresh(manager);session.h=replacement;
         Handler.drain();equal(2,manager.metadataRequests,"queued refresh re-reads current controller");
-        replacement.current=null;ContentLanguageMediaMetadataHooks.refresh();Handler.drain();
+        replacement.current=null;dirtyRefresh(manager);Handler.drain();
         equal(2,manager.metadataRequests,"cleared playback does not receive synthetic active metadata");
-        Handler.accept=false;equal(0,ContentLanguageMediaMetadataHooks.refresh(),"rejected post clears coalescing gate");
-        Handler.accept=true;replacement.current=queue;equal(1,ContentLanguageMediaMetadataHooks.refresh(),"subsequent refresh may retry");Handler.drain();
+        Handler.accept=false;equal(0,dirtyRefresh(manager),"rejected post clears coalescing gate");
+        Handler.accept=true;replacement.current=queue;equal(1,dirtyRefresh(manager),"subsequent refresh may retry");Handler.drain();
         equal(3,manager.metadataRequests,"retry runs exactly once");
+        ContentLanguageQueueDisplayHooks.visible=true;
         a9.a adapter=new a9.a();
         b9.e rawRow=new b9.e(new v3.t("101","immutable://asset",binderCopy),7);adapter.rows.add(rawRow);
         Method getRow=adapter.getClass().getMethod("A",int.class);
@@ -431,13 +448,13 @@ public class ContentLanguageMetadataFixtureTests {
         equal("original-101:title",restoredRow.b.d.a,"restoring original display repairs existing queue row");
         equal("original-101:artist",restoredRow.b.d.b,"queue restore uses complete raw group");
         ContentLanguageRuntime.selected=true;
-        equal(2,ContentLanguageMediaMetadataHooks.refresh(),"metadata plus scoped queue adapter refresh posted");
+        equal(2,dirtyRefresh(manager),"metadata plus scoped queue adapter refresh posted");
         equal(0,adapter.notifications,"adapter rebind is deferred outside current binding");
-        Handler.drain();equal(1,adapter.notifications,"only observed queue adapter rebind requested");
+        Handler.drain();equal(0,adapter.notifications,"language activation must never notify the entire queue adapter");
         equal(0,unrelated.notifications,"unrelated adapter not refreshed");
-        Handler.accept=false;equal(0,ContentLanguageMediaMetadataHooks.refresh(),"rejected queue and metadata posts are handled");
-        Handler.accept=true;equal(2,ContentLanguageMediaMetadataHooks.refresh(),"both refresh gates recover after rejected post");Handler.drain();
-        equal(2,adapter.notifications,"queue rebind retry occurs once");
+        Handler.accept=false;equal(0,dirtyRefresh(manager),"rejected queue and metadata posts are handled");
+        Handler.accept=true;equal(2,dirtyRefresh(manager),"both refresh gates recover after rejected post");Handler.drain();
+        equal(0,adapter.notifications,"retry must not notify the entire queue adapter");
         item.persistent=0;item.cloud=null;queue.id=80;
         Song catalogModel=decode(build(controller,queue));
         equal(0L,catalogModel.persistent,"metadata decode retains PID-less catalog identity");
@@ -475,22 +492,22 @@ public class ContentLanguageMetadataFixtureTests {
         item.persistent=501;item.cloud=null;item.catalog="101";queue.id=71;replacement.current=queue;session.h=replacement;
         Q.autoRun=false;
         int bodies=manager.coroutineBodies,published=manager.publications;
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();
+        dirtyRefresh(manager);Handler.drain();
         replacement.current=new Queue(item);Q.drainCallbacks();
         equal(bodies,manager.coroutineBodies,"same-ID replacement object after dispatch withdraws owned refresh");
         equal(published,manager.publications,"stale queued refresh cannot replace current metadata");
         replacement.current=queue;
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();ContentLanguageRuntime.epoch++;Q.drainCallbacks();
+        dirtyRefresh(manager);Handler.drain();ContentLanguageRuntime.epoch++;Q.drainCallbacks();
         equal(bodies,manager.coroutineBodies,"policy generation change after dispatch cancels only owned refresh");
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();session.h=controller;Q.drainCallbacks();
+        dirtyRefresh(manager);Handler.drain();session.h=controller;Q.drainCallbacks();
         equal(bodies,manager.coroutineBodies,"controller replacement after dispatch cancels owned refresh");
         session.h=replacement;replacement.current=queue;
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();
+        dirtyRefresh(manager);Handler.drain();
         Q.beforePublish=()->ContentLanguageRuntime.epoch++;Q.drainCallbacks();
         equal(bodies+1,manager.coroutineBodies,"valid owned coroutine enters original body");
         equal(published,manager.publications,"policy switch inside coroutine prevents publication");
         bodies=manager.coroutineBodies;
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();
+        dirtyRefresh(manager);Handler.drain();
         Q.beforePublish=()->replacement.current=new Queue(item);Q.drainCallbacks();
         equal(bodies+1,manager.coroutineBodies,"owned refresh reaches activation recheck");
         equal(published,manager.publications,"item replacement during construction prevents publication");
@@ -498,11 +515,11 @@ public class ContentLanguageMetadataFixtureTests {
         manager.onMetadataUpdated(replacement,queue);replacement.current=new Queue(item);Q.drainCallbacks();
         equal(published+1,manager.publications,"natural host metadata callbacks are never suppressed by module refresh gate");
         replacement.current=queue;Q.autoRun=true;
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();
+        dirtyRefresh(manager);Handler.drain();
         equal(published+2,manager.publications,"fresh owned refresh succeeds after stale callback rejection");
         Q.autoRun=false;
         bodies=manager.coroutineBodies;published=manager.publications;
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();
+        dirtyRefresh(manager);Handler.drain();
         v3.t savedCurrent=manager.j;
         v3.v.a mismatched=manager.j.d.a();mismatched.I=new Bundle(mismatched.I);
         mismatched.I.putString("com.apple.android.music.playback.metadata.METADATA_KEY_MEDIA_ID","202");
@@ -513,25 +530,25 @@ public class ContentLanguageMetadataFixtureTests {
         equal("different://asset",manager.j.uri,"mismatched host media URI is untouched");
         manager.j=savedCurrent;Q.autoRun=true;Q.autoNotify=false;
         int notified=manager.notificationBodies;
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();ContentLanguageRuntime.epoch++;Q.drainNotifications();
+        dirtyRefresh(manager);Handler.drain();ContentLanguageRuntime.epoch++;Q.drainNotifications();
         equal(notified,manager.notificationBodies,"policy switch before second dispatch withdraws module-owned notification");
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();replacement.current=new Queue(item);Q.drainNotifications();
+        dirtyRefresh(manager);Handler.drain();replacement.current=new Queue(item);Q.drainNotifications();
         equal(notified,manager.notificationBodies,"item switch before second dispatch withdraws stale metadata notification");
         replacement.current=queue;
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();
+        dirtyRefresh(manager);Handler.drain();
         manager.j=new v3.t(manager.j.a,manager.j.uri,manager.j.d);
         Q.drainNotifications();
         equal(notified,manager.notificationBodies,"new host MediaItem with same IDs cannot receive stale notification");
         manager.onMetadataUpdated(replacement,queue);Q.drainCallbacks();ContentLanguageRuntime.epoch++;Q.drainNotifications();
         equal(notified+1,manager.notificationBodies,"natural host notification coroutine remains unsuppressed");
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();Q.drainNotifications();
+        dirtyRefresh(manager);Handler.drain();Q.drainNotifications();
         equal(notified+2,manager.notificationBodies,"fresh owned notification succeeds after stale rejection");
         int requested=manager.metadataRequests;
-        for(int i=0;i<33;i++){ContentLanguageMediaMetadataHooks.refresh();Handler.drain();}
+        for(int i=0;i<33;i++){if(i<32)dirtyRefresh(manager);else ContentLanguageMediaMetadataHooks.refresh();Handler.drain();}
         equal(requested+32,manager.metadataRequests,"pending metadata notification slots stay bounded without evicting guards");
         Q.drainNotifications();
         equal(notified+3,manager.notificationBodies,"only final still-current notification survives a held batch");
-        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();Q.drainNotifications();
+        dirtyRefresh(manager);Handler.drain();Q.drainNotifications();
         equal(requested+33,manager.metadataRequests,"completed notifications release bounded slots for next refresh");
         Q.autoNotify=true;
         System.out.println(checks+" production metadata callback assertions passed; real Media3/LSPosed/network/offline acceptance NOT tested");
@@ -542,11 +559,13 @@ root=Path(args.build_dir);src=root/"src";classes=root/"classes";classes.mkdir(pa
 # Compile the real bounded/privacy-filtered logger instead of a diagnostic stub.
 fixtures["cn/cxits/amenhancer/ContentLanguageTrace.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageTrace.java").read_text(encoding="utf-8")
 
+fixtures["cn/cxits/amenhancer/ContentLanguageAutomaticMetadataTests.java"] = Path("tests/ContentLanguageAutomaticMetadataTests.java").read_text()
 files=[]
 for name,content in fixtures.items():
     path=src/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content);files.append(str(path))
 impl=Path("app/src/main/java/cn/cxits/amenhancer")
 subprocess.run(["javac","--release","8","-encoding","UTF-8","-d",str(classes),str(impl/"ContentLanguageDisplayHooks.java"),str(impl/"ContentLanguageMediaMetadataHooks.java"),str(impl/"ContentLanguageMetadataProvenance.java"),*files],check=True)
+subprocess.run(["java","-cp",str(classes),"cn.cxits.amenhancer.ContentLanguageAutomaticMetadataTests"],check=True)
 subprocess.run(["java","-cp",str(classes),"cn.cxits.amenhancer.ContentLanguageMetadataFixtureTests"],check=True)
 for retry_mode in ("ready", "switch", "cancel", "late-switch", "late-cancel"):
     subprocess.run(["java","-cp",str(classes),"cn.cxits.amenhancer.ContentLanguageMetadataFixtureTests","retry",retry_mode],check=True)

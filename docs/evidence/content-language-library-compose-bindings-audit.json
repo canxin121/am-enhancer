@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "stage": "IMPLEMENTED_SYNTHETICALLY_VERIFIED_NOT_DEVICE_ACCEPTED",
+  "hostApkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+  "hostRelease": "6.5.3",
+  "contracts": [
+    {
+      "owner": "Lb7/T;",
+      "method": "k",
+      "descriptor": "(Lcom/apple/android/music/mediaapi/models/MediaEntity;ILcom/apple/android/music/library2/LibraryViewModel;Lcom/apple/android/music/library3/g;Lcom/apple/android/music/library3/h;Lz0/m;I)V",
+      "access": "0x19",
+      "normalizedDisassemblySha256": "17f07773bfc6a306556967438346f78334f33ce299768f6a7e00892d4b8aca24"
+    },
+    {
+      "owner": "Lb7/T0;",
+      "method": "k",
+      "descriptor": "(Ljava/lang/Object;)Lz0/w0;",
+      "access": "0x9",
+      "normalizedDisassemblySha256": "3c1b6a8ae6a31e0bfd963309ae8c1279682f27949e3a7d2af5e8aded8c99ae8c"
+    },
+    {
+      "owner": "Lz0/o;",
+      "method": "y",
+      "descriptor": "(Lz0/z;)Ljava/lang/Object;",
+      "access": "0x11",
+      "normalizedDisassemblySha256": "47890d3bc3d1cc38be213161725961d175e39b35cdeb6d1c17c4f4c1487eb903"
+    },
+    {
+      "owner": "Lz0/n1;",
+      "method": "getValue",
+      "descriptor": "()Ljava/lang/Object;",
+      "access": "0x11",
+      "normalizedDisassemblySha256": "c4d6b1b22656442e5bb81dbfbac3845600b5a7fac8b5f47c05f209e457381b3a"
+    },
+    {
+      "owner": "Lz0/n1;",
+      "method": "setValue",
+      "descriptor": "(Ljava/lang/Object;)V",
+      "access": "0x11",
+      "normalizedDisassemblySha256": "0d6f33cb2459809485c667c65bdaacdbe91801df30e33f8825a7ba7ffb34f535"
+    }
+  ],
+  "callFacts": {
+    "rowStartRestartGroup": "b7.T.k @0011 -> z0.m.i(int):z0.o",
+    "rowTitleReads": [
+      "@012e -> MediaEntity.getTitle():String",
+      "@031b -> MediaEntity.getTitle():String"
+    ],
+    "rowEndRestartGroup": "@03ee -> z0.o.a0():z0.M0",
+    "localView": "AndroidCompositionLocals_androidKt.f:z0.z1; provider a @0202 reads platform.a.getView(), @0208 provides that View through f",
+    "stateFactory": "b7.T0.k(Object) allocates exact z0.w0 with z0.B1.a equality policy; no host state is supplied",
+    "snapshotRead": "z0.n1.getValue delegates to M0.o.t(record,state)",
+    "snapshotWrite": "z0.n1.setValue uses policy comparison and snapshot record/write notification"
+  },
+  "implementation": {
+    "projection": "Existing identity/full-baseline checked getters, within an owner-restricted row scope",
+    "invalidation": "Only a module-created snapshot epoch per weakly referenced LocalView; host Compose schedules its current row",
+    "coldStart": "Verified UI may subscribe before Runtime initialization or initial View attachment; those reads stay original until the normal host readiness and visibility gates pass",
+    "scopeCleanup": "Nested rows, original-value guards, thrown getters, thrown row bodies and generation/identity changes",
+    "bound": {
+      "viewStates": 16,
+      "polling": false,
+      "capacityPolicy": "Retire a hidden/detached root first, remove owned listeners; new visible pages are never permanently rejected after old roots remain retained."
+    },
+    "lifecycle": "Only host attach/detach/global-layout visibility callbacks, no timer; state writes on main thread",
+    "excluded": [
+      "No old setData or captured callback replay",
+      "No Apple model, model hash, ViewModel data, navigation, playback or remembered state mutation",
+      "No global TextView hook",
+      "No credentials, titles, lyrics or account identity in diagnostics"
+    ]
+  },
+  "regression": {
+    "negativeSourceCommit": "2c100dc124474ea740f475d42e9b3a9475c69fad",
+    "negativeFailure": "Existing library composition retained raw title after cache activation",
+    "libraryProductionChecks": 79,
+    "releaseGateChecks": 14,
+    "unsupportedAbiChecks": 7,
+    "committedRenderRegressionChecks": 102,
+    "committedRenderReleaseGateChecks": 38,
+    "displayChecks": 227,
+    "fieldResolverChecks": 75,
+    "isDeviceAcceptance": false,
+    "privateExecutionDirectory": "build/device-live/display-current-audit"
+  },
+  "remaining": [
+    "The newly added Compose hooks must be installed, hit and visually verified on the physical phone under the exact new BuildStamp.",
+    "The separate library2.LibraryMainContentEpoxyController legacy path is not newly adapted by this change.",
+    "Original local search/sort/group indexes are unchanged; projected labels do not rewrite those indexes."
+  ],
+  "privacy": "Method descriptors, offsets, hashes and synthetic result counts only; no Apple method bodies or runtime user content."
+}

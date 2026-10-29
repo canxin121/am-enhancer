@@ -185,7 +185,7 @@ final class ContentLanguageDisplayHooks {
                 String source = local != 0 ? "library:" + local : cloudAlias(cloud.invoke(owner));
                 if (source == null && Boolean.TRUE.equals(inLibrary.invoke(owner))) return null;
                 String[] raw = readLabels(owner, rawLabels);
-                if (catalog.isEmpty()) return missingCatalogKey(resourceType, source, raw);
+                if (catalog.isEmpty()) return missingCatalogKey(resourceType, source, raw, owner);
                 return new Key(resourceType, catalog, source, raw, -1, source == null);
             };
             if (title.getDeclaringClass() == base) contentIdentities.put(model, identity);
@@ -294,7 +294,7 @@ final class ContentLanguageDisplayHooks {
                 if (catalog.isEmpty()) {
                     if (!libraryClass || ((resourceType.equals("albums") || resourceType.equals("artists"))
                             && !collectionCatalog.available())) return null;
-                    return missingCatalogKey(resourceType, alias, raw);
+                    return missingCatalogKey(resourceType, alias, raw, owner);
                 }
                 return new Key(resourceType, catalog, alias, raw, -1, alias == null);
             };
@@ -440,12 +440,19 @@ final class ContentLanguageDisplayHooks {
         @Override public int hashCode() { return Objects.hash(type, catalog, source); }
     }
 
-    /** This read never grants a source alias or schedules new acquisition. */
-    private static Key missingCatalogKey(String type, String source, String[] raw) {
-        if (source == null || raw == null || raw.length != 3) return null;
+    /** A cold alias only queues a worker read; observing it grants no source authority. */
+    private static Key missingCatalogKey(String type, String source, String[] raw, Object owner) {
+        if (source == null || raw == null || raw.length != 3 || raw[0] == null || raw[0].isEmpty()) return null;
         long generation = ContentLanguageRuntime.projectionGeneration();
         String catalog = ContentLanguageRuntime.resolveLibraryCatalog(type, source, raw[0], raw[1], raw[2]);
-        if (catalog.isEmpty() || generation != ContentLanguageRuntime.projectionGeneration()) return null;
+        if (generation != ContentLanguageRuntime.projectionGeneration()) return null;
+        if (catalog.isEmpty()) {
+            // Remember the native display object before resolution succeeds, so
+            // later cache activation can invalidate its current DataBinding read.
+            if (owner != null && observedTypes.containsKey(owner.getClass())) remember(owner);
+            ContentLanguageRuntime.observeVisibleLibrary(type, source, raw, ContentLanguageRenderHooks.isActive());
+            return null;
+        }
         return new Key(type, catalog, source, raw, generation, false, true);
     }
 
@@ -462,7 +469,7 @@ final class ContentLanguageDisplayHooks {
         long local = ((Long) persistent.invoke(owner)).longValue();
         if (id.isEmpty() && suppliedCatalog != null && !suppliedCatalog.isEmpty()) return null;
         String[] raw = readLabels(owner, songLabels);
-        if (id.isEmpty()) return local == 0 ? null : missingCatalogKey("songs", "library:" + local, raw);
+        if (id.isEmpty()) return local == 0 ? null : missingCatalogKey("songs", "library:" + local, raw, owner);
         synchronized (modelOrigins) {
             for (int i = modelOrigins.size() - 1; i >= 0; i--) {
                 ModelOrigin origin = modelOrigins.get(i);
@@ -968,7 +975,7 @@ final class ContentLanguageDisplayHooks {
 
     private static void remember(Object song) {
         Looper main = Looper.getMainLooper();
-        if (main == null || Looper.myLooper() != main) return;
+        if (main == null || (Looper.myLooper() != main && !ContentLanguageRenderHooks.isActive())) return;
         synchronized (observed) {
             for (int i = observed.size() - 1; i >= 0; i--) {
                 Object current = observed.get(i).get();

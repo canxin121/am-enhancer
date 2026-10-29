@@ -13,7 +13,11 @@ final class ContentLanguageVisibleQueue {
     private long epoch=-1;
     private final LinkedHashMap<String,Task> pending=new LinkedHashMap<>();
     private final Set<String> running=new HashSet<>();
-    private final LinkedHashMap<String,Long> recent=new LinkedHashMap<>(16,0.75f,true);
+    private static final class Recent {
+        final long until;final boolean retryable;
+        Recent(long until,boolean retryable){this.until=until;this.retryable=retryable;}
+    }
+    private final LinkedHashMap<String,Recent> recent=new LinkedHashMap<>(16,0.75f,true);
     synchronized Admission offer(long generation,ContentLanguageCache.Item item,long now){
         return offer(generation,item,now,false);
     }
@@ -33,7 +37,7 @@ final class ContentLanguageVisibleQueue {
             }
             return Admission.COALESCED;
         }
-        Long until=recent.get(key);if(until!=null&&now<until)return Admission.BACKOFF;
+        Recent prior=recent.get(key);if(prior!=null&&now<prior.until)return Admission.BACKOFF;
         boolean replaced=false;
         if(pending.size()+running.size()>=LIMIT){
             if(!rendered)return Admission.FULL;
@@ -54,8 +58,15 @@ final class ContentLanguageVisibleQueue {
     }
     synchronized void finish(Task task,long now,boolean retryable){
         if(task.epoch!=epoch)return;running.remove(task.key);
-        recent.put(task.key,now+(retryable?RETRY_MS:NEGATIVE_MS));
+        recent.put(task.key,new Recent(now+(retryable?RETRY_MS:NEGATIVE_MS),retryable));
         while(recent.size()>RECENT_LIMIT)recent.remove(recent.keySet().iterator().next());
+    }
+    /** A reconnect permits fresh observations; it never replays hidden rows or negative proofs. */
+    synchronized int retryAfterNetwork(long generation){
+        if(generation!=epoch)return 0;
+        int released=0;Iterator<Recent> values=recent.values().iterator();
+        while(values.hasNext())if(values.next().retryable){values.remove();released++;}
+        return released;
     }
     synchronized int size(){return pending.size();}
     /** Read-only snapshot; each queued row keeps its original admission and guard. */

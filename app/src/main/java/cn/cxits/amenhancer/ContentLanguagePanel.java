@@ -25,7 +25,7 @@ final class ContentLanguagePanel {
         int inset=ui.dp(22);
         body.setPadding(inset,ui.dp(12),inset,ui.dp(16));
         scroll.addView(body);
-        addNote(activity,body,"为歌曲、歌手、专辑和官方介绍选择内容语言。保存后，可重建已有资料库与下载歌曲的显示缓存。",14);
+        addNote(activity,body,"保存后，浏览到的歌曲、歌手、专辑和官方介绍会自动加载所选语言，取得后刷新显示并缓存。",14);
         String[] tags=ContentLanguagePolicy.choices();
         String[] names=new String[tags.length];for(int i=0;i<tags.length;i++)names[i]=ContentLanguagePolicy.label(tags[i]);
         addNote(activity,body,"歌曲 / 歌手 / 专辑 · 官方元数据语言",15);
@@ -35,7 +35,7 @@ final class ContentLanguagePanel {
         String[] regions=ContentLanguagePolicy.editorialStorefrontChoices(),regionNames=new String[regions.length];
         for(int n=0;n<regions.length;n++)regionNames[n]=ContentLanguagePolicy.editorialStorefrontLabel(regions[n]);
         Spinner editorialRegion=selector(activity,body,regions,regionNames,current.getString("editorialStorefront",""));
-        addNote(activity,body,"选择这两个页面使用的官方推荐地区，默认跟随账号。账号订阅地区、系统语言和播放授权保持原状；该地区没有所选内容语言时，使用其官方默认语言。保存后请返回并重新打开页面。",12);
+        addNote(activity,body,"浏览广播或新发现时，自动加载所选地区的官方内容，默认跟随账号。账号订阅地区、系统语言和播放授权保持原状；该地区没有所选内容语言时，使用其官方默认语言。",12);
         addNote(activity,body,"歌词 · 官方译文目标语言",15);
         Spinner translation=selector(activity,body,tags,names,current.getString("lyricTranslationLanguage",""));
         String[] displayTags={"host","on","off"},displayNames={"跟随 Apple 歌词显示开关","显示（仅素材实际可用时）","隐藏"};
@@ -48,10 +48,8 @@ final class ContentLanguagePanel {
         Spinner pronunciation=selector(activity,body,tags,names,current.getString("lyricPronunciationLanguage",""));
         Spinner pronunciationScript=selector(activity,body,scripts,scriptNames,current.getString("lyricPronunciationScript",""));
         Spinner pronunciationDisplay=selector(activity,body,displayTags,displayNames,current.getString("lyricPronunciationDisplay","host"));
-        addNote(activity,body,"原文、官方译文和注音分别选择。仅使用此发行版本的官方素材，保留原始时间轴和手工歌词。官方未提供的目标会报告缺失，不自动翻译或伪造同步。已下载音频无需重下；首次取得目标语言仍需联网重建。",12);
-        Button rebuild=new Button(activity);rebuild.setText("重建内容语言缓存");
-        rebuild.setOnClickListener(v->ContentLanguageRebuildPanel.show(activity));body.addView(rebuild);
-        addNote(activity,body,"重建使用已保存的语言选择；请先保存，再打开重建。",12);
+        addNote(activity,body,"原文、官方译文和注音分别选择。仅使用此发行版本的官方素材，保留原始时间轴和手工歌词。官方缺少所选素材时保留原文，不自动翻译或伪造同步。",12);
+        addNote(activity,body,"首次取得目标语言需要联网。已缓存的名称、介绍和歌词素材可离线读取；尚未缓存时保留原文，联网后随浏览自动加载。",12);
         AlertDialog dialog=new AlertDialog.Builder(activity).setTitle("音乐内容语言")
             .setView(scroll).setNegativeButton("取消",null).setNeutralButton("恢复跟随官方",null)
             .setPositiveButton("保存",null).create();
@@ -91,7 +89,7 @@ final class ContentLanguagePanel {
         dialog.getButton(-1).setEnabled(false);
         UiCalls.run(activity,"contentLanguages",selected,b->{
             dialog.dismiss();callback.accept(b);
-            Toast.makeText(activity,"内容偏好已保存。返回并重新打开广播或新发现；已有资料库和下载可运行重建。",Toast.LENGTH_LONG).show();
+            Toast.makeText(activity,"已保存。浏览时会自动加载目标语言并缓存。",Toast.LENGTH_LONG).show();
         },error->{dialog.getButton(-1).setEnabled(true);
             new AlertDialog.Builder(activity).setTitle("保存失败").setMessage(UiStyle.clean(error.getMessage(),180)).setPositiveButton("知道了",null).show();
         });
