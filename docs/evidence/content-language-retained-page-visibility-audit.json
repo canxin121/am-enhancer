@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "observedBuild": {
+    "commit": "732eb0daa939b802b701fd9696f4d8a0ed9a22b4",
+    "buildId": "3df87aad53198a3e63d9d93f92acbb863e751d7d0a1239e2ba3405a9f26f330b"
+  },
+  "device": {
+    "model": "RMX3125",
+    "android": 11,
+    "appleMusic": "6.5.3/1599",
+    "mediaVolume": 0,
+    "playbackState": "PAUSED"
+  },
+  "observedFailure": {
+    "scenario": "Select zh-Hant in native settings while Top Songs tab is hidden, then return to the retained attached page",
+    "selectedLanguage": "zh-Hant",
+    "actualTitle": "贫穷或富有",
+    "actualArtist": "李荣浩",
+    "staleAtLeastSeconds": 313.004888,
+    "sameScrollAnchorAndBounds": true,
+    "manualRebuildUsed": false
+  },
+  "regression": {
+    "oldExit": 1,
+    "newExit": 0,
+    "oldLogSha256": "824f7f9ba1c8659e7608ede8b8a1ae38c2f06058177ddb4b9948d2edca6acb76",
+    "newLogSha256": "d81a54cc8dbc2c8c1f129e7de56d0c8c4cafb01ca19b0a087d2bd037bb64620f",
+    "renderChecks": 110,
+    "releaseGateChecks": 38,
+    "libraryChecks": 79,
+    "queueChecks": 51
+  },
+  "fix": {
+    "ownBoundedRecyclerLifecycleObserver": true,
+    "visibilityTransitionWakesCurrentPage": true,
+    "settledFramesDoNotRebuild": true,
+    "hiddenAndDetachedNotRefreshed": true,
+    "oldListenersRemoved": true,
+    "hostCallbacksOrDataNotReplayed": true
+  },
+  "fixedBuildDeviceRetest": "NOT_RUN_YET",
+  "unresolved": {
+    "libraryCollectionSourceRejections": "Now classified without relaxing guards; root boundary requires next device run",
+    "offlineColdStart": "NOT_RUN",
+    "allLanguagesAllPages": "NOT_ESTABLISHED"
+  }
+}

@@ -673,12 +673,21 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             try {long id=Long.parseLong(observed.sourceId.substring("library:".length()));if(id!=0)row=index.byPersistent.get(id);}
             catch(NumberFormatException invalid){return null;}
         }else if(observed.sourceId.startsWith("cloud:"))row=index.byCloud.get(observed.sourceId.substring("cloud:".length()));
-        if(row==null)return null;
+        if(row==null){visibleSourceRejection(observed,null,"NATIVE_COLLECTION_ALIAS_UNAVAILABLE");return null;}
         CollectionAssociation link=readAssociation(row);String catalog=collectionCatalog(row,link);
-        if(!ContentLanguageSourcePolicy.resourceId(observed.resourceType,catalog)
-                || !missingCatalog&&!catalog.equals(observed.catalogId) || !ContentLanguageSourcePolicy.baselineMatches(
-                observed.originalTitle,observed.originalArtist,observed.originalAlbum,row.title,row.artist,""))return null;
-        if(observed.sourceId.startsWith("cloud:") && (link==null || !link.matches(row,catalog)))return null;
+        ContentLanguageCache.Item baseline=row.item(observed.sourceId,catalog,true,row.downloaded);
+        if(!ContentLanguageSourcePolicy.resourceId(observed.resourceType,catalog)){
+            visibleSourceRejection(observed,baseline,"COLLECTION_CATALOG_ASSOCIATION_UNAVAILABLE");return null;
+        }
+        if(!missingCatalog&&!catalog.equals(observed.catalogId)){
+            visibleSourceRejection(observed,baseline,"COLLECTION_CATALOG_ID_MISMATCH");return null;
+        }
+        if(!ContentLanguageSourcePolicy.baselineMatches(observed.originalTitle,observed.originalArtist,observed.originalAlbum,row.title,row.artist,"")){
+            visibleSourceRejection(observed,baseline,"COLLECTION_ORIGINAL_GROUP_MISMATCH");return null;
+        }
+        if(observed.sourceId.startsWith("cloud:") && (link==null || !link.matches(row,catalog))){
+            visibleSourceRejection(observed,baseline,"COLLECTION_CLOUD_GROUP_MISMATCH");return null;
+        }
         CollectionAudit audit=auditCollection(row,catalog);checkCurrent(account,generation,policy);
         return row.item(observed.sourceId,catalog,!audit.qualified,audit.downloaded);
     }

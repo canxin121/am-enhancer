@@ -45,6 +45,11 @@ package android.view;
 import java.util.*;
 public class ViewTreeObserver {
  public boolean alive=true;
+ public interface OnPreDrawListener{boolean onPreDraw();}
+ public final List<OnPreDrawListener> preDrawListeners=new ArrayList<>();
+ public void addOnPreDrawListener(OnPreDrawListener l){preDrawListeners.add(l);}
+ public void removeOnPreDrawListener(OnPreDrawListener l){preDrawListeners.remove(l);}
+ public void draw(){for(OnPreDrawListener l:new ArrayList<>(preDrawListeners))if(!l.onPreDraw())throw new AssertionError("draw canceled");}
  public final List<OnGlobalLayoutListener> listeners=new ArrayList<>();
  public boolean isAlive(){return alive;}
  public void addOnGlobalLayoutListener(OnGlobalLayoutListener l){if(listeners.contains(l))throw new AssertionError("duplicate listener");listeners.add(l);}
@@ -53,7 +58,7 @@ public class ViewTreeObserver {
  public interface OnGlobalLayoutListener{void onGlobalLayout();}
 }
 '''
-fixtures["android/view/View.java"]=fixtures["android/view/View.java"].replace("public int position;", "public final ViewTreeObserver observer=new ViewTreeObserver();public ViewTreeObserver getViewTreeObserver(){return observer;}public int position;")
+fixtures["android/view/View.java"]=fixtures["android/view/View.java"].replace("private final ViewTreeObserver tree=new ViewTreeObserver();", "public final ViewTreeObserver observer=new ViewTreeObserver();").replace("getViewTreeObserver(){return tree;}", "getViewTreeObserver(){return observer;}")
 d="cn/cxits/amenhancer/ContentLanguageDisplayHooks.java"
 fixtures[d]=fixtures[d].replace("static final ThreadLocal<Boolean> raw=", """static final ThreadLocal<java.util.ArrayDeque<Boolean>> guards=new ThreadLocal<>();
  static void enterOriginalValues(){java.util.ArrayDeque<Boolean> s=guards.get();if(s==null){s=new java.util.ArrayDeque<>();guards.set(s);}s.push(Boolean.TRUE.equals(raw.get()));raw.set(Boolean.TRUE);}
