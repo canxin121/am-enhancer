@@ -1,6 +1,6 @@
 {
-  "schema": 1,
-  "scope": "Static DEX control flow, not runtime or server validation",
+  "schema": 2,
+  "scope": "Static DEX and actual native machine-code audit; no lyric display acceptance claimed",
   "hostVersion": "6.5.3",
   "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
   "dex": "classes3.dex",
@@ -23,7 +23,50 @@
       "readsAdamIdBeforeAssignment": false
     }
   ],
-  "finding": "The host supplies catalog and queue identity after parsing TTML. Static instructions do not establish the native parser default value.",
-  "implementationGuard": "Only zero or minus one independently observed from this exact parser on a fixed identity-free TTML probe may be treated as unassigned. Positive mismatches and all other negative values remain rejected. Response envelope, cache account/resource and timeline guards remain mandatory.",
-  "auditNote": "DEX extraction must distinguish methods from fields; this class also declares a field named e. No Apple implementation or lyric text is retained in this evidence."
+  "finding": "The native holder AdamId and QueueId fields are not initialized by SongInfo(ParseContext). Their pre-assignment bits cannot authenticate TTML or indicate a different release. Apple assigns catalog and queue identity after parsing.",
+  "implementationGuard": "Never read AdamId/QueueId before assignment. Validate response type, exact catalog ID and count or the account/resource-bound cache record first; parse, assign the independently verified identity, then require matching native readback. Timeline, current account, selection, queue and cancellation checks remain mandatory.",
+  "auditNote": "DEX extraction must distinguish methods from fields; this class also declares a field named e. No Apple implementation or lyric text is retained in this evidence.",
+  "nativeLibraries": [
+    {
+      "hostVersion": "6.5.3",
+      "abi": "arm64-v8a",
+      "sha256": "b8593fd8da565db7013ae504fff698a544ea2d2887a5eabced10f30544dfe760",
+      "bytes": 6071192,
+      "source": "ordinary ADB read of installed app native code",
+      "constructor": "0x2f5540",
+      "setAdamId": "0x2f61c4",
+      "getAdamId": "0x2f6208",
+      "adamFieldOffset": "0x18",
+      "queueFieldOffset": "0x20",
+      "fieldsInitializedByConstructor": false,
+      "allocationChain": {
+        "parser": "0x303950",
+        "parserMakeCall": "0x303b28",
+        "make": "0x304124",
+        "sharedAllocationCall": "0x30422c",
+        "helper": "0x304c04",
+        "operatorNewCall": "0x304c34",
+        "allocationBytes": "0x150",
+        "objectOffsetFromAllocation": "0x18",
+        "constructorCall": "0x304c74",
+        "normalConstructorReturn": "0x2f56d8",
+        "objectZeroedBeforeConstructor": false
+      }
+    },
+    {
+      "hostVersion": "6.5.2",
+      "abi": "arm64-v8a",
+      "sha256": "89218fddd7ca1aca0c213b25b052f329f39d654d9e2232ad29a0a0287761be86",
+      "bytes": 6068392,
+      "source": "user-provided complete APK",
+      "constructor": "0x2f5d98",
+      "setAdamId": "0x2f6a1c",
+      "getAdamId": "0x2f6a60",
+      "adamFieldOffset": "0x18",
+      "queueFieldOffset": "0x20",
+      "fieldsInitializedByConstructor": false
+    }
+  ],
+  "supersedes": "The earlier minus-one sentinel probe was insufficient because initial native bits may also be positive. It is removed rather than made more permissive.",
+  "limitations": "Native audit covers these allocation/construction/direct-call boundaries, not the origin of any particular initial memory value or an exhaustive proof over indirect/inlined writes. No binary implementation or runtime lyric text is retained."
 }

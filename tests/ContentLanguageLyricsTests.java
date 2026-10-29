@@ -140,19 +140,17 @@ public final class ContentLanguageLyricsTests {
             ContentLanguageLyricsNative.Choice selected=api.select(parsed.song,selection());
             equal("SELECTION_REJECTED",selected.translationStatus,"setter rejection is not success");
         }
-        fails(IllegalStateException.class,()->api.parse(RAW+" embedded-wrong","123",0,""),"embedded other song rejected");
-        SongInfo.SongInfoNative.fixtureDefaultAdam=-1;
         try {
-            ContentLanguageLyricsNative negativeApi=new ContentLanguageLyricsNative(ContentLanguageLyricsTests.class.getClassLoader());
-            try(ContentLanguageLyricsNative.Parsed parsed=negativeApi.parse(RAW,"123",88,"")){
-                equal(123L,ContentLanguageLyricsNative.call(parsed.song,"getAdamId"),"same parser's audited negative sentinel accepts independently identified response");
-                equal(88L,ContentLanguageLyricsNative.call(parsed.song,"getQueueId"),"sentinel audit preserves requested queue identity");
+            for(long initial:new long[]{0,-1,-2,999,Long.MAX_VALUE,Long.MIN_VALUE}){
+                SongInfo.SongInfoNative.fixtureDefaultAdam=initial;
+                try(ContentLanguageLyricsNative.Parsed parsed=api.parse(RAW,"123",88,"")){
+                    equal(123L,ContentLanguageLyricsNative.call(parsed.song,"getAdamId"),"native holder initial bits are never used as document identity");
+                    equal(88L,ContentLanguageLyricsNative.call(parsed.song,"getQueueId"),"queue identity assigned before first native read");
+                }
             }
-            fails(ContentLanguageLyricsNative.CatalogIdentityException.class,()->negativeApi.parse(RAW+" embedded-wrong","123",0,""),"audited sentinel cannot permit a different positive catalog ID");
-            fails(ContentLanguageLyricsNative.CatalogIdentityException.class,()->negativeApi.parse(RAW+" embedded-negative-two","123",0,""),"unrecognized negative native IDs remain rejected");
         } finally { SongInfo.SongInfoNative.fixtureDefaultAdam=0; }
-        ContentLanguageLyricsNative zeroApi=new ContentLanguageLyricsNative(ContentLanguageLyricsTests.class.getClassLoader());
-        fails(ContentLanguageLyricsNative.CatalogIdentityException.class,()->zeroApi.parse(RAW+" embedded-negative-one","123",0,""),"negative ID rejected when this parser's fixed document returns zero");
+        fails(ContentLanguageLyricsNative.CatalogIdentityException.class,()->api.parse(RAW+" adam-assignment-rejected","123",0,""),"native catalog assignment rejection prevents publication");
+        fails(ContentLanguageLyricsNative.CatalogIdentityException.class,()->api.parse(RAW+" queue-assignment-rejected","123",0,""),"native queue assignment rejection prevents publication");
         fails(IllegalArgumentException.class,()->api.parse("<!DOCTYPE tt>"+RAW,"123",0,""),"external declarations rejected");
         fails(IllegalArgumentException.class,()->api.parse("<!ENTITY ext 'secret'>"+RAW,"123",0,""),"entity declaration rejected");
     }
@@ -291,8 +289,10 @@ public final class ContentLanguageLyricsTests {
         song.id="123";song.custom=true;XposedBridge.invoke(load,vm,song);equal(2,vm.originalLoads,"manual lyrics preserved");song.custom=false;
         XposedBridge.invoke(setValue,vm.lyrics,new kotlin.Pair<>(null,null));check(vm.lyrics.value instanceof kotlin.Pair,"custom lyric result path is not blocked by previous owner");
         song.title="User edited";XposedBridge.invoke(load,vm,song);equal(3,vm.originalLoads,"edited baseline not overridden");song.title="Original title";
+        int beforeWrongResource=SongInfo.SongInfoNative.fixtureAdamWrites.get();
         response("wrong","999","syllable-lyrics",RAW,LOCALIZED);source.response="wrong";
         equal(ContentLanguageCache.Outcome.UNMATCHED,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"wrong release refused");
+        equal(beforeWrongResource,SongInfo.SongInfoNative.fixtureAdamWrites.get(),"different response catalog rejected before any native identity assignment");
         source.response="wrongtype";response("wrongtype","123","lyrics",RAW,LOCALIZED);
         equal(ContentLanguageCache.Outcome.UNMATCHED,ContentLanguageLyricsHooks.rebuild(source,item,true,true,t->true,ticket),"unexpected resource type refused");
         source.response="clock";response("clock","123","syllable-lyrics",RAW,LOCALIZED+" changed-clock");

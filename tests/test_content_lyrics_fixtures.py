@@ -186,8 +186,13 @@ public static class SongInfoNative extends Owned{
 public SongInfoPtr fixturePointer;
 public long adam,queue;public String lyricsId="",translation="",script="",pronunciation="";public final String data;public int translationSets;
 public static volatile long fixtureDefaultAdam;
-public SongInfoNative(String d){data=d;adam=fixtureDefaultAdam;if(d.contains("embedded-wrong"))adam=999;if(d.contains("embedded-negative-one"))adam=-1;if(d.contains("embedded-negative-two"))adam=-2;}
-public long getAdamId(){return adam;}public long getQueueId(){return queue;}public void setAdamId(long id){adam=id;}public void setQueueId(long q){queue=q;com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.atQueue(this,q);}public void setLyricsId(String id){lyricsId=id;}
+public static final java.util.concurrent.atomic.AtomicInteger fixtureAdamWrites=new java.util.concurrent.atomic.AtomicInteger();
+private boolean fixtureAdamAssigned,fixtureQueueAssigned;
+public SongInfoNative(String d){data=d;adam=fixtureDefaultAdam;queue=fixtureDefaultAdam;}
+public long getAdamId(){if(!fixtureAdamAssigned)throw new AssertionError("uninitialized native AdamId read");return adam;}
+public long getQueueId(){if(!fixtureQueueAssigned)throw new AssertionError("uninitialized native QueueId read");return queue;}
+public void setAdamId(long id){fixtureAdamAssigned=true;fixtureAdamWrites.incrementAndGet();adam=data.contains("adam-assignment-rejected")?999:id;}
+public void setQueueId(long q){fixtureQueueAssigned=true;queue=data.contains("queue-assignment-rejected")?999:q;com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.atQueue(this,q);}public void setLyricsId(String id){lyricsId=id;}
 public String getLanguage(){return "en";}public int getDuration(){return 1000;}public long getTiming(){return 1;}public Vector getSections(){return new Vector(new Ref(new Section(data.contains("changed-clock")?99:0)));}
 public String getTranslation(){return translation;}public Strings generateLegacyLyricsLines(String ignored){return new Strings("original first","original second");}
 public Strings generateLegacyLyricsLinesTranslations(String language,String ignored){return hasTranslation(language)?new Strings("translated first","translated second"):new Strings();}
