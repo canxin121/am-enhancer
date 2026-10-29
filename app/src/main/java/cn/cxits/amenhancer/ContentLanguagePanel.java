@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -50,6 +51,9 @@ final class ContentLanguagePanel {
         Spinner pronunciationDisplay=selector(activity,body,displayTags,displayNames,current.getString("lyricPronunciationDisplay","host"));
         addNote(activity,body,"原文、官方译文和注音分别选择。仅使用此发行版本的官方素材，保留原始时间轴和手工歌词。官方缺少所选素材时保留原文，不自动翻译或伪造同步。",12);
         addNote(activity,body,"首次取得目标语言需要联网。已缓存的名称、介绍和歌词素材可离线读取；尚未缓存时保留原文，联网后随浏览自动加载。",12);
+        Button rebuild=new Button(activity);rebuild.setText("重建内容语言缓存");
+        rebuild.setOnClickListener(v->ContentLanguageRebuildPanel.show(activity));body.addView(rebuild);
+        addNote(activity,body,"可批量取得全部资料库和本机下载的目标语言，无需逐首打开或重新下载音频。请先保存语言选择，再开始重建。",12);
         AlertDialog dialog=new AlertDialog.Builder(activity).setTitle("音乐内容语言")
             .setView(scroll).setNegativeButton("取消",null).setNeutralButton("恢复跟随官方",null)
             .setPositiveButton("保存",null).create();
