@@ -8,6 +8,7 @@ from pathlib import Path
 import argparse
 import shutil
 import subprocess
+import tempfile
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("--build-dir", default="build/content-lyrics-fixtures")
@@ -268,6 +269,9 @@ production = [module / (name + ".java") for name in (
 sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
 subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageAutomaticLyricsTests", str(root / "automatic-disk")], check=True)
+# A prior fixture invocation must not turn the automatic cache-miss case into a hit.
+# The Java test still reuses this one directory for its own cache/restart checks.
+automatic_disk = tempfile.mkdtemp(prefix="automatic-disk-", dir=str(root))
+subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageAutomaticLyricsTests", automatic_disk], check=True)
 subprocess.run(["java", "-Damenhancer.fixtureOverlapRefresh=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics", str(root / "disk")], check=True)
 subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsOwnershipTests", str(root / "ownership-disk")], check=True)
