@@ -1,0 +1,181 @@
+{
+  "schema": 1,
+  "recordedAt": "2026-10-29",
+  "scope": "Single-resource request contract repair; static code and synthetic fixtures only. This is not real-device content-language acceptance.",
+  "status": "CODE_AND_FIXTURES_VERIFIED_DEVICE_NOT_VERIFIED",
+  "hostAuditInput": {
+    "package": "com.apple.android.music",
+    "versionName": "6.5.3",
+    "versionCode": 1599,
+    "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733"
+  },
+  "observedFailure": {
+    "sourceCommitPrefix": "2af0955",
+    "source": "Root live-device diagnostic review",
+    "paths": [
+      "/v1/me/library/albums/{resource}",
+      "/v1/me/library/artists/{resource}"
+    ],
+    "httpStatus": 400,
+    "stages": [
+      "CONTENT_HTTP_STATUS",
+      "authorized_raw_read",
+      "VISIBLE_RESOURCE"
+    ],
+    "classification": "Repeated HTTP 400 was observed. Unsupported singleton pagination is a verified request-contract defect; its causal contribution to these device failures has not yet been re-tested."
+  },
+  "officialContracts": [
+    {
+      "url": "https://developer.apple.com/documentation/applemusicapi/get-a-library-album",
+      "path": "GET /v1/me/library/albums/{id}",
+      "queryParameters": [
+        "l",
+        "include",
+        "extend"
+      ],
+      "finding": "The single-resource contract does not list limit or offset."
+    },
+    {
+      "url": "https://developer.apple.com/documentation/applemusicapi/get-a-library-artist",
+      "path": "GET /v1/me/library/artists/{id}",
+      "queryParameters": [
+        "l",
+        "include",
+        "extend"
+      ],
+      "finding": "The single-resource contract does not list limit or offset."
+    },
+    {
+      "url": "https://developer.apple.com/documentation/applemusicapi/get-a-library-song",
+      "path": "GET /v1/me/library/songs/{id}",
+      "queryParameters": [
+        "l",
+        "include",
+        "extend"
+      ],
+      "finding": "Selected single-song inventory has the same pagination boundary."
+    },
+    {
+      "url": "https://developer.apple.com/documentation/applemusicapi/get-a-catalog-album",
+      "path": "GET /v1/catalog/{storefront}/albums/{id}",
+      "finding": "The catalog single-album contract does not list collection pagination parameters."
+    },
+    {
+      "url": "https://developer.apple.com/documentation/applemusicapi/get-all-library-albums",
+      "path": "GET /v1/me/library/albums",
+      "finding": "The collection contract includes limit and offset."
+    },
+    {
+      "url": "https://developer.apple.com/documentation/applemusicapi/fetch-a-relationship-on-this-resource-by-name-165fz",
+      "path": "GET /v1/me/library/albums/{id}/{relationship}",
+      "finding": "The relationship contract includes limit; catalog is a documented relationship."
+    },
+    {
+      "url": "https://developer.apple.com/documentation/applemusicapi/fetch-a-relationship-on-this-resource-by-name-9dsoc",
+      "path": "GET /v1/me/library/artists/{id}/{relationship}",
+      "finding": "Catalog is a documented artist relationship; relationship pagination is separate from the single-resource read."
+    }
+  ],
+  "changes": [
+    {
+      "file": "app/src/main/java/cn/cxits/amenhancer/ContentLanguageHostSource.java",
+      "symbol": "readAssociation",
+      "before": "/v1/me/library/{type}/{cloud}?limit=1&include=catalog",
+      "after": "/v1/me/library/{type}/{cloud}?include=catalog"
+    },
+    {
+      "file": "app/src/main/java/cn/cxits/amenhancer/ContentLanguageHostSource.java",
+      "symbol": "scanSelected",
+      "finding": "The resource phase no longer appends limit. The tracks relationship retains its bounded limit and library catalog include."
+    },
+    {
+      "file": "app/src/main/java/cn/cxits/amenhancer/ContentLanguageSourcePolicy.java",
+      "symbol": "rawReadUrl",
+      "finding": "Module-owned library and catalog single-resource paths reject limit and offset. Existing collection and relationship pagination remains available."
+    }
+  ],
+  "identityEvidence": {
+    "nativeMethodFacts": [
+      {
+        "owner": "com.apple.android.music.model.AlbumCollectionItem",
+        "method": "getCloudId()Ljava/lang/String;",
+        "access": "PUBLIC",
+        "methodAuditSha256": "c6a49ec810a6e98eb5cd464bec120168ff1a9ae42cf5f0296422049ca133f06f",
+        "finding": "Returns the owner's cloudId String field directly; this getter does not format a numeric PID or catalog ID."
+      },
+      {
+        "owner": "com.apple.android.music.model.ArtistCollectionItem",
+        "method": "getCloudId()Ljava/lang/String;",
+        "access": "PUBLIC",
+        "methodAuditSha256": "2c846674b01c09159074aa0e05018d94b01dae8fa83c503b788496774ea9ec57",
+        "finding": "Returns the owner's cloudId String field directly; this getter does not format a numeric PID or catalog ID."
+      }
+    ],
+    "moduleFacts": [
+      "collectionRow retains persistentId, getId and getCloudId as separate values.",
+      "The association request uses the cloud string unchanged; no l./r. prefix or catalog-to-cloud conversion is added.",
+      "A successful response still requires one entity, the exact library resource type and cloud ID, and no root continuation.",
+      "Existing catalog association consistency, original-field matching, complete native membership/source proof, revision and account checks remain in place."
+    ],
+    "remaining": "The getter alone does not prove how the cloudId field was populated. Constructor/property-loader provenance and live sanitized ID-shape confirmation remain pending; no numeric-to-universal conversion is inferred."
+  },
+  "validation": {
+    "oldProduction": {
+      "status": "FAIL_AS_EXPECTED",
+      "executedBy": "root",
+      "fixture": "tests/test_content_inventory_fixtures.py",
+      "failure": "No raw fixture for /v1/catalog/us/albums/123?limit=100",
+      "meaning": "The old production constructor uses a singleton pagination query that is intentionally absent from the corrected endpoint fixture."
+    },
+    "fixedProduction": {
+      "status": "PASS_SYNTHETIC_ONLY",
+      "executedBy": "root",
+      "groups": [
+        {
+          "name": "inventory",
+          "assertions": 64
+        },
+        {
+          "name": "HTTP",
+          "assertions": 58
+        },
+        {
+          "name": "native collections",
+          "assertions": 166
+        },
+        {
+          "name": "field integration",
+          "assertions": 20
+        }
+      ]
+    },
+    "policyCoverage": {
+      "file": "tests/ContentLanguageSourcePolicyTests.java",
+      "addedAssertions": 28,
+      "coverage": [
+        "Library and catalog single-resource paths remain accepted without pagination.",
+        "Both limit and offset are refused for each supported single-resource type.",
+        "Collection/relationship pagination and single-resource include=catalog remain accepted."
+      ],
+      "executionReceipt": "Root executed ContentLanguageSourcePolicyTests: 155 offline assertions passed (28 new); device acceptance not implied."
+    },
+    "device": {
+      "status": "NOT_VERIFIED",
+      "required": [
+        "Confirm updated host injection identity.",
+        "Revisit native library album and artist pages and inspect actual text.",
+        "Check whether the same read boundaries still return HTTP 400.",
+        "Run full library/download inventory and record item-level failures.",
+        "Verify downloaded cold-start and offline projections separately."
+      ]
+    }
+  },
+  "privacy": {
+    "containsPrivateResourceIds": false,
+    "containsPrivateLabels": false,
+    "containsCredentials": false,
+    "containsRawHttp": false,
+    "containsAppleImplementation": false,
+    "notes": "Only module symbols, public endpoint templates, public documentation URLs, synthetic fixture identifiers and static method audit hashes are recorded."
+  }
+}

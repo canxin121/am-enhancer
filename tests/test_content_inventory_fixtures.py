@@ -65,7 +65,7 @@ public final class ContentLanguageInventoryFixtureTests{
   set(owner,"profile",null,profiles[1]);set(owner,"api",null,new u8.E());set(owner,"accountHooksReady",null,true);
   File directory=Files.createTempDirectory("ame-inventory-fixture-").toFile();
   ContentLanguageHostSource source=new ContentLanguageHostSource(ContentLanguageInventoryFixtureTests.class.getClassLoader(),"fixture-salt",directory);
-  raw("/v1/catalog/us/albums/123?limit=100",response(array(entity("albums","123","Album")),"",1));
+  raw("/v1/catalog/us/albums/123",response(array(entity("albums","123","Album")),"",1));
   JSONArray tracks=new JSONArray();for(int i=0;i<100;i++)tracks.put(entity("songs",Integer.toString(1000+i),"Song "+i));
   raw("/v1/catalog/us/albums/123/tracks?limit=100",response(tracks,"/v1/catalog/us/albums/123/tracks?offset=100",101));
   raw("/v1/catalog/us/albums/123/tracks?limit=100&offset=100",response(array(entity("songs","1100","Song 100")),"",101));
@@ -76,9 +76,9 @@ public final class ContentLanguageInventoryFixtureTests{
   ContentLanguageHostSource resumed=source;
   raw("/v1/catalog/us/albums/123/tracks?limit=100&offset=100",response(array(entity("songs","1000","Duplicate")),"",101));
   fails(IOException.class,()->resumed.scan("selected:albums:123",first.nextCursor,100),"cross-page identity duplicate rejected");
-  ContentLanguageRequestHooks.observed=false;fails(ContentLanguageHostSource.HostBoundaryUnavailableException.class,()->resumed.readAuthorizedJson("/v1/catalog/us/albums/123?limit=100",4096),"unobserved request rejected");ContentLanguageRequestHooks.observed=true;
+  ContentLanguageRequestHooks.observed=false;fails(ContentLanguageHostSource.HostBoundaryUnavailableException.class,()->resumed.readAuthorizedJson("/v1/catalog/us/albums/123",4096),"unobserved request rejected");ContentLanguageRequestHooks.observed=true;
   Server.onRead=()->ContentLanguageRuntime.generation++;
-  fails(java.util.concurrent.CancellationException.class,()->resumed.readAuthorizedJson("/v1/catalog/us/albums/123?limit=100",4096),"late policy result rejected");
+  fails(java.util.concurrent.CancellationException.class,()->resumed.readAuthorizedJson("/v1/catalog/us/albums/123",4096),"late policy result rejected");
   capability("us","en-US");capability("cn","zh-Hans");
   Server.typed.put("songs/77:en-US",new Response(new Response.Entity("songs","77","Original","Artist","Album")));
   raw("/v1/catalog/cn/songs/77?l=zh-Hans",response(array(entity("songs","77","官方名称")),"",1));
@@ -146,7 +146,7 @@ public final class ContentLanguageInventoryFixtureTests{
   com.apple.android.music.storeapi.model.Account.dsid=202;fails(IOException.class,()->latest.scan("cache",cache1.nextCursor,100),"other account cannot read inventory snapshot");
   com.apple.android.music.storeapi.model.Account.dsid=101;
   ContentLanguageHostSource checking=new ContentLanguageHostSource(ContentLanguageInventoryFixtureTests.class.getClassLoader(),"fixture-salt",directory);
-  raw("/v1/catalog/us/playlists/pl.repeat?limit=100",response(array(entity("playlists","pl.repeat","Playlist")),"",1));
+  raw("/v1/catalog/us/playlists/pl.repeat",response(array(entity("playlists","pl.repeat","Playlist")),"",1));
   raw("/v1/catalog/us/playlists/pl.repeat/tracks?limit=100",response(array(entity("songs","77","Repeated"),entity("songs","77","Repeated")),"",2));
   Page playlist=checking.scan("selected:playlists:pl.repeat","",100);
   Page repeats=checking.scan("selected:playlists:pl.repeat",playlist.nextCursor,100);
@@ -189,7 +189,7 @@ public final class ContentLanguageInventoryFixtureTests{
   ContentLanguageHostSource completeLibraryScan=new ContentLanguageHostSource(ContentLanguageInventoryFixtureTests.class.getClassLoader(),"fixture-salt",directory);
   Page libraryPage=completeLibraryScan.scan("library","",100);for(int phaseIndex=1;phaseIndex<7;phaseIndex++)libraryPage=completeLibraryScan.scan("library",libraryPage.nextCursor,100);
   check(libraryPage.complete&&ContentLanguageSourcePolicy.completedNativeCursor("library",libraryPage.nextCursor).phase==7,"native downloads and cloud library phases retain one final completion proof");
-  raw("/v1/me/library/songs/i.selected?limit=100&include=catalog",response(array(entity("library-songs","i.selected","Selected")),"",1));
+  raw("/v1/me/library/songs/i.selected?include=catalog",response(array(entity("library-songs","i.selected","Selected")),"",1));
   Page selectedLibrary=completeLibraryScan.scan("selected:library-songs:i.selected","",100);
   check(selectedLibrary.complete&&ContentLanguageSourcePolicy.completedNativeCursor("selected:library-songs:i.selected",selectedLibrary.nextCursor).phase==1,"selected library entity keeps its completed native revision");
   String account=ContentLanguageCache.digest("standalone-account"),token=UUID.randomUUID().toString();

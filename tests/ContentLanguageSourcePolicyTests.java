@@ -67,6 +67,21 @@ public final class ContentLanguageSourcePolicyTests {
         check(ContentLanguageSourcePolicy.requiresNetworkScan("selected:albums:123",""),"selected catalog inventory requires HTTP");
         String library="https://amp-api.music.apple.com/v1/me/library/songs?limit=100&include=catalog";
         check(library.equals(ContentLanguageSourcePolicy.rawReadUrl(library)),"authorized library read accepted");
+        for(String single:Arrays.asList("/v1/me/library/songs/i.one","/v1/me/library/albums/l.one",
+            "/v1/me/library/artists/r.one","/v1/me/library/playlists/p.one","/v1/catalog/us/songs/1",
+            "/v1/catalog/us/albums/1","/v1/catalog/us/artists/1","/v1/catalog/us/playlists/pl.one")) {
+            check(ContentLanguageSourcePolicy.rawReadUrl(single).endsWith(single),"single exact resource accepted without pagination");
+            for(String parameter:Arrays.asList("limit=1","offset=1")) {
+                invalid=false;try{ContentLanguageSourcePolicy.rawReadUrl(single+"?"+parameter);}catch(IllegalArgumentException expected){invalid=true;}
+                check(invalid,"single resource refuses collection pagination parameter "+parameter);
+            }
+        }
+        for(String relationship:Arrays.asList("/v1/me/library/albums/l.one/tracks?limit=100&offset=100",
+            "/v1/me/library/artists/r.one/catalog?limit=1","/v1/catalog/us/albums/1/tracks?limit=100&offset=100")) {
+            check(ContentLanguageSourcePolicy.rawReadUrl(relationship).endsWith(relationship),"relationship pagination stays bounded and available");
+        }
+        check(ContentLanguageSourcePolicy.rawReadUrl("/v1/me/library/albums/l.one?include=catalog").endsWith("?include=catalog"),
+            "single library resource retains explicit official catalog relationship");
         check(ContentLanguageSourcePolicy.rawReadUrl("/v1/catalog/us/artists/1?l=zh-Hans&extend=artistBio").endsWith("extend=artistBio"),"biography extension restricted to exact artist resources");
         for(String path:Arrays.asList("/v1/catalog/us/songs/1?extend=artistBio","/v1/catalog/us/albums/1?extend=artistBio",
             "/v1/me/library/artists/i.one?extend=artistBio","/v1/catalog/us/artists/1?extend=artistBio,other",

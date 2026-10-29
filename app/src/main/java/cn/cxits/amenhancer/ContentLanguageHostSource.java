@@ -285,8 +285,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(checkpoint.phase>1 || (checkpoint.phase==1 && !scope.tracks()))throw new UnsupportedScopeException();
         String sf=scope.library?"":currentStorefront();
         String path=(scope.library?"/v1/me/library/":"/v1/catalog/"+sf+"/")+scope.catalogType()+"/"+scope.id;
-        if(checkpoint.phase==1)path+="/tracks";
-        path+="?limit="+limit+(scope.library?"&include=catalog":"");
+        // A single resource has no limit/offset contract. Only its tracks
+        // relationship is paginated; response count and identity stay checked.
+        if(checkpoint.phase==1)path+="/tracks?limit="+limit;
+        if(scope.library)path+=(checkpoint.phase==1?"&":"?")+"include=catalog";
         if(scope.library){ensureNativeTrust(accountNamespace());verifyNativeCheckpoint(checkpoint);}
         ContentLanguageCache.Page result=scanRemote(path,checkpoint.inner,limit,
             checkpoint.phase==0?scope.type:"",checkpoint.phase==0?scope.id:"",checkpoint.phase==1);
@@ -1007,7 +1009,9 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(row.cloud.isEmpty() || !ContentLanguageSourcePolicy.libraryId(row.cloud))return null;
         String key=proofKey(row.type,row.cloud);CollectionAssociation cached=collectionAssociations.get(key);
         if(cached!=null){traceAssociation(row,cached,true);return cached;}
-        String path="/v1/me/library/"+row.type+"/"+row.cloud+"?limit=1&include=catalog";
+        // Apple single-library-resource endpoints accept include, not limit.
+        // Keep the exact native cloud ID and require one matching response below.
+        String path="/v1/me/library/"+row.type+"/"+row.cloud+"?include=catalog";
         CollectionAssociation value;
         try {
             JSONObject response=new JSONObject(readAuthorizedJson(path,2*1024*1024));checkJsonErrors(response);

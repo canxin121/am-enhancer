@@ -57,8 +57,10 @@ public final class ContentLanguageNativeCollectionsTests {
         NativeInventory.albumMembers.put(500L,list);NativeInventory.artistMembers.put(600L,list);
     }
     static void individualLinks(){
-        raw("/v1/me/library/albums/l.album?limit=1&include=catalog",response(rows(linked("albums","l.album","9001","Album","Album Artist"))));
-        raw("/v1/me/library/artists/r.artist?limit=1&include=catalog",response(rows(linked("artists","r.artist","8001","Album Artist",""))));
+        // Official single-resource contracts omit collection pagination parameters.
+        // The fixture intentionally has no legacy ?limit=1 alias.
+        raw("/v1/me/library/albums/l.album?include=catalog",response(rows(linked("albums","l.album","9001","Album","Album Artist"))));
+        raw("/v1/me/library/artists/r.artist?include=catalog",response(rows(linked("artists","r.artist","8001","Album Artist",""))));
     }
     static void listLinks(){
         JSONArray songs=new JSONArray();
@@ -176,7 +178,7 @@ public final class ContentLanguageNativeCollectionsTests {
         JSONObject ambiguous=linked("albums","l.album","9001","Album","Album Artist");
         ambiguous.put("relationships",new JSONObject().put("catalog",new JSONObject().put("data",
             rows(entity("albums","9001","Album","Album Artist",""),entity("albums","9002","Another edition","Album Artist","")))));
-        raw("/v1/me/library/albums/l.album?limit=1&include=catalog",response(rows(ambiguous)));
+        raw("/v1/me/library/albums/l.album?include=catalog",response(rows(ambiguous)));
         List<Item> ambiguousItems=drain(source(1),"downloads",100);
         check(find(ambiguousItems,"albums","library:500").preserveOriginal,"multiple catalog variants veto native identity too");
         check(find(ambiguousItems,"albums","cloud:l.album").preserveOriginal,"multiple candidates never choose first");
@@ -221,8 +223,8 @@ public final class ContentLanguageNativeCollectionsTests {
             NativeInventory.albumMembers.put(500L+i,Collections.singletonList(member));
             NativeInventory.artistMembers.put(700L+i,Collections.singletonList(member));
         }
-        raw("/v1/me/library/albums/l.album100?limit=1&include=catalog",response(rows(linked("albums","l.album100","9101","Album 100","Album Artist"))));
-        raw("/v1/me/library/artists/r.artist100?limit=1&include=catalog",response(rows(linked("artists","r.artist100","8101","Artist 100",""))));
+        raw("/v1/me/library/albums/l.album100?include=catalog",response(rows(linked("albums","l.album100","9101","Album 100","Album Artist"))));
+        raw("/v1/me/library/artists/r.artist100?include=catalog",response(rows(linked("artists","r.artist100","8101","Artist 100",""))));
         List<Item> late=drain(source(1),"downloads",100);
         check(find(late,"albums","library:600").downloaded,"download intersection on third collection page is retained");
         check(find(late,"artists","library:800").downloaded,"artist intersection beyond first native page is retained");
@@ -301,7 +303,7 @@ public final class ContentLanguageNativeCollectionsTests {
         // The actual next entry carries a bounded but large valid original field.
         bytes.setLong(source,32L*1024*1024-512);
         String large=String.join("",Collections.nCopies(4096,"A"));
-        raw("/v1/me/library/albums/l.album?limit=1&include=catalog",response(rows(linked("albums","l.album","9001",large,"Album Artist"))));
+        raw("/v1/me/library/albums/l.album?include=catalog",response(rows(linked("albums","l.album","9001",large,"Album Artist"))));
         fails(ContentLanguageInventoryIndex.LimitException.class,()->source.scan("downloads",start,100),
             "association capacity fails explicitly before retaining an unbounded memo");
         equal(32L*1024*1024-512,bytes.getLong(source),"rejected association does not change committed byte accounting");
