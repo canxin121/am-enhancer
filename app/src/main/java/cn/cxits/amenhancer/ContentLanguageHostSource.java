@@ -1079,6 +1079,31 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static Exception cleanFailure(Throwable failure) {
         fatal(failure);
         if(failure instanceof InvocationTargetException) return cleanFailure(((InvocationTargetException)failure).getCause());
+        // 6.5.3 raw requests resume Result.Failure with A8.b, not ServerException.
+        // DEX-verified: T7.f.onResponse passes the response status to (int,String),
+        // which stores it in public final int a. Never read b / getMessage(): the
+        // other field is the unredacted HTTP response body, not safe diagnostics.
+        if(failure!=null && failure.getClass().getName().equals("A8.b")) {
+            Class<?> kind=failure.getClass();
+            try {
+                Field code=kind.getDeclaredField("a");
+                int flags=code.getModifiers();
+                kind.getDeclaredConstructor(int.class,String.class);
+                if(kind.getSuperclass()==Exception.class && Modifier.isFinal(kind.getModifiers())
+                    && code.getType()==int.class && Modifier.isPublic(flags) && Modifier.isFinal(flags) && !Modifier.isStatic(flags)) {
+                    int status=code.getInt(failure);
+                    if(status>=400 && status<=599) {
+                        ContentLanguageTrace.event("CONTENT_HTTP_STATUS","http_status",Integer.toString(status),
+                            "source","host_http_exception","profile","A8.b");
+                        if(status==401 || status==403) return new AuthorizationRequiredException();
+                        if(status==404) return new ContentMissingException();
+                        return new IOException("Host HTTP response unavailable");
+                    }
+                }
+            } catch(ReflectiveOperationException|SecurityException incompatible) {
+                // Unsupported ABI is not guessed from a simple name or error body.
+            }
+        }
         if(failure!=null && failure.getClass().getName().equals("com.apple.android.music.model.ServerException")) {
             try {
                 Object code=failure.getClass().getMethod("getErrorCode").invoke(failure);

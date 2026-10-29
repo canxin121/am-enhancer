@@ -16,7 +16,7 @@ fixtures.update({
 'kotlin/coroutines/Continuation.java':'''package kotlin.coroutines;public interface Continuation {Object getContext();void resumeWith(Object value);}''',
 'yg/g.java':'''package yg;public final class g{public static final g a=new g();}''',
 'zg/a.java':'''package zg;public enum a{COROUTINE_SUSPENDED}''',
-'ug/r.java':'''package ug;public final class r{public static void b(Object o){if(o instanceof RuntimeException)throw (RuntimeException)o;}}''',
+'ug/r.java':'''package ug;public final class r{public static void b(Object o)throws Throwable{if(o instanceof Throwable)throw (Throwable)o;}}''',
 'Ig/l.java':'''package Ig;public interface l {Object invoke(Object object)throws Exception;}''',
 'f1/c.java':'''package f1;public final class c{public static aa.e singleton=new aa.e();}''',
 'aa/e.java':'''package aa;public final class e{public com.apple.android.music.storeapi.stores.AccountStore a(){return new com.apple.android.music.storeapi.stores.AccountStore();}}''',
@@ -241,6 +241,19 @@ public final class ContentLanguageInventoryFixtureTests{
 })
 # Compile the real bounded/privacy-filtered logger instead of a diagnostic stub.
 fixtures["cn/cxits/amenhancer/ContentLanguageTrace.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageTrace.java").read_text(encoding="utf-8")
+fixtures["A8/b.java"] = '''package A8;public final class b extends Exception {
+ public final int a;public final String b;public static int messageReads;
+ public b(int status,String body){a=status;b=body;}
+ @Override public String getMessage(){messageReads++;throw new AssertionError("Raw error body must not be inspected");}
+}'''
+fixtures["fixture/http/b.java"] = '''package fixture.http;public final class b extends Exception {
+ public final int a;public b(int status){a=status;}
+}'''
+fixtures["com/apple/android/music/model/ServerException.java"] = '''package com.apple.android.music.model;
+public final class ServerException extends Exception{private final int status;
+ public ServerException(int status){this.status=status;}public int getErrorCode(){return status;}}
+'''
+fixtures["cn/cxits/amenhancer/ContentLanguageHttpFailureTests.java"] = Path("tests/ContentLanguageHttpFailureTests.java").read_text(encoding="utf-8")
 
 files=[]
 for name,content in fixtures.items():
@@ -249,3 +262,4 @@ production=Path('app/src/main/java/cn/cxits/amenhancer')
 names=['ContentLanguagePolicy','ContentLanguageCache','ContentLanguageSourcePolicy','ContentLanguageInventoryIndex','ContentLanguageInventorySnapshot','ContentLanguageHostSource']
 subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),*[str(production/(n+'.java')) for n in names],*files],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageInventoryFixtureTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageHttpFailureTests',str(root/'http-failure-disk')],check=True)
