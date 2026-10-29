@@ -388,6 +388,9 @@ public final class ContentLanguageRuntimeFixtureTests {
 }
 ''',
 }
+# Compile the real bounded/privacy-filtered logger instead of a diagnostic stub.
+fixtures["cn/cxits/amenhancer/ContentLanguageTrace.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageTrace.java").read_text(encoding="utf-8")
+
 files = []
 for name, content in fixtures.items():
     path = src / name

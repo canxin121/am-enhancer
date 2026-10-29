@@ -101,6 +101,7 @@ final class ContentLanguageDisplayHooks {
         try { installStore(loader); }
         catch (Throwable failure) { reportFailure("store_contract", failure); }
         ContentLanguageMediaMetadataHooks.install(loader);
+        ContentLanguageTrace.event("CONTENT_DISPLAY_CONTRACT","stage","installed","count",Integer.toString(installed),"visual_verified","false");
         HostRuntime.log("CONTENT_DISPLAY_HOOK_INSTALLED", "methods=" + installed
             + " refresh=observed_song_databinding only_runtime_hits_prove_execution=true");
     }
@@ -337,8 +338,11 @@ final class ContentLanguageDisplayHooks {
                 Object model = origin.model.get();
                 if (model == null || origin.key.generation != ContentLanguageRuntime.projectionGeneration()) modelOrigins.remove(i);
                 else if (model == owner) {
-                    if (local != 0 || !id.equals(origin.key.catalog) || !Arrays.equals(raw, origin.key.baseline))
+                    if (local != 0 || !id.equals(origin.key.catalog) || !Arrays.equals(raw, origin.key.baseline)) {
+                        ContentLanguageTrace.event("CONTENT_DISPLAY_ORIGIN","stage","revoke","reason","model_or_original_changed",
+                            "resource",traceResource(origin.key),"model",traceModel(owner),"baseline_mask",Integer.toString(changedMask(raw,origin.key.baseline)));
                         modelOrigins.remove(i);
+                    }
                     else return origin.key;
                 }
             }
@@ -361,6 +365,8 @@ final class ContentLanguageDisplayHooks {
                 if (modelOrigins.get(i).model.get() == null || modelOrigins.get(i).model.get() == model) modelOrigins.remove(i);
             if (modelOrigins.size() >= MAX_OBSERVED) modelOrigins.remove(0);
             modelOrigins.add(new ModelOrigin(model, new Key("songs", catalog, source, raw.clone(), generation)));
+            ContentLanguageTrace.event("CONTENT_DISPLAY_ORIGIN","stage","register","resource",ContentLanguageTrace.ref("resource","songs:"+catalog),
+                "model",traceModel(model),"display_epoch",Long.toString(generation));
         }
     }
 
@@ -373,7 +379,10 @@ final class ContentLanguageDisplayHooks {
             @Override protected void beforeHookedMethod(MethodHookParam param) {
                 if (rawValuesRequested() || Boolean.TRUE.equals(insideLookup.get())) return;
                 insideLookup.set(Boolean.TRUE);
-                try { param.setObjectExtra(BEFORE_KEY, identity.get(param.thisObject)); }
+                try {
+                    Key key=identity.get(param.thisObject);param.setObjectExtra(BEFORE_KEY,key);
+                    if(key==null)traceGuard("identity_unresolved",null,param.thisObject,field);
+                }
                 catch (Throwable failure) { reportFailure("identity_before_read", failure); }
                 finally { insideLookup.remove(); }
             }
@@ -385,17 +394,21 @@ final class ContentLanguageDisplayHooks {
                 insideLookup.set(Boolean.TRUE);
                 try {
                     Key key = identity.get(param.thisObject);
-                    if (!before.equals(key)) return;
+                    if (!before.equals(key)) {traceGuard("identity_changed_around_getter",(Key)before,param.thisObject,field);return;}
                     // The identity is checked around the original getter and again
                     // around the snapshot lookup. Reused rows cannot inherit the
                     // prior item's asynchronous projection.
                     if (observeSong) remember(param.thisObject);
                     String original = (String) param.getResult();
                     if (matchRaw != null && !Objects.equals(original,
-                            withOriginalValues(() -> matchRaw.invoke(param.thisObject)))) return;
+                            withOriginalValues(() -> matchRaw.invoke(param.thisObject)))) {traceGuard("decorated_original",key,param.thisObject,field);return;}
                     String value = project(key, field, original);
-                    if (key.equals(identity.get(param.thisObject)) && value != null && !value.equals(original)) {
+                    Key after=identity.get(param.thisObject);
+                    if (!key.equals(after)) traceGuard("identity_changed_around_lookup",key,param.thisObject,field);
+                    if (key.equals(after) && value != null && !value.equals(original)) {
                         param.setResult(value);
+                        ContentLanguageTrace.event("CONTENT_DISPLAY_APPLIED","resource",traceResource(key),"model",traceModel(param.thisObject),
+                            "type",key.type,"field",field,"changed","true","visual_verified","false");
                         if (changes.getAndIncrement() < 4)
                             HostRuntime.log("CONTENT_DISPLAY_PROJECTION_HIT", "field=" + field
                                 + " source=persistent_language_snapshot visual_acceptance_unverified=true");
@@ -411,16 +424,26 @@ final class ContentLanguageDisplayHooks {
         hits.incrementAndGet();
         if (key.baseline != null) {
             int index = field.equals("title") ? 0 : field.equals("artist") ? 1 : field.equals("album") ? 2 : -1;
-            if (index < 0 || !Objects.equals(key.baseline[index], original)
-                    || (key.generation >= 0 && key.generation != ContentLanguageRuntime.projectionGeneration())) return original;
+            if (index < 0) {traceGuard("unknown_field",key,null,field);return original;}
+            if (!Objects.equals(key.baseline[index], original)) {
+                ContentLanguageTrace.event("CONTENT_DISPLAY_GUARD","reason","original_field_changed","resource",traceResource(key),"field",field,"baseline_mask",Integer.toString(1<<index));
+                return original;
+            }
+            if (key.generation >= 0 && key.generation != ContentLanguageRuntime.projectionGeneration()) {traceGuard("stale_model_provenance",key,null,field);return original;}
             String[] values = ContentLanguageRuntime.lookupDisplayFields(key.type, key.catalog, key.source,
                 key.baseline[0], key.baseline[1], key.baseline[2]);
+            ContentLanguageTrace.event("CONTENT_DISPLAY_LOOKUP","stage","full_group","resource",traceResource(key),"type",key.type,
+                "field",field,"changed_mask",Integer.toString(changedMask(key.baseline,values)),"source","persistent_snapshot_lookup");
             return values[index];
         }
         // A source alias by itself cannot authorize one unedited field from a
         // partially hand-edited resource. All library displays require the full
         // raw group above to match one current account/language cache entry.
-        return key.source == null ? ContentLanguageRuntime.lookupResource(key.type, key.catalog, field, original) : original;
+        if (key.source != null) {traceGuard("source_without_original_group",key,null,field);return original;}
+        String value=ContentLanguageRuntime.lookupResource(key.type,key.catalog,field,original);
+        ContentLanguageTrace.event("CONTENT_DISPLAY_LOOKUP","stage","catalog_field","resource",traceResource(key),"type",key.type,
+            "field",field,"changed",Boolean.toString(!Objects.equals(value,original)),"source","persistent_snapshot_lookup");
+        return value;
     }
 
     private static Method getter(Class<?> owner, String name, Class<?> result) throws Exception {
@@ -531,7 +554,9 @@ final class ContentLanguageDisplayHooks {
         int metadataRequests = ContentLanguageMediaMetadataHooks.refresh();
         final Method notify = notifyChange;
         final Class<?> song = songClass;
-        if (notify == null || song == null) return -1;
+        if (notify == null || song == null) {
+            ContentLanguageTrace.event("CONTENT_DISPLAY_REFRESH","stage","rejected","reason","contract_unavailable","count","0");return -1;
+        }
         final List<Object> batch = new ArrayList<>();
         synchronized (observed) {
             for (int i = observed.size() - 1; i >= 0; i--) {
@@ -540,7 +565,8 @@ final class ContentLanguageDisplayHooks {
                 else if (observedTypes.containsKey(current.getClass())) batch.add(current);
             }
         }
-        if (batch.isEmpty() || !refreshPosted.compareAndSet(false, true)) return 0;
+        if (batch.isEmpty()) {ContentLanguageTrace.event("CONTENT_DISPLAY_REFRESH","stage","skipped","reason","no_observed_models","count","0");return 0;}
+        if (!refreshPosted.compareAndSet(false,true)) {ContentLanguageTrace.event("CONTENT_DISPLAY_REFRESH","stage","coalesced","count",Integer.toString(batch.size()));return 0;}
         Runnable action = () -> {
             int requested = 0;
             try {
@@ -549,6 +575,7 @@ final class ContentLanguageDisplayHooks {
                     catch (Throwable failure) { reportFailure("model_rebind", failure); }
                 }
                 rebindRequests.addAndGet(requested);
+                ContentLanguageTrace.event("CONTENT_DISPLAY_REFRESH","stage","notified","count",Integer.toString(requested),"visual_verified","false");
                 HostRuntime.log("CONTENT_DISPLAY_REBIND_REQUESTED", "observed_models=" + requested
                     + " visual_acceptance_unverified=true metadata_refresh_requested=" + metadataRequests);
             } finally { refreshPosted.set(false); }
@@ -556,6 +583,7 @@ final class ContentLanguageDisplayHooks {
         if (Looper.myLooper() == Looper.getMainLooper()) action.run();
         else if (!new Handler(Looper.getMainLooper()).post(action)) {
             refreshPosted.set(false);
+            ContentLanguageTrace.event("CONTENT_DISPLAY_REFRESH","stage","rejected","reason","handler_rejected","count",Integer.toString(batch.size()));
             return -1;
         }
         return batch.size();
@@ -568,10 +596,21 @@ final class ContentLanguageDisplayHooks {
             + ContentLanguageMediaMetadataHooks.diagnostics() + "}";
     }
 
+    private static String traceResource(Key key) {return key==null?"none":ContentLanguageTrace.ref("resource",key.type+":"+key.catalog);}
+    private static String traceModel(Object model) {return model==null?"none":ContentLanguageTrace.ref("model",model.getClass().getName()+":"+System.identityHashCode(model));}
+    private static int changedMask(String[] before,String[] after) {
+        int result=0;for(int i=0;i<3;i++)if(!Objects.equals(before==null?null:before[i],after==null?null:after[i]))result|=1<<i;return result;
+    }
+    private static void traceGuard(String reason,Key key,Object model,String field) {
+        ContentLanguageTrace.event("CONTENT_DISPLAY_GUARD","reason",reason,"resource",traceResource(key),"model",traceModel(model),
+            "owner",model==null?"unknown":model.getClass().getSimpleName(),"field",field);
+    }
+
     private static void reportFailure(String stage, Throwable failure) {
         Throwable cause = failure instanceof InvocationTargetException
             && failure.getCause() != null ? failure.getCause() : failure;
         if (cause instanceof VirtualMachineError || cause instanceof ThreadDeath) throw (Error) cause;
+        ContentLanguageTrace.failure("display_"+stage,cause);
         if (failures.getAndIncrement() < 6)
             HostRuntime.log("CONTENT_DISPLAY_SKIPPED", "stage=" + stage
                 + " cause=" + cause.getClass().getSimpleName());

@@ -52,6 +52,8 @@ final class ContentLanguageRuntime {
         if (!next.equals(language) || nextRevision != revision) {
             if (!next.equals(language)) displayEpoch++;
             language = next; revision = nextRevision; policyEpoch++;
+            ContentLanguageTrace.policy(revision, policyEpoch, displayEpoch, language);
+            ContentLanguageTrace.event("CONTENT_CONFIG_APPLIED", "language", language, "revision", Long.toString(revision));
             permitted = false; clearSnapshot();
             runtimeState = next.isEmpty() ? "ORIGINAL_DISPLAY" : "LOADING";
             final ContentLanguageCache.Job old = job;
@@ -70,6 +72,8 @@ final class ContentLanguageRuntime {
         ContentLanguageLyricsHooks.invalidateAccount();
         account = ""; permitted = false; clearSnapshot(); policyEpoch++; displayEpoch++;
         runtimeState = "ACCOUNT_CHANGED";
+        ContentLanguageTrace.policy(revision, policyEpoch, displayEpoch, language);
+        ContentLanguageTrace.event("CONTENT_ACCOUNT_INVALIDATED", "reason", "HOST_ACCOUNT_BOUNDARY");
         scheduleMaintenance();
     }
     static void invalidateLibrary() {
@@ -80,6 +84,8 @@ final class ContentLanguageRuntime {
             libraryResetPending.set(true); libraryIncarnation = "";
             account = ""; permitted = false; clearSnapshot(); policyEpoch++; displayEpoch++;
             runtimeState = "LIBRARY_RESET_PENDING";
+            ContentLanguageTrace.policy(revision, policyEpoch, displayEpoch, language);
+            ContentLanguageTrace.event("CONTENT_ACCOUNT_INVALIDATED", "reason", "HOST_LIBRARY_RESET");
         }
         try {
             if (HostRuntime.context == null) throw new IOException("Host context unavailable");
@@ -116,6 +122,7 @@ final class ContentLanguageRuntime {
                         runtimeState = failure instanceof ResetPersistenceException ? "RESET_PERSIST_FAILED"
                             : failure instanceof ContentLanguageHostSource.AuthorizationRequiredException ? "AUTH_REQUIRED" : "WAITING_HOST";
                         error = failure.getClass().getSimpleName();
+                        ContentLanguageTrace.event("CONTENT_PREPARE_DEFERRED", "state", runtimeState, "cause", error, "epoch", Long.toString(startedEpoch));
                     }
                 }
             } finally {
@@ -127,7 +134,12 @@ final class ContentLanguageRuntime {
         });
     }
     private static boolean prepare() throws Exception {
-        if (loader == null || HostRuntime.context == null) return false;
+        long traceStarted = System.nanoTime(); String traceStage = "CONTEXT";
+        try {
+        if (loader == null || HostRuntime.context == null) {
+            ContentLanguageTrace.event("CONTENT_PREPARE_DEFERRED", "stage", traceStage, "reason", loader == null ? "NO_CLASSLOADER" : "NO_CONTEXT");
+            return false;
+        }
         final long epoch, targetRevision;
         final String targetLanguage, targetJobLanguage;
         synchronized (ContentLanguageRuntime.class) {
@@ -136,13 +148,16 @@ final class ContentLanguageRuntime {
         if (!HostApp.PACKAGE.equals(android.app.Application.getProcessName())) {
             synchronized (ContentLanguageRuntime.class) {
                 auditedHost = false; permitted = false; clearSnapshot(); runtimeState = "SECONDARY_PROCESS";
+                ContentLanguageTrace.event("CONTENT_PREPARE_DEFERRED", "stage", "PROCESS", "reason", "SECONDARY_PROCESS");
             }
             return false;
         }
+        traceStage = "HOST_VERSION";
         String version = HostRuntime.context.getPackageManager().getPackageInfo(HostApp.PACKAGE, 0).versionName;
         auditedHost = "6.5.2".equals(version) || "6.5.3".equals(version);
         if (!auditedHost) {
             synchronized (ContentLanguageRuntime.class) { permitted = false; clearSnapshot(); runtimeState = "UNSUPPORTED_HOST"; }
+            ContentLanguageTrace.event("CONTENT_PREPARE_DEFERRED", "stage", traceStage, "reason", "UNSUPPORTED_HOST", "audited", "false");
             return false;
         }
         // Restoring Apple's original display never needs an account or a disk store.
@@ -153,10 +168,13 @@ final class ContentLanguageRuntime {
             }
             refreshViews(); return true;
         }
+        traceStage = "OPEN_MODULE_CACHE";
         if (store == null) store = new ContentLanguageCache.Store(storageRoot(), ContentLanguageCache.DEFAULT_LIMIT);
         // Initialization can fail after the store was acquired; retry source creation
         // independently instead of retaining a permanently null source.
+        traceStage = "PROVENANCE_KEY";
         ContentLanguageMediaMetadataHooks.prepareProvenance(storageRoot());
+        traceStage = "CREATE_HOST_SOURCE";
         if (source == null) {
             String salt = store.installationSalt(); libraryIncarnation = store.libraryIncarnation();
             source = new ContentLanguageHostSource(loader, salt, new File(storageRoot(), "inventory"));
@@ -164,12 +182,14 @@ final class ContentLanguageRuntime {
         if (resetPersistenceFailed) try {
             ContentLanguageCache.Store.markLibraryResetPending(storageRoot()); resetPersistenceFailed = false;
         } catch (Exception failure) { throw new ResetPersistenceException(); }
+        traceStage = "CONSUME_RESET_CHECKPOINT";
         try {
             libraryIncarnation = store.consumeLibraryResetPending(); libraryResetPending.set(false);
         } catch (Exception failure) {
             libraryResetPending.set(true); libraryIncarnation = "";
             resetPersistenceFailed = true; throw new ResetPersistenceException();
         }
+        traceStage = "ACCOUNT_NAMESPACE";
         final String actual = source.accountNamespace();
         ContentLanguageCache.Job abandoned = null;
         boolean needsJob;
@@ -180,6 +200,8 @@ final class ContentLanguageRuntime {
                 permitted = false; clearSnapshot();
                 if (job != null && !job.ticket.account.equals(actual)) { abandoned = job; job = null; }
                 account = actual;
+                ContentLanguageTrace.policy(revision, policyEpoch, displayEpoch, language);
+                ContentLanguageTrace.event("CONTENT_ACCOUNT_READY", "reason", "NAMESPACE_CHANGED", "epoch", Long.toString(epoch));
             }
             needsJob = job == null;
         }
@@ -188,6 +210,7 @@ final class ContentLanguageRuntime {
         }
         ContentLanguageCache.Job restored = null;
         boolean damagedCheckpoint=false;
+        traceStage = "RESTORE_JOB";
         if (needsJob) {
             ContentLanguageCache.Job saved;
             try { saved=store.current(); }
@@ -195,6 +218,7 @@ final class ContentLanguageRuntime {
             if (saved != null && saved.ticket.account.equals(actual) && saved.ticket.language.equals(targetJobLanguage)
                     && saved.ticket.revision == targetRevision) {
                 restored = saved;
+                ContentLanguageTrace.event("CONTENT_JOB_RESTORED", "job_ref", ContentLanguageTrace.ref("job", saved.ticket.jobId), "scope_revision", Long.toString(saved.ticket.revision), "state", saved.state, "scanned", Integer.toString(saved.discovered), "processed", Integer.toString(saved.processed));
                 if (!ContentLanguageCache.terminal(restored.state) && !"INVENTORY_CHANGED".equals(restored.state)) {
                     restored.state = "PAUSED"; restored.reason = "PROCESS_RESTART"; store.save(restored);
                 }
@@ -205,6 +229,7 @@ final class ContentLanguageRuntime {
             if (job == null && restored != null) job = restored;
             if (epoch == loadedEpoch && actual.equals(loadedAccount) && targetLanguage.equals(loadedLanguage)) return true;
         }
+        traceStage = "LOAD_DISPLAY_SNAPSHOT";
         Set<String> diskConflicts = new HashSet<>();
         Map<String, ContentLanguageCache.Entry> loaded = store.load(actual, targetLanguage, diskConflicts);
         ConcurrentMap<String, ContentLanguageCache.Entry> snapshot = new ConcurrentHashMap<>(loaded);
@@ -220,9 +245,15 @@ final class ContentLanguageRuntime {
             error = "";
             if(damagedCheckpoint) { runtimeState="INVENTORY_CHANGED";error="COMMITTED_INVENTORY_MISSING"; }
         }
+        ContentLanguageTrace.event("CONTENT_SNAPSHOT_LOADED", "loaded", Integer.toString(snapshot.size()), "conflicts", Integer.toString(diskConflicts.size()), "language", targetLanguage, "state", runtimeState, "duration_ms", Long.toString(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - traceStarted)));
+        traceStage = "LOAD_LYRIC_SNAPSHOT";
         ContentLanguageLyricsHooks.ready(storageRoot(), actual, epoch);
         refreshViews();
         return true;
+        } catch (Exception failure) {
+            ContentLanguageTrace.failure(traceStage, failure, "duration_ms", Long.toString(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - traceStarted)));
+            throw failure;
+        }
     }
     static long projectionGeneration() { return displayEpoch; }
     private static String jobLanguage() { return language.isEmpty() ? "lyrics-only" : language; }
@@ -235,14 +266,21 @@ final class ContentLanguageRuntime {
     }
     static String[] lookupDisplayFields(String type, String catalogId, String sourceId, String title, String artist, String album) {
         String[] original = {title, artist, album}; long epoch = policyEpoch;
-        if (catalogId == null || language.isEmpty() || account.isEmpty()) return original;
-        ContentLanguageCache.Entry e = active.get(ContentLanguageCache.identityKey(type, catalogId));
-        if (e == null || !account.equals(e.account) || !language.equals(e.language)) return original;
-        if ((sourceId != null && !allowsSource(e, sourceId)) || e.originalTitle.isEmpty()
-            || !Objects.equals(e.originalTitle, title == null ? "" : title) || !Objects.equals(e.originalArtist, artist == null ? "" : artist) || !Objects.equals(e.originalAlbum, album == null ? "" : album)) return original;
+        if (catalogId == null || language.isEmpty() || account.isEmpty()) { traceLookup(catalogId == null ? null : type + ":" + catalogId, "group", "POLICY_OR_ACCOUNT_UNAVAILABLE", -1, 0); return original; }
+        String identity = ContentLanguageCache.identityKey(type, catalogId);
+        ContentLanguageCache.Entry e = active.get(identity);
+        if (e == null) { traceLookup(identity, "group", "CACHE_MISS", -1, 0); return original; }
+        if (!account.equals(e.account) || !language.equals(e.language)) { traceLookup(identity, "group", "NAMESPACE_MISMATCH", -1, 0); return original; }
+        if (sourceId != null && !allowsSource(e, sourceId)) { traceLookup(identity, "group", "SOURCE_UNAUTHORIZED", -1, 0); return original; }
+        int baselineMask = (Objects.equals(e.originalTitle, title == null ? "" : title) ? 1 : 0)
+            | (Objects.equals(e.originalArtist, artist == null ? "" : artist) ? 2 : 0)
+            | (Objects.equals(e.originalAlbum, album == null ? "" : album) ? 4 : 0);
+        if (e.originalTitle.isEmpty() || baselineMask != 7) { traceLookup(identity, "group", "BASELINE_MISMATCH", baselineMask, 0); return original; }
         String[] translated = {e.field("title", title), e.field("artist", artist), e.field("album", album)};
-        if (epoch != policyEpoch) return original;
-        if (!Arrays.equals(original, translated)) projectionHits.incrementAndGet();
+        if (epoch != policyEpoch) { traceLookup(identity, "group", "POLICY_CHANGED", baselineMask, 0); return original; }
+        int changedMask = (!Objects.equals(original[0], translated[0]) ? 1 : 0) | (!Objects.equals(original[1], translated[1]) ? 2 : 0) | (!Objects.equals(original[2], translated[2]) ? 4 : 0);
+        if (changedMask != 0) projectionHits.incrementAndGet();
+        traceLookup(identity, "group", changedMask == 0 ? "SAME_OFFICIAL_TEXT" : "PROJECTED", baselineMask, changedMask);
         return translated;
     }
     static String lookupLibrary(String catalogId, String sourceId, String field, String original) {
@@ -250,15 +288,25 @@ final class ContentLanguageRuntime {
     }
     private static String project(String catalogId, String sourceId, String field, String original, boolean library) {
         long epoch = policyEpoch;
-        if (catalogId == null || language.isEmpty() || account.isEmpty()) return original;
+        if (catalogId == null || language.isEmpty() || account.isEmpty()) { traceLookup(catalogId, field, "POLICY_OR_ACCOUNT_UNAVAILABLE", -1, 0); return original; }
         Map<String, ContentLanguageCache.Entry> snapshot = active;
         ContentLanguageCache.Entry e = snapshot.get(catalogId);
-        if (e == null || !account.equals(e.account) || !language.equals(e.language)) return original;
-        if (library && (!allowsSource(e, sourceId) || !e.acceptsOriginal(field, original))) return original;
+        if (e == null) { traceLookup(catalogId, field, "CACHE_MISS", -1, 0); return original; }
+        if (!account.equals(e.account) || !language.equals(e.language)) { traceLookup(catalogId, field, "NAMESPACE_MISMATCH", -1, 0); return original; }
+        if (library && !allowsSource(e, sourceId)) { traceLookup(catalogId, field, "SOURCE_UNAUTHORIZED", -1, 0); return original; }
+        if (library && !e.acceptsOriginal(field, original)) { traceLookup(catalogId, field, "BASELINE_MISMATCH", 0, 0); return original; }
         String value = e.field(field, original);
-        if (epoch != policyEpoch) return original;
-        if (!Objects.equals(value, original)) projectionHits.incrementAndGet();
+        if (epoch != policyEpoch) { traceLookup(catalogId, field, "POLICY_CHANGED", -1, 0); return original; }
+        boolean changed = !Objects.equals(value, original);
+        if (changed) projectionHits.incrementAndGet();
+        traceLookup(catalogId, field, changed ? "PROJECTED" : "SAME_OFFICIAL_TEXT", library ? 1 : -1, changed ? 1 : 0);
         return value;
+    }
+    private static void traceLookup(String identity, String field, String reason, int baselineMask, int changedMask) {
+        if (language.isEmpty()) return;
+        String typed = identity == null ? null : identity.indexOf(':') < 0 ? "songs:" + identity : identity;
+        ContentLanguageTrace.event("CONTENT_DISPLAY_LOOKUP", "resource", ContentLanguageTrace.ref("resource", typed), "field", field, "reason", reason,
+            "baseline_mask", Integer.toString(baselineMask), "changed_mask", Integer.toString(changedMask), "loaded", Integer.toString(active.size()), "visual_verified", "false");
     }
     private static boolean allowsSource(ContentLanguageCache.Entry entry, String sourceId) {
         if (sourceId == null) return false;
@@ -271,6 +319,7 @@ final class ContentLanguageRuntime {
         out.putString("state", runtimeState); out.putString("error", error); out.putString("language", language);
         out.putLong("revision", revision); out.putLong("projectionHits", projectionHits.get());
         out.putString("injectedBuild", BuildStamp.ID);
+        out.putString("traceDiagnostics", ContentLanguageTrace.snapshot());
         out.putBoolean("auditedHost", auditedHost);
         out.putBoolean("libraryResetPending", libraryResetPending.get());
         out.putBoolean("resetPersistenceFailed", resetPersistenceFailed);
@@ -298,9 +347,12 @@ final class ContentLanguageRuntime {
             throw new IllegalArgumentException("Unknown language scope");
         if (!stopping && language.isEmpty() && !ContentLanguageLyricsHooks.enabled()) throw new IllegalStateException("请先保存一种音乐内容语言");
         final long epoch = ++policyEpoch;
+        ContentLanguageTrace.policy(revision, epoch, displayEpoch, language);
+        ContentLanguageTrace.event("CONTENT_COMMAND_RECEIVED", "action", action, "scope", traceScope(scope), "force", Boolean.toString(force), "wifi_only", Boolean.toString(wifiOnly));
         permitted = false;
         if (stopping) {
             ContentLanguageCache.Job target = job;
+            if (target != null) ContentLanguageTrace.job(target.ticket.jobId, epoch);
             runtimeState = "cancel".equals(action) ? "CANCELLING" : "PAUSING";
             worker.execute(() -> {
                 try {
@@ -310,11 +362,13 @@ final class ContentLanguageRuntime {
                     for(ContentLanguageCache.Job stoppingJob:pending.values()) {
                         stoppingJob.state="cancel".equals(action)?"CANCELLED":"PAUSED";stoppingJob.reason="USER";
                         store.save(stoppingJob);
+                        ContentLanguageTrace.event("CONTENT_JOB_STOP_SAVED", "job_ref", ContentLanguageTrace.ref("job", stoppingJob.ticket.jobId), "scope_revision", Long.toString(stoppingJob.ticket.revision), "state", stoppingJob.state);
                         if(job!=null&&job.ticket.jobId.equals(stoppingJob.ticket.jobId))job=stoppingJob;
                     }
                     synchronized(ContentLanguageRuntime.class) { if(epoch==policyEpoch)runtimeState="cancel".equals(action)?"CANCELLED":"PAUSED"; }
                 }catch(Exception failure) {
                     synchronized(ContentLanguageRuntime.class) { if(epoch==policyEpoch){runtimeState="FAILED";error="STOP_CHECKPOINT_"+failure.getClass().getSimpleName();} }
+                    ContentLanguageTrace.failure("STOP_CHECKPOINT", failure, "job_ref", target == null ? "none" : ContentLanguageTrace.ref("job", target.ticket.jobId), "scope_revision", Long.toString(target == null ? -1 : target.ticket.revision));
                 }
             });
             return;
@@ -353,7 +407,10 @@ final class ContentLanguageRuntime {
                 boolean superseded;
                 synchronized (ContentLanguageRuntime.class) {
                     superseded = epoch != policyEpoch;
-                    if (!superseded) { job = target; runningEpoch = epoch; permitted = true; runtimeState = target.state; }
+                    if (!superseded) {
+                        job = target; runningEpoch = epoch; permitted = true; runtimeState = target.state;
+                        ContentLanguageTrace.job(target.ticket.jobId, epoch);
+                    }
                 }
                 if (superseded) {
                     // begin() has already durably published this new job pointer.
@@ -366,12 +423,16 @@ final class ContentLanguageRuntime {
                     synchronized (ContentLanguageRuntime.class) {
                         if (!current(target.ticket, epoch)) return;
                         ContentLanguageCache.Entry old = active.get(e.identityKey());
-                        if (conflicts.contains(e.identityKey())) return;
+                        if (conflicts.contains(e.identityKey())) {
+                            ContentLanguageTrace.event("CONTENT_ACTIVATION_REJECTED", "job_ref", ContentLanguageTrace.ref("job", target.ticket.jobId), "scope_revision", Long.toString(target.ticket.revision), "resource", ContentLanguageTrace.ref("resource", e.resourceType + ":" + e.catalogId), "reason", "EXISTING_CONFLICT"); return;
+                        }
                         if (old != null && !old.storefront.equals(e.storefront)) {
                             conflicts.add(e.identityKey()); active.remove(e.identityKey());
+                            ContentLanguageTrace.event("CONTENT_ACTIVATION_REJECTED", "job_ref", ContentLanguageTrace.ref("job", target.ticket.jobId), "scope_revision", Long.toString(target.ticket.revision), "resource", ContentLanguageTrace.ref("resource", e.resourceType + ":" + e.catalogId), "reason", "STOREFRONT_CONFLICT");
                         } else active.put(e.identityKey(), e);
                         runtimeState = "BUILDING";
                     }
+                    if (active.get(e.identityKey()) == e) ContentLanguageTrace.event("CONTENT_DISPLAY_ACTIVATED", "job_ref", ContentLanguageTrace.ref("job", target.ticket.jobId), "scope_revision", Long.toString(target.ticket.revision), "resource", ContentLanguageTrace.ref("resource", e.resourceType + ":" + e.catalogId), "language", e.language, "loaded", Integer.toString(active.size()), "visual_verified", "false");
                     refreshViews();
                 }).run(target);
                 synchronized (ContentLanguageRuntime.class) {
@@ -381,6 +442,7 @@ final class ContentLanguageRuntime {
                 HostRuntime.log("CONTENT_REBUILD_CHECKPOINT", "state=" + target.state + " scanned=" + target.discovered
                     + " processed=" + target.processed + " verified=" + target.verified + " response_language_unknown=" + target.responses
                     + " gaps=" + target.gaps + " host_display_acceptance_unverified=true");
+                ContentLanguageTrace.event("CONTENT_JOB_CHECKPOINT", "job_ref", ContentLanguageTrace.ref("job", target.ticket.jobId), "scope_revision", Long.toString(target.ticket.revision), "state", target.state, "scanned", Integer.toString(target.discovered), "processed", Integer.toString(target.processed), "verified", Integer.toString(target.verified), "responses", Integer.toString(target.responses), "gaps", Integer.toString(target.gaps), "complete", Boolean.toString(target.scanComplete));
             } catch (Exception failure) {
                 ContentLanguageCache.Job failed;
                 String failedState;
@@ -400,7 +462,8 @@ final class ContentLanguageRuntime {
                 }
                 if (failed != null) saveQuietly(failed);
                 HostRuntime.log("CONTENT_REBUILD_FAILED", "state=" + failedState + " cause=" + failure.getClass().getSimpleName());
-            }
+                ContentLanguageTrace.failure("COMMAND_" + action.toUpperCase(Locale.ROOT), failure, "state", failedState, "job_ref", failed == null ? "none" : ContentLanguageTrace.ref("job", failed.ticket.jobId), "scope_revision", Long.toString(failed == null ? -1 : failed.ticket.revision));
+            } finally { ContentLanguageTrace.flush(); }
         });
     }
     private static void clearSelected(long epoch,String selectedAccount,String selectedLanguage,long selectedRevision)throws Exception {
@@ -427,18 +490,42 @@ final class ContentLanguageRuntime {
         refreshViews();
     }
     private static ContentLanguageCache.Source networkSource(ContentLanguageCache.Job running, long expectedEpoch) {
+        final String traceJobRef = ContentLanguageTrace.ref("job", running.ticket.jobId);
+        final String traceRevision = Long.toString(running.ticket.revision);
         return new ContentLanguageCache.Source() {
             public String accountNamespace() throws Exception { return source.accountNamespace(); }
             public ContentLanguageCache.Page scan(String scope, String cursor, int limit) throws Exception {
-                if (ContentLanguageSourcePolicy.requiresNetworkScan(scope, cursor) && !networkAllowed(running))
+                boolean networkRequired = ContentLanguageSourcePolicy.requiresNetworkScan(scope, cursor);
+                boolean allowed = !networkRequired || networkAllowed(running);
+                ContentLanguageTrace.event("CONTENT_SCAN_BEGIN", "job_ref", traceJobRef, "scope_revision", traceRevision, "scope", traceScope(scope), "cursor", ContentLanguageTrace.ref("cursor", cursor), "limit", Integer.toString(limit), "network_required", Boolean.toString(networkRequired), "network_allowed", Boolean.toString(allowed));
+                if (!allowed) {
+                    ContentLanguageTrace.event("CONTENT_SCAN_DEFERRED", "job_ref", traceJobRef, "scope_revision", traceRevision, "reason", "NETWORK_POLICY", "scope", traceScope(scope));
                     throw new ContentLanguageCache.WaitingNetworkException();
-                return ContentLanguageDisplayHooks.withOriginalValues(() -> source.scan(scope, cursor, limit));
+                }
+                long started = System.nanoTime();
+                try {
+                    ContentLanguageCache.Page page = ContentLanguageDisplayHooks.withOriginalValues(() -> source.scan(scope, cursor, limit));
+                    ContentLanguageTrace.event("CONTENT_SCAN_PAGE", "job_ref", traceJobRef, "scope_revision", traceRevision, "scope", traceScope(scope), "count", Integer.toString(page.items.size()), "complete", Boolean.toString(page.complete), "cursor", ContentLanguageTrace.ref("cursor", page.nextCursor), "duration_ms", Long.toString(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)));
+                    return page;
+                } catch (Exception failure) { ContentLanguageTrace.failure("SCAN_PAGE", failure, "job_ref", traceJobRef, "scope_revision", traceRevision, "scope", traceScope(scope)); throw failure; }
             }
             public ContentLanguageCache.Result fetch(ContentLanguageCache.Item item, String tag, boolean force) throws Exception {
-                if ("lyrics-only".equals(running.ticket.language))
+                String resource = ContentLanguageTrace.ref("resource", item.resourceType + ":" + item.catalogId);
+                if ("lyrics-only".equals(running.ticket.language)) {
+                    ContentLanguageTrace.event("CONTENT_FETCH_DEFERRED", "job_ref", traceJobRef, "scope_revision", traceRevision, "resource", resource, "reason", "METADATA_NOT_REQUESTED");
                     return ContentLanguageCache.Result.unavailable(item, tag, ContentLanguageCache.Outcome.NOT_REQUESTED);
-                if (!networkAllowed(running)) return ContentLanguageCache.Result.unavailable(item, tag, ContentLanguageCache.Outcome.WAITING_NETWORK);
-                return ContentLanguageDisplayHooks.withOriginalValues(() -> source.fetch(item, tag, force));
+                }
+                if (!networkAllowed(running)) {
+                    ContentLanguageTrace.event("CONTENT_FETCH_DEFERRED", "job_ref", traceJobRef, "scope_revision", traceRevision, "resource", resource, "reason", "NETWORK_POLICY");
+                    return ContentLanguageCache.Result.unavailable(item, tag, ContentLanguageCache.Outcome.WAITING_NETWORK);
+                }
+                long started = System.nanoTime();
+                ContentLanguageTrace.event("CONTENT_FETCH_BEGIN", "job_ref", traceJobRef, "scope_revision", traceRevision, "resource", resource, "type", item.resourceType, "language", tag, "force", Boolean.toString(force), "downloaded", Boolean.toString(item.downloaded));
+                try {
+                    ContentLanguageCache.Result result = ContentLanguageDisplayHooks.withOriginalValues(() -> source.fetch(item, tag, force));
+                    ContentLanguageTrace.event("CONTENT_FETCH_RESULT", "job_ref", traceJobRef, "scope_revision", traceRevision, "resource", resource, "outcome", result.outcome.name(), "requested_language", result.requestedLanguage, "actual_language", result.actualLanguage, "duration_ms", Long.toString(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)));
+                    return result;
+                } catch (Exception failure) { ContentLanguageTrace.failure("FETCH_ITEM", failure, "job_ref", traceJobRef, "scope_revision", traceRevision, "resource", resource); throw failure; }
             }
             public void inventoryComplete(Set<String> presentSongSources) throws Exception {
                 ContentLanguageLyricsHooks.reconcileInventory(presentSongSources,t->current(t,expectedEpoch),running.ticket);
@@ -447,6 +534,7 @@ final class ContentLanguageRuntime {
                 ContentLanguageDisplayHooks.withOriginalValues(()->{source.validateInventory(scope,cursor);return null;});
             }
             public ContentLanguageCache.Outcome afterItem(ContentLanguageCache.Item item, ContentLanguageCache.Result metadata, boolean force) throws Exception {
+                try {
                 boolean baselineUnverified = metadata.outcome == ContentLanguageCache.Outcome.BASELINE_UNVERIFIED;
                 ContentLanguageCache.Item lyricItem = metadata.outcome == ContentLanguageCache.Outcome.UNMATCHED
                     || metadata.outcome == ContentLanguageCache.Outcome.CUSTOM_PRESERVED
@@ -457,8 +545,15 @@ final class ContentLanguageRuntime {
                     networkAllowed(running), t -> current(t, expectedEpoch), running.ticket));
                 // A missing official baseline withdraws any previous lyric alias
                 // immediately, but remains retryable rather than claiming custom tags.
-                return baselineUnverified && lyrics != null && "songs".equals(item.resourceType)
+                ContentLanguageCache.Outcome outcome = baselineUnverified && lyrics != null && "songs".equals(item.resourceType)
                     ? ContentLanguageCache.Outcome.BASELINE_UNVERIFIED : lyrics;
+                ContentLanguageTrace.event("CONTENT_ITEM_LYRICS_RESULT", "job_ref", traceJobRef, "scope_revision", traceRevision, "resource", ContentLanguageTrace.ref("resource", item.resourceType + ":" + item.catalogId), "outcome", outcome == null ? "NOT_REQUESTED" : outcome.name(), "preserved", Boolean.toString(lyricItem.preserveOriginal));
+                return outcome;
+                } catch (Exception failure) {
+                    ContentLanguageTrace.failure("AFTER_ITEM_LYRICS", failure, "job_ref", traceJobRef, "scope_revision", traceRevision,
+                        "resource", ContentLanguageTrace.ref("resource", item == null ? null : item.resourceType + ":" + item.catalogId));
+                    throw failure;
+                }
             }
         };
     }
@@ -472,22 +567,28 @@ final class ContentLanguageRuntime {
     }
     private static boolean current(ContentLanguageCache.Ticket t, long expectedEpoch) {
         ContentLanguageCache.Job j = job;
-        return permitted && expectedEpoch == policyEpoch && expectedEpoch == runningEpoch
+        boolean valid = permitted && expectedEpoch == policyEpoch && expectedEpoch == runningEpoch
             && j != null && j.ticket.jobId.equals(t.jobId) && account.equals(t.account)
             && jobLanguage().equals(t.language) && revision == t.revision;
+        if (!valid) ContentLanguageTrace.event("CONTENT_ASYNC_RESULT_REJECTED", "stage", "JOB_GUARD", "epoch", Long.toString(expectedEpoch), "job_ref", ContentLanguageTrace.ref("job", t.jobId), "scope_revision", Long.toString(t.revision),
+            "reason", !permitted ? "NOT_PERMITTED" : expectedEpoch != policyEpoch ? "POLICY_CHANGED" : expectedEpoch != runningEpoch ? "RUN_CHANGED" : j == null || !j.ticket.jobId.equals(t.jobId) ? "JOB_CHANGED" : !account.equals(t.account) ? "ACCOUNT_CHANGED" : "SELECTION_CHANGED");
+        return valid;
     }
+    private static String traceScope(String value) { return value == null || value.isEmpty() ? "none" : value.startsWith("selected:") ? "selected" : value; }
     private static String redactedScope(String value) {
         if (value != null && value.startsWith("selected:")) { int end=value.indexOf(':',9); return end<0?"selected":value.substring(0,end)+":{resource}"; }
         return value;
     }
     private static void saveQuietly(ContentLanguageCache.Job j) {
-        if (store != null) try { store.save(j); } catch (Exception failure) { error = failure.getClass().getSimpleName(); }
+        if (store != null) try { store.save(j); } catch (Exception failure) { error = failure.getClass().getSimpleName(); ContentLanguageTrace.failure("SAVE_JOB_CHECKPOINT", failure, "job_ref", ContentLanguageTrace.ref("job", j.ticket.jobId), "scope_revision", Long.toString(j.ticket.revision)); }
     }
     private static void refreshViews() {
         long now = android.os.SystemClock.elapsedRealtime();
         long remaining = 750 - (now - lastRefresh);
         if (remaining <= 0) {
-            lastRefresh = now; ContentLanguageDisplayHooks.refresh(); return;
+            lastRefresh = now;
+            ContentLanguageTrace.event("CONTENT_REFRESH_REQUESTED", "loaded", Integer.toString(active.size()), "display_epoch", Long.toString(displayEpoch));
+            ContentLanguageDisplayHooks.refresh(); return;
         }
         // Keep a trailing request: dropping the last activation of a small job
         // would leave an already-bound view displaying its previous value forever.

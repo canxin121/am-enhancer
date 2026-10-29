@@ -26,6 +26,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static final String CONTINUATION = "kotlin.coroutines.Continuation";
     private static final AtomicBoolean installed = new AtomicBoolean();
     private static final AtomicLong accountGeneration = new AtomicLong();
+    private static final AtomicLong namespaceObservedGeneration = new AtomicLong(-1);
     private static final AtomicInteger accountMutations = new AtomicInteger();
     private static final AtomicLong captures=new AtomicLong(),pages=new AtomicLong(),requests=new AtomicLong(),capabilityReads=new AtomicLong(),validationPages=new AtomicLong(),nativeValidations=new AtomicLong();
     private static final AtomicLong baselineProbes=new AtomicLong(),nameCacheHits=new AtomicLong(),baselineIncomplete=new AtomicLong(),baselineObservations=new AtomicLong(),inventoryReclaimed=new AtomicLong();
@@ -87,6 +88,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
 
     static void install(ClassLoader loader) {
         if(!installed.compareAndSet(false,true)) return;
+        ContentLanguageTrace.event("CONTENT_SOURCE_INSTALL","stage","begin");
         try {
             Class<?> account=Class.forName(ACCOUNT,false,loader), store=Class.forName(ACCOUNT_STORE,false,loader);
             List<Method> changes=Arrays.asList(store.getDeclaredMethod("markActive",account),store.getDeclaredMethod("addAccount",account),store.getDeclaredMethod("clearActive"),
@@ -96,11 +98,13 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 protected void beforeHookedMethod(MethodHookParam p) {
                     accountMutations.incrementAndGet();
                     accountGeneration.incrementAndGet();
+                    ContentLanguageTrace.event("CONTENT_SOURCE_ACCOUNT","stage","mutation_begin","account_generation",Long.toString(accountGeneration.get()),"current","false");
                     ContentLanguageRequestHooks.invalidateCapabilities();
                     ContentLanguageRuntime.invalidateAccount();
                 }
                 protected void afterHookedMethod(MethodHookParam p) {
                     accountGeneration.incrementAndGet(); accountMutations.decrementAndGet();
+                    ContentLanguageTrace.event("CONTENT_SOURCE_ACCOUNT","stage","mutation_end","account_generation",Long.toString(accountGeneration.get()),"current","false");
                     ContentLanguageRequestHooks.invalidateCapabilities();
                     ContentLanguageRuntime.invalidateAccount();
                 }
@@ -117,7 +121,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 }
             });
             accountHooksReady=true;
-        } catch(Throwable error) { fatal(error); HostRuntime.log("CONTENT_ACCOUNT_OBSERVER_UNAVAILABLE",error.getClass().getSimpleName()); }
+            ContentLanguageTrace.event("CONTENT_SOURCE_INSTALL","stage","account_observers","ready","true","count",Integer.toString(changes.size()+1));
+        } catch(Throwable error) { fatal(error); ContentLanguageTrace.failure("account_observers",error); HostRuntime.log("CONTENT_ACCOUNT_OBSERVER_UNAVAILABLE",error.getClass().getSimpleName()); }
         for(Profile candidate:PROFILES) {
             try {
                 Class<?> owner=Class.forName(candidate.api,false,loader), continuation=Class.forName(CONTINUATION,false,loader);
@@ -139,14 +144,16 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                         if(!p.hasThrowable()) {
                             api=p.thisObject; profile=candidate;
                             long captured=captures.incrementAndGet();
+                            ContentLanguageTrace.event("CONTENT_SOURCE_CAPTURE","profile",candidate.api,"count",Long.toString(captured),"ready","true");
                             if(captured<=3) HostRuntime.log("CONTENT_SOURCE_CAPTURED","profile="+candidate.api+" capture_count="+captured+" live_validation=false");
                         }
                     }
                 });
                 profile=candidate;
+                ContentLanguageTrace.event("CONTENT_SOURCE_INSTALL","stage","adapter","profile",candidate.api,"ready","true","observed",Boolean.toString(api!=null));
                 HostRuntime.log("CONTENT_SOURCE_ADAPTER_INSTALLED","profile="+candidate.api+" inventory=local-native-index capture_hits=0 live_validation=false");
-            } catch(ClassNotFoundException absent) { /* Version-specific profile is absent. */ }
-            catch(Throwable error) { fatal(error); HostRuntime.log("CONTENT_SOURCE_ADAPTER_UNAVAILABLE",error.getClass().getSimpleName()); }
+            } catch(ClassNotFoundException absent) { ContentLanguageTrace.event("CONTENT_SOURCE_INSTALL","stage","adapter","profile",candidate.api,"ready","false","reason","profile_absent"); }
+            catch(Throwable error) { fatal(error); ContentLanguageTrace.failure("source_adapter",error,"profile",candidate.api); HostRuntime.log("CONTENT_SOURCE_ADAPTER_UNAVAILABLE",error.getClass().getSimpleName()); }
         }
     }
 
@@ -163,6 +170,15 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
 
     public String accountNamespace() throws Exception {
+        try {
+            String namespace=accountNamespaceInternal();long generation=accountGeneration.get();
+            if(namespaceObservedGeneration.getAndSet(generation)!=generation)
+                ContentLanguageTrace.event("CONTENT_SOURCE_ACCOUNT","stage","namespace","ready","true","account_generation",Long.toString(generation));
+            return namespace;
+        } catch(Exception failure) {ContentLanguageTrace.failure("account_namespace",failure,"account_generation",Long.toString(accountGeneration.get()));throw failure;}
+    }
+
+    private String accountNamespaceInternal() throws Exception {
         Profile p=requireProfile();
         if(!accountHooksReady || accountMutations.get()!=0) throw new HostNotReadyException();
         final long generation=accountGeneration.get();
@@ -190,6 +206,17 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
 
     public ContentLanguageCache.Page scan(String scope,String cursor,int limit) throws Exception {
+        long started=System.nanoTime();
+        ContentLanguageTrace.event("CONTENT_SCAN_START","scope",traceScope(scope),"cursor",ContentLanguageTrace.ref("cursor",cursor),"limit",Integer.toString(limit));
+        try {
+            ContentLanguageCache.Page page=scanInternal(scope,cursor,limit);
+            ContentLanguageTrace.event("CONTENT_SCAN_END","scope",traceScope(scope),"count",Integer.toString(page.items.size()),
+                "cursor",ContentLanguageTrace.ref("cursor",page.nextCursor),"complete",Boolean.toString(page.complete),"duration_ms",elapsed(started));
+            return page;
+        } catch(Exception failure) {ContentLanguageTrace.failure("inventory_scan",failure,"scope",traceScope(scope),"duration_ms",elapsed(started));throw failure;}
+    }
+
+    private ContentLanguageCache.Page scanInternal(String scope,String cursor,int limit) throws Exception {
         ContentLanguageSourcePolicy.Scope selection=ContentLanguageSourcePolicy.scope(scope);
         ContentLanguageSourcePolicy.ScanCursor checkpoint=new ContentLanguageSourcePolicy.ScanCursor(cursor);
         if(limit<1 || limit>ContentLanguageCache.PAGE_SIZE)throw new IllegalArgumentException("Invalid inventory limit");
@@ -253,12 +280,14 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         String account=accountNamespace();if(!account.equals(trustAccount))resetTrust(account);
         scanNative("library","",1);
         verifyNativeCheckpoint(checkpoint);
+        ContentLanguageTrace.event("CONTENT_INVENTORY_VALIDATION","source","native_revisions","scope",traceScope(scope),"identity_match","true","complete","true");
         if(nativeValidations.incrementAndGet()<=6)HostRuntime.log("CONTENT_INVENTORY_NATIVE_REVALIDATED",
             "range=1 native_revisions_match=true cloud_inventory=previously_observed_snapshot atomic_server_snapshot=false");
     }
 
     private void verifyNativeCheckpoint(ContentLanguageSourcePolicy.ScanCursor checkpoint) throws InventoryChangedException {
         if(checkpoint.nativeKnown && trustRevisionReady && (checkpoint.nativeCloud!=nativeCloudRevision || checkpoint.nativeDownloads!=nativeDownloadRevision)) {
+            ContentLanguageTrace.event("CONTENT_INVENTORY_VALIDATION","source","native_revisions","identity_match","false","reason","checkpoint_changed");
             resetTrust(trustAccount);throw new InventoryChangedException();
         }
     }
@@ -310,6 +339,9 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(nativeLibraryComplete && nativeDownloadsComplete)ensureNativeTrust(account);
             checkCurrent(account,generation,policy);
         }
+        ContentLanguageTrace.event("CONTENT_INVENTORY_PAGE","source","authorized_read","path",ContentLanguageTrace.path(first),
+            "page",Integer.toString(page.page),"count",Integer.toString(items.size()),"total",Integer.toString(total),
+            "cursor",ContentLanguageTrace.ref("cursor",next),"complete",Boolean.toString(next.isEmpty()));
         if(pages.incrementAndGet()<=6)HostRuntime.log("CONTENT_INVENTORY_PAGE","source=authorized-library-or-catalog count="+items.size()+" exhausted="+next.isEmpty());
         return new ContentLanguageCache.Page(items,next,next.isEmpty());
     }
@@ -337,6 +369,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             checkCurrent(account,generation,policy);
             inventoryIndex.verifyPage(account,token,page.page,identities);
             validationPages.incrementAndGet();pages++;records+=data.length();
+            ContentLanguageTrace.event("CONTENT_INVENTORY_VALIDATION","source","cloud_second_pass","page",Integer.toString(page.page),
+                "count",Integer.toString(data.length()),"path",ContentLanguageTrace.path(first),"identity_match","true");
             JSONObject meta=response.optJSONObject("meta");
             try {cursor=page.advance(jsonString(response,"next"),data.length(),meta==null?-1:meta.optInt("total",-1),limit);}
             catch(IllegalArgumentException changed){throw new InventoryChangedException();}
@@ -394,6 +428,16 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
 
     String readAuthorizedJson(String path,int maximumChars) throws Exception {
+        long started=System.nanoTime();String template=ContentLanguageTrace.path(path);
+        ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","begin","source","authorized_raw","path",template);
+        try {
+            String response=readAuthorizedJsonInternal(path,maximumChars);
+            ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","response_chars","source","authorized_raw","path",template,"count",Integer.toString(response.length()),"duration_ms",elapsed(started));
+            return response;
+        } catch(Exception failure) {ContentLanguageTrace.failure("authorized_raw_read",failure,"path",template,"duration_ms",elapsed(started));throw failure;}
+    }
+
+    private String readAuthorizedJsonInternal(String path,int maximumChars) throws Exception {
         if(maximumChars<1 || maximumChars>2*1024*1024)throw new IllegalArgumentException("Unbounded response");
         String url=ContentLanguageSourcePolicy.rawReadUrl(path),account=accountNamespace();
         long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
@@ -402,7 +446,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             Object raw=type(p.raw).getDeclaredConstructor(String.class,type(CONTINUATION),type(p.api)).newInstance(scope.requestUrl(),null,client);
             requests.incrementAndGet();Object response=await(raw,"invoke",new Class<?>[0],new Object[0],true);
             checkCurrent(account,generation,policy);
-            if(!scope.finalObserved())throw new HostBoundaryUnavailableException();
+            if(!scope.finalObserved()) {
+                ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","boundary","source","authorized_raw","path",ContentLanguageTrace.path(path),"observed","false");
+                throw new HostBoundaryUnavailableException();
+            }
             if(!(response instanceof String))throw new IOException("Empty authorized read response");
             String json=(String)response;
             if(json.length()>maximumChars)throw new IOException("Authorized read response too large");
@@ -426,6 +473,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         }
         checkCurrent(account,generation,policy);
         ContentLanguageCache.Page result=snapshots.read(account,cursor,limit);
+        ContentLanguageTrace.event("CONTENT_INVENTORY_PAGE","source","cache_snapshot","count",Integer.toString(result.items.size()),
+            "cursor",ContentLanguageTrace.ref("cursor",result.nextCursor),"complete",Boolean.toString(result.complete));
         return new ContentLanguageCache.Page(result.items,result.complete?"":ContentLanguageSourcePolicy.ScanCursor.next(0,result.nextCursor),result.complete);
     }
 
@@ -495,6 +544,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                         }
                     }
                 } finally {call(statement,"close");}
+                ContentLanguageTrace.event("CONTENT_INVENTORY_PAGE","source",table,"offset",Integer.toString(offset),"count",Integer.toString(count),
+                    "loaded",Integer.toString(found.size()),"complete",Boolean.toString(count<100));
                 offset+=count;if(count<100)break;
             }
         }
@@ -613,6 +664,9 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                     ContentLanguageCache.Item item=new ContentLanguageCache.Item("library:"+persistent,catalog,"",downloaded,preserve,
                         text(call(song,"getTitle")),supportedSong?text(call(song,"getArtistName")):"",supportedSong?text(call(song,"getCollectionName")):"");
                     items.add(item);
+                    ContentLanguageTrace.event("CONTENT_INVENTORY_ITEM","source","native_index","resource",traceResource(item),"type",item.resourceType,
+                        "downloaded",Boolean.toString(downloaded),"preserved",Boolean.toString(preserve),"identity_match",Boolean.toString(!catalog.isEmpty()),
+                        "reason",preserve?"source_or_custom_protected":"explicit_subscription");
                     if(supportedSong) {
                         String cloudId=text(call(song,"getCloudLibraryUniversalId"));
                         if(ContentLanguageSourcePolicy.libraryId(cloudId)) {
@@ -630,6 +684,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             boolean complete=count<limit;
             nativeCloudRevision=cloud;nativeDownloadRevision=downloads;trustRevisionReady=true;
             if(complete) { if("downloads".equals(scope))nativeDownloadsComplete=true;else nativeLibraryComplete=true; }
+            ContentLanguageTrace.event("CONTENT_INVENTORY_PAGE","source","native_index","scope",scope,"offset",Integer.toString(checkpoint.offset),
+                "count",Integer.toString(count),"limit",Integer.toString(limit),"complete",Boolean.toString(complete),"identity_match","true");
             if(pages.incrementAndGet()<=6) HostRuntime.log("CONTENT_INVENTORY_PAGE","scope="+scope+" count="+count+" exhausted="+complete+" source=host-native-index");
             return new ContentLanguageCache.Page(items,complete?"":ContentLanguageSourcePolicy.Cursor.next(checkpoint.offset+count,cloud,downloads),complete);
         } finally {
@@ -640,6 +696,18 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
 
     public ContentLanguageCache.Result fetch(ContentLanguageCache.Item item,String language,boolean force) throws Exception {
+        long started=System.nanoTime();
+        ContentLanguageTrace.event("CONTENT_FETCH_START","resource",traceResource(item),"type",item.resourceType,"language",language,
+            "force",Boolean.toString(force),"downloaded",Boolean.toString(item.downloaded),"preserved",Boolean.toString(item.preserveOriginal));
+        try {
+            ContentLanguageCache.Result result=fetchInternal(item,language,force);
+            ContentLanguageTrace.event("CONTENT_FETCH_END","resource",traceResource(item),"type",item.resourceType,"language",language,
+                "outcome",result.outcome.name(),"duration_ms",elapsed(started));
+            return result;
+        } catch(Exception failure) {ContentLanguageTrace.failure("metadata_fetch",failure,"resource",traceResource(item),"language",language,"duration_ms",elapsed(started));throw failure;}
+    }
+
+    private ContentLanguageCache.Result fetchInternal(ContentLanguageCache.Item item,String language,boolean force) throws Exception {
         long capabilityEpoch=ContentLanguageRequestHooks.capabilityEpoch();
         if(item.preserveOriginal) return unavailable(item,language,ContentLanguageCache.Outcome.CUSTOM_PRESERVED);
         if(!ContentLanguageSourcePolicy.resourceId(item.resourceType,item.catalogId)) return unavailable(item,language,ContentLanguageCache.Outcome.UNMATCHED);
@@ -655,6 +723,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             checkCurrent(expectedAccount,generation,policy);
             if(!ContentLanguageRequestHooks.publishCapabilities(capabilityEpoch,storefront,capability.supported,capability.created))throw new AccountChangedException();
             String negotiated=ContentLanguageSourcePolicy.negotiate(language,capability.supported),displayStorefront=storefront;
+            ContentLanguageTrace.event("CONTENT_CAPABILITY","stage","negotiate","source","account_storefront","resource",traceResource(item),
+                "requested_language",language,"negotiated_language",negotiated.isEmpty()?"unknown":negotiated,"permitted",Boolean.toString(!negotiated.isEmpty()),"count",Integer.toString(capability.supported.size()));
             checkCurrent(expectedAccount,generation,policy);
             Map<String,Names> compared=new LinkedHashMap<>();Names baseline=null,selected=null;
             try {baseline=officialNames(client,storefront,item.resourceType,item.catalogId,capability.defaultLanguage,
@@ -675,6 +745,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                     try {
                         Capability foreign=capability(client,candidate,expectedAccount,force,policy);
                         String supported=ContentLanguageSourcePolicy.negotiate(language,foreign.supported);
+                        ContentLanguageTrace.event("CONTENT_CAPABILITY","stage","negotiate","source","alternate_display_storefront","resource",traceResource(item),
+                            "requested_language",language,"negotiated_language",supported.isEmpty()?"unknown":supported,"permitted",Boolean.toString(!supported.isEmpty()),"count",Integer.toString(foreign.supported.size()));
                         if(supported.isEmpty())continue;
                         Names value=officialNames(client,candidate,item.resourceType,item.catalogId,supported,
                             true,force,expectedAccount,generation,policy);
@@ -686,6 +758,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(selected==null)return unavailable(item,language,ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE);
             checkCurrent(expectedAccount,generation,policy);
             BaselineComparison original=officialBaseline(client,item,storefront,capability,compared,selected,force,expectedAccount,generation,policy);
+            ContentLanguageTrace.event("CONTENT_BASELINE_RESULT","resource",traceResource(item),"reason",original.reason,
+                "baseline_match",Boolean.toString(original.matched),"complete",Boolean.toString(original.complete),
+                "count",Integer.toString(original.checked),"total",Integer.toString(capability.supported.size()),
+                "changed_mask",Integer.toString(changedMask(item,selected)),"negotiated_language",negotiated,"state","field_language_unknown");
             if(!original.matched) {
                 if(original.complete)return unavailable(item,language,ContentLanguageCache.Outcome.CUSTOM_PRESERVED);
                 baselineIncomplete.incrementAndGet();
@@ -698,7 +774,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         catch(ContentMissingException e) { return unavailable(item,language,ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE); }
         catch(IdentityMismatchException e) { return unavailable(item,language,ContentLanguageCache.Outcome.UNMATCHED); }
         catch(TimeoutException e) { return unavailable(item,language,ContentLanguageCache.Outcome.WAITING_NETWORK); }
-        catch(IOException e) { return unavailable(item,language,ContentLanguageCache.Outcome.WAITING_NETWORK); }
+        catch(IOException e) { ContentLanguageTrace.failure("metadata_io",e,"resource",traceResource(item),"language",language);return unavailable(item,language,ContentLanguageCache.Outcome.WAITING_NETWORK); }
     }
 
     private BaselineComparison officialBaseline(Object client,ContentLanguageCache.Item item,String storefront,Capability capability,
@@ -746,8 +822,14 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         long now=monotonicNanos.getAsLong();CachedNames existing=nameResponses.get(key);
         checkCurrent(account,generation,policy);
         if(!force && existing!=null && now-existing.created>=0 && now-existing.created<NAME_CACHE_TTL_NANOS) {
-            nameCacheHits.incrementAndGet();return existing.names;
+            nameCacheHits.incrementAndGet();
+            ContentLanguageTrace.event("CONTENT_NAME_RESPONSE","resource",ContentLanguageTrace.ref("resource",resourceType+":"+catalog),
+                "language",language,"cache_hit","true","source","response_memo");
+            return existing.names;
         }
+        long started=System.nanoTime();
+        ContentLanguageTrace.event("CONTENT_NAME_RESPONSE","stage","begin","resource",ContentLanguageTrace.ref("resource",resourceType+":"+catalog),
+            "language",language,"cache_hit","false","source",raw?"authorized_raw":"authorized_custom");
         Names result=raw?rawNames(storefront,resourceType,catalog,language)
             :names(client,"/v1/catalog/"+storefront+"/"+resourceType+"/"+catalog,language,resourceType,catalog);
         checkCurrent(account,generation,policy);
@@ -758,6 +840,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             nameResponseBytes-=iterator.next().getValue().bytes;iterator.remove();
         }
         if(bytes<=NAME_CACHE_BYTES){nameResponses.put(key,new CachedNames(result,monotonicNanos.getAsLong(),bytes));nameResponseBytes+=bytes;}
+        ContentLanguageTrace.event("CONTENT_NAME_RESPONSE","stage","validated_identity","resource",ContentLanguageTrace.ref("resource",resourceType+":"+catalog),
+            "language",language,"identity_match","true","source",raw?"authorized_raw":"authorized_custom","duration_ms",elapsed(started));
         return result;
     }
 
@@ -785,7 +869,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private Capability capability(Object client,String storefront,String account,boolean force,long policy) throws Exception {
         String key=account+":"+storefront;
         Capability existing=capabilities.get(key);
-        if(existing!=null && System.currentTimeMillis()-existing.created<600000L && (!force || existing.policy==policy)) return existing;
+        if(existing!=null && System.currentTimeMillis()-existing.created<600000L && (!force || existing.policy==policy)) {
+            ContentLanguageTrace.event("CONTENT_CAPABILITY","stage","available","source","capability_memo","cache_hit","true","language",existing.defaultLanguage,"count",Integer.toString(existing.supported.size()));
+            return existing;
+        }
         // Keep raw storefront attributes and require the exact final read boundary.
         String json=readAuthorizedJson("/v1/storefronts/"+storefront,262144);
         JSONObject root=new JSONObject(json); checkJsonErrors(root);
@@ -806,6 +893,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(!supported.contains(defaultLanguage)) throw new CapabilityUnavailableException();
         Capability fresh=new Capability(defaultLanguage,supported,policy);
         if(capabilities.size()>=8)capabilities.clear();capabilities.put(key,fresh);
+        ContentLanguageTrace.event("CONTENT_CAPABILITY","stage","available","source","host_response","cache_hit","false","language",defaultLanguage,"count",Integer.toString(supported.size()));
+        for(String language:supported)ContentLanguageTrace.event("CONTENT_CAPABILITY","stage","supported_language","language",language);
         if(capabilityReads.incrementAndGet()<=6) HostRuntime.log("CONTENT_STOREFRONT_CAPABILITY","default="+defaultLanguage+" supported="+supported.toString());
         return fresh;
     }
@@ -829,7 +918,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             // verified 6.5.2 t8.D.b / 6.5.3 v8.D.d add /v1/catalog/{storefront}/ themselves.
             // Passing the final path here would duplicate that prefix and never hit the scope.
             Object response=await(client,requireProfile().custom,new Class<?>[]{String.class,Map.class},new Object[]{expectedType+"/"+expectedId,parameters});
-            if(!scope.finalObserved()) throw new HostBoundaryUnavailableException();
+            if(!scope.finalObserved()) {
+                ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","boundary","source","authorized_custom","path",ContentLanguageTrace.path(path),"observed","false");
+                throw new HostBoundaryUnavailableException();
+            }
             if(response==null) throw new IOException("Empty catalog response");
             Object status=call(response,"getHttpStatusCode"); if(status instanceof Number) checkStatus(((Number)status).intValue());
             Object errors=call(response,"getErrors");
@@ -858,6 +950,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
 
     private Object await(Object receiver,String method,Class<?>[] prefix,Object[] arguments,boolean erasedContinuationParameter) throws Exception {
         Profile p=requireProfile(); Class<?> continuation=type(CONTINUATION);
+        long started=System.nanoTime();
+        ContentLanguageTrace.event("CONTENT_SOURCE_AWAIT","stage","begin","method",method,"profile",p.api);
         Object empty=type(p.context).getDeclaredField("a").get(null);
         Object suspended=type(p.suspension).getField("COROUTINE_SUSPENDED").get(null);
         Method getContext=continuation.getMethod("getContext");
@@ -879,12 +973,14 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         try { value=receiver.getClass().getMethod(method,signature).invoke(receiver,callArguments); }
         catch(InvocationTargetException failure) { throw cleanFailure(failure.getCause()); }
         if(value==suspended) {
+            ContentLanguageTrace.event("CONTENT_SOURCE_AWAIT","stage","suspended","method",method,"profile",p.api);
             awaitCompletion(completion,policy);
             value=answer.get();
         }
         // The host's own ResultKt.throwOnFailure handles its obfuscated Result.Failure.
         try { type(p.resultHelper).getMethod("b",Object.class).invoke(null,value); }
         catch(InvocationTargetException failure) { throw cleanFailure(failure.getCause()); }
+        ContentLanguageTrace.event("CONTENT_SOURCE_AWAIT","stage","completed","method",method,"profile",p.api,"duration_ms",elapsed(started));
         return value;
     }
 
@@ -945,14 +1041,18 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         BaselineComparison(boolean matched,boolean complete,int checked,String reason){this.matched=matched;this.complete=complete;this.checked=checked;this.reason=reason;}
     }
     private void checkCurrent(String expected,long generation,long policy) throws Exception {
-        if(!ContentLanguageRuntime.sourceGenerationCurrent(policy)) throw new CancellationException();
-        if(generation!=accountGeneration.get() || !expected.equals(accountNamespace())) throw new AccountChangedException();
+        if(!ContentLanguageRuntime.sourceGenerationCurrent(policy)) {
+            ContentLanguageTrace.event("CONTENT_SOURCE_STALE","reason","policy_changed","epoch",Long.toString(policy));throw new CancellationException();
+        }
+        if(generation!=accountGeneration.get() || !expected.equals(accountNamespace())) {
+            ContentLanguageTrace.event("CONTENT_SOURCE_STALE","reason","account_changed","account_generation",Long.toString(generation));throw new AccountChangedException();
+        }
     }
     private static void awaitCompletion(CountDownLatch signal,long policy) throws Exception {
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
         while(!signal.await(250,TimeUnit.MILLISECONDS)) {
             if(!ContentLanguageRuntime.sourceGenerationCurrent(policy)) throw new CancellationException();
-            if(System.nanoTime()>=deadline) throw new TimeoutException();
+            if(System.nanoTime()>=deadline) {ContentLanguageTrace.event("CONTENT_SOURCE_AWAIT","stage","timeout","epoch",Long.toString(policy));throw new TimeoutException();}
         }
         if(!ContentLanguageRuntime.sourceGenerationCurrent(policy)) throw new CancellationException();
     }
@@ -984,6 +1084,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 Object code=failure.getClass().getMethod("getErrorCode").invoke(failure);
                 if(code instanceof Number) {
                     int status=((Number)code).intValue();
+                    ContentLanguageTrace.event("CONTENT_HTTP_STATUS","http_status",Integer.toString(status),"source","host_exception");
                     if(status==401 || status==403) return new AuthorizationRequiredException();
                     if(status==404) return new ContentMissingException();
                 }
@@ -993,6 +1094,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         return failure instanceof Exception?(Exception)failure:new IOException("Host request failed");
     }
     private static void checkStatus(int status) throws Exception {
+        ContentLanguageTrace.event("CONTENT_HTTP_STATUS","http_status",Integer.toString(status));
         if(status==401 || status==403) throw new AuthorizationRequiredException();
         if(status==404) throw new ContentMissingException();
         if(status>=400) throw new IOException("Host HTTP response unavailable");
@@ -1003,6 +1105,16 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             for(int i=0;i<errors.length();i++) checkStatus(errors.getJSONObject(i).optInt("status",500));
             throw new IOException("Storefront response contains errors");
         }
+    }
+    private static String traceResource(ContentLanguageCache.Item item) {return ContentLanguageTrace.ref("resource",item.resourceType+":"+item.catalogId);}
+    private static String traceScope(String scope) {
+        if(scope==null)return "unknown";
+        if(scope.startsWith("selected:"))return "selected";
+        return Arrays.asList("library","downloads","cloud","cache").contains(scope)?scope:"unknown";
+    }
+    private static String elapsed(long started) {return Long.toString(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));}
+    private static int changedMask(ContentLanguageCache.Item item,Names names) {
+        return (Objects.equals(item.originalTitle,names.title)?0:1)|(Objects.equals(item.originalArtist,names.artist)?0:2)|(Objects.equals(item.originalAlbum,names.album)?0:4);
     }
     private static void fatal(Throwable failure) { if(failure instanceof VirtualMachineError || failure instanceof ThreadDeath) throw (Error)failure; }
     static final class HostNotReadyException extends Exception {}

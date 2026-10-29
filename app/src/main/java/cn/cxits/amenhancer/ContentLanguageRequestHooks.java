@@ -41,12 +41,16 @@ final class ContentLanguageRequestHooks {
         Scope value=commandSelections.get(probe);
         if(value==null){
             value=AUTO;
+            String decision = !eligible ? "TARGET_INELIGIBLE" : language.isEmpty() ? "ORIGINAL_LANGUAGE" : "CAPABILITY_NOT_OBSERVED";
             if(eligible && !language.isEmpty()) {
                 String storefront=explicitStorefront.isEmpty()?confirmedStorefront:explicitStorefront;
                 CapabilitySnapshot capability=capabilities.get(storefront);
                 long now=System.currentTimeMillis();
+                if (storefront.isEmpty()) decision="STOREFRONT_NOT_OBSERVED";
+                else if (capability!=null) decision="CAPABILITY_EXPIRED";
                 if(capability!=null && now>=capability.observedAt && now-capability.observedAt<CAPABILITY_TTL) {
                     String negotiated=ContentLanguageSourcePolicy.negotiate(language,capability.supported);
+                    decision="UNSUPPORTED_LANGUAGE";
                     if(!negotiated.isEmpty()) {
                         String token="policy:"+capabilityGeneration+":"+policyRevision+":"+storefront+":"+negotiated;
                         Scope existing=scopes.get(token);
@@ -54,11 +58,12 @@ final class ContentLanguageRequestHooks {
                             existing=new Scope(negotiated,"",token,storefront);
                             scopes.put(token,existing);
                         }
-                        value=existing;
+                        value=existing; decision="NEGOTIATED";
                     }
                 }
             }
             commandSelections.put(new IdentityReference(command,commandsCollected),value);
+            ContentLanguageTrace.event("CONTENT_NAMESPACE_DECISION", "reason", decision, "eligible", Boolean.toString(eligible), "requested_language", language, "negotiated_language", value.language, "scope_revision", Long.toString(policyRevision));
         }
         return value;
     }
@@ -69,6 +74,7 @@ final class ContentLanguageRequestHooks {
     static synchronized long capabilityEpoch(){return capabilityGeneration;}
     static synchronized void invalidateCapabilities(){
         capabilityGeneration++;confirmedStorefront="";capabilities.clear();
+        ContentLanguageTrace.event("CONTENT_CAPABILITIES_INVALIDATED", "epoch", Long.toString(capabilityGeneration));
         for(Scope scope:scopes.values())if(!scope.storefront.isEmpty() || scope.readUrl != null)scope.close();
     }
     static synchronized boolean publishCapabilities(long epoch,String storefront,Collection<String> supported,long observedAt){
@@ -77,7 +83,9 @@ final class ContentLanguageRequestHooks {
             || supported==null || supported.isEmpty() || supported.size()>64 || observedAt<=0 || now<observedAt || now-observedAt>=CAPABILITY_TTL)return false;
         LinkedHashSet<String> copied=new LinkedHashSet<>();
         for(String value:supported){String normalized=ContentLanguageSourcePolicy.tag(value);if(normalized.isEmpty())return false;copied.add(normalized);}
-        capabilities.put(storefront,new CapabilitySnapshot(copied,observedAt));confirmedStorefront=storefront;return true;
+        capabilities.put(storefront,new CapabilitySnapshot(copied,observedAt));confirmedStorefront=storefront;
+        ContentLanguageTrace.event("CONTENT_CAPABILITIES_PUBLISHED", "count", Integer.toString(copied.size()), "epoch", Long.toString(epoch));
+        return true;
     }
     private static volatile boolean finalReady, namespaceReady;
     private ContentLanguageRequestHooks() {}
@@ -93,12 +101,14 @@ final class ContentLanguageRequestHooks {
     }
     static final class Scope implements AutoCloseable {
         final String token, language, path, storefront, readUrl;
+        final long traceRevision = policyRevision;
+        final String traceJob;
         volatile boolean seen, closed;
         volatile String observedLanguage = "";
         Scope(String language, String path) { this(language,path,UUID.randomUUID().toString()); }
         Scope(String language,String path,String token){this(language,path,token,"");}
         Scope(String language,String path,String token,String storefront){this(language,path,token,storefront,null);}
-        Scope(String language,String path,String token,String storefront,String readUrl){this.language=language;this.path=path;this.token=token;this.storefront=storefront;this.readUrl=readUrl;}
+        Scope(String language,String path,String token,String storefront,String readUrl){this.language=language;this.path=path;this.token=token;this.storefront=storefront;this.readUrl=readUrl;this.traceJob=token.startsWith("policy:")?"none":ContentLanguageTrace.currentJobRef();}
         Map<String,String> parameters(Map<String,String> original) {
             if (closed) throw new IllegalStateException("Scope closed");
             Map<String,String> copy = original == null ? new LinkedHashMap<>() : new LinkedHashMap<>(original);
@@ -109,21 +119,27 @@ final class ContentLanguageRequestHooks {
             return readUrl + (readUrl.contains("?") ? "&" : "?") + MARKER + "=" + token;
         }
         boolean finalObserved() { return seen && !closed && (readUrl != null || language.equals(observedLanguage)); }
-        public void close() { closed = true; scopes.remove(token, this); }
+        public void close() { closed = true; scopes.remove(token, this);
+            ContentLanguageTrace.event("CONTENT_REQUEST_SCOPE_CLOSED", "request", ContentLanguageTrace.ref("request", token), "observed", Boolean.toString(seen), "scope_revision", Long.toString(traceRevision), "job_ref", traceJob);
+        }
     }
     static Scope begin(String negotiatedTag, String expectedPath) {
         if (!finalReady) throw new IllegalStateException("Final request boundary unavailable");
         String tag = ContentLanguageRequestPolicy.supportedTag(negotiatedTag);
         if (expectedPath == null || !ContentLanguageRequestPolicy.metadataPath(expectedPath, Collections.emptyMap()))
             throw new IllegalArgumentException("Unsupported scoped content path");
-        Scope scope = new Scope(tag, expectedPath); scopes.put(scope.token, scope); return scope;
+        Scope scope = new Scope(tag, expectedPath); scopes.put(scope.token, scope);
+        ContentLanguageTrace.event("CONTENT_REQUEST_SCOPE_OPEN", "request", ContentLanguageTrace.ref("request", scope.token), "path", ContentLanguageTrace.path(expectedPath), "requested_language", tag, "source", "metadata", "job_ref", scope.traceJob, "scope_revision", Long.toString(scope.traceRevision));
+        return scope;
     }
     /** Only a module-created, allowlisted, exact read URL may carry this one-use request scope. */
     static Scope beginReadOnly(String exactUrl) {
         if (!finalReady) throw new IllegalStateException("Final request boundary unavailable");
         String url = ContentLanguageSourcePolicy.rawReadUrl(exactUrl);
         Scope scope = new Scope("", URI.create(url).getRawPath(), UUID.randomUUID().toString(), "", url);
-        scopes.put(scope.token, scope); return scope;
+        scopes.put(scope.token, scope);
+        ContentLanguageTrace.event("CONTENT_REQUEST_SCOPE_OPEN", "request", ContentLanguageTrace.ref("request", scope.token), "path", ContentLanguageTrace.path(url), "source", "authorized_read", "job_ref", scope.traceJob, "scope_revision", Long.toString(scope.traceRevision));
+        return scope;
     }
     static Bundle diagnostics() {
         Bundle b = new Bundle(); b.putBoolean("finalReady", finalReady); b.putBoolean("namespaceReady", namespaceReady);
@@ -133,10 +149,10 @@ final class ContentLanguageRequestHooks {
         for (String[] profile : new String[][]{{"u8.k","zi","Ag.c","Di.e"},{"w8.k","Gi","Hg.c","Ki.e"}}) {
             try { installFinal(loader, profile); }
             catch (ClassNotFoundException absent) { /* Only these independently audited profiles are considered. */ }
-            catch (Throwable error) { fatal(error); HostRuntime.log("CONTENT_FINAL_BOUNDARY_UNAVAILABLE", error.getClass().getSimpleName()); }
+            catch (Throwable error) { fatal(error); ContentLanguageTrace.failure("INSTALL_FINAL_BOUNDARY", error, "profile", profile[0]); HostRuntime.log("CONTENT_FINAL_BOUNDARY_UNAVAILABLE", error.getClass().getSimpleName()); }
         }
         try { installNamespace(loader); }
-        catch (Throwable error) { fatal(error); HostRuntime.log("CONTENT_CACHE_NAMESPACE_UNAVAILABLE", error.getClass().getSimpleName()); }
+        catch (Throwable error) { fatal(error); ContentLanguageTrace.failure("INSTALL_CACHE_NAMESPACE", error); HostRuntime.log("CONTENT_CACHE_NAMESPACE_UNAVAILABLE", error.getClass().getSimpleName()); }
     }
     private static final class Observation {
         final Scope scope; final String language, path;
@@ -166,10 +182,18 @@ final class ContentLanguageRequestHooks {
                 try {
                     Object candidate=q.args[0];
                     if(String.valueOf(requestUrl.get(candidate)).contains(MARKER) || hasMarker(String.valueOf(requestUrl.get(candidate)))) {
+                        traceRejected("CLIENT","MARKER_ESCAPED",context==null?null:context.scope);
                         q.setThrowable(new IllegalStateException("Internal marker escaped assembler"));return;
                     }
-                    if(context==null)return;
+                    if(context==null){
+                        if(!language.isEmpty() && "GET".equals(requestMethod.get(candidate)) && requestBody.get(candidate)==null) {
+                            String unscoped=String.valueOf(requestUrl.get(candidate));
+                            if(!"unknown".equals(ContentLanguageTrace.path(unscoped)))traceRequest("CONTENT_CLIENT_UNSCOPED",null,unscoped,"GET",false,null,"NO_SCOPE");
+                        }
+                        return;
+                    }
                     if(context.scope!=null && context.scope.closed) {
+                        traceRejected("CLIENT","SCOPE_CLOSED",context.scope);
                         q.setThrowable(new IllegalStateException("Cancelled content request")); return;
                     }
                     Object req = q.args[0];
@@ -178,7 +202,8 @@ final class ContentLanguageRequestHooks {
                         throw new IllegalStateException("Scoped request method changed");
                     if (context.scope != null && context.scope.readUrl != null) {
                         if (!sameRead(context.scope.readUrl, value)) throw new IllegalStateException("Scoped read target changed");
-                        rawObserved.incrementAndGet(); context.scope.seen=true; return;
+                        rawObserved.incrementAndGet(); context.scope.seen=true;
+                        traceRequest("CONTENT_CLIENT_REQUEST_OBSERVED",context.scope,value,"GET",false,null,"EXACT_READ"); return;
                     }
                     URI uri = new URI(value);
                     if (!context.path.equals(uri.getRawPath()) || !hasOneLanguage(uri, context.language))
@@ -189,10 +214,13 @@ final class ContentLanguageRequestHooks {
                     if (context.scope!=null && !context.scope.closed) {
                         context.scope.observedLanguage=context.language; context.scope.seen=true;
                     }
+                    traceRequest("CONTENT_CLIENT_REQUEST_OBSERVED",context.scope,value,"GET",false,null,"LANGUAGE_MATCH");
                     if (observed.get()<=6) HostRuntime.log("CONTENT_CLIENT_REQUEST_OBSERVED",
                         "language="+context.language+" method=GET path=/v1/catalog/{storefront}/{resource} server_content_unverified=true");
                 } catch (Throwable error) {
                     fatal(error);rejected.incrementAndGet();
+                    ContentLanguageTrace.failure("CLIENT_BOUNDARY",error,"request",context==null?"none":ContentLanguageTrace.ref("request",context.scope==null?null:context.scope.token),
+                        "scope_revision",Long.toString(context==null||context.scope==null?-1:context.scope.traceRevision),"job_ref",context==null||context.scope==null?"none":context.scope.traceJob);
                     if(context!=null)q.setThrowable(new IllegalStateException("Scoped client request rejected"));
                 }
             }
@@ -200,6 +228,7 @@ final class ContentLanguageRequestHooks {
         XposedBridge.hookMethod(assembler, new XC_MethodHook() {
             protected void beforeHookedMethod(MethodHookParam q) {
                 q.setObjectExtra("am.previousObservation",observing.get());
+                q.setObjectExtra("am.traceStarted",Long.valueOf(System.nanoTime()));
                 observing.remove();
                 boolean moduleRequest=false;
                 try {
@@ -207,12 +236,14 @@ final class ContentLanguageRequestHooks {
                     Object token = original == null ? null : original.get(MARKER);
                     moduleRequest=token!=null;
                     Scope scope = token instanceof String ? scopes.get((String)token) : null;
+                    q.setObjectExtra("am.traceScope",scope);
                     Map<Object,Object> clean = new LinkedHashMap<>();
                     if (original != null) clean.putAll(original);
                     clean.remove(MARKER);
                     if (token != null) q.args[4] = clean;
                     String full = Boolean.TRUE.equals(q.args[2]) ? (String)q.args[0] : (String)base.get(q.thisObject)+(String)q.args[0];
                     moduleRequest |= full != null && full.contains(MARKER);
+                    if(moduleRequest)traceRequest("CONTENT_ASSEMBLER_INPUT",scope,full,(String)q.args[1],q.args[5]!=null,clean,"SCOPED_INPUT");
                     if(hasMarker(full)) {
                         moduleRequest=true;
                         URI marked = new URI(full);
@@ -221,13 +252,17 @@ final class ContentLanguageRequestHooks {
                         Scope read = rawToken == null ? null : scopes.get(rawToken);
                         if (read == null || read.closed || read.readUrl == null || token != null || !clean.isEmpty()
                             || !"GET".equals(q.args[1]) || q.args[5] != null || !sameReadAfterRemovingMarker(read.readUrl, marked, markedParams)) {
+                            traceRejected("ASSEMBLER","READ_SCOPE_MISMATCH",read);
                             q.setThrowable(new IllegalStateException("Scoped read request rejected")); return;
                         }
                         // Only the module nonce is removed. Headers and host authorization are untouched.
                         q.args[0]=read.readUrl; q.args[2]=true; q.args[4]=new LinkedHashMap<>();
-                        observing.set(new Observation(read,"",read.path)); prepared.incrementAndGet(); return;
+                        observing.set(new Observation(read,"",read.path)); prepared.incrementAndGet();
+                        q.setObjectExtra("am.traceScope",read);
+                        traceRequest("CONTENT_ASSEMBLER_PREPARED",read,read.readUrl,"GET",false,null,"EXACT_READ"); return;
                     }
                     if (token != null && (scope == null || scope.closed)) {
+                        traceRejected("ASSEMBLER","SCOPE_MISSING_OR_CLOSED",scope);
                         q.setThrowable(new IllegalStateException("Cancelled content request")); return;
                     }
                     String chosen = scope == null ? "" : scope.language;
@@ -235,21 +270,29 @@ final class ContentLanguageRequestHooks {
                     ContentLanguageRequestPolicy.Rewrite rewritten = q.args[5]==null
                         ? ContentLanguageRequestPolicy.rewrite(full,(String)q.args[1],clean,chosen) : null;
                     if (rewritten==null || (scope!=null && !scope.path.isEmpty() && !scope.path.equals(new URI(full).getRawPath()))) {
+                        traceRejected("ASSEMBLER","TARGET_NOT_ALLOWLISTED",scope);
                         if (scope!=null) q.setThrowable(new IllegalStateException("Scoped request target rejected"));
                         return;
                     }
                     if(!scope.storefront.isEmpty() && !scope.storefront.equals(storefrontFrom(full))) {
+                        traceRejected("ASSEMBLER","STOREFRONT_CHANGED",scope);
                         q.setThrowable(new IllegalStateException("Scoped request storefront changed"));return;
                     }
                     q.args[0]=rewritten.url; q.args[2]=true; q.args[4]=new LinkedHashMap<>(rewritten.query);
                     observing.set(new Observation(scope,chosen,new URI(rewritten.url).getRawPath()));
                     prepared.incrementAndGet();
+                    traceRequest("CONTENT_ASSEMBLER_PREPARED",scope,rewritten.url,"GET",false,rewritten.query,"LANGUAGE_REWRITTEN");
                 } catch (Throwable error) {
                     fatal(error); rejected.incrementAndGet();
+                    if(moduleRequest){Scope failed=(Scope)q.getObjectExtra("am.traceScope");ContentLanguageTrace.failure("ASSEMBLER_BOUNDARY",error,
+                        "request",failed==null?"none":ContentLanguageTrace.ref("request",failed.token),"scope_revision",Long.toString(failed==null?-1:failed.traceRevision),"job_ref",failed==null?"none":failed.traceJob);}
                     if(moduleRequest)q.setThrowable(new IllegalStateException("Scoped content request rejected"));
                 }
             }
             protected void afterHookedMethod(MethodHookParam q) {
+                Scope traced=(Scope)q.getObjectExtra("am.traceScope");
+                Object started=q.getObjectExtra("am.traceStarted");
+                if(traced!=null)ContentLanguageTrace.event("CONTENT_ASSEMBLER_RETURNED", "request",ContentLanguageTrace.ref("request",traced.token),"reason",q.hasThrowable()?"HOST_THROWABLE":"RETURNED", "observed",Boolean.toString(traced.seen),"scope_revision",Long.toString(traced.traceRevision),"job_ref",traced.traceJob,"duration_ms",Long.toString(started instanceof Long?java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-((Long)started).longValue()):0));
                 Observation previous=(Observation)q.getObjectExtra("am.previousObservation");
                 if (previous==null) observing.remove(); else observing.set(previous);
             }
@@ -327,10 +370,11 @@ final class ContentLanguageRequestHooks {
                     // including initialization, missing identity, unsupported storefront and errors.
                     if(!ready){
                         selection=nonce==null?commandSelection(q.thisObject,false,""):scope;
+                        ContentLanguageTrace.event("CONTENT_NAMESPACE_SKIPPED", "reason", "BOUNDARY_NOT_READY", "final_ready",Boolean.toString(finalReady),"audited",Boolean.toString(ContentLanguageRuntime.isAuditedHost()));
                         if(selection!=null && selection!=AUTO)q.setThrowable(new IllegalStateException("Scoped content boundary unavailable"));
                         return;
                     }
-                    if(nonce!=null && (scope==null || scope.closed))return;
+                    if(nonce!=null && (scope==null || scope.closed)){ContentLanguageTrace.event("CONTENT_NAMESPACE_SKIPPED","reason","SCOPE_MISSING_OR_CLOSED");return;}
                     if(nonce!=null)selection=scope;
                     Object object=target.invoke(q.thisObject);
                     String commandPath=(String)path.invoke(q.thisObject),commandUrl=(String)url.invoke(q.thisObject),
@@ -340,17 +384,20 @@ final class ContentLanguageRequestHooks {
                         commandHref,commandPath,commandUrl,original);
                     selection=nonce==null?commandSelection(q.thisObject,eligible,eligible?explicitStorefront(commandPath,commandHref,commandUrl):""):scope;
                     if(scope==null)scope=selection;
-                    if(scope==AUTO || scope.language.isEmpty())return;
-                    if(scope.closed || !eligible){q.setThrowable(new IllegalStateException("Scoped content command changed"));return;}
+                    if(scope==AUTO || scope.language.isEmpty()){ContentLanguageTrace.event("CONTENT_NAMESPACE_SKIPPED","reason","FROZEN_AUTO","eligible",Boolean.toString(eligible));return;}
+                    if(scope.closed || !eligible){traceRejected("NAMESPACE","COMMAND_CHANGED",scope);q.setThrowable(new IllegalStateException("Scoped content command changed"));return;}
                     String explicit=explicitStorefront(commandPath,commandHref,commandUrl);
                     if(!scope.storefront.isEmpty() && !explicit.isEmpty() && !scope.storefront.equals(explicit)) {
+                        traceRejected("NAMESPACE","STOREFRONT_CHANGED",scope);
                         q.setThrowable(new IllegalStateException("Scoped content command storefront changed"));return;
                     }
                     Map<String,String> localized=ContentLanguageRequestPolicy.namespace(original,scope.language);
-                    if(localized==null){q.setThrowable(new IllegalStateException("Scoped content parameters changed"));return;}
+                    if(localized==null){traceRejected("NAMESPACE","PARAMETERS_CHANGED",scope);q.setThrowable(new IllegalStateException("Scoped content parameters changed"));return;}
                     localized.put(MARKER,scope.token);q.setResult(localized);namespaces.incrementAndGet();
+                    ContentLanguageTrace.event("CONTENT_NAMESPACE_APPLIED","request",ContentLanguageTrace.ref("request",scope.token),"requested_language",scope.language,"scope_revision",Long.toString(scope.traceRevision),"job_ref",scope.traceJob,"query_count",Integer.toString(localized.size()));
                 }catch(Throwable error){
                     fatal(error);rejected.incrementAndGet();
+                    ContentLanguageTrace.failure("CACHE_NAMESPACE",error,"scope_revision",Long.toString(selection==null?-1:selection.traceRevision),"job_ref",selection==null?"none":selection.traceJob);
                     if(selection==null)selection=commandSelection(q.thisObject,false,"");
                     if(selection!=AUTO)q.setThrowable(new IllegalStateException("Scoped content command rejected"));
                 }
@@ -358,6 +405,47 @@ final class ContentLanguageRequestHooks {
         });
         namespaceReady=true;
         HostRuntime.log("CONTENT_CACHE_NAMESPACE_INSTALLED","getter used by repository cache key; raw command fields preserved; hits=0");
+    }
+    private static void traceRejected(String stage,String reason,Scope scope) {
+        ContentLanguageTrace.event("CONTENT_REQUEST_REJECTED","stage",stage,"reason",reason,"request",scope==null?"none":ContentLanguageTrace.ref("request",scope.token),
+            "scope_revision",Long.toString(scope==null?-1:scope.traceRevision),"job_ref",scope==null?"none":scope.traceJob);
+    }
+    /** Observe only allowed language parameters; never stringify request objects or bodies. */
+    private static void traceRequest(String event,Scope scope,String url,String method,boolean body,Map<?,?> parameters,String reason) {
+        try {
+            if(url==null || url.length()>8192)return;
+            URI uri=new URI(url);
+            String prior="",lyrics="",script="";int lCount=0,queryCount=0;boolean marker=false;
+            String query=uri.getRawQuery();
+            if(query!=null)for(String part:query.split("&",129)) {
+                queryCount++;int at=part.indexOf('=');
+                String rawKey=at<0?part:part.substring(0,at);
+                if(rawKey.length()>96)continue;
+                String name=URLDecoder.decode(rawKey,"UTF-8");
+                if(MARKER.equals(name)){marker=true;continue;}
+                if(!name.equals("l")&&!name.equals("l[lyrics]")&&!name.equals("l[script]"))continue;
+                String raw=at<0?"":part.substring(at+1);
+                String value=raw.length()>192?"invalid":URLDecoder.decode(raw,"UTF-8");
+                if(name.equals("l")){lCount++;prior=prior.isEmpty()?value:prior+","+value;}
+                else if(name.equals("l[lyrics]"))lyrics=value;
+                else script=value;
+            }
+            String current=prior;
+            if(parameters!=null) {
+                queryCount+=parameters.size();marker|=parameters.containsKey(MARKER);
+                if(parameters.containsKey("l")){lCount++;Object value=parameters.get("l");current=value instanceof String?(String)value:"invalid";}
+            }
+            String resource="none",path=uri.getRawPath();String[] parts=path==null?new String[0]:path.split("/");
+            if(parts.length>=6&&parts[1].equals("v1")&&parts[2].equals("catalog")
+                &&Arrays.asList("songs","albums","artists","playlists").contains(parts[4]))
+                resource=ContentLanguageTrace.ref("resource",parts[4]+":"+parts[5]);
+            ContentLanguageTrace.event(event,"request",scope==null?"none":ContentLanguageTrace.ref("request",scope.token),
+                "resource",resource,"path",ContentLanguageTrace.path(url),"method",method,"body",Boolean.toString(body),
+                "scope_revision",Long.toString(scope==null?policyRevision:scope.traceRevision),"job_ref",scope==null?"none":scope.traceJob,
+                "requested_language",scope==null?language:scope.language,"prior_language",prior,"final_language",current,
+                "lyrics_language",lyrics,"script_language",script,"l_count",Integer.toString(lCount),"query_count",Integer.toString(queryCount),
+                "marker",Boolean.toString(marker),"reason",reason,"observed",Boolean.toString(event.startsWith("CONTENT_CLIENT_")),"server_verified","false");
+        } catch(Exception ignored) { /* Observing diagnostics must not reject a host request. */ }
     }
     private static void fatal(Throwable error) {
         if(error instanceof VirtualMachineError || error instanceof ThreadDeath)throw (Error)error;

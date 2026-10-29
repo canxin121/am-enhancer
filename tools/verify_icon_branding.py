@@ -12,7 +12,7 @@ assert not (root/'app/src/main/res/drawable/app_icon.xml').exists(),'Old AM mono
 for path in ('docs/assets/am-enhancer-icon.png','docs/assets/am-enhancer-icon-large.png','docs/assets/am-enhancer-favicon.png','.github/branding/social-preview.png'):
  assert (root/path).is_file(),path
 assert 'docs/assets/am-enhancer-icon.png' in (root/'README.md').read_text()
-bt=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'))/'build-tools/34.0.0'
+bt=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'))/'build-tools'/os.environ.get('AMHIFI_BUILD_TOOLS_VERSION','34.0.0')
 badge=subprocess.check_output([str(bt/'aapt'),'dump','badging',str(apk)],text=True)
 assert "name='cn.cxits.amenhancer'" in badge and "versionName='0.1.0'" in badge and "versionCode='4008'" in badge
 assert "application: label='AM Enhancer' icon='res/mipmap-anydpi-v26/ic_launcher.xml'" in badge

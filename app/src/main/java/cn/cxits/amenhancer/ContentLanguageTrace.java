@@ -1,0 +1,199 @@
+package cn.cxits.amenhancer;
+
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+/** Bounded diagnostics through the existing host log sink; no content or credentials. */
+final class ContentLanguageTrace {
+    private static final Object lock = new Object();
+    private static final long WINDOW = TimeUnit.SECONDS.toNanos(5);
+    private static final int EVENT_LIMIT = 32, GLOBAL_LIMIT = 160, MAX_EVENTS = 96;
+    private static final byte[] key = new byte[32];
+    private static final String session;
+    private static final Map<String,Counter> counters = new LinkedHashMap<>();
+    private static final Map<String,String> references = new LinkedHashMap<>(128,0.75f,true);
+    private static final ArrayBlockingQueue<Record> output = new ArrayBlockingQueue<>(256);
+    private static final AtomicLong delivered = new AtomicLong(), sinkFailures = new AtomicLong(), queueDropped = new AtomicLong(), pendingQueueDrops = new AtomicLong();
+    private static final class Record { final String event, detail; Record(String event,String detail){this.event=event;this.detail=detail;} }
+    private static final Set<String> tokens = set("stage","reason","state","action","scope","source","outcome","type","field","profile","method","cause","root_cause","owner","selection");
+    private static final Set<String> numbers = set("revision","epoch","display_epoch","scope_revision","account_generation","duration_ms","count","total","loaded","conflicts","scanned","processed","verified","responses","gaps","bytes","quota","attempt","phase","page","offset","limit","http_status","l_count","query_count","changed_mask","baseline_mask","status_code","native_selections","translation_count","script_count","pronunciation_count");
+    private static final Set<String> flags = set("ready","audited","permitted","current","complete","force","wifi_only","network","network_required","network_allowed","observed","cache_hit","downloaded","preserved","identity_match","baseline_match","changed","marker","body","eligible","closed","namespace_ready","final_ready","translation_available","script_available","pronunciation_available","visual_verified","server_verified","offline");
+    private static final Set<String> languages = set("language","requested_language","negotiated_language","actual_language","prior_language","final_language","lyrics_language","script_language");
+    private static final Set<String> refs = set("request","resource","job_ref","cursor","model");
+    private static long revision=-1,epoch,displayEpoch,windowStart=System.nanoTime(),seen,emitted,suppressed;
+    private static int windowEmitted;
+    private static String selectedLanguage="original",job="none";
+    private static boolean timerStarted;
+    static {
+        SecureRandom random=new SecureRandom();random.nextBytes(key);
+        byte[] nonce=new byte[8];random.nextBytes(nonce);session=hex(nonce,nonce.length);
+    }
+    private ContentLanguageTrace() {}
+    private static Set<String> set(String... values){return Collections.unmodifiableSet(new HashSet<>(Arrays.asList(values)));}
+    private static final class Counter {long seen,emitted,suppressed,pending;int window;}
+
+    /** Unknown fields are discarded. Invalid values become fixed markers. */
+    static void event(String name,String... fields){
+        try{
+            if(name==null||!name.matches("CONTENT_[A-Z0-9_]{1,48}"))return;
+            String detail;
+            synchronized(lock){
+                startTimer();long now=System.nanoTime();if(now-windowStart>=WINDOW)resetWindow(now);
+                Counter c=counters.get(name);
+                if(c==null){if(counters.size()>=MAX_EVENTS){suppressed++;return;}c=new Counter();counters.put(name,c);}
+                c.seen++;seen++;
+                if(c.window>=EVENT_LIMIT||windowEmitted>=GLOBAL_LIMIT){c.suppressed++;c.pending++;suppressed++;return;}
+                c.window++;c.emitted++;emitted++;windowEmitted++;
+                StringBuilder text=new StringBuilder(prefix());
+                for(int i=0;fields!=null&&i+1<fields.length&&i<48;i+=2){
+                    String value=field(fields[i],fields[i+1]);
+                    if(value!=null){
+                        if(text.length()+fields[i].length()+value.length()+2>2048){text.append(" fields_truncated=true");break;}
+                        text.append(' ').append(fields[i]).append('=').append(value);
+                    }
+                }
+                detail=text.toString();
+            }
+            publish(name,detail);
+        }catch(Exception ignored){/* Logging never changes a host operation. */}
+    }
+    static void failure(String stage,Throwable error,String... fields){
+        try {
+        Throwable root=error;
+        for(int i=0;i<5&&root!=null&&root.getCause()!=null&&root.getCause()!=root;i++)root=root.getCause();
+        ArrayList<String> values=new ArrayList<>(Arrays.asList("stage",stage,"cause",error==null?"Unknown":error.getClass().getSimpleName(),"root_cause",root==null?"Unknown":root.getClass().getSimpleName()));
+        if(root!=null){
+            StringBuilder at=new StringBuilder();StackTraceElement[] frames=root.getStackTrace();
+            for(int i=0;i<Math.min(frames.length,4);i++){if(i!=0)at.append('>');at.append(frames[i].getClassName()).append('.').append(frames[i].getMethodName()).append(':').append(frames[i].getLineNumber());}
+            values.add("at");values.add(at.toString());
+        }
+        if(fields!=null)values.addAll(Arrays.asList(fields));
+        event("CONTENT_TRACE_FAILURE",values.toArray(new String[0]));
+        } catch(Exception ignored) { event("CONTENT_TRACE_FAILURE","stage",stage,"cause","DIAGNOSTIC_FAILURE"); }
+    }
+    static void policy(long nextRevision,long nextEpoch,long nextDisplayEpoch,String language){
+        flush();
+        synchronized(lock){revision=nextRevision;epoch=nextEpoch;displayEpoch=nextDisplayEpoch;selectedLanguage=tag(language);job="none";resetWindow(System.nanoTime());}
+        event("CONTENT_POLICY_OBSERVED","language",language);
+    }
+    static void job(String jobId,long nextEpoch){
+        flush();
+        synchronized(lock){job=ref("job",jobId);epoch=nextEpoch;resetWindow(System.nanoTime());}
+        event("CONTENT_JOB_CONTEXT","job_ref",ref("job",jobId));
+    }
+    /** A new random HMAC key per injected process prevents persistent ID correlation. */
+    static String ref(String kind,String identity){
+        if(identity==null||identity.isEmpty())return "none";
+        try{
+            if(kind==null||!kind.matches("[A-Za-z_]{1,24}")||identity.length()>4096)return "unavailable";
+            String input=kind+"\n"+identity;
+            synchronized(lock){String cached=references.get(input);if(cached!=null)return cached;}
+            Mac mac=Mac.getInstance("HmacSHA256");mac.init(new SecretKeySpec(key,"HmacSHA256"));
+            String hashed=hex(mac.doFinal(input.getBytes(StandardCharsets.UTF_8)),12);
+            synchronized(lock){if(references.size()>=512)references.remove(references.keySet().iterator().next());references.put(input,hashed);}
+            return hashed;
+        }catch(Exception ignored){return "unavailable";}
+    }
+    /** Only fixed route components survive. IDs, query strings and unknown paths never do. */
+    static String path(String rawUrl){
+        try{
+            if(rawUrl==null||rawUrl.length()>8192)return "unknown";
+            String p=new URI(rawUrl).getRawPath();if(p==null)return "unknown";
+            if(p.equals("/v1/me/storefront"))return p;
+            if(p.matches("/v1/storefronts(?:/[a-zA-Z]{2})?"))return "/v1/storefronts/{storefront}";
+            String[] parts=p.split("/");
+            if(parts.length>=5&&parts[1].equals("v1")&&parts[2].equals("catalog")&&parts[3].matches("[a-zA-Z]{2}")){
+                String type=parts[4];
+                if(set("songs","albums","artists","playlists").contains(type)){
+                    if(parts.length==5)return "/v1/catalog/{storefront}/"+type;
+                    if(parts.length==6)return "/v1/catalog/{storefront}/"+type+"/{resource}";
+                    if(parts.length==7&&set("tracks","albums","artists","songs","equivalents","syllable-lyrics","lyrics").contains(parts[6]))
+                        return "/v1/catalog/{storefront}/"+type+"/{resource}/"+parts[6];
+                }
+                if(parts.length==5&&set("search","charts","recommendations").contains(type))return "/v1/catalog/{storefront}/"+type;
+            }
+            if(parts.length>=5&&parts[1].equals("v1")&&parts[2].equals("me")&&parts[3].equals("library")&&set("songs","albums","artists","playlists").contains(parts[4])){
+                if(parts.length==5)return "/v1/me/library/"+parts[4];
+                if(parts.length==6)return "/v1/me/library/"+parts[4]+"/{resource}";
+                if(parts.length==7&&parts[6].equals("tracks"))return "/v1/me/library/"+parts[4]+"/{resource}/tracks";
+            }
+        }catch(Exception ignored){}
+        return "unknown";
+    }
+    static String currentJobRef(){synchronized(lock){return job;}}
+    static String snapshot(){synchronized(lock){return prefix()+" seen="+seen+" accepted="+emitted+" delivered="+delivered.get()+" suppressed="+suppressed+" queue_dropped="+queueDropped.get()+" sink_failures="+sinkFailures.get()+" event_types="+counters.size();}}
+    static void flush(){
+        ArrayList<String> summaries=new ArrayList<>();
+        synchronized(lock){
+            StringBuilder drops=new StringBuilder();
+            for(Map.Entry<String,Counter> e:counters.entrySet()){
+                if(e.getValue().pending==0)continue;
+                if(drops.length()>1600){summaries.add(prefix()+" suppressed_by_event="+drops);drops.setLength(0);}
+                if(drops.length()!=0)drops.append(',');
+                drops.append(e.getKey()).append(':').append(e.getValue().pending);e.getValue().pending=0;
+            }
+            if(drops.length()!=0)summaries.add(prefix()+" suppressed_by_event="+drops);
+            long lost=pendingQueueDrops.getAndSet(0);
+            if(lost>0)summaries.add(prefix()+" queue_dropped="+lost+" sink_failures="+sinkFailures.get());
+        }
+        for(String detail:summaries)publish("CONTENT_TRACE_SUPPRESSED",detail);
+    }
+    private static void publish(String event,String detail){
+        if(!output.offer(new Record(event,detail))){queueDropped.incrementAndGet();pendingQueueDrops.incrementAndGet();}
+    }
+    private static void startTimer(){
+        if(timerStarted)return;timerStarted=true;
+        Thread writer=new Thread(()->{
+            long lastSummary=System.nanoTime();
+            while(true){
+                try{
+                    Record record=output.poll(10,TimeUnit.SECONDS);
+                    if(record!=null)try{HostRuntime.log(record.event,record.detail);delivered.incrementAndGet();}catch(Exception ignored){sinkFailures.incrementAndGet();}
+                    long now=System.nanoTime();if(now-lastSummary>=TimeUnit.SECONDS.toNanos(10)){lastSummary=now;flush();}
+                }catch(InterruptedException stopped){Thread.currentThread().interrupt();return;}
+                catch(Exception ignored){sinkFailures.incrementAndGet();}
+            }
+        },"AMEnhancer-language-trace");
+        writer.setDaemon(true);writer.start();
+    }
+    private static void resetWindow(long now){windowStart=now;windowEmitted=0;for(Counter c:counters.values())c.window=0;}
+    private static String prefix(){return "session="+session+" revision="+revision+" policy_epoch="+epoch+" display_epoch="+displayEpoch+" job="+job+" selected_language="+selectedLanguage;}
+    private static String field(String name,String value){
+        if(name==null)return null;String text=value==null?"":value;
+        if(text.length()>600)return "redacted";
+        if(numbers.contains(name))return text.matches("-?[0-9]{1,20}")?text:"invalid";
+        if(flags.contains(name))return text.equals("true")||text.equals("false")?text:"invalid";
+        if(tokens.contains(name))return text.matches("[A-Za-z0-9_.-]{1,96}")?text:"redacted";
+        if(name.equals("lyrics_language")||name.equals("script_language"))return tags(text);
+        if(text.isEmpty()) {
+            if(name.equals("actual_language"))return "unknown";
+            if(name.equals("prior_language")||name.equals("final_language"))return "absent";
+            if(name.equals("negotiated_language"))return "unavailable";
+            if(name.equals("requested_language"))return "unspecified";
+        }
+        if(languages.contains(name))return tag(text);
+        if(refs.contains(name))return text.matches("[a-f0-9]{24}|none|unavailable")?text:"redacted";
+        if(name.equals("path"))return text.equals("unknown")||text.equals("/v1/me/storefront")||text.matches("/v1/(?:catalog/\\{storefront\\}|me/library|storefronts)(?:/(?:songs|albums|artists|playlists|search|charts|recommendations|tracks|equivalents|syllable-lyrics|lyrics|\\{resource\\}|\\{storefront\\}))*")?text:"redacted";
+        if(name.equals("at"))return text.length()<=600&&text.matches("[A-Za-z0-9_.$:<>-]+")?text:"redacted";
+        return null;
+    }
+    private static String tags(String value){
+        if(value.isEmpty())return "absent";String[] parts=value.split(",",-1);if(parts.length>8)return "invalid";
+        StringBuilder out=new StringBuilder();for(String part:parts){String normalized=tag(part);if(normalized.equals("invalid")||normalized.equals("original"))return "invalid";if(out.length()!=0)out.append(',');out.append(normalized);}return out.toString();
+    }
+    private static String tag(String value){
+        if(value==null||value.isEmpty())return "original";
+        if(value.equals("lyrics-only"))return value;
+        return value.length()<=48&&value.matches("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,5}")?value:"invalid";
+    }
+    private static String hex(byte[] data,int bytes){
+        char[] digits="0123456789abcdef".toCharArray(),out=new char[bytes*2];
+        for(int i=0;i<bytes;i++){out[i*2]=digits[(data[i]>>>4)&15];out[i*2+1]=digits[data[i]&15];}return new String(out);
+    }
+}

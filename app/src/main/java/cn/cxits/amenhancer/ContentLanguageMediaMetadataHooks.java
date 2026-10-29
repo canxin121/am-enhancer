@@ -106,6 +106,7 @@ final class ContentLanguageMediaMetadataHooks {
             catch (Throwable failure) { failure("queue_contract", failure); }
             try { installRefresh(loader, helperName.equals("O") ? "P" : "Q", controller, queue); }
             catch (Throwable failure) { failure("refresh_contract", failure); }
+            ContentLanguageTrace.event("CONTENT_METADATA_CONTRACT","stage","installed","profile",helperName,"ready","true","visual_verified","false");
             HostRuntime.log("CONTENT_METADATA_INSTALLED", "boundary=player_queue_to_media3 actual_host_acceptance=false");
         } catch (Throwable failure) { failure("install", failure); }
     }
@@ -122,19 +123,20 @@ final class ContentLanguageMediaMetadataHooks {
             }
             @Override protected void afterHookedMethod(MethodHookParam param) {
                 ContentLanguageDisplayHooks.leaveOriginalValues();
-                if (!ContentLanguageRuntime.isAuditedHost() || !ContentLanguageMetadataProvenance.ready()
-                        || param.hasThrowable() || param.getResult() == null) return;
+                if (!ContentLanguageRuntime.isAuditedHost()) {traceGuard("unaudited_host",null);return;}
+                if (!ContentLanguageMetadataProvenance.ready()) {traceGuard("provenance_unavailable",null);return;}
+                if (param.hasThrowable() || param.getResult()==null) {traceGuard("host_error_or_empty_result",null);return;}
                 try {
                     Object before = param.getObjectExtra(BEFORE);
                     Identity now = identity(param.args[1]);
-                    if (!(before instanceof Identity) || !before.equals(now)) return;
+                    if (!(before instanceof Identity) || !before.equals(now)) {traceGuard("identity_changed_around_host",now);return;}
                     Object raw = param.getResult();
-                    if (!now.sameDisplayIdentity(identity((Bundle) metadataExtras.get(raw)))) return;
+                    if (!now.sameDisplayIdentity(identity((Bundle) metadataExtras.get(raw)))) {traceGuard("host_metadata_identity_mismatch",now);return;}
                     CharSequence[] originals = labels(raw);
                     long epoch = ContentLanguageRuntime.projectionGeneration();
                     String[] values = ContentLanguageRuntime.lookupDisplayFields("songs", now.catalog, now.source,
                         text(originals[0]), text(originals[1]), text(originals[2]));
-                    if (epoch != ContentLanguageRuntime.projectionGeneration() || !now.equals(identity(param.args[1]))) return;
+                    if (epoch != ContentLanguageRuntime.projectionGeneration() || !now.equals(identity(param.args[1]))) {traceGuard("identity_or_policy_changed_after_lookup",now);return;}
                     Object copy = copyProjected(raw, values, now, originals, epoch);
                     if (copy != raw) { param.setResult(copy); projected.incrementAndGet(); }
                 } catch (Throwable failure) { failure("project", failure); }
@@ -152,7 +154,11 @@ final class ContentLanguageMediaMetadataHooks {
                     Object raw = restore(param.args[0], data);
                     if (data.currentRun() && data.generation == ContentLanguageRuntime.projectionGeneration())
                         param.setObjectExtra(BEFORE, data);
-                    if (raw != param.args[0]) { param.args[0] = raw; restored.incrementAndGet(); }
+                    if (raw != param.args[0]) {
+                        param.args[0] = raw; restored.incrementAndGet();
+                        ContentLanguageTrace.event("CONTENT_METADATA_RESTORE","stage","raw_conversion","resource",ContentLanguageTrace.ref("resource","songs:"+data.catalog),
+                            "current",Boolean.toString(data.currentRun()),"display_epoch",Long.toString(data.generation));
+                    }
                 } catch (Throwable failure) { failure("restore", failure); }
             }
             @Override protected void afterHookedMethod(MethodHookParam param) {
@@ -188,12 +194,14 @@ final class ContentLanguageMediaMetadataHooks {
     }
 
     private static Object copyProjected(Object metadata, String[] values, Identity id, CharSequence[] originals, long epoch) throws Exception {
-        if (Arrays.equals(strings(originals), values)) return metadata;
-        if (!ContentLanguageMetadataProvenance.ready()) return metadata;
+        if (Arrays.equals(strings(originals), values)) {
+            ContentLanguageTrace.event("CONTENT_METADATA_LOOKUP","resource",traceResource(id),"changed_mask","0","reason","unchanged_or_unavailable");return metadata;
+        }
+        if (!ContentLanguageMetadataProvenance.ready()) {traceGuard("provenance_unavailable",id);return metadata;}
         ContentLanguageMetadataProvenance.Data data = new ContentLanguageMetadataProvenance.Data(id.queue, id.catalog, id.pid,
             id.source, epoch, strings(originals), values);
         String sealed = ContentLanguageMetadataProvenance.seal(data);
-        if (sealed == null || epoch != ContentLanguageRuntime.projectionGeneration()) return metadata;
+        if (sealed == null || epoch != ContentLanguageRuntime.projectionGeneration()) {traceGuard(sealed==null?"provenance_seal_failed":"policy_changed_after_seal",id);return metadata;}
         Object builder = metadataBuilder.invoke(metadata);
         builderTitle.set(builder, values[0]); builderArtist.set(builder, values[1]); builderAlbum.set(builder, values[2]);
         Bundle extras = new Bundle((Bundle) metadataExtras.get(metadata));
@@ -202,7 +210,10 @@ final class ContentLanguageMediaMetadataHooks {
         // account value, credentials, or custom labels.
         extras.putString(ContentLanguageMetadataProvenance.EXTRA, sealed);
         builderExtras.set(builder, extras);
-        return metadataConstructor.newInstance(builder);
+        Object copy=metadataConstructor.newInstance(builder);
+        ContentLanguageTrace.event("CONTENT_METADATA_LOOKUP","resource",traceResource(id),"changed_mask",Integer.toString(changedMask(strings(originals),values)),
+            "stage","projected_copy","identity_match","true","visual_verified","false");
+        return copy;
     }
 
     private static CharSequence[] labels(Object metadata) throws Exception {
@@ -295,6 +306,7 @@ final class ContentLanguageMediaMetadataHooks {
                     Object item = buildMedia.invoke(builder);
                     param.setResult(copyRow.newInstance(item, rowType.getInt(originalRow)));
                     queueReads.incrementAndGet();
+                    ContentLanguageTrace.event("CONTENT_METADATA_QUEUE","stage","row_projected","changed","true","visual_verified","false");
                 } catch (Throwable failure) { failure("queue_read", failure); }
             }
         });
@@ -302,19 +314,19 @@ final class ContentLanguageMediaMetadataHooks {
 
     private static Object projectExisting(Object metadata) throws Exception {
         Identity id = identity((Bundle) metadataExtras.get(metadata));
-        if (id == null || !ContentLanguageMetadataProvenance.ready()) return metadata;
+        if (id == null || !ContentLanguageMetadataProvenance.ready()) {traceGuard(id==null?"existing_identity_missing":"provenance_unavailable",id);return metadata;}
         ContentLanguageMetadataProvenance.Data data = proof(metadata);
         Object raw = data == null ? metadata : restore(metadata, data);
         CharSequence[] originals = labels(raw);
         String source = data == null ? id.source : data.source;
         // A PID-less object without signed provenance does not preserve whether
         // it originated as catalog or cloud-library content; do not invent that.
-        if (data == null && source == null) return metadata;
+        if (data == null && source == null) {traceGuard("pidless_source_unverified",id);return metadata;}
         long epoch = ContentLanguageRuntime.projectionGeneration();
         String[] values = ContentLanguageRuntime.lookupDisplayFields("songs", id.catalog, source,
             text(originals[0]), text(originals[1]), text(originals[2]));
         if (epoch != ContentLanguageRuntime.projectionGeneration()
-                || !id.sameDisplayIdentity(identity((Bundle) metadataExtras.get(metadata)))) return metadata;
+                || !id.sameDisplayIdentity(identity((Bundle) metadataExtras.get(metadata)))) {traceGuard("existing_identity_or_policy_changed",id);return metadata;}
         Identity origin = new Identity(id.queue, id.catalog, id.pid, source);
         return copyProjected(raw, values, origin, originals, epoch);
     }
@@ -327,6 +339,7 @@ final class ContentLanguageMediaMetadataHooks {
             }
             if (adapters.size() >= 16) adapters.remove(0);
             adapters.add(new WeakReference<>(adapter));
+            ContentLanguageTrace.event("CONTENT_METADATA_CAPTURE","source","queue_adapter","count",Integer.toString(adapters.size()));
         }
     }
 
@@ -336,17 +349,18 @@ final class ContentLanguageMediaMetadataHooks {
         synchronized (adapters) {
             for (WeakReference<Object> reference : adapters) { Object value = reference.get(); if (value != null) snapshot.add(value); }
         }
-        if (snapshot.isEmpty()) { adaptersRefreshPosted.set(false); return 0; }
+        if (snapshot.isEmpty()) { adaptersRefreshPosted.set(false);ContentLanguageTrace.event("CONTENT_METADATA_QUEUE","stage","refresh_skipped","reason","no_observed_adapters");return 0; }
         boolean accepted = new Handler(Looper.getMainLooper()).post(() -> {
             try {
                 if (!ContentLanguageRuntime.isAuditedHost()) return;
                 for (Object adapter : snapshot) {
-                    try { adapterNotify.invoke(adapter); queueRebinds.incrementAndGet(); }
+                    try { adapterNotify.invoke(adapter); queueRebinds.incrementAndGet();ContentLanguageTrace.event("CONTENT_METADATA_QUEUE","stage","adapter_notified","visual_verified","false"); }
                     catch (Throwable failure) { failure("queue_rebind", failure); }
                 }
             } finally { adaptersRefreshPosted.set(false); }
         });
         if (!accepted) adaptersRefreshPosted.set(false);
+        ContentLanguageTrace.event("CONTENT_METADATA_QUEUE","stage",accepted?"refresh_posted":"refresh_rejected","count",Integer.toString(snapshot.size()),"visual_verified","false");
         return accepted ? snapshot.size() : 0;
     }
 
@@ -367,6 +381,7 @@ final class ContentLanguageMediaMetadataHooks {
                     for (int i = managers.size() - 1; i >= 0; i--) if (managers.get(i).get() == null) managers.remove(i);
                     if (managers.size() >= 4) managers.remove(0);
                     managers.add(new WeakReference<>(param.thisObject));
+                    ContentLanguageTrace.event("CONTENT_METADATA_CAPTURE","source","host_metadata_manager","count",Integer.toString(managers.size()));
                 }
             }
         });
@@ -389,17 +404,19 @@ final class ContentLanguageMediaMetadataHooks {
         return null;
     }
     private static boolean current(RefreshWork work) throws Exception {
-        if (work.epoch != ContentLanguageRuntime.projectionGeneration()) return false;
+        if (work.epoch != ContentLanguageRuntime.projectionGeneration()) return rejectRefresh(work,"policy_changed");
         Object session = managerSession.get(work.manager);
-        if (sessionController.get(session) != work.controller) return false;
+        if (sessionController.get(session) != work.controller) return rejectRefresh(work,"controller_changed");
         Object item = currentItem.invoke(work.controller);
-        if (item != work.item || !work.identity.equals(identity(item))) return false;
+        if (item != work.item || !work.identity.equals(identity(item))) return rejectRefresh(work,"queue_identity_changed");
         Object media = managerMedia.get(work.manager);
         // The host clones this existing MediaItem before replacing its labels.
         // A current controller paired with yesterday's MediaItem is not safe:
         // the clone would retain the other resource's media identity and URI.
-        return media != null && (work.publication == null || work.publication == media)
-            && work.identity.sameDisplayIdentity(identity((Bundle) metadataExtras.get(mediaMetadata.get(media))));
+        if(media==null)return rejectRefresh(work,"manager_media_missing");
+        if(work.publication!=null && work.publication!=media)return rejectRefresh(work,"publication_replaced");
+        if(!work.identity.sameDisplayIdentity(identity((Bundle) metadataExtras.get(mediaMetadata.get(media)))))return rejectRefresh(work,"manager_media_identity_changed");
+        return true;
     }
 
     /** Only module-origin refresh coroutines are gated. Natural host callbacks
@@ -489,6 +506,7 @@ final class ContentLanguageMediaMetadataHooks {
                         staleRefreshes.incrementAndGet(); param.setResult(null); return;
                     }
                     work.pendingMetadata = next;
+                    ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","publication_allowed","resource",traceResource(work.identity),"current","true","visual_verified","false");
                     param.setObjectExtra(EXECUTION, work);
                 } catch (Throwable failure) {
                     staleRefreshes.incrementAndGet(); param.setResult(null); failure("refresh_publish", failure);
@@ -519,6 +537,7 @@ final class ContentLanguageMediaMetadataHooks {
                 synchronized (refreshWork) { refreshWork.remove(work); }
                 try {
                     if (!current(work)) { staleRefreshes.incrementAndGet(); param.setResult(completed); }
+                    else ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","notification_allowed","resource",traceResource(work.identity),"current","true","visual_verified","false");
                 } catch (Throwable failure) {
                     staleRefreshes.incrementAndGet(); param.setResult(completed); failure("refresh_notification", failure);
                 }
@@ -528,16 +547,18 @@ final class ContentLanguageMediaMetadataHooks {
     }
 
     static int refresh() {
-        if (!installed || !ContentLanguageRuntime.isAuditedHost()) return 0;
+        if (!installed || !ContentLanguageRuntime.isAuditedHost()) {ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","contract_or_audit_unavailable");return 0;}
         int adapterRequests = refreshAdapters();
-        if (updateMetadata == null || !refreshGuardReady || !refreshPosted.compareAndSet(false, true)) return adapterRequests;
+        if (updateMetadata == null || !refreshGuardReady || !refreshPosted.compareAndSet(false, true)) {
+            ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason",updateMetadata==null?"update_contract_missing":!refreshGuardReady?"guard_unavailable":"coalesced","count",Integer.toString(adapterRequests));return adapterRequests;
+        }
         List<Object> instances = new ArrayList<>();
         synchronized (managers) {
             for (WeakReference<Object> reference : managers) {
                 Object instance = reference.get(); if (instance != null) instances.add(instance);
             }
         }
-        if (instances.isEmpty()) { refreshPosted.set(false); return adapterRequests; }
+        if (instances.isEmpty()) { refreshPosted.set(false);ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","no_observed_managers","count",Integer.toString(adapterRequests));return adapterRequests; }
         AtomicInteger pending = new AtomicInteger(instances.size());
         int posted = 0;
         for (Object manager : instances) {
@@ -553,15 +574,18 @@ final class ContentLanguageMediaMetadataHooks {
                             // Only the host's metadata callback is dispatched, on
                             // its own handler. No playback or queue mutation API.
                             Identity id = identity(current);
-                            if (id == null) return;
+                            if (id == null) {traceGuard("refresh_identity_missing",null);return;}
                             RefreshWork work = new RefreshWork(manager, controller, current, id, ContentLanguageRuntime.projectionGeneration());
                             synchronized (refreshWork) {
                                 refreshWork.removeIf(old -> old.coroutine != null && old.coroutine.get() == null);
-                                if (refreshWork.size() >= 32) return;
+                                if (refreshWork.size() >= 32) {ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","pending_limit","count",Integer.toString(refreshWork.size()));return;}
                                 refreshWork.add(work);
                             }
                             RefreshWork prior = schedulingRefresh.get(); schedulingRefresh.set(work);
-                            try { updateMetadata.invoke(manager, controller, current); refreshRequests.incrementAndGet(); }
+                            try {
+                                updateMetadata.invoke(manager, controller, current); refreshRequests.incrementAndGet();
+                                ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","host_callback_returned","resource",traceResource(id),"visual_verified","false");
+                            }
                             finally {
                                 if (prior == null) schedulingRefresh.remove(); else schedulingRefresh.set(prior);
                                 if (work.coroutine == null) synchronized (refreshWork) { refreshWork.remove(work); }
@@ -577,6 +601,7 @@ final class ContentLanguageMediaMetadataHooks {
                 failure("refresh_post", failure);
             }
         }
+        ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","posted","count",Integer.toString(posted),"total",Integer.toString(instances.size()),"visual_verified","false");
         return posted + adapterRequests;
     }
 
@@ -592,7 +617,7 @@ final class ContentLanguageMediaMetadataHooks {
     }
     /** Runtime preparation calls this on its worker, never from a display getter. */
     static void prepareProvenance(File root) {
-        try { ContentLanguageMetadataProvenance.prepare(root); }
+        try { ContentLanguageMetadataProvenance.prepare(root);ContentLanguageTrace.event("CONTENT_METADATA_CONTRACT","stage","provenance_prepared","ready",Boolean.toString(ContentLanguageMetadataProvenance.ready())); }
         catch (Exception failure) { failure("provenance_storage", failure); }
     }
 
@@ -602,9 +627,21 @@ final class ContentLanguageMediaMetadataHooks {
             + " queue_projections=" + queueReads.get() + " queue_rebinds=" + queueRebinds.get()
             + " errors=" + failures.get() + " host_acceptance=unverified";
     }
+    private static String traceResource(Identity id) {return id==null?"none":ContentLanguageTrace.ref("resource","songs:"+id.catalog);}
+    private static int changedMask(String[] original,String[] projected) {
+        int mask=0;for(int i=0;i<3;i++)if(!Objects.equals(original[i],projected[i]))mask|=1<<i;return mask;
+    }
+    private static void traceGuard(String reason,Identity id) {
+        ContentLanguageTrace.event("CONTENT_METADATA_GUARD","reason",reason,"resource",traceResource(id),"current","false");
+    }
+    private static boolean rejectRefresh(RefreshWork work,String reason) {
+        ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","rejected","reason",reason,"resource",traceResource(work.identity),
+            "display_epoch",Long.toString(work.epoch),"current","false");return false;
+    }
     private static void failure(String stage, Throwable cause) {
         if (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
         if (cause instanceof VirtualMachineError || cause instanceof ThreadDeath) throw (Error) cause;
+        ContentLanguageTrace.failure("metadata_"+stage,cause);
         if (failures.getAndIncrement() < 6) HostRuntime.log("CONTENT_METADATA_SKIPPED", "stage=" + stage + " cause=" + cause.getClass().getSimpleName());
     }
 }
