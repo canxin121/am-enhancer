@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "device": {
+    "model": "RMX3125",
+    "android": "11",
+    "api": 30,
+    "abi": "arm64-v8a",
+    "hostVersion": "6.5.3",
+    "hostVersionCode": 1599
+  },
+  "sourceCommit": "fe0b789d9b9ec21d51e8ce61a30e3f0233fa1352",
+  "artifactBuild": {
+    "schema": 1,
+    "buildId": "5186d36ac0ae5a122f5deda70158a2aabc94dfc29d020443dc4f849a8603fe02",
+    "buildEpoch": 1793274186,
+    "sourceCommit": "fe0b789d9b9ec21d51e8ce61a30e3f0233fa1352",
+    "versionName": "0.1.0",
+    "versionCode": 4008
+  },
+  "unsignedArtifact": {
+    "bytes": 5035783,
+    "path": "/Volumes/Rc20/Projects/am_enhance_project/build/device-live/isolated-fe0b789d9b9e/capsule/canonical-unsigned.apk",
+    "sha256": "fd5331081b74df9d57c88af1a7645b199d490262d5ec6bf012926f27e9e365f0"
+  },
+  "signedArtifact": null,
+  "newApkInstalled": false,
+  "signingStatus": "REMOTE_COMBINED_TRANSFER_AND_SIGN_TOOL_CALL_BLOCKED_BY_SAFETY_CHECK; NOT_RETRIED_OR_BYPASSED",
+  "localOriginalSigner": "MISSING",
+  "temporaryTransportStopped": true,
+  "temporaryTransportCredentialsRemoved": true,
+  "observedOldInjectedBuilds": {
+    "962201b1a60fb75491c837808a16dd9bb201def3991fb1602fcf42588b7fcc11": "536a4aac7f03ca3797d393818e270eb8912d9348"
+  },
+  "rootlessAdbHistoryReadable": true,
+  "mediaVolumeObserved": 0,
+  "playbackStateObserved": "PAUSED",
+  "appDataCleared": false,
+  "playbackStartedByAssistant": false,
+  "downloadOrDrmDeletionCommandsExecuted": false,
+  "rawPrivateLabelsExported": false,
+  "acceptance": [
+    {
+      "id": "R01",
+      "scenario": "Existing library songs",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED",
+      "oldBuildObservation": "11 visible library titles, 4 containing Han characters; 11 subtitles, none containing Han. Character counts are not language/identity proof."
+    },
+    {
+      "id": "R02",
+      "scenario": "Existing old-language catalog cache",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R03",
+      "scenario": "Previously downloaded songs, offline cold start",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R04",
+      "scenario": "Offline target language never obtained",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R05",
+      "scenario": "Independent offline official lyrics",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R06",
+      "scenario": "Official target unavailable, per-field fallback",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R07",
+      "scenario": "Complete pagination including offscreen downloads",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R08",
+      "scenario": "Rapid language switch with late replies",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R09",
+      "scenario": "Pause, process restart and resume",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R10",
+      "scenario": "Cancel and restore original display",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R11",
+      "scenario": "Account and local-library isolation",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R12",
+      "scenario": "Release/explicitness/recording identity",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R13",
+      "scenario": "Imported music and manually edited labels",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R14",
+      "scenario": "Recreated host models and native resync",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R15",
+      "scenario": "Storage full and eviction reporting",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R16",
+      "scenario": "New library/download items and duplicate views",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R17",
+      "scenario": "USB playback and ownership revisions",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED"
+    },
+    {
+      "id": "R18",
+      "scenario": "Search, grouping, notification, lockscreen and reuse",
+      "newBuildDeviceStatus": "NOT_RUN_SIGNING_BLOCKED",
+      "oldBuildObservation": "Public artist search row remained Li Ronghao; direct RecyclerView notification hit Epoxy IllegalStateException. Regression reproduces old failure and passes after fix."
+    }
+  ],
+  "functionalCompletion": false
+}
