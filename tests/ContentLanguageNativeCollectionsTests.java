@@ -91,8 +91,34 @@ public final class ContentLanguageNativeCollectionsTests {
         }
         throw new AssertionError("song inventory did not finish");
     }
+    static void oldProfileCollectionGuard() throws Exception {
+        reset();seed(1);
+        ContentLanguageHostSource source=source(0);
+        Page songs=source.scan("downloads","",100);
+        equal(1,songs.items.size(),"6.5.2 downloaded song inventory remains supported");
+        check(!songs.complete,"song prefix cannot claim a complete collection inventory");
+        java.lang.reflect.Method read=ContentLanguageHostSource.class.getDeclaredMethod("readNativeCollections",String.class,boolean.class,String.class,int.class);
+        read.setAccessible(true);
+        int reads=NativeInventory.reads;
+        for(String resource:new String[]{"albums","artists"}) {
+            fails(ContentLanguageHostSource.HostBoundaryUnavailableException.class,()->{
+                try { read.invoke(source,resource,false,"",100); }
+                catch(java.lang.reflect.InvocationTargetException error) {
+                    Throwable cause=error.getCause();
+                    if(cause instanceof Exception)throw (Exception)cause;
+                    throw new AssertionError(cause);
+                }
+            },"unverified 6.5.2 "+resource+" builder is rejected");
+            equal(reads,NativeInventory.reads,"unverified collection never reaches native query");
+        }
+        fails(ContentLanguageHostSource.HostBoundaryUnavailableException.class,
+            ()->source.scan("downloads",songs.nextCursor,100),
+            "6.5.2 full download scan reports the unsupported collection boundary");
+        check(NativeInventory.operations.stream().allMatch(op->op.startsWith("songs:")),
+            "failed full scan performs only verified song/revision reads");
+    }
     static void profilesAndPersistedAliases()throws Exception{
-        for(int profile=0;profile<2;profile++){
+        for(int profile=1;profile<2;profile++){
             reset();seed(101);individualLinks();
             ContentLanguageHostSource source=source(profile);List<Item> items=drain(source,"downloads",100);
             Item album=find(items,"albums","library:500"),cloud=find(items,"albums","cloud:l.album");
@@ -334,7 +360,7 @@ public final class ContentLanguageNativeCollectionsTests {
         equal("Performer",NativeInventory.songs.get(0).artist,"collection scan never replaces song artist with album artist");
     }
     public static void main(String[] args)throws Exception{
-        profilesAndPersistedAliases();remoteReuseAndRole();preservedAndAmbiguous();downloadedIntersection();tailRecoveryAndGuards();damagedSnapshotFlags();boundedAssociationMemo();cancellationOwnership();cancellationBeforeSubscription();editedCollectionBaseline();
+        oldProfileCollectionGuard();profilesAndPersistedAliases();remoteReuseAndRole();preservedAndAmbiguous();downloadedIntersection();tailRecoveryAndGuards();damagedSnapshotFlags();boundedAssociationMemo();cancellationOwnership();cancellationBeforeSubscription();editedCollectionBaseline();
         System.out.println(checks+" native collection production-adapter assertions passed; real host query ABI and displayed language require device validation");
     }
 }

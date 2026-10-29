@@ -62,7 +62,7 @@ public final class ContentLanguageInventoryFixtureTests{
  static void capability(String sf,String tag,String...supported){JSONArray tags=new JSONArray();if(supported.length==0)tags.put(tag);else for(String value:supported)tags.put(value);raw("/v1/storefronts/"+sf,new JSONObject().put("data",array(new JSONObject().put("id",sf).put("type","storefronts").put("attributes",new JSONObject().put("supportedLanguageTags",tags).put("defaultLanguageTag",tag)))));}
  public static void main(String[]args)throws Exception{
   Class<?> owner=ContentLanguageHostSource.class;Object[] profiles=(Object[])get(owner,"PROFILES",null);
-  set(owner,"profile",null,profiles[0]);set(owner,"api",null,new s8.F());set(owner,"accountHooksReady",null,true);
+  set(owner,"profile",null,profiles[1]);set(owner,"api",null,new u8.E());set(owner,"accountHooksReady",null,true);
   File directory=Files.createTempDirectory("ame-inventory-fixture-").toFile();
   ContentLanguageHostSource source=new ContentLanguageHostSource(ContentLanguageInventoryFixtureTests.class.getClassLoader(),"fixture-salt",directory);
   raw("/v1/catalog/us/albums/123?limit=100",response(array(entity("albums","123","Album")),"",1));
@@ -242,6 +242,10 @@ public final class ContentLanguageInventoryFixtureTests{
 }
 '''
 })
+fixtures["Pg/l.java"] = fixtures["Ig/l.java"].replace("package Ig;", "package Pg;")
+fixtures["Vi/d.java"] = '''package Vi;public final class d{public static Object i(androidx.room.v db,boolean readOnly,boolean transaction,Pg.l callback)throws Exception{return Gc.C.j(db,readOnly,transaction,value->callback.invoke(value));}}'''
+fixtures["fixture/Connection.java"] = fixtures["fixture/Connection.java"].replace("public void close(){closed=true;}", "public String A0(int column){return F0(column);}public boolean O(int column){return Q(column);}public void y(int index,long value){z(index,value);}public void close(){closed=true;}")
+
 # Compile the real bounded/privacy-filtered logger instead of a diagnostic stub.
 fixtures["cn/cxits/amenhancer/ContentLanguageTrace.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageTrace.java").read_text(encoding="utf-8")
 fixtures["A8/b.java"] = '''package A8;public final class b extends Exception {

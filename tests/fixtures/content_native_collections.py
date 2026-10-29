@@ -93,8 +93,10 @@ public final class NativeInventory {
 """
     for query,filter_package,rx,consumer,dispose in [("G5","F5","Sf","Wf","f"),("H5","G5","Zf","dg","e")]:
         setter="c" if query=="G5" else "d"
-        fixtures[query+"/f.java"] = "package %s;public final class f{public static final class a{public void c(g.c type){if(type!=g.c.MediaTypeSong)throw new AssertionError();}public g a(){return new g();}}}" % query
-        fixtures[query+"/g.java"] = "package %s;public final class g{public enum a{Downloaded,None}public enum c{MediaTypeSong}public boolean downloaded;private final h range=new h();public void %s(a f){downloaded=f==a.Downloaded;}public h h(){return range;}}" % (query,setter)
+        fixtures[query+"/g.java"] = "package %s;public class g{public enum a{Downloaded,None}public enum c{MediaTypeSong,MediaTypeMusicVideo}public boolean downloaded;public int mediaMask=1;private final h range=new h();public void %s(a f){downloaded=f==a.Downloaded;}public h h(){return range;}}" % (query,setter)
+        fixtures[query+"/f.java"] = "package %s;public final class f extends g{public static final class a{private int mask=1;public void c(g.c t){mask=t==g.c.MediaTypeSong?1:2;}public g a(){f q=new f();q.mediaMask=mask;return q;}}}" % query
+        fixtures[query+"/a.java"] = "package %s;public final class a extends g{public static final class b{private int mask=3;public void c(g.c t){mask|=t==g.c.MediaTypeSong?1:2;}public void e(g.c t){mask=t==g.c.MediaTypeSong?1:2;}public g a(){%s.a q=new %s.a();q.mediaMask=mask;return q;}}}" % (query,query,query)
+        fixtures[query+"/b.java"] = "package %s;public final class b extends g{public static final class a{public g a(){return new b();}}}" % query
         fixtures[query+"/h.java"] = "package %s;public final class h{public com.apple.android.medialibrary.javanative.medialibrary.query.params.SVQueryRange b=new com.apple.android.medialibrary.javanative.medialibrary.query.params.SVQueryRange(0,100);}" % query
         fixtures[consumer+"/e.java"] = "package %s;public interface e{void accept(Object value)throws Exception;}" % consumer
         fixtures[rx+"/o.java"] = """
@@ -129,8 +131,9 @@ public final class d implements fixture.NativeInventory.Filter{
 package com.apple.android.medialibrary.library;
 public final class a {
  public static a W(){return new a();}public boolean isReady(){return fixture.NativeInventory.ready;}
- private static Object old(String op,G5.g q,fixture.NativeInventory.Filter f){return fixture.NativeInventory.read(op,q.downloaded,q.h().b.offset,q.h().b.limit,f);}
- private static Object newer(String op,H5.g q,fixture.NativeInventory.Filter f){return fixture.NativeInventory.read(op,q.downloaded,q.h().b.offset,q.h().b.limit,f);}
+ private static void requireQuery(String op,Object query,int mask,Class<?> song,Class<?> album,Class<?> artist){Class<?> expected=op.equals("albums")?album:op.equals("artists")?artist:song;if(query.getClass()!=expected)throw new NullPointerException("native result pointer absent for incompatible query params: "+op);if(mask!=1)throw new AssertionError("collection inventory must request songs only");}
+ private static Object old(String op,G5.g q,fixture.NativeInventory.Filter f){requireQuery(op,q,q.mediaMask,G5.f.class,G5.a.class,G5.b.class);return fixture.NativeInventory.read(op,q.downloaded,q.h().b.offset,q.h().b.limit,f);}
+ private static Object newer(String op,H5.g q,fixture.NativeInventory.Filter f){requireQuery(op,q,q.mediaMask,H5.f.class,H5.a.class,H5.b.class);return fixture.NativeInventory.read(op,q.downloaded,q.h().b.offset,q.h().b.limit,f);}
  public Sf.o g(G5.g q){return new Sf.o(old("songs",q,null));}
  public Sf.o y(G5.g q){return new Sf.o(old("albums",q,null));}
  public Sf.o n(G5.g q){return new Sf.o(old("artists",q,null));}

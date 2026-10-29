@@ -739,11 +739,26 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         ContentLanguageCache.Item nativeItem(){return row.item("library:"+row.persistent,catalog,!qualified,downloaded);}
     }
 
-    private Object nativeQuery(Profile p,boolean downloads,int offset,int limit) throws Exception {
-        Object builder=type(p.query+".f$a").getDeclaredConstructor().newInstance();
-        Class<?> mediaType=type(p.query+".g$c");
-        call(builder,"c",new Class<?>[]{mediaType},mediaType.getField("MediaTypeSong").get(null));
-        Object query=call(builder,"a");Class<?> downloadType=type(p.query+".g$a");
+    private Object nativeQuery(Profile p,String resource,boolean downloads,int offset,int limit) throws Exception {
+        // The shared Java g parameter masks distinct native query parameter types.
+        // Passing item parameters to the album API can crash before Rx emits an error.
+        final String suffix,builderSuffix,setMedia;
+        if(resource.equals("songs")){suffix=".f";builderSuffix=".f$a";setMedia="c";}
+        else if(resource.equals("albums")){suffix=".a";builderSuffix=".a$b";setMedia="e";}
+        else if(resource.equals("artists")){suffix=".b";builderSuffix=".b$a";setMedia="";}
+        else throw new HostBoundaryUnavailableException();
+        // These collection builder contracts were verified against the installed 6.5.3 DEX.
+        // An older profile must not enter native code on a guessed parameter ABI.
+        if(!"songs".equals(resource) && !("u8.E".equals(p.api) && "H5".equals(p.query)))
+            throw new HostBoundaryUnavailableException();
+        Object builder=type(p.query+builderSuffix).getDeclaredConstructor().newInstance();
+        if(!setMedia.isEmpty()) {
+            Class<?> mediaType=type(p.query+".g$c");
+            call(builder,setMedia,new Class<?>[]{mediaType},mediaType.getField("MediaTypeSong").get(null));
+        }
+        Object query=call(builder,"a");
+        if(query==null || query.getClass()!=type(p.query+suffix))throw new HostBoundaryUnavailableException();
+        Class<?> downloadType=type(p.query+".g$a");
         call(query,p.downloadSetter,new Class<?>[]{downloadType},downloadType.getField(downloads?"Downloaded":"None").get(null));
         Object rangeOwner=call(query,"h");Field field=rangeOwner.getClass().getDeclaredField("b");
         if(field.getType()!=type(RANGE))throw new HostBoundaryUnavailableException();
@@ -784,11 +799,11 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             Boolean.TRUE.equals(call(model,"isDownloaded")));
     }
 
-    /** Same query object and range contract, distinct audited host operations. */
+    /** Resource-specific native parameters with the shared bounded range contract. */
     private CollectionPage readNativeCollections(String resource,boolean downloadsOnly,String cursor,int limit) throws Exception {
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
         Profile p=requireProfile();ContentLanguageSourcePolicy.Cursor position=new ContentLanguageSourcePolicy.Cursor(cursor);
-        Object query=nativeQuery(p,downloadsOnly,position.offset,limit),results=null;
+        Object query=nativeQuery(p,resource,downloadsOnly,position.offset,limit),results=null;
         try {
             String method=resource.equals("albums")?p.albumInventoryMethod:p.artistInventoryMethod;
             Object single=call(readyNativeLibrary(),method,new Class<?>[]{type(p.query+".g")},query);
@@ -832,7 +847,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
      * No host model or result-borrowed pointer escapes this method. */
     private Object openCollectionFilter(CollectionRow expected) throws Exception {
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
-        Profile p=requireProfile();Object query=nativeQuery(p,false,expected.offset,1),results=null,filter=null;boolean delivered=false;
+        Profile p=requireProfile();Object query=nativeQuery(p,expected.type,false,expected.offset,1),results=null,filter=null;boolean delivered=false;
         try {
             String method=expected.type.equals("albums")?p.albumInventoryMethod:p.artistInventoryMethod;
             results=awaitLibrary(call(readyNativeLibrary(),method,new Class<?>[]{type(p.query+".g")},query),p,policy);
@@ -902,7 +917,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(filter==null)throw new HostBoundaryUnavailableException();
             try {
                 checkCurrent(account,generation,policy);
-                Object query=nativeQuery(p,false,position.offset,ContentLanguageCache.PAGE_SIZE);
+                Object query=nativeQuery(p,"songs",false,position.offset,ContentLanguageCache.PAGE_SIZE);
                 String method=row.type.equals("albums")?p.albumMembersMethod:p.artistMembersMethod;
                 Object single=call(readyNativeLibrary(),method,new Class<?>[]{filterType,type(p.query+".g")},filter,query);
                 try {results=awaitLibrary(single,p,policy);}

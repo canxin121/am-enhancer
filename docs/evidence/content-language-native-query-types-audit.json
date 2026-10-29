@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "scope": "Static DEX call contracts plus a reproduced physical-device startup failure; this file does not assert the fix is accepted on device.",
+  "host": {
+    "version": "6.5.3",
+    "versionCode": 1599,
+    "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733"
+  },
+  "methods": [
+    {
+      "owner": "H5/a$b",
+      "name": "<init>",
+      "descriptor": "()V",
+      "methodBodySha256": "ab17a18eb76dc6d287500ce9abb196184be4ccac3500abc389692eb424d67a7f"
+    },
+    {
+      "owner": "H5/a$b",
+      "name": "a",
+      "descriptor": "()LH5/g;",
+      "methodBodySha256": "cb1b075c03531eb297718b0a66f3382ac5d7f40b113227e2434e102622043431"
+    },
+    {
+      "owner": "H5/a$b",
+      "name": "c",
+      "descriptor": "(LH5/g$c;)V",
+      "methodBodySha256": "3182581c84b005066ad4923c4028f9594ea6b17729c6c3c45ce458fe78693dd3"
+    },
+    {
+      "owner": "H5/a$b",
+      "name": "e",
+      "descriptor": "(LH5/g$c;)V",
+      "methodBodySha256": "3070f8edee58c237d311e65732d135ee6d928717735e5c0d50f31cd904caa13f"
+    },
+    {
+      "owner": "H5/a",
+      "name": "i",
+      "descriptor": "()Lcom/apple/android/medialibrary/javanative/medialibrary/query/params/SVMediaLibraryQueryParams$SVMediaLibraryQueryParamsPtr;",
+      "methodBodySha256": "70a034dad47a8e4808febe90a4160d42b95e31b95bcc01b224c540b68dd65b35"
+    },
+    {
+      "owner": "H5/b$a",
+      "name": "<init>",
+      "descriptor": "()V",
+      "methodBodySha256": "5e610b5ef8515ef2c48dd4503086d91ef9532c3cdf75bb6f7386d7dba2eada4f"
+    },
+    {
+      "owner": "H5/b$a",
+      "name": "a",
+      "descriptor": "()LH5/g;",
+      "methodBodySha256": "d022ca2a4ede8e1c57fc4f2e7095265dc9f55a45657addd24aa39d154da3322b"
+    },
+    {
+      "owner": "H5/b",
+      "name": "i",
+      "descriptor": "()Lcom/apple/android/medialibrary/javanative/medialibrary/query/params/SVMediaLibraryQueryParams$SVMediaLibraryQueryParamsPtr;",
+      "methodBodySha256": "c2ed47269fbe7c8f7d8e43597c2d2c7e2856b6227b0f58e43a839118421cd183"
+    },
+    {
+      "owner": "H5/f$a",
+      "name": "a",
+      "descriptor": "()LH5/g;",
+      "methodBodySha256": "f3b0d62375d35f839d903ea2b5b2770e9eddf76243acfad45c9432a4d05d7bb6"
+    },
+    {
+      "owner": "H5/f$a",
+      "name": "c",
+      "descriptor": "(LH5/g$c;)V",
+      "methodBodySha256": "8faf569d743d24af58c205e70ad7f1fa17479c41dfedd46d49c78194a4038e39"
+    }
+  ],
+  "facts": [
+    "Song queries use H5.f$a and produce song/item native parameters.",
+    "Album queries use H5.a$b.a() -> H5.a; H5.a.i() invokes SVAlbumQueryParamsPtr.create.",
+    "Artist queries use H5.b$a.a() -> H5.b; H5.b.i() invokes SVArtistQueryParamsPtr.create.",
+    "Album builder defaults include songs and music videos. Its c(MediaType) ORs the mask, while e(MediaType) replaces the mask.",
+    "Artist builder defaults to songs and has no c(MediaType) setter.",
+    "The actual host x6.g.f caller independently constructs song, album and artist queries before invoking library v, L and B.",
+    "The library API common H5.g argument type does not make its native parameter subtypes interchangeable.",
+    "In the reproduced crash z5.e.w invokes queryAlbumsFromLibrary at 0x039d and the static album result factory at 0x03ac; results.a.o dereferences the null native pointer before success emission."
+  ],
+  "deviceFailure": {
+    "sourceCommit": "fe0b789d9b9ec21d51e8ce61a30e3f0233fa1352",
+    "buildId": "5186d36ac0ae5a122f5deda70158a2aabc94dfc29d020443dc4f849a8603fe02",
+    "exception": "java.lang.NullPointerException",
+    "boundary": "First native album inventory query after completing 336 native song rows and one downloaded-song row",
+    "stack": [
+      "com.apple.android.medialibrary.results.a.o",
+      "z5.e.w",
+      "z5.l.m",
+      "Zf.o.b"
+    ],
+    "activeMediaVolume": 0,
+    "playbackCommandIssued": false
+  },
+  "limitations": [
+    "Only the currently installed 6.5.3 APK was re-audited for these new builder contracts.",
+    "No library completeness, field localization, cold-start/offline or playback acceptance is inferred from these static facts."
+  ],
+  "regression": {
+    "hostProfile": "6.5.3/H5",
+    "oldProductionCommit": "a7a5bdfc738d4fb89297850d1e5d8f32d6f434fc",
+    "oldFailure": "native result pointer absent for incompatible query params: albums",
+    "fixedInventoryAssertions": 64,
+    "fixedHttpFailureAssertions": 58,
+    "fixedNativeCollectionAssertions": 166,
+    "oldVersionCollectionNativeCalls": "refused before native dispatch; song queries remain supported",
+    "deviceAcceptance": "PENDING_REINSTALL"
+  }
+}
