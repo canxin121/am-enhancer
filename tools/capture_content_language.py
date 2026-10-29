@@ -63,13 +63,16 @@ LANGUAGE_MARKERS = {"original", "unknown", "absent", "unspecified", "unavailable
                     "invalid", "redacted", "lyrics-only"}
 BUILD_FIELDS = {"installed", "build", "commit"}
 CLASSES = {"cause_class", "root_cause_class"}
-FIELDS = TOKENS | NUMBERS | FLAGS | LANGUAGES | REFS | BUILD_FIELDS | CLASSES | {
+STOREFRONTS = {"source_storefront", "display_storefront", "actual_storefront"}
+FIELDS = TOKENS | NUMBERS | FLAGS | LANGUAGES | REFS | BUILD_FIELDS | CLASSES | STOREFRONTS | {
     "session", "path", "at", "process", "module", "suppressed_by_event", "counters"}
 PATH = re.compile(
     r"unknown|/v1/me/storefront|/v1/storefronts/\{storefront\}|"
     r"/v1/(?:catalog/\{storefront\}|me/library)/"
     r"(?:songs|albums|artists|playlists|search|charts|recommendations)"
-    r"(?:/\{resource\}(?:/(?:tracks|albums|artists|songs|equivalents|syllable-lyrics|lyrics))?)?")
+    r"(?:/\{resource\}(?:/(?:tracks|albums|artists|songs|equivalents|syllable-lyrics|lyrics))?)?|"
+    r"/v1/editorial/\{storefront\}/(?:groupings(?:/\{resource\})?|editorial-items|"
+    r"(?:rooms|multirooms|multiplex)/\{resource\})")
 HEX = re.compile(r"[a-f0-9]{40}|[a-f0-9]{64}")
 BROKER_SESSION = re.compile(r"[a-fA-F0-9-]{8,64}\Z")
 # Fixed fields in unauthenticated exports can still contain credential-shaped
@@ -154,6 +157,8 @@ def safe_detail(value, event=""):
             valid = item in ("true", "false")
         elif key in LANGUAGES:
             valid = language(item, key in ("lyrics_language", "script_language"))
+        elif key in STOREFRONTS:
+            valid = item == "unavailable" or re.fullmatch(r"[a-z]{2}", item) is not None
         elif key in CLASSES:
             valid = (len(item) <= 160 and re.fullmatch(
                 r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*){0,15}", item) is not None)

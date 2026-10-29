@@ -106,6 +106,40 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(value, capture.safe_detail(value))
         self.assertEqual("path=redacted", capture.safe_detail("path=/v1/catalog/us/songs/12345678"))
 
+    def test_editorial_route_templates_survive_the_real_normalizer(self):
+        routes = ("groupings", "groupings/{resource}", "rooms/{resource}",
+                  "multirooms/{resource}", "multiplex/{resource}", "editorial-items")
+        for route in routes:
+            value = "path=/v1/editorial/{storefront}/" + route
+            with self.subTest(route=route):
+                self.assertEqual(value, capture.safe_detail(value, "CONTENT_CLIENT_REQUEST_OBSERVED"))
+
+    def test_editorial_storefront_fields_are_strict_and_do_not_override(self):
+        value = "source_storefront=tr display_storefront=cn actual_storefront=cn"
+        self.assertEqual(value, capture.safe_detail(value, "CONTENT_EDITORIAL_REQUEST_PREPARED"))
+        for field in ("source_storefront", "display_storefront", "actual_storefront"):
+            self.assertEqual(field + "=unavailable", capture.safe_detail(field + "=unavailable"))
+            for invalid in ("CN", "usa", "12345678", "private@example.org", "cn/rooms",
+                            "cn?token=private", SECRET, "Bearer"):
+                with self.subTest(field=field, invalid=invalid):
+                    self.assertEqual(field + "=redacted",
+                                     capture.safe_detail(field + "=" + invalid + " " + field + "=cn"))
+        self.assertEqual("", capture.safe_detail("account_storefront=cn target_storefront=cn"))
+
+    def test_editorial_paths_never_expose_raw_regions_ids_or_queries(self):
+        for path in ("/v1/editorial/cn/groupings",
+                     "/v1/editorial/{storefront}/rooms/" + SECRET,
+                     "/v1/editorial/{storefront}/groupings?name=" + SECRET,
+                     "/v1/editorial/{storefront}/groupings/{resource}/play",
+                     "/v1/editorial/{storefront}/stations/{resource}",
+                     "/v1/editorial/{storefront}/editorial-items/{resource}",
+                     "/v1/editorial/{storefront}/rooms",
+                     "/v1/editorial/{storefront}/groupings/../rooms",
+                     "https://amp-api.music.apple.com/v1/editorial/cn/groupings"):
+            with self.subTest(path=path):
+                self.assertEqual("path=redacted", capture.safe_detail("path=" + path))
+
+
     def test_rotation_deduplicates_by_session_and_sequence(self):
         seen = capture.Seen(limit=2)
         first = capture.selected_record(broker())
@@ -452,6 +486,29 @@ class CaptureIntegrationTests(Workspace):
         self.assertEqual(0o700, stat.S_IMODE(args.output.stat().st_mode))
         for filename in ("events.jsonl", "manifest.json"):
             self.assertEqual(0o600, stat.S_IMODE((args.output / filename).stat().st_mode))
+
+    def test_editorial_diagnostics_reach_jsonl_without_private_payloads(self):
+        detail = ("source_storefront=tr display_storefront=cn actual_storefront=cn "
+                  "path=/v1/editorial/{storefront}/groupings language=zh-Hans-CN "
+                  "build=" + BUILD + " commit=" + COMMIT)
+        unsafe = detail + " title=" + SECRET + " response_body=" + SECRET + " authorization=" + SECRET
+        for source in ("logcat", "provider"):
+            if source == "logcat":
+                payload = logline(unsafe, "CONTENT_CLIENT_REQUEST_OBSERVED") + "\n"
+            else:
+                payload = ("Result: Bundle[{events=AM_ENHANCER_CONTENT_BEGIN\n" +
+                           broker(event="CONTENT_CLIENT_REQUEST_OBSERVED", detail=unsafe) +
+                           "\nAM_ENHANCER_CONTENT_END, readOnly=true}]")
+            args = self.args(source, output=self.work / ("editorial-" + source))
+            status, manifest, data, _, output = self.run_capture(args, [capture.Result(stdout=payload.encode())])
+            self.assertEqual(0, status)
+            self.assertEqual(detail, json.loads(data)["detail"])
+            self.assertEqual(source, json.loads(data)["capture_source"])
+            self.assertFalse(manifest["runtimeAcceptancePassed"])
+            self.assertNotIn(SECRET, data + output)
+            self.assertNotIn("response_body", data)
+            self.assertNotIn("authorization", data)
+
 
     def test_private_denial_is_terminal_even_with_long_requested_capture(self):
         args = self.args("private", seconds=300)
