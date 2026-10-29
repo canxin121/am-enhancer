@@ -12,6 +12,7 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import de.robv.android.xposed.XC_MethodHook;
@@ -34,7 +35,10 @@ final class ContentLanguageRenderHooks {
     private static final List<WeakReference<View>> views=new ArrayList<>();
     private static final AtomicBoolean posted=new AtomicBoolean();
     private static final AtomicLong refreshSerial=new AtomicLong(),passes=new AtomicLong(),refreshes=new AtomicLong();
-    private static volatile Method recyclerAdapter;
+    private static volatile Method recyclerAdapter, childPosition, childCount, childAt, itemCount;
+    private static long retrySerial=-1;
+    private static int retryCount;
+    private static final int MAX_VISIBLE_REBINDS=64,MAX_DEFERRED_RETRIES=3;
     private static int installed;
     private static boolean attempted, profileResolved;
     private static volatile boolean profileReady;
@@ -49,11 +53,12 @@ final class ContentLanguageRenderHooks {
         AttributeOwner(Object owner,Object proof){this.owner=owner;this.proof=proof;}
     }
     private static final class Profile {
-        final String name; final Mode mode; final Method adapter,refresh;
-        Profile(String n,Mode m,Method a,Method r){name=n;mode=m;adapter=a;refresh=r;}
+        final String name; final Mode mode; final Method adapter,refresh,pending;
+        Profile(String n,Mode m,Method a,Method r,Method p){name=n;mode=m;adapter=a;refresh=r;pending=p;}
     }
     private static final class Controller {
         final WeakReference<Object> owner; final Profile profile;
+        long completedSerial=-1;
         Controller(Object o,Profile p){owner=new WeakReference<>(o);profile=p;}
     }
     private ContentLanguageRenderHooks(){}
@@ -108,11 +113,11 @@ final class ContentLanguageRenderHooks {
             if(build.getReturnType()!=void.class||Modifier.isStatic(build.getModifiers())||Modifier.isAbstract(build.getModifiers()))throw new IllegalStateException("Unsupported concrete render contract");
             build.setAccessible(true);Method adapter=owner.getMethod("getAdapter");
             if(!adapter.getReturnType().getName().equals("com.airbnb.epoxy.s"))throw new IllegalStateException("Unsupported Epoxy adapter contract");
-            Method refresh=null;
-            if(mode==Mode.REQUEST){
-                refresh=owner.getMethod("requestModelBuild");
-                if(refresh.getReturnType()!=void.class||Modifier.isStatic(refresh.getModifiers()))throw new IllegalStateException("Unsupported refresh contract");
-            }
+            Method refresh=null,pending=owner.getMethod("hasPendingModelBuild");
+            if(pending.getReturnType()!=boolean.class||Modifier.isStatic(pending.getModifiers()))throw new IllegalStateException("Unsupported pending model contract");
+            if(mode==Mode.REQUEST)refresh=owner.getMethod("requestModelBuild");
+            if(mode==Mode.REBIND)refresh=owner.getMethod("notifyModelChanged",int.class);
+            if(refresh!=null&&(refresh.getReturnType()!=void.class||Modifier.isStatic(refresh.getModifiers())))throw new IllegalStateException("Unsupported refresh contract");
             if(mode==Mode.PASSIVE){
                 Class<?> base=type(loader,"com.airbnb.epoxy.Typed"+parameters.length+"EpoxyController");
                 if(!base.isAssignableFrom(owner))throw new IllegalStateException("Unexpected typed controller ancestry");
@@ -120,7 +125,7 @@ final class ContentLanguageRenderHooks {
                 // No audited atomic/current-data API exists here, so never replay
                 // captured setData arguments over potentially newer host state.
             }
-            hookScope(build,new Profile(owner.getSimpleName(),mode,adapter,refresh));installed++;
+            hookScope(build,new Profile(owner.getSimpleName(),mode,adapter,refresh,pending));installed++;
         }catch(Throwable e){failure("controller_contract",e);}
     }
     private static void binder(ClassLoader loader,String owner,String name,String holder){
@@ -179,7 +184,12 @@ final class ContentLanguageRenderHooks {
         Class<?> recycler=type(loader,"androidx.recyclerview.widget.RecyclerView");
         if(!View.class.isAssignableFrom(recycler))throw new IllegalStateException("Unexpected recycler ancestry");
         Method get=recycler.getMethod("getAdapter"),set=recycler.getMethod("setAdapter",get.getReturnType());
-        if(set.getReturnType()!=void.class)throw new IllegalStateException("Unsupported adapter setter");recyclerAdapter=get;
+        if(set.getReturnType()!=void.class||!get.getReturnType().getName().equals("androidx.recyclerview.widget.RecyclerView$f"))throw new IllegalStateException("Unsupported adapter setter");
+        // Exact 6.5.3 descriptors. M reads the bound holder's adapter position;
+        // i is Adapter.getItemCount. Never notify guessed indices or all rows.
+        Method position=recycler.getMethod("M",View.class),count=get.getReturnType().getMethod("i");
+        if(position.getReturnType()!=int.class||!Modifier.isStatic(position.getModifiers())||count.getReturnType()!=int.class||Modifier.isStatic(count.getModifiers()))throw new IllegalStateException("Unsupported visible position contract");
+        childPosition=position;itemCount=count;childCount=recycler.getMethod("getChildCount");childAt=recycler.getMethod("getChildAt",int.class);recyclerAdapter=get;
         XposedBridge.hookMethod(set,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p){if(!p.hasThrowable()&&p.thisObject instanceof View)observe((View)p.thisObject);}
         });installed++;
@@ -196,7 +206,7 @@ final class ContentLanguageRenderHooks {
     }
     private static void remember(Object owner,Profile profile){
         synchronized(controllers){
-            for(int i=controllers.size()-1;i>=0;i--){Object current=controllers.get(i).owner.get();if(current==null||current==owner)controllers.remove(i);}
+            for(int i=controllers.size()-1;i>=0;i--){Object current=controllers.get(i).owner.get();if(current==null)controllers.remove(i);else if(current==owner)return;}
             if(controllers.size()>=MAX_CONTROLLERS)controllers.remove(0);controllers.add(new Controller(owner,profile));
         }
     }
@@ -205,34 +215,70 @@ final class ContentLanguageRenderHooks {
         if(recyclerAdapter==null||Looper.getMainLooper()==null||!posted.compareAndSet(false,true))return;
         if(!new Handler(Looper.getMainLooper()).postDelayed(ContentLanguageRenderHooks::refreshAttached,180))posted.set(false);
     }
+    private static boolean attachedTo(List<View> visible,Object adapter)throws Exception{
+        for(View view:visible)if(view.isAttachedToWindow()&&view.isShown()&&recyclerAdapter.invoke(view)==adapter)return true;
+        return false;
+    }
     private static void refreshAttached(){
-        long serial=refreshSerial.get();
+        long serial=refreshSerial.get();boolean deferred=false;
         try{
             if(!profileReady||!ContentLanguageRuntime.isAuditedHost()||Looper.myLooper()!=Looper.getMainLooper())return;
             ContentLanguageHeaderDisplayHooks.refreshAttached();
-            List<Object> adapters=new ArrayList<>();
+            List<View> visible=new ArrayList<>();
             synchronized(views){
-                for(int i=views.size()-1;i>=0;i--){
-                    View view=views.get(i).get();if(view==null)views.remove(i);
-                    else if(view.isAttachedToWindow()&&view.isShown()){Object a=recyclerAdapter.invoke(view);if(a!=null)adapters.add(a);}
-                }
+                for(int i=views.size()-1;i>=0;i--){View view=views.get(i).get();if(view==null)views.remove(i);
+                    else if(view.isAttachedToWindow()&&view.isShown())visible.add(view);}
             }
             List<Controller> batch;synchronized(controllers){batch=new ArrayList<>(controllers);}
             for(Controller item:batch){
-                Object owner=item.owner.get();if(owner==null)continue;
+                Object owner=item.owner.get();if(owner==null||item.completedSerial==serial)continue;
                 try{
-                    Object adapter=item.profile.adapter.invoke(owner);boolean attached=false;
-                    for(Object a:adapters)if(a==adapter){attached=true;break;}if(!attached)continue;
+                    Object adapter=item.profile.adapter.invoke(owner);if(!attachedTo(visible,adapter))continue;
                     if(item.profile.mode==Mode.PASSIVE){
+                        item.completedSerial=serial;
                         ContentLanguageTrace.event("CONTENT_RENDER_REFRESH","owner",item.profile.name,"reason","SET_DATA_REPLAY_UNVERIFIED","stage","skipped");continue;
                     }
-                    if(item.profile.mode==Mode.REBIND)adapter.getClass().getMethod("notifyDataSetChanged").invoke(adapter);
-                    else if(item.profile.mode==Mode.REQUEST)item.profile.refresh.invoke(owner);
-                    refreshes.incrementAndGet();ContentLanguageTrace.event("CONTENT_RENDER_REFRESH","stage","requested","owner",item.profile.name,"action",item.profile.mode.name(),"visual_verified","false");
+                    // The supported Epoxy API owns its observer guard. Direct
+                    // RecyclerView.notifyDataSetChanged throws on real 6.5.3.
+                    // A pending differ must not be canceled by notifyModelChanged.
+                    if(Boolean.TRUE.equals(item.profile.pending.invoke(owner))){deferred=true;continue;}
+                    boolean complete=true;int notified=0;
+                    if(item.profile.mode==Mode.REBIND){
+                        LinkedHashSet<Integer> positions=new LinkedHashSet<>();
+                        for(View view:visible){
+                            if(!view.isAttachedToWindow()||!view.isShown()||recyclerAdapter.invoke(view)!=adapter)continue;
+                            int count=(Integer)itemCount.invoke(adapter),children=Math.min(MAX_VISIBLE_REBINDS,(Integer)childCount.invoke(view));
+                            for(int i=0;i<children&&positions.size()<MAX_VISIBLE_REBINDS;i++){
+                                Object child=childAt.invoke(view,i);if(!(child instanceof View))continue;
+                                int position=(Integer)childPosition.invoke(null,child);
+                                if(position>=0&&position<count)positions.add(position);
+                            }
+                        }
+                        for(int position:positions){
+                            if(serial!=refreshSerial.get()||!ContentLanguageRuntime.isAuditedHost()
+                                    ||item.profile.adapter.invoke(owner)!=adapter||!attachedTo(visible,adapter)){complete=false;break;}
+                            if(Boolean.TRUE.equals(item.profile.pending.invoke(owner))){complete=false;deferred=true;break;}
+                            if(position>=(Integer)itemCount.invoke(adapter))continue;
+                            item.profile.refresh.invoke(owner,position);notified++;
+                        }
+                    }else item.profile.refresh.invoke(owner);
+                    if(complete)item.completedSerial=serial;
+                    if(item.profile.mode!=Mode.REBIND||notified>0){
+                        refreshes.incrementAndGet();ContentLanguageTrace.event("CONTENT_RENDER_REFRESH","stage","requested","owner",item.profile.name,
+                            "action",item.profile.mode.name(),"count",Integer.toString(notified),"visual_verified","false");
+                    }
                 }catch(Throwable e){failure("controller_refresh",e);}
             }
         }catch(Throwable e){failure("attached_refresh",e);}
-        finally{posted.set(false);if(serial!=refreshSerial.get())schedule();}
+        finally{
+            posted.set(false);
+            if(serial!=refreshSerial.get()){retrySerial=-1;retryCount=0;schedule();}
+            else if(deferred){
+                if(retrySerial!=serial){retrySerial=serial;retryCount=0;}
+                if(retryCount++<MAX_DEFERRED_RETRIES)schedule();
+                else ContentLanguageTrace.event("CONTENT_RENDER_REFRESH","stage","deferred","reason","HOST_MODEL_BUILD_PENDING");
+            }
+        }
     }
     static String diagnostics(){return "contracts="+installed+" passes="+passes.get()+" refresh_requests="+refreshes.get();}
     private static void failure(String stage,Throwable e){

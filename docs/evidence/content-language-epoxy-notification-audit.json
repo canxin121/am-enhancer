@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "hostVersion": "6.5.3 / 1599",
+  "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+  "methods": [
+    {
+      "owner": "Landroidx/recyclerview/widget/RecyclerView;",
+      "name": "M",
+      "descriptor": "(Landroid/view/View;)I"
+    },
+    {
+      "owner": "Landroidx/recyclerview/widget/RecyclerView$f;",
+      "name": "i",
+      "descriptor": "()I"
+    },
+    {
+      "owner": "Lcom/airbnb/epoxy/r;",
+      "name": "notifyModelChanged",
+      "descriptor": "(I)V"
+    },
+    {
+      "owner": "Lcom/airbnb/epoxy/r;",
+      "name": "hasPendingModelBuild",
+      "descriptor": "()Z"
+    }
+  ],
+  "observedException": "java.lang.IllegalStateException",
+  "observedBoundary": "render_controller_refresh -> com.airbnb.epoxy.a0.a -> RecyclerView observer",
+  "negativeRegressionExit": 1,
+  "negativeRegressionReason": "search adapter notified once expected=1 actual=0",
+  "fixedFixtureAssertions": 62,
+  "releaseGateAssertions": 27,
+  "apiOwnsNotificationGuard": true,
+  "hostGuardModifiedByModule": false,
+  "typedSetDataReplayed": false,
+  "visibleRowLimit": 64,
+  "deferredRetries": 3,
+  "runtimeRetest": "PENDING_NEW_SIGNED_APK"
+}
