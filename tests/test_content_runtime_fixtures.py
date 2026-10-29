@@ -294,6 +294,118 @@ public final class ContentLanguageRuntimeFixtureTests {
         CountDownLatch entered=new CountDownLatch(1);ContentLanguageHostSource.fetchEntered=entered;ContentLanguageHostSource.fetchRelease=new CountDownLatch(1);
         ContentLanguageRuntime.command("start","library",true,true);check(entered.await(10,TimeUnit.SECONDS),"fetch reaches controlled async boundary");
     }
+    static Item typedItem(String type,String catalog,String source,String title,String artist) {
+        return new Item(source,catalog,"us",false,false,title,artist,"",type);
+    }
+    static Entry persistTyped(Item item,String language)throws Exception {
+        return work(()->{
+            Job seed=store().begin(ContentLanguageHostSource.currentNamespace(),language,revision,"library",false);
+            return store().activate(seed,item,new Result(Outcome.VERIFIED,item.catalogId,"us",language,language,
+                "localized-"+item.resourceType+"-"+item.catalogId,"","","fixture-authorized-source",item.resourceType),t->true);
+        });
+    }
+    static String alias(Item item) {
+        return ContentLanguageRuntime.resolveLibraryCatalog(item.resourceType,item.sourceId,item.originalTitle,item.originalArtist,item.originalAlbum);
+    }
+    static void activateAliasEntry(Entry entry,Ticket ticket) {
+        try {
+            Method m=ContentLanguageRuntime.class.getDeclaredMethod("activateVisibleEntry",Entry.class,Guard.class,Ticket.class);
+            m.setAccessible(true);
+            if(!Boolean.TRUE.equals(m.invoke(null,entry,(Guard)t->t.account.equals(ContentLanguageHostSource.currentNamespace()),ticket)))
+                throw new AssertionError("fixture publication unexpectedly rejected");
+        } catch(ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+    static void revokeAlias(Item item)throws Exception {
+        work(()->{
+            Ticket ticket=new Ticket(ContentLanguageHostSource.currentNamespace(),"zh-Hans",revision,"fixture-revoke");
+            Entry known=store().load(ticket.account,ticket.language).get(item.identityKey());
+            store().revokeSource(ticket,item.sourceId,known,t->true,revoked->activateAliasEntry(revoked,ticket));return null;
+        });
+    }
+    static final class NoScanActive extends ConcurrentHashMap<String,ContentLanguageCache.Entry> {
+        NoScanActive(Map<String,ContentLanguageCache.Entry> source){super(source);}
+        @Override public Collection<ContentLanguageCache.Entry> values(){throw new AssertionError("getter scanned all active values");}
+        @Override public Set<Map.Entry<String,ContentLanguageCache.Entry>> entrySet(){throw new AssertionError("getter scanned all active entries");}
+    }
+    @SuppressWarnings("unchecked")
+    static void trustedSourceIndex()throws Exception {
+        java.io.File root=Files.createTempDirectory("am-trusted-source-fixture-").toFile();
+        work(()->{store().close();setField("store",new Store(root,DEFAULT_LIMIT));setField("source",null);setField("job",null);return null;});
+        ContentLanguageHostSource.signedOut=false;ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;
+        ContentLanguageLyricsHooks.active=false;android.net.ConnectivityManager.online=true;selected("zh-Hans");barrier();
+        Item artist=typedItem("artists","90101","library:-901","Original Artist","");
+        Item cloudArtist=typedItem("artists","90101","cloud:i.artist_901","Original Artist","");
+        Item album=typedItem("albums","90101","library:-901","Original Album","Original Album Artist");
+        Item conflictA=typedItem("artists","90103","library:903","First Artist","");
+        Item conflictB=typedItem("artists","90104","library:903","Second Artist","");
+        persistTyped(artist,"zh-Hans");persistTyped(cloudArtist,"zh-Hans");persistTyped(album,"zh-Hans");
+        persistTyped(conflictA,"zh-Hans");persistTyped(conflictB,"zh-Hans");
+        equal("",alias(artist),"persisting without active publication cannot grant a new source lookup");
+        ContentLanguageRuntime.invalidateAccount();barrier();
+        equal("90101",alias(artist),"cold persistent snapshot resolves an authorized signed native artist PID");
+        equal("90101",alias(cloudArtist),"independently authorized cloud alias resolves the same current artist");
+        equal("90101",alias(album),"identical PID and numeric ID retain independent album namespace");
+        equal("",ContentLanguageRuntime.resolveLibraryCatalog("songs",artist.sourceId,artist.originalTitle,"",""),"same PID cannot borrow artist cache as a song");
+        equal("",ContentLanguageRuntime.resolveLibraryCatalog("artists","library:999",artist.originalTitle,"",""),"matching names do not establish a source alias");
+        equal("",ContentLanguageRuntime.resolveLibraryCatalog("artists",artist.sourceId,"Edited Artist","",""),"edited title vetoes reverse lookup");
+        equal("",ContentLanguageRuntime.resolveLibraryCatalog("artists",artist.sourceId,artist.originalTitle,"Edited Companion",""),"changed companion field vetoes complete group");
+        equal("",ContentLanguageRuntime.resolveLibraryCatalog("artists",artist.sourceId,artist.originalTitle,"","Edited Album"),"changed third field vetoes complete group");
+        equal("",ContentLanguageRuntime.resolveLibraryCatalog("artists","library:0",artist.originalTitle,"",""),"zero native PID cannot assert an alias");
+        equal("",ContentLanguageRuntime.resolveLibraryCatalog("artists","opaque:"+digest(artist.sourceId),artist.originalTitle,"",""),"opaque metadata handles cannot invent a missing model identity");
+        equal("",alias(conflictA),"two typed active catalogs reject even when only one baseline matches");
+        equal("",alias(conflictB),"ambiguous reverse lookup never chooses the first cache row");
+        ConcurrentMap<String,Entry> original=(ConcurrentMap<String,Entry>)field("active");
+        NoScanActive noScan=new NoScanActive(original);setField("active",noScan);
+        int calls=android.content.Context.hostCalls,accounts=ContentLanguageHostSource.accountReads.get(),fetches=ContentLanguageHostSource.fetches.get();
+        for(int i=0;i<1000;i++)if(!"90101".equals(alias(artist)))throw new AssertionError("steady indexed lookup failed");
+        equal(calls,android.content.Context.hostCalls,"repeated alias getter does not invoke Context or Binder boundaries");
+        equal(accounts,ContentLanguageHostSource.accountReads.get(),"repeated alias getter never performs account resolution");
+        equal(fetches,ContentLanguageHostSource.fetches.get(),"repeated alias getter never performs a content fetch");
+        Entry same=original.get(artist.identityKey());
+        noScan.put(artist.identityKey(),new Entry(same,same.sourceIds));
+        equal("",alias(artist),"index cannot authorize a replaced Entry object before synchronized publication");
+        setField("active",original);
+        Object generation=field("activeSourceGeneration");setField("activeSourceGeneration",((Long)generation)+1);
+        equal("",alias(artist),"stale published display generation is refused");setField("activeSourceGeneration",generation);
+        Object loaded=field("loadedAccount");setField("loadedAccount",digest("foreign"));
+        equal("",alias(artist),"loaded account mismatch cannot borrow a prior namespace");setField("loadedAccount",loaded);
+        ContentLanguageRuntime.command("pause","",false,true);barrier();
+        equal("90101",alias(artist),"pause retains already committed source projections");
+        ContentLanguageRuntime.command("cancel","",false,true);barrier();
+        equal("90101",alias(artist),"cancel does not revoke committed same-language source projections");
+        revokeAlias(conflictB);
+        equal("90103",alias(conflictA),"revoking one of two catalog candidates restores the remaining unique alias immediately");
+        equal("",alias(conflictB),"remaining candidate cannot authorize a different baseline");
+        Entry republished=persistTyped(conflictB,"zh-Hans");
+        work(()->{activateAliasEntry(republished,new Ticket(republished.account,republished.language,revision,"fixture-reactivate"));return null;});
+        equal("",alias(conflictA),"activation adds a conflicting candidate to the live index immediately");
+        revokeAlias(conflictB);
+        ContentLanguageRuntime.invalidateAccount();barrier();
+        equal("90103",alias(conflictA),"revocation remains unique after rebuilding index from persistent cache");
+        check(work(()->!store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(conflictB.identityKey()).allowsSource(conflictB.sourceId)),"withdrawn candidate alias is durably absent");
+        Item newly=typedItem("artists","90105","library:905","New Artist","");
+        ContentLanguageHostSource.inventory=Collections.singletonList(newly);
+        ContentLanguageRuntime.command("start","selected:artists:90105",true,true);until(()->"FINISHED".equals(state()),"new typed resource activation");barrier();
+        equal("90105",alias(newly),"bulk Runner activation updates source index without a snapshot reload");
+        ContentLanguageHostSource.inventory=Collections.singletonList(new Item(newly.sourceId,newly.catalogId,"us",false,true,newly.originalTitle,"","","artists"));
+        ContentLanguageRuntime.command("start","selected:artists:90105",false,true);until(()->"FINISHED_WITH_GAPS".equals(state()),"preserved artist revocation");barrier();
+        equal("",alias(newly),"bulk Runner revocation withdraws typed source immediately");
+        equal("target-90105-us",ContentLanguageRuntime.lookupResource("artists","90105","title",newly.originalTitle),"source revocation retains unrelated catalog display metadata");
+        CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+        Future<?> held=worker().submit(()->{entered.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        check(entered.await(10,TimeUnit.SECONDS),"hold maintenance before synchronous account invalidation");
+        ContentLanguageRuntime.invalidateAccount();
+        equal("",alias(artist),"account invalidation clears source index before asynchronous maintenance");
+        release.countDown();held.get(10,TimeUnit.SECONDS);barrier();equal("90101",alias(artist),"same-account cache can be explicitly reloaded after invalidation");
+        String accountIdentity=ContentLanguageHostSource.identity;ContentLanguageHostSource.identity="trusted-source-other-account";
+        ContentLanguageRuntime.invalidateAccount();barrier();equal("",alias(artist),"a different account never sees an old authorized PID");
+        ContentLanguageHostSource.identity=accountIdentity;ContentLanguageRuntime.invalidateAccount();barrier();
+        equal("90101",alias(artist),"returning to original account restores only its own disk namespace");
+        selected("ja-JP");barrier();equal("",alias(artist),"different language has no implicit alias projection");
+        selected("zh-Hans");barrier();equal("90101",alias(artist),"language-specific source index reloads from the matching disk namespace");
+        selected("");barrier();equal("",alias(artist),"restore-original clears every reverse source projection");
+        equal(0,((Map<?,?>)field("activeSources")).size(),"restore-original releases the complete source index");
+    }
     public static void main(String[]args)throws Exception{
         HostRuntime.context=new android.content.Context(Files.createTempDirectory("am-runtime-fixture-").toFile());
         ContentLanguageRuntime.install(ContentLanguageRuntimeFixtureTests.class.getClassLoader());
@@ -471,6 +583,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         check(!new java.io.File(new java.io.File(diskRoot,"jobs"),obsoleteJob).exists(),"failure handling cannot recreate pruned obsolete task");
         ContentLanguageFailureIsolationTests.runtimeBoundary(ContentLanguageRuntime.class);
         visibleRequests(diskRoot);
+        trustedSourceIndex();
         System.out.println(checks+" actual Runtime/disk assertions passed with synthetic host; no Android, LSPosed, Apple HTTP or actual UI acceptance");
     }
 }

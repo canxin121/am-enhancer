@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Exercise production renderer hooks against synthetic, audited-shape host contracts.
+No network, account, emulator, Apple implementation or runtime acceptance.
+"""
+from pathlib import Path
+import shutil, subprocess
+root=Path('build/content-render-fixtures'); src=root/'src'; classes=root/'classes'
+if root.exists(): shutil.rmtree(root)
+src.mkdir(parents=True); classes.mkdir()
+fixtures={
+'android/content/Context.java':r'''package android.content; public class Context {public String version,pkg="com.apple.android.music";public Context(String version){this.version=version;}public String getPackageName(){return pkg;}public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager(version);}}''',
+'android/content/pm/PackageInfo.java':r'''package android.content.pm;public class PackageInfo{public String versionName;}''',
+'android/content/pm/PackageManager.java':r'''package android.content.pm;public class PackageManager{public static int reads;private final String version;public PackageManager(String v){version=v;}public PackageInfo getPackageInfo(String p,int flags){reads++;PackageInfo i=new PackageInfo();i.versionName=version;return i;}}''',
+'android/app/Application.java':r'''package android.app;public class Application{protected void attach(android.content.Context context){}}''',
+'cn/cxits/amenhancer/HostRuntime.java':r'''package cn.cxits.amenhancer;final class HostRuntime{static android.content.Context context;}''',
+'android/os/Looper.java':r'''package android.os; public final class Looper {private static final Thread main=Thread.currentThread();private static final Looper value=new Looper();public static Looper getMainLooper(){return value;}public static Looper myLooper(){return Thread.currentThread()==main?value:null;}}''',
+'android/os/Handler.java':r'''package android.os;import java.util.concurrent.*;public final class Handler{static final ConcurrentLinkedQueue<Runnable> q=new ConcurrentLinkedQueue<>();public Handler(Looper l){}public boolean postDelayed(Runnable r,long d){q.add(r);return true;}public static void drain(){int n=0;Runnable r;while((r=q.poll())!=null){if(++n>500)throw new AssertionError("refresh loop");r.run();}}public static int size(){return q.size();}}''',
+'android/view/View.java':r'''package android.view;import java.util.*;public class View{public boolean attached=true,shown=true;private final List<OnAttachStateChangeListener> listeners=new ArrayList<>();public boolean isAttachedToWindow(){return attached;}public boolean isShown(){return shown;}public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){listeners.add(l);}public void attach(boolean b){attached=b;for(OnAttachStateChangeListener l:listeners)if(b)l.onViewAttachedToWindow(this);else l.onViewDetachedFromWindow(this);}public interface OnAttachStateChangeListener{void onViewAttachedToWindow(View v);void onViewDetachedFromWindow(View v);}}''',
+'androidx/recyclerview/widget/RecyclerView.java':r'''package androidx.recyclerview.widget;import android.view.View;public class RecyclerView extends View{public static class Adapter{public int notifications;public Runnable rebind;public void notifyDataSetChanged(){notifications++;if(rebind!=null)rebind.run();}}private Adapter adapter;public Adapter getAdapter(){return adapter;}public void setAdapter(Adapter a){adapter=a;}}''',
+'de/robv/android/xposed/XC_MethodHook.java':r'''package de.robv.android.xposed;import java.lang.reflect.*;import java.util.*;public class XC_MethodHook{protected void beforeHookedMethod(MethodHookParam p)throws Throwable{}protected void afterHookedMethod(MethodHookParam p)throws Throwable{}public static class MethodHookParam{public Object thisObject;public Object[] args;public Member method;Object result;Throwable error;private final Map<String,Object> extras=new HashMap<>();public Object getResult(){return result;}public void setResult(Object v){result=v;error=null;}public boolean hasThrowable(){return error!=null;}public void setObjectExtra(String k,Object v){extras.put(k,v);}public Object getObjectExtra(String k){return extras.get(k);}}}''',
+'de/robv/android/xposed/XposedBridge.java':r'''package de.robv.android.xposed;import java.lang.reflect.*;import java.util.*;public final class XposedBridge{public static final Map<Method,XC_MethodHook> hooks=new HashMap<>();public static Object hookMethod(Member m,XC_MethodHook h){if(hooks.put((Method)m,h)!=null)throw new AssertionError("duplicate hook");return h;}public static Object invoke(Method m,Object o,Object...args)throws Exception{XC_MethodHook.MethodHookParam p=new XC_MethodHook.MethodHookParam();p.method=m;p.thisObject=o;p.args=args;XC_MethodHook h=hooks.get(m);try{if(h!=null)h.beforeHookedMethod(p);try{m.setAccessible(true);p.result=m.invoke(o,p.args);}catch(InvocationTargetException e){p.error=e.getCause();}if(h!=null)h.afterHookedMethod(p);if(p.error!=null)throw p.error;return p.result;}catch(Exception e){throw e;}catch(Error e){throw e;}catch(Throwable e){throw new RuntimeException(e);}}}''',
+'cn/cxits/amenhancer/ContentLanguageRuntime.java':r'''package cn.cxits.amenhancer;final class ContentLanguageRuntime{static volatile boolean audited=true;static volatile long generation=1;static boolean isAuditedHost(){return audited;}static long projectionGeneration(){return generation;}}''',
+'cn/cxits/amenhancer/ContentLanguageTrace.java':r'''package cn.cxits.amenhancer;import java.util.*;final class ContentLanguageTrace{static final List<String> errors=new ArrayList<>();static final List<String> events=new ArrayList<>();static synchronized void event(String event,String...kv){events.add(event+Arrays.toString(kv));}static synchronized void failure(String stage,Throwable t){errors.add(stage+":"+t.getClass().getSimpleName());}}''',
+'cn/cxits/amenhancer/ContentLanguageDisplayHooks.java':r'''
+package cn.cxits.amenhancer;
+import com.apple.android.music.mediaapi.models.MediaEntity;import java.util.Arrays;
+final class ContentLanguageDisplayHooks {
+ static final ThreadLocal<Boolean> raw=new ThreadLocal<>();static Runnable duringProject;
+ static boolean renderAttributeAccessAllowed(){return !Boolean.TRUE.equals(raw.get());}
+ static final class Proof{final MediaEntity owner;final Object attrs;final String id;final String[] labels;final long generation;
+  Proof(MediaEntity e,Object attrs){owner=e;this.attrs=attrs;id=e.id;labels=e.attributes.raw.clone();generation=ContentLanguageRuntime.generation;}}
+ static Object captureRenderedIdentity(Object owner,Object attrs){MediaEntity e=(MediaEntity)owner;
+  return e.eligible&&e.attributes==attrs&&renderAttributeAccessAllowed()?new Proof(e,attrs):null;}
+ static boolean sameRenderedIdentity(Object a,Object b){if(!(a instanceof Proof)||!(b instanceof Proof))return false;Proof x=(Proof)a,y=(Proof)b;
+  return x.owner==y.owner&&x.attrs==y.attrs&&x.id.equals(y.id)&&x.generation==y.generation&&Arrays.equals(x.labels,y.labels);}
+ static String projectRenderedAttribute(Object o,Object attrs,Object captured,String field,String original){
+  MediaEntity e=(MediaEntity)o;if(!(captured instanceof Proof)||!e.eligible||e.attributes!=attrs||!renderAttributeAccessAllowed())return original;
+  Proof p=(Proof)captured;if(p.owner!=e||p.attrs!=attrs||!p.id.equals(e.id)||p.generation!=ContentLanguageRuntime.generation||!Arrays.equals(p.labels,e.attributes.raw))return original;
+  int n=field.equals("title")?0:field.equals("artist")?1:2;
+  Runnable action=duringProject;if(action!=null){duringProject=null;action.run();}
+  return original.equals(e.attributes.raw[n])?e.target[n]:original;
+ }
+}
+''',
+
+'com/apple/android/music/mediaapi/models/internals/Attributes.java':r'''package com.apple.android.music.mediaapi.models.internals;public class Attributes{public String[] raw={"raw title","raw artist","raw album"};public String getName(){return raw[0];}public String getArtistName(){return raw[1];}public String getAlbumName(){return raw[2];}}''',
+'com/apple/android/music/mediaapi/models/MediaEntity.java':r'''package com.apple.android.music.mediaapi.models;import com.apple.android.music.mediaapi.models.internals.Attributes;public class MediaEntity{public String id="resource-A";public Attributes attributes=new Attributes();public String[] target={"目标曲名","目标艺人","目标专辑"};public boolean eligible=true;public Attributes getAttributes(){return attributes;}}''',
+'com/apple/android/music/mediaapi/models/Album.java':r'''package com.apple.android.music.mediaapi.models;public class Album extends MediaEntity{}''',
+'com/apple/android/music/mediaapi/models/internals/SearchResultsResponse.java':r'''package com.apple.android.music.mediaapi.models.internals;import com.apple.android.music.mediaapi.models.MediaEntity;public final class SearchResultsResponse{public static class SearchSectionResultResponse{public final MediaEntity entity;public SearchSectionResultResponse(MediaEntity e){entity=e;}}}''',
+'com/apple/android/music/common/D0.java':r'''package com.apple.android.music.common;public enum D0{INITIAL,LOAD_MORE}''',
+'fixture/Render.java':r'''package fixture;import java.lang.reflect.*;import com.apple.android.music.mediaapi.models.*;import com.apple.android.music.mediaapi.models.internals.*;import de.robv.android.xposed.XposedBridge;public final class Render{public static Object call(Object o,String n,Class<?>[] t,Object...a){try{return XposedBridge.invoke(o.getClass().getMethod(n,t),o,a);}catch(RuntimeException e){throw e;}catch(Exception e){throw new RuntimeException(e);}}public static Attributes attrs(MediaEntity e){try{return (Attributes)XposedBridge.invoke(MediaEntity.class.getMethod("getAttributes"),e);}catch(Exception x){throw new RuntimeException(x);}}public static String draw(MediaEntity e){try{Attributes a=attrs(e);return XposedBridge.invoke(Attributes.class.getMethod("getName"),a)+"|"+XposedBridge.invoke(Attributes.class.getMethod("getArtistName"),a)+"|"+XposedBridge.invoke(Attributes.class.getMethod("getAlbumName"),a);}catch(RuntimeException x){throw x;}catch(Exception x){throw new RuntimeException(x);}}public static void typed(Object owner,Object...args){try{for(Method m:owner.getClass().getDeclaredMethods())if(m.getName().equals("buildModels")&&!m.isBridge()&&m.getParameterCount()==args.length){XposedBridge.invoke(m,owner,args);return;}throw new AssertionError("missing builder");}catch(RuntimeException e){throw e;}catch(Exception e){throw new RuntimeException(e);}}}''',
+'com/airbnb/epoxy/s.java':r'''package com.airbnb.epoxy;public class s extends androidx.recyclerview.widget.RecyclerView.Adapter{}''',
+'com/airbnb/epoxy/r.java':r'''package com.airbnb.epoxy;public class r{public final s adapter=new s();public int requests;public s getAdapter(){return adapter;}public void requestModelBuild(){requests++;fixture.Render.call(this,"buildModels",new Class<?>[0]);}}''',
+'com/airbnb/epoxy/Typed2EpoxyController.java':r'''package com.airbnb.epoxy;public class Typed2EpoxyController extends r{private Object data1,data2;public int dataCalls;public void setData(Object a,Object b){dataCalls++;data1=a;data2=b;fixture.Render.typed(this,a,b);}@Override public void requestModelBuild(){throw new IllegalStateException("use setData");}}''',
+'com/airbnb/epoxy/Typed3EpoxyController.java':r'''package com.airbnb.epoxy;public class Typed3EpoxyController extends r{private Object data1,data2,data3;public int dataCalls;public void setData(Object a,Object b,Object c){dataCalls++;data1=a;data2=b;data3=c;fixture.Render.typed(this,a,b,c);}@Override public void requestModelBuild(){throw new IllegalStateException("use setData");}}''',
+'com/apple/android/music/profiles/ArtistEpoxyController.java':r'''package com.apple.android.music.profiles;import java.util.*;import com.apple.android.music.mediaapi.models.*;public class ArtistEpoxyController extends com.airbnb.epoxy.Typed3EpoxyController{public int builds;public String rendered;public Runnable during;public void buildModels(MediaEntity e,boolean edit,Set<?> selection){builds++;if(during!=null)during.run();rendered=fixture.Render.draw(e);}}''',
+'com/apple/android/music/collection/mediaapi/controller/AlbumPageController.java':r'''package com.apple.android.music.collection.mediaapi.controller;import java.util.*;import com.apple.android.music.mediaapi.models.*;public class AlbumPageController extends com.airbnb.epoxy.Typed2EpoxyController{public int builds;public String rendered;public void buildModels(Album a,Set<?> s){builds++;rendered=fixture.Render.draw(a);}}''',
+'com/apple/android/music/search/fragments/viewpager/SearchResultsEpoxyController.java':r'''package com.apple.android.music.search.fragments.viewpager;import com.apple.android.music.mediaapi.models.internals.SearchResultsResponse.SearchSectionResultResponse;import com.apple.android.music.common.D0;public class SearchResultsEpoxyController extends com.airbnb.epoxy.Typed2EpoxyController{public int appended;public void buildModels(SearchSectionResultResponse response,D0 state){appended++;}}''',
+'com/apple/android/music/search2/SearchLandingEpoxyController.java':r'''package com.apple.android.music.search2;import java.util.*;public class SearchLandingEpoxyController extends com.airbnb.epoxy.Typed2EpoxyController{public void buildModels(ArrayList<?> a,Map<?,?> m){}}''',
+'y9/c.java':r'''package y9;public class c{public String text;}''',
+'cn/cxits/amenhancer/ContentLanguageRenderFixtureTests.java':r'''
+package cn.cxits.amenhancer;
+import android.os.*;import java.util.*;import java.lang.reflect.*;import java.util.concurrent.atomic.*;
+import androidx.recyclerview.widget.RecyclerView;import de.robv.android.xposed.XposedBridge;
+import com.apple.android.music.mediaapi.models.*;import com.apple.android.music.mediaapi.models.internals.SearchResultsResponse.SearchSectionResultResponse;
+import com.apple.android.music.profiles.ArtistEpoxyController;import com.apple.android.music.collection.mediaapi.controller.AlbumPageController;
+import com.apple.android.music.search.fragments.viewpager.*;import com.apple.android.music.common.D0;
+public final class ContentLanguageRenderFixtureTests {
+ static int checks;static final String RAW="raw title|raw artist|raw album",TARGET="目标曲名|目标艺人|目标专辑";
+ static void check(boolean b,String m){checks++;if(!b)throw new AssertionError(m);}
+ static void equal(Object e,Object a,String m){check(Objects.equals(e,a),m+" expected="+e+" actual="+a);}
+ static RecyclerView attach(com.airbnb.epoxy.r c)throws Exception{RecyclerView v=new RecyclerView();XposedBridge.invoke(RecyclerView.class.getMethod("setAdapter",RecyclerView.Adapter.class),v,c.getAdapter());return v;}
+ static void refresh(){ContentLanguageRenderHooks.requestRefresh();Handler.drain();}
+ static void onWorker(Runnable task)throws Exception{AtomicReference<Throwable> fail=new AtomicReference<>();Thread t=new Thread(()->{try{task.run();check(!ContentLanguageRenderHooks.isScoped(),"worker scope released");}catch(Throwable e){fail.set(e);}});t.start();t.join();if(fail.get()!=null)throw new AssertionError("worker",fail.get());}
+ static void versionGate(String[] args)throws Exception{
+  String version=args[0];boolean deferred=args.length>1;
+  android.content.Context context=new android.content.Context(version);
+  HostRuntime.context=deferred?null:context;
+  ContentLanguageRenderHooks.install(ContentLanguageRenderFixtureTests.class.getClassLoader());
+  if(deferred){equal(1,XposedBridge.hooks.size(),"before attach only the one-time profile resolver is installed");
+   XposedBridge.invoke(android.app.Application.class.getDeclaredMethod("attach",android.content.Context.class),new android.app.Application(),context);}
+  if("6.5.3".equals(version))check(XposedBridge.hooks.size()>12,"6.5.3 concrete scope contracts installed after profile resolution");
+  else equal(deferred?1:0,XposedBridge.hooks.size(),"other release cannot install 6.5.3 render or obfuscated binder contracts");
+  equal(1,android.content.pm.PackageManager.reads,"host version resolved once outside getters");
+  ArtistEpoxyController artist=new ArtistEpoxyController();MediaEntity e=new MediaEntity();artist.setData(e,Boolean.FALSE,new HashSet<>());
+  equal("6.5.3".equals(version)?TARGET:RAW,artist.rendered,"profile controls actual scoped attribute projection");
+  equal(1,android.content.pm.PackageManager.reads,"display reads do not call PackageManager");
+  System.out.println("Render release gate "+version+(deferred?" deferred":"")+": "+checks+" synthetic assertions");
+ }
+ public static void main(String[] args)throws Exception{
+  Looper.getMainLooper();
+  if(args.length>0){versionGate(args);return;}
+  HostRuntime.context=new android.content.Context("6.5.3");ContentLanguageRenderHooks.install(ContentLanguageRenderFixtureTests.class.getClassLoader());int hooks=XposedBridge.hooks.size();ContentLanguageRenderHooks.install(ContentLanguageRenderFixtureTests.class.getClassLoader());equal(hooks,XposedBridge.hooks.size(),"idempotent installation");equal(0,ContentLanguageTrace.errors.size(),"all audited contracts loaded");check(hooks>=14,"render,binder,attributes,recycler installed");
+  MediaEntity e=new MediaEntity();Set<String> selected=new HashSet<>();ArtistEpoxyController artist=new ArtistEpoxyController();
+  equal(RAW,fixture.Render.draw(e),"main generic attribute reads untouched");
+  onWorker(()->equal(RAW,fixture.Render.draw(e),"ordinary worker untouched"));
+  onWorker(()->artist.setData(e,Boolean.FALSE,selected));equal(TARGET,artist.rendered,"audited worker builder projects labels");equal(RAW,String.join("|",e.attributes.raw),"host labels never mutated");check(!ContentLanguageRenderHooks.isActive(),"main scope absent");
+  ContentLanguageDisplayHooks.raw.set(true);artist.setData(e,Boolean.FALSE,selected);ContentLanguageDisplayHooks.raw.remove();equal(RAW,artist.rendered,"original conversion/persistence scope wins");
+  artist.during=()->{throw new IllegalStateException("fixture");};try{artist.setData(e,Boolean.FALSE,selected);throw new AssertionError("expected throw");}catch(IllegalStateException expected){checks++;}check(!ContentLanguageRenderHooks.isScoped(),"throw unwinds render scope");artist.during=null;
+  artist.during=()->ContentLanguageRuntime.generation++;artist.setData(e,Boolean.FALSE,selected);equal(RAW,artist.rendered,"mid-render language/account generation invalidates projection");artist.during=null;
+  MediaEntity second=new MediaEntity();second.attributes=e.attributes;second.target=new String[]{"other title","other artist","other album"};artist.during=()->{fixture.Render.attrs(e);fixture.Render.attrs(second);};artist.setData(second,Boolean.FALSE,selected);equal(RAW,artist.rendered,"shared attributes ambiguous owner fails closed");artist.during=null;artist.setData(e,Boolean.FALSE,selected);equal(TARGET,artist.rendered,"attribute ownership map cleared each pass");
+  AtomicReference<String> detachedText=new AtomicReference<>();
+  artist.during=()->{com.apple.android.music.mediaapi.models.internals.Attributes old=fixture.Render.attrs(e);e.attributes=new com.apple.android.music.mediaapi.models.internals.Attributes();
+   detachedText.set((String)fixture.Render.call(old,"getName",new Class<?>[0]));};
+  artist.setData(e,Boolean.FALSE,selected);equal("raw title",detachedText.get(),"old attributes cannot borrow the current owner's replacement data");artist.during=null;
+  artist.during=()->{com.apple.android.music.mediaapi.models.internals.Attributes old=fixture.Render.attrs(e);e.id="resource-B";
+   detachedText.set((String)fixture.Render.call(old,"getName",new Class<?>[0]));};
+  artist.setData(e,Boolean.FALSE,selected);equal("raw title",detachedText.get(),"owner resource reuse invalidates registered proof even with identical raw labels");artist.during=null;
+  artist.setData(e,Boolean.FALSE,selected);equal(TARGET,artist.rendered,"new render pass can register the settled resource identity");
+  artist.during=()->{fixture.Render.attrs(e);e.id="resource-C";fixture.Render.attrs(e);};
+  artist.setData(e,Boolean.FALSE,selected);equal(RAW,artist.rendered,"same attributes re-registered under another identity remain ambiguous for this pass");artist.during=null;
+  ContentLanguageDisplayHooks.duringProject=()->ContentLanguageRuntime.generation++;
+  artist.setData(e,Boolean.FALSE,selected);equal(RAW,artist.rendered,"scope generation is rechecked after projector returns");
+  artist.setData(e,Boolean.FALSE,selected);
+  e.eligible=false;artist.setData(e,Boolean.FALSE,selected);equal(RAW,artist.rendered,"unverified/manual source preserved");e.eligible=true;
+  RecyclerView view=attach(artist);artist.setData(e,Boolean.FALSE,selected);int before=artist.builds;for(int i=0;i<20;i++)ContentLanguageRenderHooks.requestRefresh();equal(1,Handler.size(),"refreshes coalesced");Handler.drain();equal(before,artist.builds,"typed controller is not rebuilt by replaying captured setData");equal(TARGET,artist.rendered,"host-driven render remains projected");equal(0,ContentLanguageTrace.errors.size(),"typed requestModelBuild restriction not bypassed");check(ContentLanguageTrace.events.toString().contains("SET_DATA_REPLAY_UNVERIFIED"),"passive controller reports why automatic refresh was skipped");
+  Field data=com.airbnb.epoxy.Typed3EpoxyController.class.getDeclaredField("data1");data.setAccessible(true);MediaEntity newer=new MediaEntity();data.set(artist,newer);before=artist.builds;refresh();equal(before,artist.builds,"pending newer host data not replaced");check(data.get(artist)==newer,"newer host identity retained");artist.setData(e,Boolean.FALSE,selected);
+  view.attached=false;before=artist.builds;refresh();equal(before,artist.builds,"detached page not rebuilt");view.attached=true;view.shown=false;refresh();equal(before,artist.builds,"hidden page not rebuilt");view.shown=true;view.setAdapter(new RecyclerView.Adapter());refresh();equal(before,artist.builds,"recycled recycler adapter not reused");view.setAdapter(artist.getAdapter());view.attach(true);Handler.drain();equal(before,artist.builds,"attachment cannot authorize replay of typed controller state");
+  AlbumPageController album=new AlbumPageController();Album a=new Album();album.setData(a,selected);RecyclerView albumView=attach(album);before=album.builds;refresh();equal(before,album.builds,"album typed controller also stays passive without an audited rebuild API");equal(TARGET,album.rendered,"host-driven album fields remain projected");
+  SearchHintsEpoxyController hints=new SearchHintsEpoxyController();hints.entity=e;hints.requestModelBuild();RecyclerView hintsView=attach(hints);before=hints.builds;refresh();equal(before+1,hints.builds,"online search hints rebuilt");equal(TARGET,hints.rendered,"search hints target fields");
+  SearchResultsEpoxyController search=new SearchResultsEpoxyController();search.setData(new SearchSectionResultResponse(e),D0.LOAD_MORE);RecyclerView searchView=attach(search);y9.f row=new y9.f();row.entity=e;y9.c holder=new y9.c();search.getAdapter().rebind=()->fixture.Render.call(row,"I",new Class<?>[]{y9.c.class},holder);before=search.appended;refresh();equal(before,search.appended,"search LOAD_MORE never replayed");equal(1,search.getAdapter().notifications,"search adapter notified once");equal(TARGET,holder.text,"bound search subtitle recomposed from owned attrs");equal(1,search.dataCalls,"search dataset and state not mutated by repaint");check(!ContentLanguageRenderHooks.isScoped(),"binder scope released");
+  y9.l other=new y9.l();other.entity=e;fixture.Render.call(other,"I",new Class<?>[]{y9.c.class},holder);equal(TARGET,holder.text,"second audited row binder");
+  ContentLanguageRuntime.audited=false;artist.setData(e,Boolean.FALSE,selected);equal(RAW,artist.rendered,"unaudited host no projection");before=artist.builds;refresh();equal(before,artist.builds,"unaudited host no refresh");ContentLanguageRuntime.audited=true;
+  for(int i=0;i<100;i++){ArtistEpoxyController temp=new ArtistEpoxyController();temp.setData(e,Boolean.FALSE,selected);attach(temp);}Field cs=ContentLanguageRenderHooks.class.getDeclaredField("controllers");cs.setAccessible(true);Field vs=ContentLanguageRenderHooks.class.getDeclaredField("views");vs.setAccessible(true);check(((List<?>)cs.get(null)).size()<=48,"controllers bounded");check(((List<?>)vs.get(null)).size()<=64,"recycler observers bounded");
+  equal(0,ContentLanguageTrace.errors.size(),"no silent synthetic contract or refresh failures");equal(RAW,fixture.Render.draw(e),"outside render still raw after all refreshes");
+  System.out.println("Content render production fixtures: "+checks+" assertions; synthetic renderer/lifecycle only; real UI acceptance NOT established");
+ }
+}
+'''
+}
+for name in ['SearchHintsEpoxyController','SearchLibraryTopHintsEpoxyController']:
+ fixtures['com/apple/android/music/search/fragments/viewpager/'+name+'.java']='package com.apple.android.music.search.fragments.viewpager;import com.apple.android.music.mediaapi.models.MediaEntity;public class '+name+' extends com.airbnb.epoxy.r{public MediaEntity entity=new MediaEntity();public int builds;public String rendered;public void buildModels(){builds++;rendered=fixture.Render.draw(entity);}}'
+fixtures['com/apple/android/music/search2/RecentlySearchedEpoxyController.java']='package com.apple.android.music.search2;public class RecentlySearchedEpoxyController extends com.airbnb.epoxy.r{public void buildModels(){}}'
+for name in ['f','l']:
+ fixtures['y9/'+name+'.java']='package y9;import com.apple.android.music.mediaapi.models.MediaEntity;public class '+name+'{public MediaEntity entity;public void I(c holder){holder.text=fixture.Render.draw(entity);}}'
+files=[]
+for name,content in fixtures.items():
+ path=src/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content);files.append(path)
+implementation=Path('app/src/main/java/cn/cxits/amenhancer/ContentLanguageRenderHooks.java')
+subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),str(implementation),*map(str,files)],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageRenderFixtureTests'],check=True)
+for options in [['6.5.2'],['6.5.4'],['unknown'],['6.5.3','deferred'],['6.5.2','deferred']]:
+ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageRenderFixtureTests',*options],check=True)

@@ -1,0 +1,241 @@
+package cn.cxits.amenhancer;
+
+import android.app.Application;
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+
+/**
+ * Audited 6.5.3 UI render boundaries, not a global background getter override.
+ * Epoxy copies labels on its build thread: both scoped projection and a visible
+ * page rebuild are needed. DisplayHooks' raw conversion/hash/persistence guards
+ * remain authoritative. No host label or playback identity is written here.
+ */
+final class ContentLanguageRenderHooks {
+    private static final String ENTITY="com.apple.android.music.mediaapi.models.MediaEntity";
+    private static final String ATTRIBUTES="com.apple.android.music.mediaapi.models.internals.Attributes";
+    private static final String ENTERED="cn.cxits.amenhancer.render.entered";
+    private static final int MAX_CONTROLLERS=48,MAX_VIEWS=64,MAX_ATTRIBUTES=512;
+    private static final Object AMBIGUOUS=new Object();
+    private static final ThreadLocal<Scope> scope=new ThreadLocal<>();
+    private static final List<Controller> controllers=new ArrayList<>();
+    private static final List<WeakReference<View>> views=new ArrayList<>();
+    private static final AtomicBoolean posted=new AtomicBoolean();
+    private static final AtomicLong refreshSerial=new AtomicLong(),passes=new AtomicLong(),refreshes=new AtomicLong();
+    private static volatile Method recyclerAdapter;
+    private static int installed;
+    private static boolean attempted, profileResolved;
+    private static volatile boolean profileReady;
+    private enum Mode { REQUEST, PASSIVE, REBIND }
+    private static final class Scope {
+        int depth=1;
+        final long generation=ContentLanguageRuntime.projectionGeneration();
+        final IdentityHashMap<Object,Object> attributes=new IdentityHashMap<>();
+    }
+    private static final class AttributeOwner {
+        final Object owner, proof;
+        AttributeOwner(Object owner,Object proof){this.owner=owner;this.proof=proof;}
+    }
+    private static final class Profile {
+        final String name; final Mode mode; final Method adapter,refresh;
+        Profile(String n,Mode m,Method a,Method r){name=n;mode=m;adapter=a;refresh=r;}
+    }
+    private static final class Controller {
+        final WeakReference<Object> owner; final Profile profile;
+        Controller(Object o,Profile p){owner=new WeakReference<>(o);profile=p;}
+    }
+    private ContentLanguageRenderHooks(){}
+    static synchronized void install(ClassLoader loader){
+        if(attempted)return;attempted=true;
+        // Language hooks install before Application.attach. Resolve the host
+        // release once at attach, never through Binder from a display getter.
+        if(HostRuntime.context!=null){installProfile(loader,HostRuntime.context);return;}
+        try{
+            Method attach=Application.class.getDeclaredMethod("attach",Context.class);
+            XposedBridge.hookMethod(attach,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p){
+                    if(!p.hasThrowable()&&p.args.length==1&&p.args[0] instanceof Context)
+                        installProfile(loader,(Context)p.args[0]);
+                }
+            });
+        }catch(Throwable e){failure("profile_attach",e);}
+    }
+    private static synchronized void installProfile(ClassLoader loader,Context context){
+        if(profileResolved)return;profileResolved=true;
+        try{
+            if(!"com.apple.android.music".equals(context.getPackageName())
+                    || !"6.5.3".equals(context.getPackageManager().getPackageInfo("com.apple.android.music",0).versionName)){
+                ContentLanguageTrace.event("CONTENT_RENDER_CONTRACT","stage","skipped","profile","apple_653","reason","UNSUPPORTED_RELEASE","audited","false");return;
+            }
+        }catch(Throwable e){failure("profile_version",e);return;}
+        profileReady=true;
+        try{installRecycler(loader);}catch(Throwable e){failure("recycler_contract",e);}
+        try{installAttributes(loader);}catch(Throwable e){failure("attribute_contract",e);}
+        // These concrete descriptors were checked against actual 6.5.3 DEX.
+        controller(loader,"com.apple.android.music.profiles.ArtistEpoxyController",Mode.PASSIVE,ENTITY,"boolean","java.util.Set");
+        controller(loader,"com.apple.android.music.collection.mediaapi.controller.AlbumPageController",Mode.PASSIVE,"com.apple.android.music.mediaapi.models.Album","java.util.Set");
+        controller(loader,"com.apple.android.music.search.fragments.viewpager.SearchHintsEpoxyController",Mode.REQUEST);
+        controller(loader,"com.apple.android.music.search.fragments.viewpager.SearchLibraryTopHintsEpoxyController",Mode.REQUEST);
+        // Replaying LOAD_MORE appends the same search page again. Rebind its
+        // audited entity-backed rows instead of invoking the accumulator.
+        controller(loader,"com.apple.android.music.search.fragments.viewpager.SearchResultsEpoxyController",Mode.REBIND,
+            "com.apple.android.music.mediaapi.models.internals.SearchResultsResponse$SearchSectionResultResponse","com.apple.android.music.common.D0");
+        controller(loader,"com.apple.android.music.search2.RecentlySearchedEpoxyController",Mode.REQUEST);
+        controller(loader,"com.apple.android.music.search2.SearchLandingEpoxyController",Mode.REBIND,"java.util.ArrayList","java.util.Map");
+        // Actual DEX names are I(c), not JADX's merged/renamed h(c).
+        binder(loader,"y9.f","I","y9.c");binder(loader,"y9.l","I","y9.c");
+        ContentLanguageTrace.event("CONTENT_RENDER_CONTRACT","stage","installed","count",Integer.toString(installed),"visual_verified","false");
+    }
+    private static Class<?> type(ClassLoader loader,String name)throws ClassNotFoundException{return name.equals("boolean")?boolean.class:Class.forName(name,false,loader);}
+    private static void controller(ClassLoader loader,String name,Mode mode,String... names){
+        try{
+            Class<?> owner=type(loader,name);Class<?>[] parameters=new Class<?>[names.length];
+            for(int i=0;i<parameters.length;i++)parameters[i]=type(loader,names[i]);
+            Method build=owner.getDeclaredMethod("buildModels",parameters);
+            if(build.getReturnType()!=void.class||Modifier.isStatic(build.getModifiers())||Modifier.isAbstract(build.getModifiers()))throw new IllegalStateException("Unsupported concrete render contract");
+            build.setAccessible(true);Method adapter=owner.getMethod("getAdapter");
+            if(!adapter.getReturnType().getName().equals("com.airbnb.epoxy.s"))throw new IllegalStateException("Unsupported Epoxy adapter contract");
+            Method refresh=null;
+            if(mode==Mode.REQUEST){
+                refresh=owner.getMethod("requestModelBuild");
+                if(refresh.getReturnType()!=void.class||Modifier.isStatic(refresh.getModifiers()))throw new IllegalStateException("Unsupported refresh contract");
+            }
+            if(mode==Mode.PASSIVE){
+                Class<?> base=type(loader,"com.airbnb.epoxy.Typed"+parameters.length+"EpoxyController");
+                if(!base.isAssignableFrom(owner))throw new IllegalStateException("Unexpected typed controller ancestry");
+                // The typed requestModelBuild guard may prohibit direct rebuild.
+                // No audited atomic/current-data API exists here, so never replay
+                // captured setData arguments over potentially newer host state.
+            }
+            hookScope(build,new Profile(owner.getSimpleName(),mode,adapter,refresh));installed++;
+        }catch(Throwable e){failure("controller_contract",e);}
+    }
+    private static void binder(ClassLoader loader,String owner,String name,String holder){
+        try{
+            Method bind=type(loader,owner).getDeclaredMethod(name,type(loader,holder));
+            if(bind.getReturnType()!=void.class||Modifier.isStatic(bind.getModifiers())||Modifier.isAbstract(bind.getModifiers()))throw new IllegalStateException("Unsupported row bind contract");
+            bind.setAccessible(true);hookScope(bind,null);installed++;
+        }catch(Throwable e){failure("binder_contract",e);}
+    }
+    private static void hookScope(Method method,Profile profile){
+        XposedBridge.hookMethod(method,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p){enter();p.setObjectExtra(ENTERED,Boolean.TRUE);}
+            @Override protected void afterHookedMethod(MethodHookParam p){
+                if(!Boolean.TRUE.equals(p.getObjectExtra(ENTERED)))return;
+                try{
+                    if(!p.hasThrowable()&&profile!=null){remember(p.thisObject,profile);passes.incrementAndGet();ContentLanguageTrace.event("CONTENT_RENDER_SCOPE","stage","complete","owner",profile.name,"visual_verified","false");}
+                }catch(Throwable e){failure("render_completion",e);}finally{leave();}
+            }
+        });
+    }
+    private static void enter(){Scope s=scope.get();if(s==null)scope.set(new Scope());else s.depth++;}
+    private static void leave(){Scope s=scope.get();if(s==null||--s.depth==0)scope.remove();}
+    static boolean isScoped(){return scope.get()!=null;}
+    static boolean isActive(){Scope s=scope.get();return profileReady&&s!=null&&ContentLanguageRuntime.isAuditedHost()&&s.generation==ContentLanguageRuntime.projectionGeneration();}
+    private static void installAttributes(ClassLoader loader)throws Exception{
+        Class<?> entity=type(loader,ENTITY),attrs=type(loader,ATTRIBUTES);Method get=entity.getMethod("getAttributes");
+        if(get.getReturnType()!=attrs)throw new IllegalStateException("Unsupported attributes ownership contract");
+        XposedBridge.hookMethod(get,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p){
+                if(p.hasThrowable()||p.getResult()==null||!isActive()||!ContentLanguageDisplayHooks.renderAttributeAccessAllowed())return;
+                Scope s=scope.get();Object key=p.getResult(),previous=s.attributes.get(key);
+                if(previous==AMBIGUOUS)return;
+                Object proof=ContentLanguageDisplayHooks.captureRenderedIdentity(p.thisObject,key);
+                if(proof==null){if(previous!=null)s.attributes.put(key,AMBIGUOUS);return;}
+                AttributeOwner binding=previous instanceof AttributeOwner?(AttributeOwner)previous:null;
+                if(binding!=null&&(binding.owner!=p.thisObject||!ContentLanguageDisplayHooks.sameRenderedIdentity(binding.proof,proof)))
+                    s.attributes.put(key,AMBIGUOUS);
+                else if(binding!=null||s.attributes.size()<MAX_ATTRIBUTES)s.attributes.put(key,new AttributeOwner(p.thisObject,proof));
+            }
+        });
+        for(String[] spec:new String[][]{{"getName","title"},{"getArtistName","artist"},{"getAlbumName","album"}}){
+            Method getter=attrs.getMethod(spec[0]);final String field=spec[1];
+            if(getter.getReturnType()!=String.class||Modifier.isStatic(getter.getModifiers()))throw new IllegalStateException("Unsupported attribute getter");
+            XposedBridge.hookMethod(getter,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p){
+                    if(p.hasThrowable()||!(p.getResult() instanceof String)||!isActive()||!ContentLanguageDisplayHooks.renderAttributeAccessAllowed())return;
+                    Object valueOwner=scope.get().attributes.get(p.thisObject);if(!(valueOwner instanceof AttributeOwner))return;
+                    AttributeOwner binding=(AttributeOwner)valueOwner;
+                    String original=(String)p.getResult(),value=ContentLanguageDisplayHooks.projectRenderedAttribute(binding.owner,p.thisObject,binding.proof,field,original);
+                    if(isActive()&&value!=null&&!value.equals(original))p.setResult(value);
+                }
+            });
+        }installed+=4;
+    }
+    private static void installRecycler(ClassLoader loader)throws Exception{
+        Class<?> recycler=type(loader,"androidx.recyclerview.widget.RecyclerView");
+        if(!View.class.isAssignableFrom(recycler))throw new IllegalStateException("Unexpected recycler ancestry");
+        Method get=recycler.getMethod("getAdapter"),set=recycler.getMethod("setAdapter",get.getReturnType());
+        if(set.getReturnType()!=void.class)throw new IllegalStateException("Unsupported adapter setter");recyclerAdapter=get;
+        XposedBridge.hookMethod(set,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p){if(!p.hasThrowable()&&p.thisObject instanceof View)observe((View)p.thisObject);}
+        });installed++;
+    }
+    private static final View.OnAttachStateChangeListener attachment=new View.OnAttachStateChangeListener(){
+        @Override public void onViewAttachedToWindow(View view){requestRefresh();}
+        @Override public void onViewDetachedFromWindow(View view){/* No polling or retained controller work while detached. */}
+    };
+    private static void observe(View view){
+        synchronized(views){
+            for(int i=views.size()-1;i>=0;i--){View current=views.get(i).get();if(current==null)views.remove(i);else if(current==view)return;}
+            if(views.size()>=MAX_VIEWS)views.remove(0);views.add(new WeakReference<>(view));view.addOnAttachStateChangeListener(attachment);
+        }
+    }
+    private static void remember(Object owner,Profile profile){
+        synchronized(controllers){
+            for(int i=controllers.size()-1;i>=0;i--){Object current=controllers.get(i).owner.get();if(current==null||current==owner)controllers.remove(i);}
+            if(controllers.size()>=MAX_CONTROLLERS)controllers.remove(0);controllers.add(new Controller(owner,profile));
+        }
+    }
+    static void requestRefresh(){refreshSerial.incrementAndGet();schedule();}
+    private static void schedule(){
+        if(recyclerAdapter==null||Looper.getMainLooper()==null||!posted.compareAndSet(false,true))return;
+        if(!new Handler(Looper.getMainLooper()).postDelayed(ContentLanguageRenderHooks::refreshAttached,180))posted.set(false);
+    }
+    private static void refreshAttached(){
+        long serial=refreshSerial.get();
+        try{
+            if(!profileReady||!ContentLanguageRuntime.isAuditedHost()||Looper.myLooper()!=Looper.getMainLooper())return;
+            List<Object> adapters=new ArrayList<>();
+            synchronized(views){
+                for(int i=views.size()-1;i>=0;i--){
+                    View view=views.get(i).get();if(view==null)views.remove(i);
+                    else if(view.isAttachedToWindow()&&view.isShown()){Object a=recyclerAdapter.invoke(view);if(a!=null)adapters.add(a);}
+                }
+            }
+            List<Controller> batch;synchronized(controllers){batch=new ArrayList<>(controllers);}
+            for(Controller item:batch){
+                Object owner=item.owner.get();if(owner==null)continue;
+                try{
+                    Object adapter=item.profile.adapter.invoke(owner);boolean attached=false;
+                    for(Object a:adapters)if(a==adapter){attached=true;break;}if(!attached)continue;
+                    if(item.profile.mode==Mode.PASSIVE){
+                        ContentLanguageTrace.event("CONTENT_RENDER_REFRESH","owner",item.profile.name,"reason","SET_DATA_REPLAY_UNVERIFIED","stage","skipped");continue;
+                    }
+                    if(item.profile.mode==Mode.REBIND)adapter.getClass().getMethod("notifyDataSetChanged").invoke(adapter);
+                    else if(item.profile.mode==Mode.REQUEST)item.profile.refresh.invoke(owner);
+                    refreshes.incrementAndGet();ContentLanguageTrace.event("CONTENT_RENDER_REFRESH","stage","requested","owner",item.profile.name,"action",item.profile.mode.name(),"visual_verified","false");
+                }catch(Throwable e){failure("controller_refresh",e);}
+            }
+        }catch(Throwable e){failure("attached_refresh",e);}
+        finally{posted.set(false);if(serial!=refreshSerial.get())schedule();}
+    }
+    static String diagnostics(){return "contracts="+installed+" passes="+passes.get()+" refresh_requests="+refreshes.get();}
+    private static void failure(String stage,Throwable e){
+        Throwable cause=e instanceof InvocationTargetException&&e.getCause()!=null?e.getCause():e;
+        if(cause instanceof VirtualMachineError||cause instanceof ThreadDeath)throw (Error)cause;
+        ContentLanguageTrace.failure("render_"+stage,cause);
+    }
+}

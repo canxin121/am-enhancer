@@ -34,6 +34,11 @@ final class ContentLanguageRuntime {
     static boolean sourceGenerationCurrent(long value) { return value == policyEpoch && auditedHost && (permitted || visibleRunningEpoch == value); }
     private static volatile ContentLanguageCache.Job job;
     private static volatile ConcurrentMap<String, ContentLanguageCache.Entry> active = new ConcurrentHashMap<>();
+    // Guarded by the Runtime monitor. Built from already-authorized persistent
+    // entries, never from an observed display object. Getter lookup is constant-time.
+    private static Map<String, Map<String, ContentLanguageCache.Entry>> activeSources = new HashMap<>();
+    // Job pause/cancel advances policyEpoch but does not revoke committed displays.
+    private static long activeSourceGeneration = -1;
     private static volatile ContentLanguageCache.Store store;
     private static ContentLanguageHostSource source;
     // Guarded by the Runtime monitor; these IDs stay excluded until a fresh disk snapshot.
@@ -116,10 +121,10 @@ final class ContentLanguageRuntime {
             if(conflicts.contains(entry.identityKey()))return false;
             ContentLanguageCache.Entry old=active.get(entry.identityKey());
             if(old!=null && !old.storefront.equals(entry.storefront)){
-                conflicts.add(entry.identityKey());active.remove(entry.identityKey());
+                conflicts.add(entry.identityKey());removeActive(entry.identityKey());
                 ContentLanguageTrace.event("CONTENT_ACTIVATION_REJECTED","resource",ContentLanguageTrace.ref("resource",entry.resourceType+":"+entry.catalogId),"reason","STOREFRONT_CONFLICT");return false;
             }
-            active.put(entry.identityKey(),entry);
+            replaceActive(entry);
         }
         ContentLanguageTrace.event("CONTENT_DISPLAY_ACTIVATED","resource",ContentLanguageTrace.ref("resource",entry.resourceType+":"+entry.catalogId),
             "language",entry.language,"source","visible_resource","loaded",Integer.toString(active.size()),"visual_verified","false");
@@ -195,7 +200,7 @@ final class ContentLanguageRuntime {
     }
     /** Caller holds the Runtime monitor. No I/O or host reflection occurs here. */
     private static void clearSnapshot() {
-        active = new ConcurrentHashMap<>(); conflicts = new HashSet<>();
+        active = new ConcurrentHashMap<>(); activeSources = new HashMap<>(); activeSourceGeneration = -1; conflicts = new HashSet<>();
         loadedEpoch = -1; loadedAccount = ""; loadedLanguage = "";
     }
     private static void scheduleMaintenance() {
@@ -326,12 +331,13 @@ final class ContentLanguageRuntime {
         Set<String> diskConflicts = new HashSet<>();
         Map<String, ContentLanguageCache.Entry> loaded = store.load(actual, targetLanguage, diskConflicts);
         ConcurrentMap<String, ContentLanguageCache.Entry> snapshot = new ConcurrentHashMap<>(loaded);
+        Map<String, Map<String, ContentLanguageCache.Entry>> sourceSnapshot = sourceIndex(loaded.values());
         // Check and publication share the same short monitor as invalidation.
         // All disk/host work above is deliberately outside this monitor.
         synchronized (ContentLanguageRuntime.class) {
             if (epoch != policyEpoch || !actual.equals(account) || !targetLanguage.equals(language)
                     || targetRevision != revision) return false;
-            active = snapshot; conflicts = diskConflicts;
+            active = snapshot; activeSources = sourceSnapshot; activeSourceGeneration = displayEpoch; conflicts = diskConflicts;
             loadedAccount = actual; loadedLanguage = targetLanguage; loadedEpoch = epoch;
             if (!permitted) runtimeState = job == null || !job.ticket.language.equals(targetJobLanguage)
                 || job.ticket.revision != targetRevision ? "READY" : job.state;
@@ -347,6 +353,77 @@ final class ContentLanguageRuntime {
             ContentLanguageTrace.failure(traceStage, failure, "duration_ms", Long.toString(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - traceStarted)));
             throw failure;
         }
+    }
+    /** All mutation callers hold the Runtime monitor; no disk or host calls here. */
+    private static void replaceActive(ContentLanguageCache.Entry entry) {
+        removeActive(entry.identityKey());
+        active.put(entry.identityKey(), entry);
+        indexSources(activeSources, entry);
+    }
+    private static void removeActive(String identity) {
+        ContentLanguageCache.Entry previous = active.remove(identity);
+        if (previous == null) return;
+        for (String alias : previous.sourceIds) {
+            String key = sourceKey(previous.resourceType, alias);
+            Map<String, ContentLanguageCache.Entry> candidates = activeSources.get(key);
+            if (candidates == null) continue;
+            candidates.remove(identity);
+            if (candidates.isEmpty()) activeSources.remove(key);
+        }
+    }
+    private static Map<String, Map<String, ContentLanguageCache.Entry>> sourceIndex(Collection<ContentLanguageCache.Entry> entries) {
+        Map<String, Map<String, ContentLanguageCache.Entry>> index = new HashMap<>();
+        for (ContentLanguageCache.Entry entry : entries) indexSources(index, entry);
+        return index;
+    }
+    private static void indexSources(Map<String, Map<String, ContentLanguageCache.Entry>> index, ContentLanguageCache.Entry entry) {
+        for (String alias : entry.sourceIds)
+            index.computeIfAbsent(sourceKey(entry.resourceType, alias), unused -> new HashMap<>()).put(entry.identityKey(), entry);
+    }
+    private static String sourceKey(String type, String sourceId) { return type + "\n" + sourceId; }
+    private static boolean librarySource(String sourceId) {
+        if (sourceId == null) return false;
+        if (sourceId.startsWith("library:")) {
+            try {
+                long pid = Long.parseLong(sourceId.substring(8));
+                return pid != 0 && sourceId.equals("library:" + pid);
+            } catch (NumberFormatException ignored) { return false; }
+        }
+        return sourceId.startsWith("cloud:") && sourceId.length() <= 198
+            && sourceId.substring(6).matches("[A-Za-z0-9][A-Za-z0-9._-]*");
+    }
+    /** Resolve only a missing catalog identity. Explicit malformed/conflicting
+     * associations must be rejected by the model adapter before calling this.
+     * A source is unique across the entire active typed namespace, not merely
+     * the subset whose labels happen to match. No alias is added by this read. */
+    static synchronized String resolveLibraryCatalog(String type, String sourceId, String title, String artist, String album) {
+        if (!("songs".equals(type) || "albums".equals(type) || "artists".equals(type) || "playlists".equals(type))
+                || !librarySource(sourceId)) return aliasResult(type, null, "INVALID_SOURCE", 0, -1);
+        if (!auditedHost || language.isEmpty() || account.isEmpty() || loadedEpoch < 0 || activeSourceGeneration != displayEpoch
+                || !account.equals(loadedAccount) || !language.equals(loadedLanguage))
+            return aliasResult(type, null, "NAMESPACE_UNAVAILABLE", 0, -1);
+        Map<String, ContentLanguageCache.Entry> candidates = activeSources.get(sourceKey(type, sourceId));
+        if (candidates == null || candidates.isEmpty()) return aliasResult(type, null, "SOURCE_NOT_CACHED", 0, -1);
+        if (candidates.size() != 1) return aliasResult(type, null, "SOURCE_AMBIGUOUS", candidates.size(), -1);
+        ContentLanguageCache.Entry entry = candidates.values().iterator().next();
+        if (active.get(entry.identityKey()) != entry || conflicts.contains(entry.identityKey())
+                || !type.equals(entry.resourceType) || !ContentLanguageSourcePolicy.resourceId(type, entry.catalogId)
+                || !account.equals(entry.account) || !language.equals(entry.language) || !entry.allowsSource(sourceId))
+            return aliasResult(type, entry, "SOURCE_UNAUTHORIZED", 1, -1);
+        int mask = baselineMask(entry, title, artist, album);
+        if (entry.originalTitle.isEmpty() || mask != 7) return aliasResult(type, entry, "BASELINE_MISMATCH", 1, mask);
+        return aliasResult(type, entry, "UNIQUE_AUTHORIZED_SOURCE", 1, mask);
+    }
+    private static String aliasResult(String type, ContentLanguageCache.Entry entry, String reason, int count, int mask) {
+        ContentLanguageTrace.event("CONTENT_DISPLAY_ALIAS", "type", type, "reason", reason, "count", Integer.toString(count),
+            "resource", ContentLanguageTrace.ref("resource", entry == null ? null : entry.resourceType + ":" + entry.catalogId),
+            "baseline_mask", Integer.toString(mask), "visual_verified", "false");
+        return "UNIQUE_AUTHORIZED_SOURCE".equals(reason) ? entry.catalogId : "";
+    }
+    private static int baselineMask(ContentLanguageCache.Entry entry, String title, String artist, String album) {
+        return (Objects.equals(entry.originalTitle, title == null ? "" : title) ? 1 : 0)
+            | (Objects.equals(entry.originalArtist, artist == null ? "" : artist) ? 2 : 0)
+            | (Objects.equals(entry.originalAlbum, album == null ? "" : album) ? 4 : 0);
     }
     static long projectionGeneration() { return displayEpoch; }
     private static String jobLanguage() { return language.isEmpty() ? "lyrics-only" : language; }
@@ -365,9 +442,7 @@ final class ContentLanguageRuntime {
         if (e == null) { traceLookup(identity, "group", "CACHE_MISS", -1, 0); return original; }
         if (!account.equals(e.account) || !language.equals(e.language)) { traceLookup(identity, "group", "NAMESPACE_MISMATCH", -1, 0); return original; }
         if (sourceId != null && !allowsSource(e, sourceId)) { traceLookup(identity, "group", "SOURCE_UNAUTHORIZED", -1, 0); return original; }
-        int baselineMask = (Objects.equals(e.originalTitle, title == null ? "" : title) ? 1 : 0)
-            | (Objects.equals(e.originalArtist, artist == null ? "" : artist) ? 2 : 0)
-            | (Objects.equals(e.originalAlbum, album == null ? "" : album) ? 4 : 0);
+        int baselineMask = baselineMask(e, title, artist, album);
         if (e.originalTitle.isEmpty() || baselineMask != 7) { traceLookup(identity, "group", "BASELINE_MISMATCH", baselineMask, 0); return original; }
         String[] translated = {e.field("title", title), e.field("artist", artist), e.field("album", album)};
         if (epoch != policyEpoch) { traceLookup(identity, "group", "POLICY_CHANGED", baselineMask, 0); return original; }
@@ -522,9 +597,9 @@ final class ContentLanguageRuntime {
                             ContentLanguageTrace.event("CONTENT_ACTIVATION_REJECTED", "job_ref", ContentLanguageTrace.ref("job", target.ticket.jobId), "scope_revision", Long.toString(target.ticket.revision), "resource", ContentLanguageTrace.ref("resource", e.resourceType + ":" + e.catalogId), "reason", "EXISTING_CONFLICT"); return;
                         }
                         if (old != null && !old.storefront.equals(e.storefront)) {
-                            conflicts.add(e.identityKey()); active.remove(e.identityKey());
+                            conflicts.add(e.identityKey()); removeActive(e.identityKey());
                             ContentLanguageTrace.event("CONTENT_ACTIVATION_REJECTED", "job_ref", ContentLanguageTrace.ref("job", target.ticket.jobId), "scope_revision", Long.toString(target.ticket.revision), "resource", ContentLanguageTrace.ref("resource", e.resourceType + ":" + e.catalogId), "reason", "STOREFRONT_CONFLICT");
-                        } else active.put(e.identityKey(), e);
+                        } else replaceActive(e);
                         runtimeState = "BUILDING";
                     }
                     if (active.get(e.identityKey()) == e) ContentLanguageTrace.event("CONTENT_DISPLAY_ACTIVATED", "job_ref", ContentLanguageTrace.ref("job", target.ticket.jobId), "scope_revision", Long.toString(target.ticket.revision), "resource", ContentLanguageTrace.ref("resource", e.resourceType + ":" + e.catalogId), "language", e.language, "loaded", Integer.toString(active.size()), "visual_verified", "false");

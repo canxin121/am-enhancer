@@ -218,6 +218,11 @@ public class Q {
 }
 '''
 runtime=fixtures["cn/cxits/amenhancer/ContentLanguageRuntime.java"]
+# This fixture advances epoch during lookup. Keep its accessor tied to that
+# same clock; the shared display fixture now uses its own displayGeneration.
+generation_accessor = "static long projectionGeneration() { return displayGeneration; }"
+assert runtime.count(generation_accessor) == 1, "Shared runtime generation contract changed"
+runtime = runtime.replace(generation_accessor, "static long projectionGeneration() { return epoch; }")
 start=runtime.index("    // BEGIN_RAW_GROUP_FIXTURE")
 end=runtime.index("    // END_RAW_GROUP_FIXTURE")+len("    // END_RAW_GROUP_FIXTURE")
 fixtures["cn/cxits/amenhancer/ContentLanguageRuntime.java"] = (runtime[:start]+runtime[end:]).replace(
@@ -257,7 +262,7 @@ public final class t {
     public static class b {public String id,uri;public v k;public t a(){return new t(id,uri,k);} }
 }
 '''
-fixtures["cn/cxits/amenhancer/ContentLanguageRuntime.java"] = fixtures["cn/cxits/amenhancer/ContentLanguageRuntime.java"].replace("static long projectionGeneration() { return 0; }", "static long projectionGeneration() { return epoch; }").replace('"library:501".equals(sourceId)', '("library:501".equals(sourceId) || "cloud:i.101".equals(sourceId) || ContentLanguageMetadataProvenance.matchesSource(sourceId,"library:501") || ContentLanguageMetadataProvenance.matchesSource(sourceId,"cloud:i.101"))')
+fixtures["cn/cxits/amenhancer/ContentLanguageRuntime.java"] = fixtures["cn/cxits/amenhancer/ContentLanguageRuntime.java"].replace("static long projectionGeneration() { return 0; }", "static long projectionGeneration() { return epoch; }").replace("static long projectionGeneration() { return displayGeneration; }", "static long projectionGeneration() { return epoch; }").replace('"library:501".equals(sourceId)', '("library:501".equals(sourceId) || "cloud:i.101".equals(sourceId) || ContentLanguageMetadataProvenance.matchesSource(sourceId,"library:501") || ContentLanguageMetadataProvenance.matchesSource(sourceId,"cloud:i.101"))')
 fixtures["cn/cxits/amenhancer/ContentLanguageMetadataFixtureTests.java"] = r'''
 package cn.cxits.amenhancer;
 import android.os.*;

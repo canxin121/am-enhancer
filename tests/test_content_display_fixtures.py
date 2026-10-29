@@ -180,12 +180,14 @@ final class HostRuntime {
 "cn/cxits/amenhancer/ContentLanguageRuntime.java": r'''
 package cn.cxits.amenhancer;
 final class ContentLanguageRuntime {
-    static int visibleObservations;
+    static int visibleObservations, aliasReads;
+    static boolean aliasAvailable=true, aliasAmbiguous;
+    static long displayGeneration;
     static void observeVisible(String type,String id,String source,String[] raw){visibleObservations++;if(raw==null||raw.length!=3)throw new AssertionError("missing raw observation");}
     static boolean selected = true;
     static boolean accountKnown = true;
     static int currentPolicy = 1, cachedPolicy = 1;
-    static long projectionGeneration() { return 0; }
+    static long projectionGeneration() { return displayGeneration; }
     static boolean isAuditedHost() { return true; }
     static String lookupResource(String type, String id, String field, String original) {
         return type.equals("songs") ? lookup(id, field, original)
@@ -194,7 +196,7 @@ final class ContentLanguageRuntime {
     static String lookupLibraryResource(String type, String id, String sourceId, String field, String original) {
         if (type.equals("songs")) return lookupLibrary(id, sourceId, field, original);
         boolean allowed = type.equals("albums") && (sourceId.equals("cloud:i.album") || sourceId.equals("library:601"))
-            || type.equals("artists") && sourceId.equals("cloud:i.artist");
+            || type.equals("artists") && (sourceId.equals("cloud:i.artist") || sourceId.equals("library:701") || sourceId.equals("library:-701"));
         return allowed && id.equals("101") && ("original-101:" + field).equals(original)
             ? lookupResource(type, id, field, original) : original;
     }
@@ -202,13 +204,25 @@ final class ContentLanguageRuntime {
     static String[] lookupDisplayFields(String type, String id, String source, String title, String artist, String album) {
         String[] raw={title,artist,album};
         if(!selected || !accountKnown || currentPolicy != cachedPolicy) return raw;
-        if(!("original-"+id+":title").equals(title) || !("original-"+id+":artist").equals(artist)
+        if(!("original-"+id+":title").equals(title) || !(type.equals("artists") ? "" : "original-"+id+":artist").equals(artist)
                 || !(type.equals("songs") ? "original-"+id+":album" : "").equals(album)) return raw;
         String[] names={"title","artist","album"}, out=new String[3];
         for(int i=0;i<3;i++)out[i]=source==null ? lookupResource(type,id,names[i],raw[i]) : lookupLibraryResource(type,id,source,names[i],raw[i]);
         return out;
     }
     // END_RAW_GROUP_FIXTURE
+    // Adapter-only stub. Real source-index/persistence/race checks run in Runtime fixtures.
+    static String resolveLibraryCatalog(String type,String source,String title,String artist,String album) {
+        aliasReads++;
+        if(!aliasAvailable || aliasAmbiguous || !selected || !accountKnown || currentPolicy!=cachedPolicy)return "";
+        boolean allowed=type.equals("artists") && (source.equals("library:701") || source.equals("library:-701") || source.equals("cloud:i.artist"))
+            || type.equals("albums") && (source.equals("library:601") || source.equals("cloud:i.album"))
+            || type.equals("songs") && source.equals("library:501");
+        if(!allowed || !"original-101:title".equals(title)
+            || !(type.equals("artists")?"":"original-101:artist").equals(artist)
+            || !(type.equals("songs")?"original-101:album":"").equals(album))return "";
+        return "101";
+    }
     static String lookup(String id, String field, String original) {
         return selected && (id.equals("101") || id.equals("202")) ? "target-" + id + ":" + field : original;
     }
@@ -328,6 +342,130 @@ public final class ContentLanguageDisplayFixtureTests {
         equal(libraryArtist.title, read(libraryArtist, "getTitle"), "base catalogId returning library id does not establish an artist association");
         equal(0, nativeAlbum.catalogIdReads, "all collection paths leave host first-candidate selector unused");
     }
+    static void trustedSourceEvidence() throws Exception {
+        LibraryArtist artist=new LibraryArtist();artist.id="native-library-id";artist.persistent=701L;
+        int observed=ContentLanguageRuntime.visibleObservations;
+        equal("target-artists-101:title",read(artist,"getTitle"),"missing native artist catalog resolves only already authorized PID");
+        equal(observed,ContentLanguageRuntime.visibleObservations,"alias lookup does not enqueue visible acquisition or grant a new source");
+        equal("native-library-id",artist.id,"reverse lookup never writes library identity");
+        equal(701L,artist.persistent,"reverse lookup never replaces native PID");
+        artist.title="My artist tag";
+        equal(artist.title,read(artist,"getTitle"),"manual artist title cannot borrow trusted alias");
+        artist.title="original-101:title";artist.persistent=702L;
+        equal(artist.title,read(artist,"getTitle"),"unscanned native PID remains original");
+        artist.persistent=-701L;
+        equal("target-artists-101:title",read(artist,"getTitle"),"nonzero signed native PID remains a typed source");
+        artist.persistent=701L;ContentLanguageRuntime.aliasAmbiguous=true;
+        equal(artist.title,read(artist,"getTitle"),"two authorized candidates cannot be selected by name");
+        ContentLanguageRuntime.aliasAmbiguous=false;ContentLanguageRuntime.aliasAvailable=false;
+        equal(artist.title,read(artist,"getTitle"),"revoked or missing cached alias cannot project");
+        ContentLanguageRuntime.aliasAvailable=true;ContentLanguageRuntime.accountKnown=false;
+        equal(artist.title,read(artist,"getTitle"),"missing-catalog fallback respects account availability");
+        ContentLanguageRuntime.accountKnown=true;ContentLanguageRuntime.currentPolicy++;
+        equal(artist.title,read(artist,"getTitle"),"missing-catalog fallback rejects stale language policy");
+        ContentLanguageRuntime.cachedPolicy=ContentLanguageRuntime.currentPolicy;
+        artist.meta=new Meta();artist.meta.catalogIds=new String[]{"202"};
+        int aliases=ContentLanguageRuntime.aliasReads;
+        equal(artist.title,read(artist,"getTitle"),"explicit valid catalog has priority over a different cached catalog");
+        equal(aliases,ContentLanguageRuntime.aliasReads,"explicit association never enters reverse lookup");
+        for(String[] ids:new String[][]{new String[]{"0"},new String[]{"i.artist"},new String[]{"101","202"},new String[]{null}}){
+            artist.meta.catalogIds=ids;aliases=ContentLanguageRuntime.aliasReads;
+            equal(artist.title,read(artist,"getTitle"),"malformed or ambiguous metadata cannot fall back to PID");
+            equal(aliases,ContentLanguageRuntime.aliasReads,"invalid supplied metadata is rejected before alias read");
+        }
+        artist.meta=null;artist.attributes.params=new PlayParams();artist.attributes.params.catalogId="i.invalid";
+        aliases=ContentLanguageRuntime.aliasReads;
+        equal(artist.title,read(artist,"getTitle"),"invalid supplied PlayParams cannot fall back to PID");
+        equal(aliases,ContentLanguageRuntime.aliasReads,"invalid PlayParams prevents reverse lookup");
+        artist.attributes.params=null;artist.relationships.put("catalog",null);aliases=ContentLanguageRuntime.aliasReads;
+        equal(artist.title,read(artist,"getTitle"),"present null catalog relationship is not missing evidence");
+        equal(aliases,ContentLanguageRuntime.aliasReads,"null supplied relationship prevents reverse lookup");
+        Relationship rel=new Relationship();rel.entities=new com.apple.android.music.mediaapi.models.MediaEntity[0];artist.relationships.put("catalog",rel);
+        equal(artist.title,read(artist,"getTitle"),"empty supplied relationship cannot borrow an alias");
+        artist.relationships.clear();
+        artist.onTitleRead=()->{artist.persistent=702L;artist.onTitleRead=null;};
+        equal(artist.title,read(artist,"getTitle"),"PID reused during getter cannot inherit previous artist projection");
+        artist.persistent=701L;
+        int[] titleReads={0};
+        artist.onTitleRead=()->{if(++titleReads[0]==2){ContentLanguageRuntime.displayGeneration++;artist.onTitleRead=null;}};
+        equal(artist.title,read(artist,"getTitle"),"display generation change around getter withdraws resolved identity");
+        equal("target-artists-101:title",read(artist,"getTitle"),"settled current artist identity can project again");
+
+        ArtistCollectionItem collection=new ArtistCollectionItem();collection.catalog=null;collection.persistent=701L;collection.inLibrary=true;
+        equal("target-artists-101:title",read(collection,"getTitle"),"native ArtistCollectionItem with missing catalog uses title-only artist baseline");
+        collection.catalog="i.artist";aliases=ContentLanguageRuntime.aliasReads;
+        equal(collection.title,read(collection,"getTitle"),"supplied invalid collection catalog cannot be treated as absent");
+        equal(aliases,ContentLanguageRuntime.aliasReads,"invalid collection identity prevents alias read");
+        collection.catalog="0";
+        equal(collection.title,read(collection,"getTitle"),"unverified zero sentinel is rejected");
+        collection.catalog="";collection.persistent=0;collection.cloud="i.artist";
+        equal("target-artists-101:title",read(collection,"getTitle"),"verified cloud alias can resolve absent collection catalog");
+        collection.cloud="unscanned";
+        equal(collection.title,read(collection,"getTitle"),"new display object cannot grant a cloud alias");
+
+        LibraryAlbum album=new LibraryAlbum();album.id="i.album";AlbumLibraryAttributes attrs=new AlbumLibraryAttributes();
+        attrs.persistentId=601;album.libraryAttributes=attrs;
+        equal("target-albums-101:title",read(album,"getTitle"),"native album without storeId uses authorized typed PID");
+        album.attributes.artist="My album artist";
+        equal(album.title,read(album,"getTitle"),"album companion edit vetoes entire reverse-lookup group");
+        album.attributes.artist="original-101:artist";attrs.storeId="0";aliases=ContentLanguageRuntime.aliasReads;
+        equal(album.title,read(album,"getTitle"),"invalid nonempty album storeId cannot borrow cached PID");
+        equal(aliases,ContentLanguageRuntime.aliasReads,"invalid album storeId rejects before alias read");
+        AlbumCollectionItem albumCollection=new AlbumCollectionItem();albumCollection.catalog="";albumCollection.persistent=601;
+        equal("target-albums-101:title",read(albumCollection,"getTitle"),"missing collection catalog keeps album namespace");
+        equal("target-albums-101:artist",read(albumCollection,"getArtistName"),"album artist projection uses its complete album baseline");
+        Song song=new Song();song.catalog=null;
+        equal("target-101:title",read(song,"getTitle"),"existing authorized song PID may resolve truly absent catalog");
+        song.catalog="bad-catalog";aliases=ContentLanguageRuntime.aliasReads;
+        equal(song.title,read(song,"getTitle"),"invalid explicit song identity cannot use reverse lookup");
+        equal(aliases,ContentLanguageRuntime.aliasReads,"invalid song identity rejects before alias read");
+    }
+
+    static void renderedOwnerEvidence() throws Exception {
+        ContentLanguageRenderHooks.active.set(Boolean.TRUE);
+        try {
+            LibraryAlbum album=new LibraryAlbum();album.id="i.album";
+            AlbumLibraryAttributes library=new AlbumLibraryAttributes();library.persistentId=601;library.storeId="101";album.libraryAttributes=library;
+            Attributes attrs=album.attributes;
+            Object proof=ContentLanguageDisplayHooks.captureRenderedIdentity(album,attrs);
+            final Object initialProof=proof;
+            equal(true,proof!=null,"production renderer proof captures full current resource identity");
+            equal(true,ContentLanguageDisplayHooks.sameRenderedIdentity(proof,ContentLanguageDisplayHooks.captureRenderedIdentity(album,attrs)),"stable registration retains the same owner, attribute object and resource Key");
+            equal("target-albums-101:title",ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,proof,"title",album.title),"owned album attributes use production full-group projection");
+            equal(album.title,ContentLanguageDisplayHooks.projectRenderedAttribute(album,new Attributes(),proof,"title",album.title),"proof cannot authorize a different attribute object");
+            album.attributes=new Attributes();
+            equal(album.title,ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,proof,"title",album.title),"detached old attributes cannot borrow current owner's matching labels");
+            album.attributes=attrs;library.storeId="202";
+            equal(album.title,ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,proof,"title",album.title),"same entity and same attributes cannot reuse an earlier catalog proof");
+            library.storeId="101";library.persistentId=602;
+            equal(album.title,ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,proof,"title",album.title),"native PID reuse invalidates the registered source identity");
+            library.persistentId=601;attrs.artist="Edited album artist";
+            equal(album.title,ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,proof,"title",album.title),"original companion change rejects the captured renderer group");
+            Object editedProof=ContentLanguageDisplayHooks.captureRenderedIdentity(album,attrs);
+            equal(album.title,ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,editedProof,"title",album.title),"recapturing a proof cannot authorize manual tags against persistent baseline");
+            attrs.artist="original-101:artist";
+            equal(null,ContentLanguageDisplayHooks.withOriginalValues(()->ContentLanguageDisplayHooks.captureRenderedIdentity(album,attrs)),"original-value scope cannot grant renderer proof");
+            equal(album.title,ContentLanguageDisplayHooks.withOriginalValues(()->ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,initialProof,"title",album.title)),"original-value scope overrides valid render proof");
+            LibraryAlbum other=new LibraryAlbum();other.id="i.album";other.libraryAttributes=library;other.attributes=attrs;
+            equal(false,ContentLanguageDisplayHooks.sameRenderedIdentity(proof,ContentLanguageDisplayHooks.captureRenderedIdentity(other,attrs)),"different owner objects sharing the same attributes are never one registration");
+            int[] reads={0};
+            album.onTitleRead=()->{if(++reads[0]==2){ContentLanguageRuntime.displayGeneration++;album.onTitleRead=null;}};
+            equal(album.title,ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,proof,"title",album.title),"final generation check rejects a switch during post-lookup identity read");
+            equal(album.title,ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,proof,"title",album.title),"expired renderer proof cannot be reused in the next display generation");
+            proof=ContentLanguageDisplayHooks.captureRenderedIdentity(album,attrs);
+            equal("target-albums-101:title",ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,proof,"title",album.title),"fresh matching renderer proof restores current projection");
+            LibraryArtist artist=new LibraryArtist();artist.persistent=701L;artist.id="native-library-id";
+            Object artistProof=ContentLanguageDisplayHooks.captureRenderedIdentity(artist,artist.attributes);int observed=ContentLanguageRuntime.visibleObservations;
+            equal("target-artists-101:title",ContentLanguageDisplayHooks.projectRenderedAttribute(artist,artist.attributes,artistProof,"title",artist.title),"renderer can consume a uniquely authorized missing-catalog artist alias");
+            equal(observed,ContentLanguageRuntime.visibleObservations,"trusted alias renderer path never schedules acquisition");
+            ContentLanguageRuntime.aliasAvailable=false;
+            equal(artist.title,ContentLanguageDisplayHooks.projectRenderedAttribute(artist,artist.attributes,artistProof,"title",artist.title),"alias revocation invalidates renderer proof within the same display generation");
+            ContentLanguageRuntime.aliasAvailable=true;
+            ContentLanguageRenderHooks.active.set(Boolean.FALSE);
+            equal(album.title,ContentLanguageDisplayHooks.projectRenderedAttribute(album,attrs,proof,"title",album.title),"inactive render scope never applies a retained proof");
+        } finally { ContentLanguageRuntime.aliasAvailable=true;ContentLanguageRenderHooks.active.remove(); }
+    }
+
     public static void main(String[] args) throws Exception {
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
         int installed = XposedBridge.hooks.size();
@@ -487,6 +625,8 @@ public final class ContentLanguageDisplayFixtureTests {
         libraryEntity.title = "Hand edited album";
         equal(libraryEntity.title, read(libraryEntity, "getTitle"), "custom cloud album baseline mismatch stays original");
         collectionEvidence();
+        trustedSourceEvidence();
+        renderedOwnerEvidence();
         int requested = ContentLanguageDisplayHooks.refresh();
         equal(true, requested > 0 && song.notifications > 0, "observed DataBinding models notified on main");
         equal(song.title, converted.title, "refresh never mutates host conversion output");
@@ -620,6 +760,18 @@ final class ContentLanguageMediaMetadataHooks {
 # Compile the real bounded/privacy-filtered logger instead of a diagnostic stub.
 fixtures["cn/cxits/amenhancer/ContentLanguageTrace.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageTrace.java").read_text(encoding="utf-8")
 
+# Renderer lifecycle/worker scopes are independently tested with the real implementation.
+fixtures["cn/cxits/amenhancer/ContentLanguageRenderHooks.java"] = r'''
+package cn.cxits.amenhancer;
+final class ContentLanguageRenderHooks {
+    static final ThreadLocal<Boolean> active = new ThreadLocal<>();
+    static void install(ClassLoader loader) {}
+    static boolean isActive() { return Boolean.TRUE.equals(active.get()); }
+    static boolean isScoped() { return active.get() != null; }
+    static void requestRefresh() {}
+    static String diagnostics() { return "fixture"; }
+}
+'''
 files = []
 for name, content in fixtures.items():
     path = src / name
