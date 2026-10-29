@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "productionSourceCommit": "c88f9e300adf9987b91da8b940795186e85b38b2",
+  "testOnlyFollowupCommit": "880fc3973743cb06fef721b6b21484e863105cbc",
+  "privateBranch": "fix/content-language-full-rebuild-acceptance",
+  "state": "BUILT_UNSIGNED_DEVICE_ACCEPTANCE_PENDING",
+  "moduleStamp": {
+    "schema": 1,
+    "buildId": "88e4050b096c36fed307710ef01958da58a73018ff1e181f527796975c2c7c7e",
+    "buildEpoch": 1793306732,
+    "sourceCommit": "c88f9e300adf9987b91da8b940795186e85b38b2",
+    "versionName": "0.1.0",
+    "versionCode": 4008
+  },
+  "canonicalUnsigned": {
+    "path": "/Volumes/Rc20/Projects/am_enhance_project/build/device-live/isolated-c88f9e300adf/capsule/canonical-unsigned.apk",
+    "bytes": 5183239,
+    "sha256": "d192a5b85ccec5b4d0b92a4cef38f579812632161b07d45974c590f2c69831a1"
+  },
+  "reviewCopy": "/Volumes/Rc20/Projects/am_enhance_project/dist/am-enhancer-c88f9e300adf-unsigned.apk",
+  "gateExits": {
+    "diagnostic-build.exit": 0,
+    "diagnostic-test-build.exit": 0,
+    "diagnostic-capsule.exit": 0
+  },
+  "instrumentationRuntimeExecuted": false,
+  "newArtifactSigned": false,
+  "newArtifactInstalled": false,
+  "newArtifactInjected": false,
+  "retainedBaseEntries": 30,
+  "iconChecksPassed": 17,
+  "repeatableLyricFixtureRuns": 2,
+  "repeatableLyricFixtureExits": [
+    0,
+    0
+  ],
+  "observedPhysicalHost": {
+    "androidApi": 30,
+    "appleMusicVersion": "6.5.3",
+    "appleMusicVersionCode": 1599,
+    "verifiedInjectedCommit": "732eb0daa939b802b701fd9696f4d8a0ed9a22b4",
+    "verifiedInjectedBuildId": "3df87aad53198a3e63d9d93f92acbb863e751d7d0a1239e2ba3405a9f26f330b",
+    "existingDownloadedNameColdStartSampleCount": 1,
+    "existingDownloadedNameColdStartResult": "PASS_LABEL_CONTINUITY",
+    "fullBulkRebuildOnNewCommit": "NOT_RUN",
+    "lyricsColdStartOnNewCommit": "NOT_RUN"
+  },
+  "blocker": "Original signing facility tool calls did not return and were aborted; no original signer is configured on Mac; existing CI produces unsigned artifacts.",
+  "rawRuntimeLogsCommitted": false,
+  "allRequirementsComplete": false
+}
