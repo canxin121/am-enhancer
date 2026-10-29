@@ -155,6 +155,11 @@ final class ContentLanguageTrace {
                 }
                 if(parts.length==5&&set("search","charts","recommendations").contains(type))return "/v1/catalog/{storefront}/"+type;
             }
+            if(parts.length>=5&&parts[1].equals("v1")&&parts[2].equals("editorial")&&parts[3].matches("[a-zA-Z]{2}")){
+                String type=parts[4];
+                if(parts.length==5&&set("groupings","editorial-items").contains(type))return "/v1/editorial/{storefront}/"+type;
+                if(parts.length==6&&set("groupings","rooms","multirooms","multiplex").contains(type))return "/v1/editorial/{storefront}/"+type+"/{resource}";
+            }
             if(parts.length>=5&&parts[1].equals("v1")&&parts[2].equals("me")&&parts[3].equals("library")&&set("songs","albums","artists","playlists").contains(parts[4])){
                 if(parts.length==5)return "/v1/me/library/"+parts[4];
                 if(parts.length==6)return "/v1/me/library/"+parts[4]+"/{resource}";
@@ -237,6 +242,7 @@ final class ContentLanguageTrace {
         if(name.equals("cause_class")||name.equals("root_cause_class"))
             return text.length()<=160&&text.matches("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*){0,15}")
                 &&!credentialShape.matcher(text).find()?text:"redacted";
+        if(name.equals("source_storefront")||name.equals("display_storefront")||name.equals("actual_storefront"))return text.isEmpty()?"unavailable":text.matches("[a-z]{2}")?text:"redacted";
         if(numbers.contains(name))return text.matches("-?[0-9]{1,20}")?text:"invalid";
         if(flags.contains(name))return text.equals("true")||text.equals("false")?text:"invalid";
         if(tokens.contains(name))return text.matches("[A-Za-z0-9_.-]{1,96}")?text:"redacted";
@@ -249,7 +255,7 @@ final class ContentLanguageTrace {
         }
         if(languages.contains(name))return tag(text);
         if(refs.contains(name))return text.matches("[a-f0-9]{24}|none|unavailable")?text:"redacted";
-        if(name.equals("path"))return text.equals("unknown")||text.equals("/v1/me/storefront")||text.matches("/v1/(?:catalog/\\{storefront\\}|me/library|storefronts)(?:/(?:songs|albums|artists|playlists|search|charts|recommendations|tracks|equivalents|syllable-lyrics|lyrics|\\{resource\\}|\\{storefront\\}))*")?text:"redacted";
+        if(name.equals("path"))return text.equals("unknown")||text.equals("/v1/me/storefront")||text.matches("/v1/(?:catalog/\\{storefront\\}|me/library|storefronts)(?:/(?:songs|albums|artists|playlists|search|charts|recommendations|tracks|equivalents|syllable-lyrics|lyrics|\\{resource\\}|\\{storefront\\}))*")||text.matches("/v1/editorial/\\{storefront\\}/(?:groupings(?:/\\{resource\\})?|editorial-items|(?:rooms|multirooms|multiplex)/\\{resource\\})")?text:"redacted";
         if(name.equals("at"))return text.length()<=600&&text.matches("[A-Za-z0-9_.$:<>-]+")?text:"redacted";
         return null;
     }

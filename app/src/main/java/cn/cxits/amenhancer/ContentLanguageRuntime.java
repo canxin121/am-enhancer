@@ -18,6 +18,12 @@ final class ContentLanguageRuntime {
     private static final AtomicBoolean visibleScheduled=new AtomicBoolean();
     private static final AtomicLong visibleFetches=new AtomicLong(),visibleActivations=new AtomicLong(),visibleFailures=new AtomicLong();
     private static volatile long visibleRunningEpoch=-1;
+    private static volatile long editorialRunningEpoch=-1;
+    private static volatile String editorialStorefront="";
+    private static final long EDITORIAL_WARM_INTERVAL_MS=5*60*1000L;
+    // Worker-owned attempt state; no UI polling, network work or broad permit.
+    private static long editorialAttemptAt=-1,editorialAttemptEpoch=-1,editorialAttemptCapabilityEpoch=-1;
+    private static String editorialAttemptAccount="",editorialAttemptRegion="";
     private static volatile String visibleState="IDLE";
     private static final AtomicBoolean libraryResetPending = new AtomicBoolean();
     private static final AtomicBoolean refreshPending = new AtomicBoolean();
@@ -31,7 +37,7 @@ final class ContentLanguageRuntime {
     private static volatile boolean permitted, auditedHost;
     static boolean isAuditedHost() { return auditedHost; }
     static long sourceGeneration() { return policyEpoch; }
-    static boolean sourceGenerationCurrent(long value) { return value == policyEpoch && auditedHost && (permitted || visibleRunningEpoch == value); }
+    static boolean sourceGenerationCurrent(long value) { return value == policyEpoch && auditedHost && (permitted || visibleRunningEpoch == value || editorialRunningEpoch == value); }
     private static volatile ContentLanguageCache.Job job;
     private static volatile ConcurrentMap<String, ContentLanguageCache.Entry> active = new ConcurrentHashMap<>();
     // Guarded by the Runtime monitor. Built from already-authorized persistent
@@ -69,11 +75,16 @@ final class ContentLanguageRuntime {
         }
     }
     private static void scheduleVisible(){
+        scheduleVisible(true);
+    }
+    private static void scheduleVisible(boolean coalesce){
         if(!visibleScheduled.compareAndSet(false,true))return;
-        worker.execute(()->{
+        // One bounded first-frame window lets the same page's getters form a
+        // batch. Already queued work continues immediately, without UI sleeps.
+        worker.schedule(()->{
             try{drainVisibleOne();}
-            finally{visibleScheduled.set(false);if(visibleQueue.size()!=0)scheduleVisible();}
-        });
+            finally{visibleScheduled.set(false);if(visibleQueue.size()!=0)scheduleVisible(false);}
+        },coalesce?32:0,TimeUnit.MILLISECONDS);
     }
     /** Serialized on the same worker as inventory/cache writes; one visible item per yield. */
     private static void drainVisibleOne(){
@@ -81,6 +92,8 @@ final class ContentLanguageRuntime {
         ContentLanguageVisibleQueue.Task task=visibleQueue.poll(epoch);if(task==null)return;
         boolean retryable=true;long start=android.os.SystemClock.elapsedRealtime();
         String resource=ContentLanguageTrace.ref("resource",task.item.resourceType+":"+task.item.catalogId);
+        ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","queue_wait","resource",resource,
+            "type",task.item.resourceType,"duration_ms",Long.toString(task.queuedFor(start)),"queued",Integer.toString(visibleQueue.size()));
         visibleRunningEpoch=epoch;
         try{
             if(!prepare() || epoch!=policyEpoch || language.isEmpty() || account.isEmpty())return;
@@ -96,6 +109,11 @@ final class ContentLanguageRuntime {
             if(item==null){visibleState="SOURCE_PROOF_UNAVAILABLE";retryable=false;
                 ContentLanguageTrace.event("CONTENT_VISIBLE_RESULT","resource",resource,"reason",visibleState,"outcome","UNMATCHED");return;}
             if(!current.current(ticket))return;
+            List<ContentLanguageCache.Item> batch=new ArrayList<>();batch.add(item);batch.addAll(visibleQueue.snapshot(epoch,7));
+            ContentLanguageDisplayHooks.withOriginalValues(()->{
+                source.prefetchVisibleCatalog(batch,expectedLanguage,()->current.current(ticket)&&networkAllowed(visible));return null;
+            });
+            if(!current.current(ticket)||!networkAllowed(visible))return;
             visibleState="FETCHING";visibleFetches.incrementAndGet();
             ContentLanguageCache.Result result=ContentLanguageDisplayHooks.withOriginalValues(()->source.fetch(item,expectedLanguage,false));
             if(result==null)throw new IOException("Missing visible resource result");
@@ -142,10 +160,11 @@ final class ContentLanguageRuntime {
         Bundle prefs = state == null ? null : state.getBundle("contentLanguages");
         if (prefs == null) return;
         String next = ContentLanguagePreferences.safe(prefs.getString("catalogLanguage", ""));
+        String nextEditorial=ContentLanguagePreferences.safeEditorialStorefront(prefs.getString("editorialStorefront",""));
         long nextRevision = prefs.getLong("revision", 0);
-        if (!next.equals(language) || nextRevision != revision) {
+        if (!next.equals(language) || nextRevision != revision || !nextEditorial.equals(editorialStorefront)) {
             if (!next.equals(language)) displayEpoch++;
-            language = next; revision = nextRevision; policyEpoch++;
+            language = next; editorialStorefront=nextEditorial; revision = nextRevision; policyEpoch++;
             ContentLanguageTrace.policy(revision, policyEpoch, displayEpoch, language);
             ContentLanguageTrace.event("CONTENT_CONFIG_APPLIED", "language", language, "revision", Long.toString(revision));
             permitted = false; clearSnapshot();
@@ -174,6 +193,7 @@ final class ContentLanguageRuntime {
         // The native reset hook needs a durable intent before the host can reset and
         // immediately die. Keep that small fsync outside the Runtime/UI monitor.
         synchronized (ContentLanguageRuntime.class) {
+            ContentLanguageRequestHooks.invalidateCapabilities();
             ContentLanguageLyricsHooks.invalidateAccount();
             libraryResetPending.set(true); libraryIncarnation = "";
             account = ""; permitted = false; clearSnapshot(); policyEpoch++; displayEpoch++;
@@ -208,7 +228,7 @@ final class ContentLanguageRuntime {
         if (!maintenanceQueued.compareAndSet(false, true)) return;
         worker.execute(() -> {
             final long startedEpoch = policyEpoch;
-            try { prepare(); }
+            try { if(prepare())warmEditorialCapabilities(); }
             catch (Exception failure) {
                 synchronized (ContentLanguageRuntime.class) {
                     if (startedEpoch == policyEpoch) {
@@ -226,6 +246,36 @@ final class ContentLanguageRuntime {
                 if (startedEpoch != policyEpoch) scheduleMaintenance();
             }
         });
+    }
+    /** Optional capability work has its own failure boundary and never clears names. */
+    private static void warmEditorialCapabilities(){
+        final long epoch;final String expectedAccount,selectedRegion,selectedLanguage;
+        synchronized(ContentLanguageRuntime.class){
+            epoch=policyEpoch;expectedAccount=account;selectedRegion=editorialStorefront;selectedLanguage=language;
+        }
+        long started=android.os.SystemClock.elapsedRealtime();
+        try{
+            if(!auditedHost||source==null||expectedAccount.isEmpty()||(selectedRegion.isEmpty()&&selectedLanguage.isEmpty())
+                    ||!networkAllowed(false))return;
+            final long capabilityEpoch=ContentLanguageRequestHooks.capabilityEpoch();
+            if(editorialAttemptEpoch==epoch&&editorialAttemptCapabilityEpoch==capabilityEpoch
+                    &&editorialAttemptAccount.equals(expectedAccount)&&editorialAttemptRegion.equals(selectedRegion)
+                    &&editorialAttemptAt>=0&&started-editorialAttemptAt>=0&&started-editorialAttemptAt<EDITORIAL_WARM_INTERVAL_MS)return;
+            editorialAttemptAt=started;editorialAttemptEpoch=epoch;editorialAttemptCapabilityEpoch=capabilityEpoch;
+            editorialAttemptAccount=expectedAccount;editorialAttemptRegion=selectedRegion;
+            editorialRunningEpoch=epoch;
+            java.util.function.BooleanSupplier current=()->epoch==policyEpoch&&editorialRunningEpoch==epoch&&auditedHost
+                &&expectedAccount.equals(account)&&selectedRegion.equals(editorialStorefront)&&selectedLanguage.equals(language)
+                &&capabilityEpoch==ContentLanguageRequestHooks.capabilityEpoch()&&networkAllowed(false);
+            if(!current.getAsBoolean())return;
+            boolean published=source.warmEditorialCapabilities(selectedRegion,current);
+            ContentLanguageTrace.event("CONTENT_EDITORIAL_WARM","stage",published?"published":"deferred",
+                "selection",selectedRegion.isEmpty()?"account":selectedRegion,"epoch",Long.toString(epoch),
+                "duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-started));
+        }catch(Exception failure){
+            ContentLanguageTrace.failure("EDITORIAL_CAPABILITY_WARM",failure,"epoch",Long.toString(epoch),
+                "duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-started));
+        }finally{editorialRunningEpoch=-1;}
     }
     private static boolean prepare() throws Exception {
         long traceStarted = System.nanoTime(); String traceStage = "CONTEXT";
@@ -255,7 +305,7 @@ final class ContentLanguageRuntime {
             return false;
         }
         // Restoring Apple's original display never needs an account or a disk store.
-        if (targetLanguage.isEmpty() && !ContentLanguageLyricsHooks.enabled()) {
+        if (targetLanguage.isEmpty() && editorialStorefront.isEmpty() && !ContentLanguageLyricsHooks.enabled()) {
             synchronized (ContentLanguageRuntime.class) {
                 if (epoch != policyEpoch) return false;
                 // Original display is also a prepared snapshot. Equal configuration
@@ -478,6 +528,32 @@ final class ContentLanguageRuntime {
         if (changed) projectionHits.incrementAndGet();
         traceLookup(identity, "biography", changed ? "PROJECTED" : entry.extra.biography.isEmpty()
             ? "OFFICIAL_TARGET_NOT_PRESENT" : "BIOGRAPHY_BASELINE_OR_TEXT_UNCHANGED", mask, changed ? 1 : 0);
+        return value;
+    }
+
+    /** Album editorial HTML needs both the complete name group and its own
+     * exact official document proof. A matching title alone grants nothing. */
+    static String lookupAlbumEditorial(String catalogId,String sourceId,String title,String artist,String album,String original) {
+        long epoch=policyEpoch,generation=displayEpoch;
+        if(!auditedHost||catalogId==null||language.isEmpty()||account.isEmpty())return original;
+        String identity=ContentLanguageCache.identityKey("albums",catalogId);
+        Map<String,ContentLanguageCache.Entry> snapshot=active;
+        ContentLanguageCache.Entry entry=snapshot.get(identity);
+        if(entry==null){traceLookup(identity,"editorial","CACHE_MISS",-1,0);return original;}
+        if(!"albums".equals(entry.resourceType)||conflicts.contains(identity)||!account.equals(entry.account)||!language.equals(entry.language)){
+            traceLookup(identity,"editorial","NAMESPACE_MISMATCH",-1,0);return original;
+        }
+        if(sourceId!=null&&!allowsSource(entry,sourceId)){
+            traceLookup(identity,"editorial","SOURCE_UNAUTHORIZED",-1,0);return original;
+        }
+        int mask=baselineMask(entry,title,artist,album);
+        if(entry.originalTitle.isEmpty()||mask!=7){traceLookup(identity,"editorial","BASELINE_MISMATCH",mask,0);return original;}
+        String value=entry.extra.projectEditorial(original);
+        if(epoch!=policyEpoch||generation!=displayEpoch||snapshot!=active||active.get(identity)!=entry
+                ||!account.equals(entry.account)||!language.equals(entry.language)||!auditedHost)return original;
+        boolean changed=!Objects.equals(value,original);if(changed)projectionHits.incrementAndGet();
+        traceLookup(identity,"editorial",changed?"PROJECTED":entry.extra.editorial.isEmpty()
+            ?"OFFICIAL_TARGET_NOT_PRESENT":"EDITORIAL_BASELINE_OR_TEXT_UNCHANGED",mask,changed?1:0);
         return value;
     }
 
@@ -757,6 +833,10 @@ final class ContentLanguageRuntime {
             }
             public ContentLanguageCache.Outcome afterItem(ContentLanguageCache.Item item, ContentLanguageCache.Result metadata, boolean force) throws Exception {
                 try {
+                // The owner worker keeps all native access and commits serial,
+                // but a page observed during metadata need not wait for the
+                // same bulk item's lyric network/parse stage as well.
+                if(current(running.ticket,expectedEpoch))drainVisibleOne();
                 boolean baselineUnverified = metadata.outcome == ContentLanguageCache.Outcome.BASELINE_UNVERIFIED;
                 ContentLanguageCache.Item lyricItem = metadata.outcome == ContentLanguageCache.Outcome.UNMATCHED
                     || metadata.outcome == ContentLanguageCache.Outcome.CUSTOM_PRESERVED
@@ -780,11 +860,15 @@ final class ContentLanguageRuntime {
         };
     }
     private static boolean networkAllowed(ContentLanguageCache.Job running) {
+        return networkAllowed(running.wifiOnly);
+    }
+    private static boolean networkAllowed(boolean wifiOnly) {
+        if(HostRuntime.context==null)return false;
         android.net.ConnectivityManager cm = (android.net.ConnectivityManager) HostRuntime.context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
         android.net.Network n = cm == null ? null : cm.getActiveNetwork();
         android.net.NetworkCapabilities c = n == null ? null : cm.getNetworkCapabilities(n);
         return c != null && c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            && (!running.wifiOnly || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+            && (!wifiOnly || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
                 || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
     }
     private static boolean current(ContentLanguageCache.Ticket t, long expectedEpoch) {

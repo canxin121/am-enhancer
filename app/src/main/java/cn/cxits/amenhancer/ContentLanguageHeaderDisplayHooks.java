@@ -58,8 +58,9 @@ final class ContentLanguageHeaderDisplayHooks {
     }
     private static final class Contract {
         final String name;
-        final Class<?> base,concrete,controller,callback;
+        final Class<?> base,concrete,controller,callback,concreteSubclass;
         final Field title,artist,owner,controllerOwner,boundCallback,callbackOwner,callbackController;
+        final Field subclassOwner,subclassController;
         final Layout[] layouts;
         Contract(ClassLoader loader,String name,String base,String concrete,String controller,
                 String title,String artist,String owner,String controllerOwner,String callback,Layout...layouts)throws Exception {
@@ -75,12 +76,19 @@ final class ContentLanguageHeaderDisplayHooks {
                 callbackOwner=field(this.callback,"b",entity);
                 callbackController=field(this.callback,"a",this.controller);
             }else{boundCallback=null;callbackOwner=null;callbackController=null;}
+            if(name.equals("album_static")){
+                concreteSubclass=type(loader,MUSIC+"collection.mediaapi.controller.AlbumPageController$c");
+                if(concreteSubclass.getSuperclass()!=this.concrete)throw new IllegalStateException("Unsupported concrete album header ancestry");
+                subclassOwner=field(concreteSubclass,"a0",entity);subclassController=field(concreteSubclass,"Z",this.controller);
+            }else{concreteSubclass=null;subclassOwner=null;subclassController=null;}
             this.layouts=layouts;
         }
         Object resource(Object model)throws Exception {
-            if(model==null||model.getClass()!=concrete)return null;
-            Object direct=owner==null?null:owner.get(model),control=controllerOwner==null?null:controllerOwner.get(model);
-            if(controllerOwner!=null&&(control==null||control.getClass()!=controller))return null;
+            if(model==null||(model.getClass()!=concrete&&model.getClass()!=concreteSubclass))return null;
+            boolean subclass=model.getClass()==concreteSubclass;
+            Field sourceOwner=subclass?subclassOwner:owner,sourceController=subclass?subclassController:controllerOwner;
+            Object direct=sourceOwner==null?null:sourceOwner.get(model),control=sourceController==null?null:sourceController.get(model);
+            if(sourceController!=null&&(control==null||control.getClass()!=controller))return null;
             if(callback!=null){
                 Object listener=boundCallback.get(model);
                 if(listener==null||listener.getClass()!=callback)return null;
@@ -143,6 +151,7 @@ final class ContentLanguageHeaderDisplayHooks {
             ready=true;
             ContentLanguageTrace.event("CONTENT_HEADER_CONTRACT","stage","installed","profile","apple_653","count",Integer.toString(installed),"visual_verified","false");
         }catch(Throwable failure){fail("contract",failure);}
+        ContentLanguageAlbumEditorialDisplayHooks.installVerified653(loader);
     }
     private static void bindHook(Method method,Contract contract,int index){
         XposedBridge.hookMethod(method,new XC_MethodHook(){
@@ -269,6 +278,7 @@ final class ContentLanguageHeaderDisplayHooks {
         }catch(Throwable failure){forget(binding);fail("apply",failure);}
     }
     static void refreshAttached(){
+        ContentLanguageAlbumEditorialDisplayHooks.refreshAttached();
         if(!usable())return;
         synchronized(bindings){for(BoundHeader item:new ArrayList<>(bindings))apply(item,true);}
     }

@@ -38,30 +38,35 @@ final class ContentLanguageFieldResolver {
         Link single(String type) {return complete&&links.size()==1&&links.get(0).type.equals(type)?links.get(0):null;}
     }
     static final class Resource {
-        final String type,id,title,artist,album,biography;
+        final String type,id,title,artist,album,biography,editorial;
         final Relation artists,albums;
         Resource(String type,String id,String title,String artist,String album,String biography,Relation artists,Relation albums) {
+            this(type,id,title,artist,album,biography,artists,albums,"");
+        }
+        Resource(String type,String id,String title,String artist,String album,String biography,Relation artists,Relation albums,String editorial) {
             if(!valid(type,id))throw new IllegalArgumentException("Invalid official resource identity");
             this.type=type;this.id=id;this.title=text(title,MAX_NAME);this.artist=text(artist,MAX_NAME);
-            this.album=text(album,MAX_NAME);this.biography=text(biography,MAX_BIO);
+            this.album=text(album,MAX_NAME);this.biography=text(biography,MAX_BIO);this.editorial=text(editorial,MAX_BIO);
             if(this.title.isEmpty())throw new IllegalArgumentException("Missing official resource name");
             this.artists=artists==null?Relation.MISSING:artists;this.albums=albums==null?Relation.MISSING:albums;
             if(!type.equals("artists")&&!this.biography.isEmpty())throw new IllegalArgumentException("Biography attached to wrong resource type");
+            if(!type.equals("albums")&&!this.editorial.isEmpty())throw new IllegalArgumentException("Editorial attached to wrong resource type");
         }
         boolean names(String title,String artist,String album) {
             return Objects.equals(this.title,title)&&Objects.equals(this.artist,artist)&&Objects.equals(this.album,album);
         }
         int bytes() {
-            int n=256+2*(type.length()+id.length()+title.length()+artist.length()+album.length()+biography.length());
+            int n=256+2*(type.length()+id.length()+title.length()+artist.length()+album.length()+biography.length()+editorial.length());
             for(Relation relation:new Relation[]{artists,albums})for(Link link:relation.links)n+=96+2*(link.id.length()+link.name.length());
             return n;
         }
     }
     static final class Selection {
-        String artist,album,biography="";
-        String artistState="NOT_APPLICABLE",albumState="NOT_APPLICABLE",biographyState="NOT_APPLICABLE";
+        String artist,album,biography="",editorial="";
+        String artistState="NOT_APPLICABLE",albumState="NOT_APPLICABLE",biographyState="NOT_APPLICABLE",editorialState="NOT_APPLICABLE";
         boolean retryable;
         final Set<String> biographyBaselines=new LinkedHashSet<>();
+        final Set<String> editorialBaselines=new LinkedHashSet<>();
         Selection(Resource target){artist=target.artist;album=target.album;}
     }
     private ContentLanguageFieldResolver(){}
@@ -96,6 +101,14 @@ final class ContentLanguageFieldResolver {
             catch(Rejected unavailable){out.albumState=unavailable.reason;}
             catch(Exception failure){failures.report("album",failure);out.albumState="FAILED";out.retryable=true;}
             current.check();audit.field("album",out.albumState,!out.album.equals(target.album));
+        }
+        if(source.type.equals("albums")) {
+            if(target.editorial.isEmpty())out.editorialState="TARGET_NOT_PRESENT";
+            else {
+                out.editorial=target.editorial;out.editorialBaselines.add(digest(source.editorial));out.editorialBaselines.add(digest(target.editorial));
+                out.editorialState=source.editorial.equals(target.editorial)?"SAME_OFFICIAL_TEXT":"OFFICIAL_RESPONSE";
+            }
+            current.check();audit.field("editorial",out.editorialState,!target.editorial.isEmpty()&&!target.editorial.equals(source.editorial));
         }
         if(source.type.equals("artists")) {
             if(target.biography.isEmpty())out.biographyState="TARGET_NOT_PRESENT";

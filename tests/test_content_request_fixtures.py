@@ -100,7 +100,11 @@ final class ContentLanguageRuntime { static boolean audited=true; static boolean
 ''',
 "cn/cxits/amenhancer/ContentLanguagePreferences.java": r'''
 package cn.cxits.amenhancer;
-final class ContentLanguagePreferences { static String safe(String tag){return tag==null?"":tag;} }
+final class ContentLanguagePreferences {
+    static String safe(String tag){return tag==null?"":tag;}
+    static String safeEditorialStorefront(String value){if(value==null)return "";String sf=value.toLowerCase(java.util.Locale.ROOT);
+        return java.util.Arrays.asList("","cn","tw","hk","us","jp","kr","gb","fr","de","tr","ca","au","sg","th","es","it","br","in").contains(sf)?sf:"";}
+}
 ''',
 "Ag/c.java": r'''package Ag; public interface c { }''',
 "Di/e.java": r'''package Di; public final class e { }''',
@@ -129,8 +133,9 @@ public final class k {
     public final String a="https://amp-api.music.apple.com/";
     public final zi.y b=new zi.y();
     public static Runnable beforeNewCall;
-    public static String replacedUrl;
+    public static String replacedUrl;public static LinkedHashMap observedHeaders;
     public Object a(String path,String method,boolean full,LinkedHashMap headers,Map query,zi.C body,Ag.c continuation)throws Exception{
+        observedHeaders=headers;
         String url=full?path:a+path;
         if(query!=null)for(Object raw:query.entrySet()){
             Map.Entry entry=(Map.Entry)raw;
@@ -157,11 +162,51 @@ public final class Song extends MediaEntity {public Song(String value){id=value;
 package com.apple.android.music.mediaapi.repository.cmd;
 import java.util.*;
 import com.apple.android.music.mediaapi.models.MediaEntity;
+import com.apple.android.music.mediaapi.repository.MediaApiRepository.GroupType;
 public final class MediaApiQueryCmd {
     public Map<String,String> params=new LinkedHashMap<>();public String path,url;public MediaEntity entity;public boolean failPath;
+    public GroupType groupType;public String groupingId;
+    public GroupType getGroupType(){return groupType;}public String getGroupingId(){return groupingId;}
     public Map<String,String> getUrlQueryParams(){return params;}
     public MediaEntity getMediaEntity(){return entity;}
     public String getPath(){if(failPath)throw new IllegalStateException("synthetic path failure");return path;}public String getUrl(){return url;}
+}
+''',
+"kotlin/coroutines/Continuation.java": r'''
+package kotlin.coroutines;
+public interface Continuation { }
+''',
+"com/apple/android/music/mediaapi/repository/MediaApiRepository.java": r'''
+package com.apple.android.music.mediaapi.repository;
+public final class MediaApiRepository {
+ public enum GroupType { EDITORIAL_GROUPING, EDITORIAL_GROUPING_BY_ID, APPLE_CURATOR_ID, ROOM_ID, FROM_PATH }
+}
+''',
+"com/apple/android/music/mediaapi/repository/MediaApiRepositoryImpl.java": r'''
+package com.apple.android.music.mediaapi.repository;
+import java.util.*;
+import java.lang.reflect.Method;
+import kotlin.coroutines.Continuation;
+import com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd;
+import de.robv.android.xposed.XposedBridge;
+/** Independent fixture for the audited separate-map entry, not the host implementation. */
+public final class MediaApiRepositoryImpl {
+ public static final LinkedHashMap<String,String> headers=new LinkedHashMap<>();
+ public static Map<String,String> received;private final u8.k assembler=new u8.k();
+ static {headers.put("Authorization","fixture-auth");headers.put("X-Dsid","fixture-account");}
+ public Object getGroupResponse(MediaApiQueryCmd command,Map<String,String> parameters,Continuation continuation)throws Exception {
+  received=new LinkedHashMap<>(parameters);
+  String path;
+  switch(command.groupType){
+   case EDITORIAL_GROUPING:path="/v1/editorial/tr/groupings?name="+command.groupingId;break;
+   case EDITORIAL_GROUPING_BY_ID:path="/v1/editorial/tr/groupings/"+command.groupingId;break;
+   case ROOM_ID:path="/v1/editorial/tr/rooms/"+command.groupingId;break;
+   case APPLE_CURATOR_ID:path="/v1/catalog/tr/apple-curators/"+command.groupingId;break;
+   default:path=command.groupingId;
+  }
+  Method method=u8.k.class.getMethod("a",String.class,String.class,boolean.class,LinkedHashMap.class,Map.class,zi.C.class,Ag.c.class);
+  return XposedBridge.invoke(method,assembler,"https://amp-api.music.apple.com"+path,"GET",true,headers,parameters,null,null);
+ }
 }
 ''',
 "cn/cxits/amenhancer/ContentLanguageRequestHookFixtureTests.java": r'''
@@ -169,20 +214,28 @@ package cn.cxits.amenhancer;
 import android.os.Bundle;
 import com.apple.android.music.mediaapi.models.Song;
 import com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd;
+import com.apple.android.music.mediaapi.repository.MediaApiRepository.GroupType;
+import com.apple.android.music.mediaapi.repository.MediaApiRepositoryImpl;
 import de.robv.android.xposed.XposedBridge;
 import java.lang.reflect.*;
 import java.net.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 public final class ContentLanguageRequestHookFixtureTests {
-    static int checks;static long revision;static final String MARKER="__am_content_language_scope";
+    static int checks;static long revision;static String selectedStorefront="";static final String MARKER="__am_content_language_scope";
     static final String PATH="/v1/catalog/us/songs/101";
     static final String URL="https://amp-api.music.apple.com"+PATH;
     static final u8.k assembler=new u8.k();
     static void equal(Object a,Object b,String why){checks++;if(!Objects.equals(a,b))throw new AssertionError(why+" expected="+a+" actual="+b);}
     static void check(boolean value,String why){equal(true,value,why);}
     static Map<String,String> map(String...pairs){Map<String,String>m=new LinkedHashMap<>();for(int i=0;i<pairs.length;i+=2)m.put(pairs[i],pairs[i+1]);return m;}
-    static void selected(String language){Bundle state=new Bundle(),b=new Bundle();b.putString("catalogLanguage",language);b.putLong("revision",++revision);state.putBundle("contentLanguages",b);ContentLanguageRequestHooks.onConfig(state);}
+    static void selected(String language){Bundle state=new Bundle(),b=new Bundle();b.putString("catalogLanguage",language);b.putString("editorialStorefront",selectedStorefront);b.putLong("revision",++revision);state.putBundle("contentLanguages",b);ContentLanguageRequestHooks.onConfig(state);}
+    static void selected(String language,String storefront){selectedStorefront=storefront;selected(language);}
+    static void editorialCapability(String account,String target,String fallback,String...supported)throws Exception{
+        Method publish=ContentLanguageRequestHooks.class.getDeclaredMethod("publishEditorialCapabilities",long.class,String.class,String.class,String.class,Collection.class,String.class,long.class);
+        publish.setAccessible(true);
+        equal(true,publish.invoke(null,ContentLanguageRequestHooks.capabilityEpoch(),"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",account,target,Arrays.asList(supported),fallback,System.currentTimeMillis()),"verified account-bound editorial capability published");
+    }
     static void capability(String storefront,String...supported){check(ContentLanguageRequestHooks.publishCapabilities(ContentLanguageRequestHooks.capabilityEpoch(),storefront,Arrays.asList(supported),System.currentTimeMillis()),"fresh official capability fixture published");}
     static Object call(String url,String method,Map<?,?>params,zi.C body)throws Exception{
         Method m=u8.k.class.getMethod("a",String.class,String.class,boolean.class,LinkedHashMap.class,Map.class,zi.C.class,Ag.c.class);
@@ -199,6 +252,138 @@ public final class ContentLanguageRequestHookFixtureTests {
         int before=zi.y.calls;boolean failed=false;
         try{call(url,method,params,body);}catch(Exception expected){failed=true;}
         check(failed,"unsafe/cancelled scoped request fails closed");equal(before,zi.y.calls,"no client creation after rejection");
+    }
+    @SuppressWarnings("unchecked")
+    static void editorialPaths()throws Exception{
+        ContentLanguageRequestHooks.invalidateCapabilities();capability("us","zh-Hans","ja","en-US");
+        editorialCapability("us","us","en-US","zh-Hans","ja","en-US");
+        String base="https://amp-api.music.apple.com";
+        String[] paths={"/v1/editorial/us/groupings", "/v1/editorial/us/groupings/pg.example", "/v1/editorial/us/rooms/room.example",
+            "/v1/editorial/us/multirooms/mr.example", "/v1/editorial/us/multiplex/mx.example", "/v1/editorial/us/editorial-items"};
+        for(String path:paths){
+            MediaApiQueryCmd command=new MediaApiQueryCmd();command.path=path;command.params.put("platform","android");
+            Map<String,String> parameters=(Map<String,String>)XposedBridge.read(command,"getUrlQueryParams");
+            equal("zh-Hans",parameters.get("l"),"editorial command captures supported language before cache lookup");
+            check(parameters.containsKey(MARKER),"editorial cache and final request share frozen correlation");
+            Map<String,String> lower=new LinkedHashMap<>(parameters);lower.put("l","en-US");
+            call(base+path+"?l=de-DE","GET",lower,null);
+            equal("zh-Hans",language(),"editorial final boundary defeats lower default language");
+            equal(path,new URI(zi.y.last.a.toString()).getRawPath(),"editorial path and storefront preserved");
+            equal(map("platform","android"),command.params,"editorial command backing map untouched");
+            selected("ja-JP");equal(parameters,XposedBridge.read(command,"getUrlQueryParams"),"editorial in-flight cache selection stays frozen");
+            selected("zh-Hans");
+            blocked(base+path.replace("/us/","/tr/"),"GET",parameters,null);
+        }
+        MediaApiQueryCmd absolute=new MediaApiQueryCmd();absolute.url=base+"/v1/editorial/us/groupings?name=browse";
+        check(((Map<?,?>)XposedBridge.read(absolute,"getUrlQueryParams")).containsKey(MARKER),"absolute audited editorial URL participates in namespace");
+        ContentLanguageRequestHooks.invalidateCapabilities();capability("tr","tr-TR","en-GB");
+        editorialCapability("tr","tr","tr-TR","tr-TR","en-GB");
+        MediaApiQueryCmd turkey=new MediaApiQueryCmd();turkey.path="/v1/editorial/tr/groupings";turkey.params.put("l","tr-TR");
+        Map<String,String> original=(Map<String,String>)XposedBridge.read(turkey,"getUrlQueryParams");
+        check(!original.containsKey(MARKER),"unsupported editorial target language falls back within original storefront");
+        editorialCapability("tr","cn","zh-Hans-CN","zh-Hans-CN");
+        equal(original,XposedBridge.read(turkey,"getUrlQueryParams"),"publishing another storefront cannot change frozen Turkish cache namespace");
+        MediaApiQueryCmd stillTurkey=new MediaApiQueryCmd();stillTurkey.path=turkey.path;
+        check(!((Map<?,?>)XposedBridge.read(stillTurkey,"getUrlQueryParams")).containsKey(MARKER),"Turkish explicit path cannot borrow Chinese storefront capability");
+        call(base+turkey.path,"GET",original,null);equal("tr-TR",language(),"fallback request keeps original host language");
+        equal(turkey.path,new URI(zi.y.last.a.toString()).getRawPath(),"fallback never replaces regional curation");
+        equal("/v1/editorial/{storefront}/groupings",ContentLanguageTrace.path(base+turkey.path+"?name=private"),"editorial trace removes query");
+        equal("/v1/editorial/{storefront}/rooms/{resource}",ContentLanguageTrace.path(base+"/v1/editorial/us/rooms/private-id"),"editorial trace removes resource identity");
+        equal("unknown",ContentLanguageTrace.path(base+"/v1/editorial/us/groupings/radio/play"),"unverified editorial suffix stays unknown");
+        Method traceField=ContentLanguageTrace.class.getDeclaredMethod("field",String.class,String.class);traceField.setAccessible(true);
+        equal("/v1/editorial/{storefront}/rooms/{resource}",traceField.invoke(null,"path","/v1/editorial/{storefront}/rooms/{resource}"),"editorial template survives bounded diagnostic allowlist");
+        equal("redacted",traceField.invoke(null,"path","/v1/editorial/us/rooms/private-id"),"raw editorial identity cannot pass diagnostic allowlist");
+        ContentLanguageRequestHooks.invalidateCapabilities();capability("us","zh-Hans","ja","en-US");selected("zh-Hans","");
+        editorialCapability("us","us","en-US","zh-Hans","ja","en-US");
+    }
+    @SuppressWarnings("unchecked")
+    static void editorialRegions()throws Exception{
+        ContentLanguageRequestHooks.invalidateCapabilities();capability("tr","tr-TR","en-GB");
+        editorialCapability("tr","tr","tr-TR","tr-TR","en-GB");
+        selected("zh-Hans","cn");
+        String base="https://amp-api.music.apple.com",path="/v1/editorial/tr/groupings";
+        MediaApiQueryCmd beforeReady=new MediaApiQueryCmd();beforeReady.path=path;beforeReady.params.put("name","browse");
+        Map<String,String> noCapability=(Map<String,String>)XposedBridge.read(beforeReady,"getUrlQueryParams");
+        check(!noCapability.containsKey(MARKER),"region without verified target capability remains unchanged");
+        editorialCapability("tr","cn","zh-Hans-CN","zh-Hans-CN","en-GB");
+        equal(noCapability,XposedBridge.read(beforeReady,"getUrlQueryParams"),"late target capability cannot change a previous cache key");
+        MediaApiQueryCmd command=new MediaApiQueryCmd();command.path=path;command.params.put("name","browse");command.params.put("tabs","subscriber");
+        Map<String,String> captured=(Map<String,String>)XposedBridge.read(command,"getUrlQueryParams");
+        equal("zh-Hans-CN",captured.get("l"),"selected display region negotiates only its official target language");
+        check(captured.get(MARKER).contains(":tr:cn:zh-Hans-CN"),"frozen feed cache key separates original region display region and language");
+        check(captured.get(MARKER).contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),"frozen cache key includes verified salted account and library namespace");
+        Map<String,String> lower=new LinkedHashMap<>(captured);lower.put("l","tr-TR");
+        call(base+path+"?offset=25","GET",lower,null);
+        equal("/v1/editorial/cn/groupings",new URI(zi.y.last.a.toString()).getRawPath(),"explicit display region changes only the audited editorial route");
+        equal("zh-Hans-CN",language(),"final Chinese regional feed language matches frozen cache selection");
+        check(zi.y.last.a.toString().contains("tabs=subscriber")&&zi.y.last.a.toString().contains("offset=25"),"host subscription tab and pagination are preserved");
+        equal(map("name","browse","tabs","subscriber"),command.params,"original command region identity and map stay unchanged");
+        blocked(base+"/v1/catalog/tr/songs/101","GET",captured,null);
+        blocked(base+"/v1/editorial/us/groupings","GET",captured,null);
+        blocked(base+path,"POST",captured,null);
+        blocked(base+path,"GET",captured,new zi.C());
+        selected("zh-Hans","jp");editorialCapability("tr","jp","ja","ja","en-US");
+        equal(captured,XposedBridge.read(command,"getUrlQueryParams"),"region switch cannot move in-flight cache reads and writes to the new region");
+        call(base+path,"GET",captured,null);equal("/v1/editorial/cn/groupings",new URI(zi.y.last.a.toString()).getRawPath(),"in-flight request stays bound to its original display selection");
+        MediaApiQueryCmd changed=new MediaApiQueryCmd();changed.path=path;
+        Map<String,String> japan=(Map<String,String>)XposedBridge.read(changed,"getUrlQueryParams");
+        equal("ja",japan.get("l"),"unavailable requested language uses selected region official default");
+        check(captured.hashCode()!=japan.hashCode(),"different display region uses different example host cache hash");
+        call(base+path,"GET",japan,null);equal("/v1/editorial/jp/groupings",new URI(zi.y.last.a.toString()).getRawPath(),"new command uses new selected display region");
+        selected("","cn");MediaApiQueryCmd regionOnly=new MediaApiQueryCmd();regionOnly.path=path;
+        Map<String,String> defaultLanguage=(Map<String,String>)XposedBridge.read(regionOnly,"getUrlQueryParams");
+        equal("zh-Hans-CN",defaultLanguage.get("l"),"region-only preference uses officially declared default language");
+        call(base+path,"GET",defaultLanguage,null);equal("/v1/editorial/cn/groupings",new URI(zi.y.last.a.toString()).getRawPath(),"region-only choice remains effective with original catalog language");
+        MediaApiQueryCmd ordinary=new MediaApiQueryCmd();ordinary.path="/v1/catalog/tr/songs/101";
+        check(!((Map<?,?>)XposedBridge.read(ordinary,"getUrlQueryParams")).containsKey(MARKER),"display region alone never alters catalog requests");
+        selected("en-GB","cn");MediaApiQueryCmd catalog=new MediaApiQueryCmd();catalog.path=ordinary.path;
+        Map<String,String> catalogParams=(Map<String,String>)XposedBridge.read(catalog,"getUrlQueryParams");
+        call(base+catalog.path,"GET",catalogParams,null);equal(catalog.path,new URI(zi.y.last.a.toString()).getRawPath(),"ordinary catalog language localization retains account storefront under region choice");
+        selected("zh-Hans","");MediaApiQueryCmd follow=new MediaApiQueryCmd();follow.path=path;
+        check(!((Map<?,?>)XposedBridge.read(follow,"getUrlQueryParams")).containsKey(MARKER),"follow-account default does not infer China from Chinese language");
+        ContentLanguageRequestHooks.invalidateCapabilities();blocked(base+path,"GET",captured,null);
+        capability("us","zh-Hans","ja","en-US");editorialCapability("us","us","en-US","zh-Hans","ja","en-US");selected("zh-Hans","");
+    }
+    static Object groupCall(MediaApiQueryCmd command,Map<String,String> params)throws Exception{
+        Method method=MediaApiRepositoryImpl.class.getDeclaredMethod("getGroupResponse",MediaApiQueryCmd.class,Map.class,kotlin.coroutines.Continuation.class);
+        return XposedBridge.invoke(method,new MediaApiRepositoryImpl(),command,params,null);
+    }
+    static MediaApiQueryCmd group(GroupType type,String id){MediaApiQueryCmd result=new MediaApiQueryCmd();result.groupType=type;result.groupingId=id;return result;}
+    static void editorialGroups()throws Exception{
+        ContentLanguageRequestHooks.invalidateCapabilities();capability("tr","tr-TR","en-GB");
+        editorialCapability("tr","cn","zh-Hans-CN","zh-Hans-CN");selected("zh-Hans","cn");
+        Field profile=ContentLanguageRequestHooks.class.getDeclaredField("editorialProfileReady");profile.setAccessible(true);
+        profile.setBoolean(null,false);
+        MediaApiQueryCmd unsupported=group(GroupType.EDITORIAL_GROUPING,"radio");
+        groupCall(unsupported,map("l","tr-TR"));equal("/v1/editorial/tr/groupings",new URI(zi.y.last.a.toString()).getRawPath(),"unverified group profile leaves host request untouched");
+        // Fixtures execute the verified boundary contract; no Apple DEX is loaded here.
+        profile.setBoolean(null,true);
+        groupCall(unsupported,map("l","tr-TR"));check(!MediaApiRepositoryImpl.received.containsKey(MARKER),"late profile readiness cannot change a previously frozen group selection");
+        MediaApiQueryCmd radio=group(GroupType.EDITORIAL_GROUPING,"radio");Map<String,String> original=map("l","tr-TR","platform","android","tabs","subscriber");
+        groupCall(radio,original);
+        equal("/v1/editorial/cn/groupings",new URI(zi.y.last.a.toString()).getRawPath(),"radio separate-map entry reaches chosen display region without reading cache getter");
+        equal("zh-Hans-CN",language(),"radio separate-map entry reaches chosen official language");
+        equal(map("l","tr-TR","platform","android","tabs","subscriber"),original,"radio caller map unchanged");
+        equal("radio",radio.groupingId,"radio command identity unchanged");
+        check(u8.k.observedHeaders==MediaApiRepositoryImpl.headers,"original authorization header object retained");
+        equal(map("Authorization","fixture-auth","X-Dsid","fixture-account"),MediaApiRepositoryImpl.headers,"original authorization header bytes retained");
+        check(MediaApiRepositoryImpl.received.containsKey(MARKER),"radio separate map carries final-boundary correlation before wire");
+        for(MediaApiQueryCmd command:Arrays.asList(group(GroupType.EDITORIAL_GROUPING,"browse"),group(GroupType.EDITORIAL_GROUPING_BY_ID,"pg.example"),group(GroupType.ROOM_ID,"room.example"))){
+            groupCall(command,original);check(new URI(zi.y.last.a.toString()).getRawPath().startsWith("/v1/editorial/cn/"),"audited editorial group route uses chosen region");
+        }
+        groupCall(group(GroupType.APPLE_CURATOR_ID,"123"),original);
+        equal("/v1/catalog/tr/apple-curators/123",new URI(zi.y.last.a.toString()).getRawPath(),"curator group does not inherit editorial regional scope");
+        groupCall(group(GroupType.FROM_PATH,"/v1/editorial/tr/rooms/room.example"),original);
+        equal("/v1/editorial/tr/rooms/room.example",new URI(zi.y.last.a.toString()).getRawPath(),"unverified from-path dispatch remains original");
+        groupCall(group(GroupType.EDITORIAL_GROUPING,"recommendations"),original);
+        check(!MediaApiRepositoryImpl.received.containsKey(MARKER),"personalized or unknown grouping name is not a permitted regional feed");
+        radio.groupingId="browse";int calls=zi.y.calls;boolean rejected=false;
+        try{groupCall(radio,original);}catch(Exception expected){rejected=true;}
+        check(rejected&&calls==zi.y.calls,"changed in-flight group identity is rejected before wire");radio.groupingId="radio";
+        ContentLanguageRequestHooks.invalidateCapabilities();calls=zi.y.calls;rejected=false;
+        try{groupCall(radio,original);}catch(Exception expected){rejected=true;}
+        check(rejected&&calls==zi.y.calls,"account invalidation withdraws existing group request scope");
+        capability("us","zh-Hans","ja","en-US");editorialCapability("us","us","en-US","zh-Hans","ja","en-US");selected("zh-Hans","");
     }
     @SuppressWarnings("unchecked")
     public static void main(String[]args)throws Exception{
@@ -251,6 +436,9 @@ public final class ContentLanguageRequestHookFixtureTests {
         capability("us","zh-Hans","ja","en-US");
         call(URL,"GET",map("l","en-US"),null);
         equal("en-US",language(),"unmarked direct request is not localized without cache isolation");
+        editorialPaths();
+        editorialRegions();
+        editorialGroups();
 
         selected("");MediaApiQueryCmd automatic=new MediaApiQueryCmd();automatic.entity=new Song("101");automatic.params.put("l","en-US");
         Map<String,String> auto=(Map<String,String>)XposedBridge.read(automatic,"getUrlQueryParams");

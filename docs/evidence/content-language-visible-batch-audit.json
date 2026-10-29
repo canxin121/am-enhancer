@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-10-29",
+  "scope": "Visible song latency and bounded batch prefetch; synthetic verification precedes device acceptance",
+  "measuredBaseline": {
+    "sourceCommit": "399a52815f520ee2c012521a4249cc1cbd83cf5c",
+    "buildId": "d66a644e97fda057700b4f3e6ae2ea8629f670b0e8ef31ad50c4ff644fa282ce",
+    "device": "RMX3125 Android 11 Apple Music 6.5.3",
+    "privateCapture": "build/device-live/live-399a528-20261029",
+    "sequenceWindow": [
+      4605,
+      5886
+    ],
+    "queueAdmissionToFetchStartMilliseconds": [
+      7,
+      3386,
+      6863,
+      12265,
+      21388,
+      27120,
+      32739
+    ],
+    "limitation": "Observed sequential wait for seven resources; does not establish each row's final visual change time."
+  },
+  "changes": [
+    "Reuse at most 16 exact authorized raw responses within one fetch, maximum 1 MiB; clear in finally and reject account/policy/capability generation changes.",
+    "Gather at most eight already observed catalog song identities during one 32 ms first-frame scheduling window; queued continuation has no extra delay.",
+    "Read original and target catalog batches through the audited exact GET path with ids, l and include=artists,albums.",
+    "Validate all returned IDs and resource types before any seed. Missing, duplicate, foreign, malformed, unauthorized and cancelled results never become fabricated display entries.",
+    "Original batch fields must match the complete original title/artist/album group; otherwise the normal typed singleton baseline path remains available.",
+    "Seeds populate existing bounded official-material caches only. Each row still performs independent official relationship, edition, baseline, source-alias and current-generation checks before persistent activation.",
+    "Service one already queued visible row before a bulk item's lyric stage; keep all native access and cache writes on the established owner worker.",
+    "Reset batch retry admission at inventory boundaries and retain bounded retry cooldowns."
+  ],
+  "regression": {
+    "rawReadReuse": 12,
+    "visibleBatch": 200,
+    "runtime": 211,
+    "runtimeFailureIsolation": 31,
+    "oldFailures": [
+      "Repeated exact response read: five raw reads instead of four.",
+      "Three queued songs: eighteen raw reads instead of the bounded shared batch fixture's four.",
+      "Raw source batch shadowed a different complete typed baseline.",
+      "Inventory reset retained stale batch cooldown.",
+      "A queued current-page row waited until after the bulk lyric stage."
+    ],
+    "logs": {
+      "inventory": "build/device-live/visible-batch-regression-20261029/fixed-final-inventory.log",
+      "runtime": "build/device-live/visible-batch-regression-20261029/fixed-final-runtime.log"
+    },
+    "limits": "Synthetic tests execute production code with fixture hosts; no measured on-device speedup, UI correctness or server acceptance is inferred."
+  },
+  "deviceValidation": {
+    "status": "NOT_RUN_FOR_THIS_CHANGE",
+    "required": [
+      "Actual injected build identity",
+      "First and subsequent Top Songs pages",
+      "Cold and warm queue/request/display timings",
+      "Album song rows",
+      "No duplicate page append",
+      "Existing download cold/offline read"
+    ]
+  },
+  "privacy": "No private resource identity, title, response body, authentication material or vendor implementation in this record."
+}

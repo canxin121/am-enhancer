@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "purpose": "User-selected editorial display storefront, separate from account/subscription/playback region",
+  "evidenceScope": "Sanitized symbol/contract audit and synthetic regressions; no Apple implementation or private response bodies",
+  "host": {
+    "versionName": "6.5.3",
+    "versionCode": 1599,
+    "baseApkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+    "groupBoundaryProfile": "w8.k / Gi / Hg.c / Ki.e",
+    "olderHostGroupBoundary": "NOT_ENABLED"
+  },
+  "settingsContract": {
+    "bundle": "contentLanguages",
+    "key": "editorialStorefront",
+    "default": "",
+    "defaultMeaning": "Follow account storefront; content language never implicitly selects a different region",
+    "normalization": "ContentLanguagePreferences.safeEditorialStorefront",
+    "revision": "Existing independent content revision; USB route/output revision unchanged"
+  },
+  "capabilityContract": {
+    "publisher": "ContentLanguageRequestHooks.publishEditorialCapabilities(long,String,String,String,Collection<String>,String,long):boolean",
+    "arguments": [
+      "capability epoch",
+      "salted account/library namespace digest",
+      "verified account storefront",
+      "target storefront",
+      "official supported language tags",
+      "official default language tag",
+      "observation time"
+    ],
+    "validation": [
+      "Current capability epoch",
+      "64 lowercase hex account/library digest",
+      "Two-letter verified storefront identifiers",
+      "1..64 valid official language tags",
+      "Default language present in supported set",
+      "Observation within 10 minutes",
+      "No silently replacing the already observed account namespace or account storefront"
+    ],
+    "targetIsolation": "Target capabilities use a separate table; publishing target capabilities never treats target region as the account region",
+    "languageSelection": [
+      "Explicit display region uses a negotiated requested language when official capability permits it",
+      "Explicit display region with absent/unsupported requested language uses that region official default and emits a fixed fallback reason",
+      "Follow-account mode with unsupported requested language retains the host request"
+    ],
+    "network": "Capability acquisition occurs in the existing bounded source worker, not in a UI/network-hook callback"
+  },
+  "groupRequestBoundary": {
+    "owner": "com.apple.android.music.mediaapi.repository.MediaApiRepositoryImpl",
+    "method": "getGroupResponse(MediaApiQueryCmd,Map,kotlin.coroutines.Continuation):Object",
+    "accessors": [
+      "MediaApiQueryCmd.getGroupType():MediaApiRepository$GroupType",
+      "MediaApiQueryCmd.getGroupingId():String"
+    ],
+    "separateMap": "The actual Radio3 caller passes a separate map to this method and does not rely on getUrlQueryParams",
+    "allowedGroups": [
+      {
+        "enum": "EDITORIAL_GROUPING",
+        "ids": [
+          "browse",
+          "radio"
+        ],
+        "chain": [
+          "getGroupResponse",
+          "u8.E.y",
+          "u8.I.invokeSuspend",
+          "Ic.n.b",
+          "w8.k.a"
+        ],
+        "route": "/v1/editorial/{storefront}/groupings"
+      },
+      {
+        "enum": "EDITORIAL_GROUPING_BY_ID",
+        "idConstraint": "Bounded plain resource identifier",
+        "chain": [
+          "getGroupResponse",
+          "u8.E.j0",
+          "u8.K.invokeSuspend",
+          "Ic.n.c",
+          "w8.k.a"
+        ],
+        "route": "/v1/editorial/{storefront}/groupings/{resource}"
+      },
+      {
+        "enum": "ROOM_ID",
+        "idConstraint": "Bounded plain resource identifier",
+        "chain": [
+          "getGroupResponse",
+          "u8.E.w",
+          "u8.G0.invokeSuspend",
+          "Ic.n.g",
+          "w8.k.a"
+        ],
+        "route": "/v1/editorial/{storefront}/rooms/{resource}"
+      }
+    ],
+    "explicitlyExcluded": [
+      "APPLE_CURATOR_ID",
+      "FROM_PATH through the unverified group dispatch",
+      "Unknown/personalized grouping names",
+      "Older Radio2 direct u8.a.R entry"
+    ],
+    "coroutineResume": "Null initial arguments on resumption do not start a new selection",
+    "responseTraversal": [
+      "A8.C.e dispatches Grouping to h and Room to k",
+      "h traverses tabs/children/contents and k traverses contents",
+      "Both call A8.C.i, which obtains native metadata and merges relationships, then releases native wrappers",
+      "No persistent feed-body cache read/write appears in the audited direct grouping traversal; this native/account metadata merge is unchanged"
+    ]
+  },
+  "explicitPathRoutes": [
+    "/v1/editorial/{storefront}/groupings",
+    "/v1/editorial/{storefront}/groupings/{resource}",
+    "/v1/editorial/{storefront}/rooms/{resource}",
+    "/v1/editorial/{storefront}/multirooms/{resource}",
+    "/v1/editorial/{storefront}/multiplex/{resource}",
+    "/v1/editorial/{storefront}/editorial-items"
+  ],
+  "cacheAndFinalRequest": {
+    "ordinaryCache": "MediaApiRepositoryImpl.queryFromCache uses getUrlQueryParams().hashCode(); addToCache passes the same accessor map to cache entry construction",
+    "frozenNamespace": [
+      "Salted account/library namespace",
+      "Capability invalidation epoch",
+      "Persistent content revision",
+      "Original request storefront",
+      "Chosen display storefront",
+      "Negotiated language"
+    ],
+    "ordinaryCommand": "First accessor read freezes the complete decision, including AUTO. Later preference/capability changes never migrate an existing command cache key",
+    "groupCommand": "Weak command ownership freezes group kind/id and selection; the separate map is copied, not mutated. Changed group identity is rejected",
+    "wireGuards": [
+      "Only HTTPS official Apple API hosts",
+      "Only audited editorial GET paths without a body may change storefront",
+      "Original storefront must still match the frozen source",
+      "Fresh official capability and current account epoch are checked before assembly and client creation",
+      "Exactly one final language; internal marker removed before the client",
+      "Catalog, library, authorization, playback and module exact-read scopes do not receive editorial region rewriting"
+    ],
+    "headers": "Original authorization/header objects and bytes are passed through unchanged",
+    "diagnostics": "Only fixed redacted route templates, validated storefront codes, language tags, bounded counters/reasons and HMAC correlations; no bodies, raw resource IDs or account digest logging"
+  },
+  "regression": {
+    "runner": "tests/test_content_request_fixtures.py",
+    "oldProductionFailure": "audited read-only editorial route /v1/editorial/us/groupings",
+    "result": "PASS_ON_MAC_REPORTED_BY_ROOT",
+    "requestAndScopeAssertions": 110,
+    "requestAndScopeBreakdown": {
+      "purePolicy": 101,
+      "scope": 9
+    },
+    "assemblerAndClientCallbackAssertions": 262,
+    "covers": [
+      "Actual production hooks with independent synthetic host contracts",
+      "Supported language and lower-layer language overwrite",
+      "Frozen ordinary and separate-map group selections",
+      "Explicit regional choice and original-language region-only choice",
+      "Unsupported requested language fallback to official regional default",
+      "No automatic region inference in follow-account mode",
+      "Cache namespace account/source/target/language separation",
+      "Account invalidation and changed grouping identity rejection",
+      "Original caller maps, header references and synthetic header bytes preserved",
+      "Curator/unknown group/from-path exclusion",
+      "Catalog/module exact-read isolation",
+      "Internal marker removal and final URL/method/body guards",
+      "Editorial route privacy filter"
+    ],
+    "limitations": "No HTTP, Apple implementation, Android or LSPosed executes in these fixtures"
+  },
+  "deviceValidation": {
+    "status": "NOT_RUN_FOR_THIS_CHANGE",
+    "mustNotClaim": [
+      "Selected regional feed visually correct",
+      "Official response body verified for this new region",
+      "Automatic refresh of an already visible old feed",
+      "Cold/offline regional feed cache read",
+      "Late already-created network responses prevented from reaching an old view"
+    ],
+    "knownBoundaries": [
+      "A command first read before capabilities are ready remains AUTO; a normal new command/page refresh is needed",
+      "The change does not persist an offline storefront capability snapshot",
+      "Capability epoch is a live invalidation counter. A restart after account transitions may safely miss a prior host cache namespace",
+      "getGroupResponse is a distinct direct read route; no new persistent offline feed cache is introduced",
+      "Old Radio2 direct requests and group FROM_PATH remain outside this group adapter"
+    ],
+    "nextEvidence": [
+      "Fresh injected BuildStamp",
+      "Observed CONTENT_EDITORIAL_REQUEST_PREPARED and final client URL storefront/language",
+      "Official returned regional editorial content",
+      "Visible Browse/New and Radio text/cards after a normal page refresh",
+      "No sound, playback, account/subscription region or audio route changes"
+    ]
+  }
+}

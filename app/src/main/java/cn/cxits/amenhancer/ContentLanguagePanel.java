@@ -25,12 +25,17 @@ final class ContentLanguagePanel {
         int inset=ui.dp(22);
         body.setPadding(inset,ui.dp(12),inset,ui.dp(16));
         scroll.addView(body);
-        addNote(activity,body,"为歌曲、歌手、专辑选择内容语言。保存选择后，可重建已有资料库与下载歌曲的独立显示缓存。不会改变菜单、按钮、系统语言、订阅地区或播放身份。",14);
+        addNote(activity,body,"为歌曲、歌手、专辑和官方介绍选择内容语言。保存后，可重建已有资料库与下载歌曲的显示缓存。",14);
         String[] tags=ContentLanguagePolicy.choices();
         String[] names=new String[tags.length];for(int i=0;i<tags.length;i++)names[i]=ContentLanguagePolicy.label(tags[i]);
         addNote(activity,body,"歌曲 / 歌手 / 专辑 · 官方元数据语言",15);
         Spinner catalog=selector(activity,body,tags,names,current.getString("catalogLanguage",""));
-        addNote(activity,body,"同一首歌曲中的曲名、歌手、专辑暂共用此语言。可用语言取决于当前曲库地区的官方支持及实际返回内容；请求成功不代表一定有目标译名。",12);
+        addNote(activity,body,"曲名、歌手、专辑共用此语言选择。缺少目标素材的字段保留官方原文，其余字段可独立显示目标语言。",12);
+        addNote(activity,body,"广播与新发现的展示地区",15);
+        String[] regions=ContentLanguagePolicy.editorialStorefrontChoices(),regionNames=new String[regions.length];
+        for(int n=0;n<regions.length;n++)regionNames[n]=ContentLanguagePolicy.editorialStorefrontLabel(regions[n]);
+        Spinner editorialRegion=selector(activity,body,regions,regionNames,current.getString("editorialStorefront",""));
+        addNote(activity,body,"选择这两个页面使用的官方推荐地区，默认跟随账号。账号订阅地区、系统语言和播放授权保持原状；该地区没有所选内容语言时，使用其官方默认语言。保存后请返回并重新打开页面。",12);
         addNote(activity,body,"歌词 · 官方译文目标语言",15);
         Spinner translation=selector(activity,body,tags,names,current.getString("lyricTranslationLanguage",""));
         String[] displayTags={"host","on","off"},displayNames={"跟随 Apple 歌词显示开关","显示（仅素材实际可用时）","隐藏"};
@@ -53,13 +58,14 @@ final class ContentLanguagePanel {
         dialog.setOnShowListener(v->{
             dialog.getButton(-1).setOnClickListener(btn->{
                 Bundle extra=new Bundle();extra.putString("lyricOriginalScript",scripts[originalScript.getSelectedItemPosition()]);
+                extra.putString("editorialStorefront",regions[editorialRegion.getSelectedItemPosition()]);
                 extra.putString("lyricPronunciationLanguage",tags[pronunciation.getSelectedItemPosition()]);
                 extra.putString("lyricPronunciationScript",scripts[pronunciationScript.getSelectedItemPosition()]);
                 extra.putString("lyricTranslationDisplay",displayTags[translationDisplay.getSelectedItemPosition()]);
                 extra.putString("lyricPronunciationDisplay",displayTags[pronunciationDisplay.getSelectedItemPosition()]);
                 save(activity,dialog,tags,catalog.getSelectedItemPosition(),translation.getSelectedItemPosition(),extra,onSaved);
             });
-            dialog.getButton(-3).setOnClickListener(btn->{catalog.setSelection(0);translation.setSelection(0);originalScript.setSelection(0);
+            dialog.getButton(-3).setOnClickListener(btn->{catalog.setSelection(0);editorialRegion.setSelection(0);translation.setSelection(0);originalScript.setSelection(0);
                 pronunciation.setSelection(0);pronunciationScript.setSelection(0);translationDisplay.setSelection(0);pronunciationDisplay.setSelection(0);});
         });
         dialog.show();return dialog;
@@ -85,7 +91,7 @@ final class ContentLanguagePanel {
         dialog.getButton(-1).setEnabled(false);
         UiCalls.run(activity,"contentLanguages",selected,b->{
             dialog.dismiss();callback.accept(b);
-            Toast.makeText(activity,"语言偏好已保存。已有资料库/下载请运行重建；实际目标语言和页面显示仍需核验",Toast.LENGTH_LONG).show();
+            Toast.makeText(activity,"内容偏好已保存。返回并重新打开广播或新发现；已有资料库和下载可运行重建。",Toast.LENGTH_LONG).show();
         },error->{dialog.getButton(-1).setEnabled(true);
             new AlertDialog.Builder(activity).setTitle("保存失败").setMessage(UiStyle.clean(error.getMessage(),180)).setPositiveButton("知道了",null).show();
         });
@@ -95,6 +101,8 @@ final class ContentLanguagePanel {
         if(pref==null)return "官方原文 · 跟随歌词语言";
         String metadata=ContentLanguagePreferences.safe(pref.getString("catalogLanguage",""));
         String lyrics=ContentLanguagePreferences.safe(pref.getString("lyricTranslationLanguage",""));
-        return "曲库 "+(metadata.isEmpty()?"自动":ContentLanguagePolicy.label(metadata))+" · 歌词译文 "+(lyrics.isEmpty()?"自动":ContentLanguagePolicy.label(lyrics));
+        String region=ContentLanguagePreferences.safeEditorialStorefront(pref.getString("editorialStorefront",""));
+        return "曲库 "+(metadata.isEmpty()?"自动":ContentLanguagePolicy.label(metadata))+" · 歌词译文 "+(lyrics.isEmpty()?"自动":ContentLanguagePolicy.label(lyrics))
+            +(region.isEmpty()?"":" · 推荐 "+ContentLanguagePolicy.editorialStorefrontLabel(region));
     }
 }

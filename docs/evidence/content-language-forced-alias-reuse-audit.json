@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-10-29",
+  "scope": "Forced metadata rebuild reuse within one Runner.run only",
+  "oldFailure": "Four members in hashed A-B-A-A order fetched four times; two independently verified resources require two successful forced acquisitions.",
+  "production": [
+    "Ignore every pre-run entry when force is selected.",
+    "Only the exact current Entry durably published in this run may be reused.",
+    "Each alias retains full original field, storefront, preservation, account and task checks.",
+    "A replacement Entry caused by alias revocation invalidates the old freshness proof.",
+    "Retryable supplemental failures and storefront conflicts do not qualify.",
+    "Every member retains independent lyric processing, counters and durable alias activation.",
+    "A new or resumed run begins with an empty freshness map."
+  ],
+  "regression": {
+    "status": "PASS_ON_MAC",
+    "pipelineAssertions": 92,
+    "newAssertions": 24,
+    "diskAssertions": 87,
+    "oldLog": "build/device-live/forced-alias-regression-20261029/old-runner.log",
+    "fixedLog": "build/device-live/forced-alias-regression-20261029/fixed-pure.log",
+    "covers": [
+      "Interleaved resources and third alias",
+      "Pre-run and next-run force freshness",
+      "Cold alias restore and download pin",
+      "Different original fields",
+      "Mid-run alias revocation",
+      "Protected sources",
+      "Failure followed by successful later aliases",
+      "Retryable supplemental fields",
+      "Storefront conflicts",
+      "Cancellation and resume",
+      "Account change"
+    ],
+    "limits": "Synthetic Source with actual production Runner and disk; no real-device rebuild speed or UI claim."
+  },
+  "deviceValidation": "NOT_RUN_FOR_THIS_CHANGE"
+}

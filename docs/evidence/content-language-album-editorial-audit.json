@@ -1,0 +1,327 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-10-29",
+  "scope": "Album official editorial and exact static header model; no device acceptance inferred",
+  "host": {
+    "package": "com.apple.android.music",
+    "versionName": "6.5.3",
+    "versionCode": 1599,
+    "baseApkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733"
+  },
+  "evidence": {
+    "source": "Actual DEX descriptors, access flags and instructions; sanitized facts only. Vendor implementations remain in ignored private build evidence.",
+    "privateAuditDirectories": [
+      "build/device-live/resume-20261029-audit/album-editorial",
+      "build/device-live/resume-20261029-audit/album-expanded",
+      "build/device-live/resume-20261029-audit/feed-and-expanded-contracts"
+    ],
+    "ancestry": [
+      {
+        "class": "com.apple.android.music.collection.mediaapi.controller.AlbumPageController$c",
+        "superclass": "com.apple.android.music.y"
+      },
+      {
+        "class": "n7.h2",
+        "superclass": "n7.g2"
+      },
+      {
+        "class": "n7.g2",
+        "superclass": "androidx.databinding.ViewDataBinding"
+      }
+    ],
+    "fields": [
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController$c;",
+        "name": "Z",
+        "descriptor": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;",
+        "access": 4113
+      },
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController$c;",
+        "name": "a0",
+        "descriptor": "Lcom/apple/android/music/mediaapi/models/Album;",
+        "access": 4113
+      },
+      {
+        "owner": "Ln7/W3;",
+        "name": "s0",
+        "descriptor": "Ljava/lang/String;",
+        "access": 1
+      },
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;",
+        "name": "album",
+        "descriptor": "Lcom/apple/android/music/mediaapi/models/Album;",
+        "access": 2
+      },
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;",
+        "name": "albumPageViewController",
+        "descriptor": "Lk6/x;",
+        "access": 18
+      },
+      {
+        "owner": "Lcom/apple/android/music/y;",
+        "name": "Q",
+        "descriptor": "Ljava/lang/String;",
+        "access": 1
+      },
+      {
+        "owner": "Lcom/apple/android/music/y;",
+        "name": "k",
+        "descriptor": "Lcom/airbnb/epoxy/b0;",
+        "access": 1
+      },
+      {
+        "owner": "Lcom/apple/android/music/z;",
+        "name": "Q",
+        "descriptor": "Ljava/lang/String;",
+        "access": 1
+      },
+      {
+        "owner": "Lcom/apple/android/music/z;",
+        "name": "k",
+        "descriptor": "Lcom/airbnb/epoxy/b0;",
+        "access": 1
+      },
+      {
+        "owner": "Ln7/Z3;",
+        "name": "s0",
+        "descriptor": "Ljava/lang/String;",
+        "access": 1
+      },
+      {
+        "owner": "Ln7/g2;",
+        "name": "T",
+        "descriptor": "Lcom/apple/android/music/common/views/CustomTextView;",
+        "access": 17
+      },
+      {
+        "owner": "Ln7/g2;",
+        "name": "U",
+        "descriptor": "Lcom/apple/android/music/common/views/CustomTextView;",
+        "access": 17
+      },
+      {
+        "owner": "Landroidx/databinding/ViewDataBinding;",
+        "name": "d",
+        "descriptor": "Landroid/view/View;",
+        "access": 17
+      }
+    ],
+    "methods": [
+      {
+        "owner": "Lcom/apple/android/music/mediaapi/models/internals/Attributes;",
+        "name": "getEditorialNotes",
+        "descriptor": "()Lcom/apple/android/music/mediaapi/models/internals/EditorialNotes;",
+        "access": 17
+      },
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;",
+        "name": "buildHeaderModelInternal",
+        "descriptor": "(Lcom/apple/android/music/mediaapi/models/Album;)Lcom/airbnb/epoxy/l;",
+        "access": 18
+      },
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;",
+        "name": "buildHeaderModelInternal$lambda$18$lambda$15$lambda$14$lambda$12",
+        "descriptor": "(Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;Lcom/apple/android/music/mediaapi/models/Album;Landroid/view/View;)V",
+        "access": 26
+      },
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;",
+        "name": "buildHeaderModelInternal$lambda$41$lambda$38$lambda$37$lambda$35",
+        "descriptor": "(Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;Lcom/apple/android/music/mediaapi/models/Album;Landroid/view/View;)V",
+        "access": 26
+      },
+      {
+        "owner": "Lcom/apple/android/music/y;",
+        "name": "J",
+        "descriptor": "(Landroidx/databinding/ViewDataBinding;)V",
+        "access": 17
+      },
+      {
+        "owner": "Lcom/apple/android/music/y;",
+        "name": "K",
+        "descriptor": "(Lcom/airbnb/epoxy/w;Landroidx/databinding/ViewDataBinding;)V",
+        "access": 17
+      },
+      {
+        "owner": "Ln7/a4;",
+        "name": "h0",
+        "descriptor": "(ILjava/lang/Object;)Z",
+        "access": 17
+      },
+      {
+        "owner": "Ln7/a4;",
+        "name": "l",
+        "descriptor": "()V",
+        "access": 17
+      },
+      {
+        "owner": "Lcom/apple/android/music/z;",
+        "name": "J",
+        "descriptor": "(Landroidx/databinding/ViewDataBinding;)V",
+        "access": 17
+      },
+      {
+        "owner": "Lcom/apple/android/music/z;",
+        "name": "K",
+        "descriptor": "(Lcom/airbnb/epoxy/w;Landroidx/databinding/ViewDataBinding;)V",
+        "access": 17
+      },
+      {
+        "owner": "Ln7/Y3;",
+        "name": "h0",
+        "descriptor": "(ILjava/lang/Object;)Z",
+        "access": 17
+      },
+      {
+        "owner": "Ln7/Y3;",
+        "name": "l",
+        "descriptor": "()V",
+        "access": 17
+      },
+      {
+        "owner": "Lcom/apple/android/music/mediaapi/models/internals/EditorialNotes;",
+        "name": "getStandard",
+        "descriptor": "()Ljava/lang/String;",
+        "access": 17
+      },
+      {
+        "owner": "Ln7/X3;",
+        "name": "h0",
+        "descriptor": "(ILjava/lang/Object;)Z",
+        "access": 17
+      },
+      {
+        "owner": "Ln7/X3;",
+        "name": "l",
+        "descriptor": "()V",
+        "access": 17
+      },
+      {
+        "owner": "Lk6/x;",
+        "name": "I0",
+        "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
+        "access": 17
+      },
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/fragment/t;",
+        "name": "<init>",
+        "descriptor": "()V",
+        "access": 65537
+      },
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/fragment/t;",
+        "name": "onCreateView",
+        "descriptor": "(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;",
+        "access": 17
+      },
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/fragment/u;",
+        "name": "<init>",
+        "descriptor": "()V",
+        "access": 65537
+      },
+      {
+        "owner": "Lcom/apple/android/music/collection/mediaapi/fragment/u;",
+        "name": "onCreateView",
+        "descriptor": "(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;",
+        "access": 17
+      },
+      {
+        "owner": "Landroidx/databinding/ViewDataBinding;",
+        "name": "o",
+        "descriptor": "(Landroid/view/View;)Landroidx/databinding/ViewDataBinding;",
+        "access": 9
+      }
+    ]
+  },
+  "verifiedBindingFacts": [
+    "AlbumPageController creates exact static subclass $c; the prior bare-y equality guard rejected this real model.",
+    "Attributes.getEditorialNotes().getStandard() supplies album editorial HTML; Attributes.description is a different field.",
+    "The immutable y/z model keeps HTML in Q; full and diff binders hand it to variable 287.",
+    "Static X3/Y3 and motion a4 write their inherited s0 property through h0(287,Object); l() uses host HTML rendering.",
+    "Both audited More callbacks read the same Album attributes and call k6.x.I0(String title,String standard).",
+    "I0 creates exact t/u dialogs and stores raw values under v$a.b/c Bundle keys.",
+    "Both dialog onCreateView methods use g2 controls T (collection title) and U (notes), returning ViewDataBinding.d.",
+    "Narrow t normalizes newline to br then uses the one-argument Html renderer; wide u uses flags 63 with null handlers.",
+    "ViewDataBinding.o(View) reads the binding-specific view tag and returns its ViewDataBinding; no inflater replay or global TextView hook is required."
+  ],
+  "officialApiReferences": [
+    {
+      "url": "https://developer.apple.com/documentation/applemusicapi/albums/attributes-data.dictionary",
+      "fact": "editorialNotes is an optional ordinary album attribute; artistUrl and audioVariants are explicitly Extended."
+    },
+    {
+      "url": "https://developer.apple.com/documentation/applemusicapi/handling-resource-representation-and-relationships",
+      "fact": "Extended attributes require the extend parameter. The module's full singleton album request uses no fields filter."
+    },
+    {
+      "url": "https://developer.apple.com/documentation/applemusicapi/editorialnotes",
+      "fact": "standard is the document used for prominently displayed content and may contain markup."
+    }
+  ],
+  "productionGuards": {
+    "fetch": "Identity-verified source/target owner documents; complete original name group checked before official-field resolution. Exact standard HTML, no generated translation.",
+    "cache": "Extra v2 adds bounded album-only editorial and up to two SHA-256 raw-document proofs. v0/v1 remain readable without relabeling; permitted online work refetches earlier material versions.",
+    "display": "Typed album identity, source alias, account/language namespace, complete name group and independent HTML proof; current generation and nested EditorialNotes object rechecked.",
+    "bindings": "Exact immutable model, direct/callback owner agreement, current controller album, unchanged Q, binding class/root and last owned property. Name/header and editorial contracts remain separate.",
+    "dialogs": "A trusted More/I0 scope binds exact constructors to owner. Bundle retains source values. Current fragment, unchanged Bundle, root-to-binding mapping, exact controls and last owned CharSequence protect refresh and withdrawal.",
+    "bounds": "96 remembered header binding records; 8 dialog origins; 16384 UTF-16 units per editorial; cache byte accounting and disk staging limits retained."
+  },
+  "regressions": {
+    "oldFailures": [
+      "Actual AlbumPageController$c remained original in header fixture",
+      "Complete v1 cache did not request newer materials online",
+      "The staged, uncommitted phase1 editorial adapter put a projected value in Fragment arguments; the original-arguments regression failed before the scoped dialog-control fix."
+    ],
+    "confirmedPassedBeforeExpandedIncrement": {
+      "header": 61,
+      "display": 179,
+      "runtime": 195,
+      "runtimeFailureIsolation": 31,
+      "albumEditorialBinding": 43,
+      "albumEditorialResolverCache": 46
+    },
+    "expandedIncrement": {
+      "status": "PASSED_SYNTHETIC_ONLY",
+      "assertions": 66,
+      "collapsedContracts": 10,
+      "dialogContracts": 4,
+      "bindingLimit": 96,
+      "dialogLimit": 8,
+      "oldFailureLog": "build/device-live/visible-batch-regression-20261029/old-expanded.log",
+      "fixedLog": "build/device-live/visible-batch-regression-20261029/fixed-final-album_editorial.log"
+    },
+    "device": "NOT_RUN_THIS_CHANGE",
+    "confirmedLogs": {
+      "header": "build/device-live/album-editorial-regression-20261029/fixed-header.log",
+      "display": "build/device-live/album-editorial-regression-20261029/fixed-display.log",
+      "runtime": "build/device-live/album-editorial-regression-20261029/fixed-runtime.log",
+      "resolverCache": "build/device-live/album-editorial-regression-20261029/fixed-editorial-pure.log"
+    }
+  },
+  "limits": [
+    "Returned target-language official response can still contain fallback language; state OFFICIAL_RESPONSE does not assert translated text.",
+    "Same-page actual UI, cold/offline physical-device behavior and unsupported hardware scenarios require separate live evidence.",
+    "Restored dialogs without a live constructor-to-owner proof retain their original Bundle values. No resource identity is reconstructed from matching titles or HTML after process death."
+  ],
+  "focusedReview": {
+    "macReadback": "Exact match with reviewed source after expanded production application",
+    "blockingFindings": [],
+    "checks": [
+      "Typed Album identity plus exact controller/callback owner remain mandatory; nested official document object and raw HTML proof remain independent.",
+      "Every refresh obtains a current generation/account/language snapshot; ordinary disable/account loss restores owned original values.",
+      "Immutable Epoxy model fields and persisted Fragment arguments keep source values.",
+      "Same Fragment view reconstruction replaces its Bound and root; late writes require getView()==root, attached/shown root and exact root-to-binding ownership.",
+      "Weak Fragment/controller/root references and explicit registry limits bound retained UI ownership; failed I0 removes its captured fragments.",
+      "Host replacement of either control reference/text, Bundle, current controller owner or document proof prevents further module writes."
+    ],
+    "sourceSha256": {
+      "ContentLanguageAlbumEditorialDisplayHooks.java": "48110b823745a3b28238021d7de186ea3b67c545c38f7c0e2dffc0f068e80d1b",
+      "ContentLanguageAlbumEditorialDialogHooks.java": "7866b2ebc9549d9fa9464f3cdbbb6e479381ccf62a028ee5db3585cca9524bd3"
+    }
+  }
+}

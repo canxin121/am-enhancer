@@ -20,7 +20,7 @@ public final class ContentLanguageChecks extends Instrumentation {
     private static final String[] LANGUAGE_FIELDS = {
         "catalogLanguage", "lyricTranslationLanguage", "lyricOriginalScript",
         "lyricPronunciationLanguage", "lyricPronunciationScript",
-        "lyricTranslationDisplay", "lyricPronunciationDisplay"
+        "lyricTranslationDisplay", "lyricPronunciationDisplay", "editorialStorefront"
     };
     private static final String[] ROUTE_FIELDS = {
         "revision", "outputConfigRevision", "mode", "armed", "leased",
@@ -159,15 +159,17 @@ public final class ContentLanguageChecks extends Instrumentation {
             expected.putString("lyricPronunciationScript", "Latn");
             expected.putString("lyricTranslationDisplay", "off");
             expected.putString("lyricPronunciationDisplay", "on");
+            expected.putString("editorialStorefront", "cn");
             Bundle mixedCase = new Bundle(expected);
             mixedCase.putString("catalogLanguage", catalog.toLowerCase(Locale.ROOT));
             mixedCase.putString("lyricTranslationLanguage", "ZH-hans");
             mixedCase.putString("lyricOriginalScript", "hANS");
             mixedCase.putString("lyricPronunciationLanguage", "JA-jp");
             mixedCase.putString("lyricPronunciationScript", "lATN");
+            mixedCase.putString("editorialStorefront", "CN");
             restoreRequired = true;
             Bundle current = save(mixedCase);
-            sameSettings(expected, current, false, "all seven selections persist with canonical tags");
+            sameSettings(expected, current, false, "all content selections persist with canonical tags");
             ok(current.getLong("revision") == originalSettings.getLong("revision") + 1,
                 "one changed settings transaction increments the independent content revision once");
             ok("official-original".equals(current.getString("lyricOriginalMode")),
@@ -180,6 +182,7 @@ public final class ContentLanguageChecks extends Instrumentation {
             current = change(current, "lyricTranslationDisplay", "on");
             current = change(current, "lyricPronunciationDisplay", "off");
             current = change(current, "lyricTranslationLanguage", "en-US");
+            current = change(current, "editorialStorefront", "tw");
             current = change(current, "catalogLanguage", "ja-JP".equals(catalog) ? "fr-FR" : "ja-JP");
 
             Bundle oldStyleRequest = new Bundle();
@@ -192,7 +195,8 @@ public final class ContentLanguageChecks extends Instrumentation {
                 {"catalogLanguage", "../../invalid"}, {"lyricTranslationLanguage", "not_a_tag"},
                 {"lyricOriginalScript", "Han"}, {"lyricPronunciationLanguage", "x-invalid"},
                 {"lyricPronunciationScript", "Latn-Hans"}, {"lyricTranslationDisplay", "true"},
-                {"lyricPronunciationDisplay", "yes"}
+                {"lyricPronunciationDisplay", "yes"}, {"editorialStorefront", "../cn"},
+                {"editorialStorefront", "zz"}
             };
             for (String[] item : invalid) {
                 Bundle wrong = new Bundle(current);

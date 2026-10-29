@@ -7,6 +7,7 @@ import android.os.Bundle;
 final class ContentLanguagePreferences {
     static final String CATALOG="contentCatalogLanguage", LYRICS="contentLyricTranslationLanguage", REVISION="contentLanguageRevision";
     private static final String[][] EXTRA={
+        {"editorialStorefront","contentEditorialStorefront",""},
         {"lyricOriginalScript","contentLyricOriginalScript",""},
         {"lyricPronunciationLanguage","contentLyricPronunciationLanguage",""},
         {"lyricPronunciationScript","contentLyricPronunciationScript",""},
@@ -27,8 +28,10 @@ final class ContentLanguagePreferences {
         out.putLong("revision",prefs.getLong(REVISION,0));return out;
     }
     static String safe(String value){try{return ContentLanguagePolicy.normalize(value);}catch(IllegalArgumentException ignored){return "";}}
+    static String safeEditorialStorefront(String value){try{return ContentLanguagePolicy.editorialStorefront(value);}catch(IllegalArgumentException ignored){return "";}}
     private static String safeLyric(String value){try{return ContentLanguageLyricsPolicy.language(value);}catch(IllegalArgumentException ignored){return "";}}
     private static String normalize(String field,String value){
+        if(field.equals("editorialStorefront"))return ContentLanguagePolicy.editorialStorefront(value);
         if(field.endsWith("Display"))return ContentLanguageLyricsPolicy.display(value);
         if(field.endsWith("Script"))return ContentLanguageLyricsPolicy.script(value);
         return ContentLanguageLyricsPolicy.language(value);

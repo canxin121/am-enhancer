@@ -76,6 +76,23 @@ public final class ContentLanguageRequestTests {
         check(rewrite(HOST + "/v1/catalog/us", map("ids[songs]", "101,202", "ids[albums]", "303")) != null, "heterogeneous metadata batch");
         check(rewrite("https://api.music.apple.com/v1/catalog/us/songs/101", Collections.emptyMap()) != null, "official public API host");
 
+        for (String path : Arrays.asList("/v1/editorial/us/groupings", "/v1/editorial/us/groupings/pg.example",
+                "/v1/editorial/us/rooms/room.example", "/v1/editorial/us/multirooms/mr.example",
+                "/v1/editorial/us/multiplex/mx.example", "/v1/editorial/us/editorial-items")) {
+            check(rewrite(HOST + path, map("platform", "android")) != null, "audited read-only editorial route " + path);
+            check(namespace(null, null, null, null, path, null, Collections.emptyMap()), "editorial path participates in command cache namespace");
+        }
+        result = rewrite(HOST + "/v1/editorial/tr/groupings?name=radio&l=tr-TR&offset=25", map("platform", "android"));
+        equal("/v1/editorial/tr/groupings", new URI(result.url).getRawPath(), "language localization never changes editorial storefront");
+        equal("name=radio&offset=25", new URI(result.url).getRawQuery(), "feed identity and pagination retained");
+        equal("android", result.query.get("platform"), "editorial platform retained");
+        for (String path : Arrays.asList("/v1/editorial/us", "/v1/editorial/us/rooms", "/v1/editorial/us/stations/ra.example",
+                "/v1/editorial/us/groupings/radio/play", "/v1/editorial/us/editorial-items/item.example",
+                "/v1/editorial/us/recommendations", "/v1/editorial/us/groupings/../radio", "/v1/editorial/us/groupings/%72adio"))
+            rejected(HOST + path, Collections.emptyMap());
+        check(!namespace("com.apple.android.music.mediaapi.models.Grouping", "radio", "groupings", null, null, null, Collections.emptyMap()),
+            "unverified ID-only editorial entity does not infer a request path");
+
         for (String method : Arrays.asList("POST", "PUT", "PATCH", "DELETE", "HEAD", "get", ""))
             check(ContentLanguageRequestPolicy.rewrite(HOST + "/v1/catalog/us/songs/101", method, Collections.emptyMap(), "ja-JP") == null, "method gate " + method);
         for (String url : Arrays.asList("http://amp-api.music.apple.com/v1/catalog/us/songs/101",

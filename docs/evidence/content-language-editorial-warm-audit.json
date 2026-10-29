@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "audit": "content-language-editorial-capability-warm",
+  "dateUtc": "2026-10-29",
+  "scope": "Asynchronous official storefront capability preparation for the independently selected editorial display region.",
+  "productionFiles": [
+    "app/src/main/java/cn/cxits/amenhancer/ContentLanguageRuntime.java",
+    "app/src/main/java/cn/cxits/amenhancer/ContentLanguageHostSource.java"
+  ],
+  "relatedInterfaceOwner": "ContentLanguageRequestHooks",
+  "configuration": {
+    "preferenceKey": "editorialStorefront",
+    "validation": "ContentLanguagePreferences.safeEditorialStorefront / ContentLanguagePolicy.editorialStorefront",
+    "runtimeAdmission": "catalog language is nonempty OR editorial display region is nonempty",
+    "originalDisplayFastPath": "Retained when catalog language, editorial region and lyric selection are all inactive.",
+    "accountFollowingRegion": "An empty editorial region resolves to the actual account storefront."
+  },
+  "execution": {
+    "owner": "Existing single AMEnhancer-content-language worker",
+    "trigger": "scheduleMaintenance, after successful prepare",
+    "permit": "editorialRunningEpoch is granted only for this warm operation and always withdrawn in finally.",
+    "noJobStarted": true,
+    "throttleMs": 300000,
+    "throttleKey": [
+      "runtime policy epoch",
+      "request capability epoch",
+      "account namespace",
+      "editorial region"
+    ],
+    "throttleClock": "Android SystemClock.elapsedRealtime",
+    "equalPollsDoNotRetry": true,
+    "offlineBeforeAdmissionConsumesNoAttempt": true,
+    "failedStartedAttemptsRemainThrottled": true,
+    "realNetworkGuard": "An actual active Android network with NET_CAPABILITY_INTERNET; the existing per-job Wi-Fi policy is unchanged.",
+    "failureBoundary": "Warm failures are traced separately from prepare and do not clear or replace the published name snapshot, change rebuild state, or erase persisted names."
+  },
+  "sourceReads": {
+    "method": "boolean warmEditorialCapabilities(String selectedRegion, BooleanSupplier allowed)",
+    "transport": "Existing authorized host MediaApi and exact read-only request scope",
+    "paths": [
+      "/v1/storefronts/{actual-account-storefront}",
+      "/v1/storefronts/{selected-editorial-storefront}"
+    ],
+    "sharedDocumentWhenRegionsEqual": true,
+    "force": false,
+    "cache": "Existing account/storefront capability memo, at most ten minutes, using the original observation timestamp.",
+    "finalReadBoundaryRequired": true,
+    "payloadValidation": [
+      "one exact storefront resource and matching resource type",
+      "supportedLanguageTags contains 1 to 64 valid tags",
+      "defaultLanguageTag is a member of the official supported tag set"
+    ],
+    "defaultLanguageSource": "The actual official defaultLanguageTag; no guessed language or fabricated capability list.",
+    "ownershipChecks": [
+      "salted account namespace",
+      "host account generation",
+      "runtime source generation",
+      "request capability epoch",
+      "current selected region and catalog language",
+      "current real network permission"
+    ],
+    "recheckPoints": [
+      "before starting",
+      "after current account storefront lookup",
+      "after each official capability read",
+      "before original account publication",
+      "after original account publication and before editorial publication"
+    ]
+  },
+  "publication": {
+    "order": [
+      "publishCapabilities(capabilityEpoch, actualAccountStorefront, original.supported, original.observedAt)",
+      "publishEditorialCapabilities(capabilityEpoch, accountNamespace, actualAccountStorefront, targetStorefront, target.supported, target.defaultLanguage, target.observedAt)"
+    ],
+    "targetNeverPassedToOrdinaryAccountPublisher": true,
+    "editorialPublisherArity": 7,
+    "bothOfficialDocumentsRequiredBeforePublication": true,
+    "rejectedPublisherReturnsFalse": true,
+    "lateAccountPolicyNetworkOrCapabilityEpochResultsRejected": true,
+    "accountIdentityAndSubscriptionRegionUnchanged": true,
+    "moduleExactCatalogReadScopesRemainSeparate": true
+  },
+  "libraryIncarnationBoundary": {
+    "reason": "The salted account namespace includes the local library incarnation. The editorial publisher correctly rejects a different namespace until the existing request capabilities are invalidated.",
+    "productionChange": "Add ContentLanguageRequestHooks.invalidateCapabilities() at the existing synchronous Runtime.invalidateLibrary boundary.",
+    "noAdditionalNameSnapshotClearing": true,
+    "regressionAssertion": "native library incarnation reset revokes already frozen editorial request capabilities",
+    "regressionStatus": "PASS_ON_MAC",
+    "runtimeAssertionCount": 237
+  },
+  "regressionReceipts": {
+    "verifiedBy": "Root agent executing the real Mac workspace fixtures",
+    "actualHostSourceWarm": {
+      "status": "PASS",
+      "assertions": 29,
+      "runner": "tests/test_content_inventory_fixtures.py",
+      "test": "tests/ContentLanguageEditorialWarmTests.java",
+      "fixture": "tests/fixtures/content_editorial_request_stub.java",
+      "coverage": [
+        "two official storefront reads for distinct regions",
+        "zero additional reads for warm memo reuse",
+        "one shared document when following the account region",
+        "actual official default language and supported tag set",
+        "confirmed storefront remains the actual account storefront",
+        "salted namespace passed to the seven-argument publisher",
+        "host account properties unchanged",
+        "offline and mid-read network withdrawal",
+        "late runtime policy, account namespace and request capability epoch",
+        "target authorization error",
+        "invalid official default",
+        "rejected original or target publisher",
+        "permission withdrawn between original and editorial publication"
+      ]
+    },
+    "actualRuntimeAndDisk": {
+      "status": "PASS",
+      "assertions": 237,
+      "additionalRootReportedAssertions": 31,
+      "rootReceipt": "Runtime 237 + 31 PASS",
+      "runner": "tests/test_content_runtime_fixtures.py",
+      "coverage": [
+        "original selection remains idle without account I/O",
+        "region-only selection starts background capability warm",
+        "warm runs on the existing owner worker",
+        "scoped permit is absent after success or failure",
+        "equal polls and the five-minute cooldown",
+        "region changes and capability epoch invalidation",
+        "offline admission and restored network",
+        "optional failure preserves the exact active name snapshot and runtime state",
+        "old-region and network-late results are rejected"
+      ],
+      "fixedLog": "build/device-live/editorial-warm-regression-20261029/fixed-library-epoch.log"
+    },
+    "testsFirstFailureAssertions": {
+      "runtime": "Old code did not warm a region-only selection: expected one adapter call, actual zero.",
+      "source": "Old code did not provide editorial capability preparation without a metadata rebuild.",
+      "executionReceipt": "Old runtime/source/library-epoch failures actually reproduced on Mac; logs are retained in build/device-live/editorial-warm-regression-20261029."
+    }
+  },
+  "deviceAcceptance": {
+    "status": "NOT_RUN_NEW_WARM_BUILD",
+    "officialNetworkAndUiAcceptanceClaimed": false,
+    "requiredNextChecks": [
+      "New injected BuildStamp and source commit",
+      "Official account and target capability responses through the audited final request boundary",
+      "Editorial request actually uses the selected display region and a permitted language",
+      "Current editorial page actually refreshes and displays the selected official content",
+      "Account/subscription identity and original catalog baseline request language remain unchanged"
+    ]
+  },
+  "privacyAndProjectConstraints": {
+    "rawAccountIdsOrCredentialsIncluded": false,
+    "rawHttpBodiesOrPrivateUserLabelsIncluded": false,
+    "appleImplementationIncluded": false,
+    "audioPlaybackRoutingOrUsbRevisionChanged": false,
+    "fixedModuleVersionChanged": false,
+    "separateBatchAudit": "docs/evidence/content-language-visible-batch-audit.json"
+  }
+}

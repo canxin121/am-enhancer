@@ -213,22 +213,37 @@ final class ContentLanguageSourcePolicy {
             && (parts.length<6 || Arrays.asList("tracks","catalog").contains(parts[5]));
         boolean catalog=parts.length>=5 && parts.length<=6 && parts[0].equals("v1") && parts[1].equals("catalog") && parts[2].matches("[a-z]{2}")
             && resourceId(parts[3],parts[4]) && (parts.length<6 || "tracks".equals(parts[5]) || ("songs".equals(parts[3]) && "syllable-lyrics".equals(parts[5])));
-        if(!storefront && !library && !catalog)throw new IllegalArgumentException("Read resource refused");
+        boolean songBatch=parts.length==4 && parts[0].equals("v1") && parts[1].equals("catalog")
+            && parts[2].matches("[a-z]{2}") && parts[3].equals("songs") && path.equals("/v1/catalog/"+parts[2]+"/songs");
+        if(!storefront && !library && !catalog && !songBatch)throw new IllegalArgumentException("Read resource refused");
         boolean lyrics=catalog && parts.length==6 && "syllable-lyrics".equals(parts[5]);
         boolean singleResource=(library || catalog) && parts.length==5;
         Map<String,String> query=query(uri.getRawQuery());
         for(Map.Entry<String,String> parameter:query.entrySet()) {
             String key=parameter.getKey(),value=parameter.getValue();
-            boolean allowed=!singleResource && key.equals("limit") && value.matches("[1-9][0-9]{0,2}") && Integer.parseInt(value)<=100;
-            allowed|=!singleResource && key.equals("offset") && value.matches("[A-Za-z0-9._~+-]{1,1024}");
+            boolean allowed=!singleResource && !songBatch && key.equals("limit") && value.matches("[1-9][0-9]{0,2}") && Integer.parseInt(value)<=100;
+            allowed|=!singleResource && !songBatch && key.equals("offset") && value.matches("[A-Za-z0-9._~+-]{1,1024}");
             allowed|=key.equals("include") && value.equals("catalog") && library;
+            allowed|=songBatch && key.equals("include") && value.equals("artists,albums");
+            allowed|=songBatch && key.equals("ids") && visibleSongIds(value);
             allowed|=key.equals("l") && !library && !tag(value).isEmpty();
             allowed|=lyrics && key.equals("extend") && value.equals("ttmlLocalizations");
             allowed|=catalog && parts.length==5 && parts[3].equals("artists") && key.equals("extend") && value.equals("artistBio");
             allowed|=lyrics && (key.equals("l[lyrics]") || key.equals("l[script]")) && value.matches("[A-Za-z0-9,-]{1,200}");
             if(!allowed || storefront)throw new IllegalArgumentException("Read query refused");
         }
+        if(songBatch && (query.size()!=3 || !visibleSongIds(query.get("ids"))
+                || tag(query.get("l")).isEmpty() || !"artists,albums".equals(query.get("include"))))
+            throw new IllegalArgumentException("Incomplete visible song batch");
         return uri.toASCIIString();
+    }
+
+    private static boolean visibleSongIds(String value) {
+        if(value==null)return false;
+        String[] ids=value.split(",",-1);if(ids.length<1||ids.length>8)return false;
+        Set<String> unique=new HashSet<>();
+        for(String id:ids)if(!catalogId(id)||!unique.add(id))return false;
+        return true;
     }
 
     static Map<String,String> query(String raw) {

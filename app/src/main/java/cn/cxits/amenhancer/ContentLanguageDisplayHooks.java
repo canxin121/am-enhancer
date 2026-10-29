@@ -780,6 +780,48 @@ final class ContentLanguageDisplayHooks {
                 && isHeaderSnapshotCurrent(snapshot.header,true);
         } catch(Throwable failure) { reportFailure("biography_current",failure);return false; }
     }
+    /** A nested EditorialNotes instance is bound to one exact Album owner. The
+     * document is never inferred from matching HTML on an unrelated object. */
+    static final class EditorialSnapshot {
+        private final HeaderSnapshot header;
+        private final Method notes,standard;
+        private final Object document;
+        final String original,value,originalTitle,title;
+        EditorialSnapshot(HeaderSnapshot header,Method notes,Method standard,Object document,String original,String value){
+            this.header=header;this.notes=notes;this.standard=standard;this.document=document;this.original=original;this.value=value;
+            originalTitle=header.originalTitle;title=header.title;
+        }
+    }
+    static EditorialSnapshot captureEditorialSnapshot(Object owner,Method notes,Method standard){
+        HeaderSnapshot header=captureHeaderSnapshot(owner,true);
+        if(header==null||!"albums".equals(header.type)||notes==null||standard==null
+                ||!"getEditorialNotes".equals(notes.getName())||!"getStandard".equals(standard.getName())
+                ||standard.getReturnType()!=String.class||notes.getParameterTypes().length!=0||standard.getParameterTypes().length!=0
+                ||Modifier.isStatic(notes.getModifiers())||Modifier.isStatic(standard.getModifiers())
+                ||notes.getReturnType()!=standard.getDeclaringClass()||!notes.getDeclaringClass().isInstance(header.raw.attributes))return null;
+        try{
+            Object document=withOriginalValues(()->notes.invoke(header.raw.attributes));
+            String original=document==null?null:withOriginalValues(()->(String)standard.invoke(document));
+            Key key=header.key;
+            String value=key==null?original:ContentLanguageRuntime.lookupAlbumEditorial(key.catalog,key.source,
+                key.baseline[0],key.baseline[1],key.baseline[2],original);
+            EditorialSnapshot snapshot=new EditorialSnapshot(header,notes,standard,document,original,value);
+            return isEditorialSnapshotCurrent(snapshot)?snapshot:null;
+        }catch(Throwable failure){reportFailure("editorial_snapshot",failure);return null;}
+    }
+    static boolean sameEditorialOwner(EditorialSnapshot prior,EditorialSnapshot current){
+        return prior!=null&&current!=null&&prior.notes.equals(current.notes)&&prior.standard.equals(current.standard)
+            &&prior.document==current.document&&sameHeaderOwner(prior.header,current.header)&&Objects.equals(prior.original,current.original);
+    }
+    static boolean isEditorialSnapshotCurrent(EditorialSnapshot snapshot){
+        if(snapshot==null||!isHeaderSnapshotCurrent(snapshot.header,true))return false;
+        try{
+            Object document=withOriginalValues(()->snapshot.notes.invoke(snapshot.header.raw.attributes));
+            return document==snapshot.document&&Objects.equals(snapshot.original,document==null?null:withOriginalValues(()->(String)snapshot.standard.invoke(document)))
+                &&isHeaderSnapshotCurrent(snapshot.header,true);
+        }catch(Throwable failure){reportFailure("editorial_current",failure);return false;}
+    }
+
     private static String project(Key key, String field, String original) {
         hits.incrementAndGet();
         if(!key.sourceResolved && key.baseline!=null && (key.source!=null || key.catalogDisplay))

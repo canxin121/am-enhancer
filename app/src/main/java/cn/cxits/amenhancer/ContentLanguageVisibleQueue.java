@@ -6,8 +6,9 @@ final class ContentLanguageVisibleQueue {
     static final long RETRY_MS=30_000L, NEGATIVE_MS=600_000L;
     enum Admission { ADDED, COALESCED, BACKOFF, FULL, STALE }
     static final class Task {
-        final long epoch; final String key; final ContentLanguageCache.Item item;
-        Task(long epoch,String key,ContentLanguageCache.Item item){this.epoch=epoch;this.key=key;this.item=item;}
+        final long epoch,enqueuedAtMs; final String key; final ContentLanguageCache.Item item;
+        Task(long epoch,String key,ContentLanguageCache.Item item,long now){this.epoch=epoch;this.key=key;this.item=item;this.enqueuedAtMs=now;}
+        long queuedFor(long now){return Math.max(0,now-enqueuedAtMs);}
     }
     private long epoch=-1;
     private final LinkedHashMap<String,Task> pending=new LinkedHashMap<>();
@@ -21,7 +22,7 @@ final class ContentLanguageVisibleQueue {
         if(pending.containsKey(key)||running.contains(key))return Admission.COALESCED;
         Long until=recent.get(key);if(until!=null&&now<until)return Admission.BACKOFF;
         if(pending.size()+running.size()>=LIMIT)return Admission.FULL;
-        pending.put(key,new Task(epoch,key,item));return Admission.ADDED;
+        pending.put(key,new Task(epoch,key,item,now));return Admission.ADDED;
     }
     synchronized Task poll(long generation){
         if(generation>epoch){epoch=generation;pending.clear();running.clear();recent.clear();}
@@ -34,5 +35,12 @@ final class ContentLanguageVisibleQueue {
         while(recent.size()>RECENT_LIMIT)recent.remove(recent.keySet().iterator().next());
     }
     synchronized int size(){return pending.size();}
+    /** Read-only snapshot; each queued row keeps its original admission and guard. */
+    synchronized List<ContentLanguageCache.Item> snapshot(long generation,int limit){
+        if(generation!=epoch||limit<1)return Collections.emptyList();
+        List<ContentLanguageCache.Item> result=new ArrayList<>();
+        for(Task task:pending.values()){result.add(task.item);if(result.size()>=Math.min(limit,LIMIT))break;}
+        return Collections.unmodifiableList(result);
+    }
     synchronized int recentSize(){return recent.size();}
 }

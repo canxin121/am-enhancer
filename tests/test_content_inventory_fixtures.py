@@ -263,6 +263,9 @@ public final class ServerException extends Exception{private final int status;
 fixtures["cn/cxits/amenhancer/ContentLanguageHttpFailureTests.java"] = Path("tests/ContentLanguageHttpFailureTests.java").read_text(encoding="utf-8")
 fixtures["cn/cxits/amenhancer/ContentLanguageFieldIntegrationTests.java"] = Path("tests/ContentLanguageFieldIntegrationTests.java").read_text(encoding="utf-8")
 fixtures["cn/cxits/amenhancer/ContentLanguageReadReuseTests.java"] = Path("tests/ContentLanguageReadReuseTests.java").read_text(encoding="utf-8")
+fixtures["cn/cxits/amenhancer/ContentLanguageVisibleBatchTests.java"] = Path("tests/ContentLanguageVisibleBatchTests.java").read_text(encoding="utf-8")
+fixtures["cn/cxits/amenhancer/ContentLanguageRequestHooks.java"] = Path("tests/fixtures/content_editorial_request_stub.java").read_text(encoding="utf-8")
+fixtures["cn/cxits/amenhancer/ContentLanguageEditorialWarmTests.java"] = Path("tests/ContentLanguageEditorialWarmTests.java").read_text(encoding="utf-8")
 
 exec(compile(Path("tests/fixtures/content_native_collections.py").read_text(), "native_collection_contracts", "exec"))
 add_native_collection_fixtures(fixtures)
@@ -279,3 +282,5 @@ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageHt
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageNativeCollectionsTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageFieldIntegrationTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageReadReuseTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleBatchTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageEditorialWarmTests'],check=True)

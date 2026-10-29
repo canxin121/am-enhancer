@@ -69,12 +69,17 @@ final class ContentLanguageCache {
     /** Additive, versioned official-field payload. Old records retain their valid
      * names; they need a supplemental fetch rather than destructive migration. */
     static final class Extra {
-        static final int VERSION=1,MAX_BIO=16384;
+        static final int VERSION=2,MAX_BIO=16384,MAX_EDITORIAL=16384;
         static final Extra NONE=new Extra(0,false,"",Collections.emptySet(),"NOT_REQUESTED","NOT_REQUESTED","NOT_REQUESTED");
         final int version; final boolean retryable;
-        final String biography,artistState,albumState,biographyState;
-        final Set<String> biographyBaselines;
+        final String biography,artistState,albumState,biographyState,editorial,editorialState;
+        final Set<String> biographyBaselines,editorialBaselines;
         Extra(int version,boolean retryable,String biography,Set<String> baselines,String artistState,String albumState,String biographyState){
+            this(version,retryable,biography,baselines,artistState,albumState,biographyState,"",Collections.emptySet(),
+                version<2?"NOT_REQUESTED":"NOT_APPLICABLE");
+        }
+        Extra(int version,boolean retryable,String biography,Set<String> baselines,String artistState,String albumState,String biographyState,
+                String editorial,Set<String> editorialBaselines,String editorialState){
             if(version<0||version>VERSION)throw new IllegalArgumentException("Unsupported supplemental field version");
             this.version=version;this.retryable=retryable;this.biography=bounded(biography,MAX_BIO);
             this.artistState=state(artistState);this.albumState=state(albumState);this.biographyState=state(biographyState);
@@ -85,16 +90,32 @@ final class ContentLanguageCache {
             if(this.biography.isEmpty()&&!proofs.isEmpty())throw new IllegalArgumentException("Unexpected biography proofs");
             if(version==0&&(retryable||!this.biography.isEmpty()||!"NOT_REQUESTED".equals(this.artistState)||!"NOT_REQUESTED".equals(this.albumState)||!"NOT_REQUESTED".equals(this.biographyState)))throw new IllegalArgumentException("Mixed legacy supplemental schema");
             biographyBaselines=Collections.unmodifiableSet(proofs);
+            this.editorial=bounded(editorial,MAX_EDITORIAL);this.editorialState=state(editorialState);
+            if(editorialBaselines==null||editorialBaselines.size()>2)throw new IllegalArgumentException("Invalid editorial proof count");
+            LinkedHashSet<String> editorialProofs=new LinkedHashSet<>();
+            for(String proof:editorialBaselines)if(proof==null||!proof.matches("[0-9a-f]{64}")||!editorialProofs.add(proof))throw new IllegalArgumentException("Invalid editorial baseline");
+            if(!this.editorial.isEmpty()&&(version<2||editorialProofs.isEmpty()))throw new IllegalArgumentException("Unproven editorial document");
+            if(this.editorial.isEmpty()&&!editorialProofs.isEmpty())throw new IllegalArgumentException("Unexpected editorial proofs");
+            if(version<2&&(!this.editorial.isEmpty()||!"NOT_REQUESTED".equals(this.editorialState)))throw new IllegalArgumentException("Mixed legacy editorial schema");
+            this.editorialBaselines=Collections.unmodifiableSet(editorialProofs);
         }
         private static String state(String value){if(value==null||!value.matches("[A-Z][A-Z_]{0,63}"))throw new IllegalArgumentException("Invalid field outcome");return value;}
         String projectBiography(String original){
             if(biography.isEmpty()||original!=null&&original.length()>MAX_BIO)return original;
             return biographyBaselines.contains(digest(original==null?"":original))?biography:original;
         }
+        String projectEditorial(String original){
+            if(editorial.isEmpty()||original!=null&&original.length()>MAX_EDITORIAL)return original;
+            return editorialBaselines.contains(digest(original==null?"":original))?editorial:original;
+        }
         void write(Properties p){
             put(p,"fields.version",version,"fields.retryable",retryable,"fields.biography",biography,
                 "fields.artistState",artistState,"fields.albumState",albumState,"fields.biographyState",biographyState,
                 "fields.bioProofCount",biographyBaselines.size());int n=0;for(String proof:biographyBaselines)p.setProperty("fields.bioProof."+n++,proof);
+            if(version>=2){
+                put(p,"fields.editorial",editorial,"fields.editorialState",editorialState,"fields.editorialProofCount",editorialBaselines.size());
+                n=0;for(String proof:editorialBaselines)p.setProperty("fields.editorialProof."+n++,proof);
+            }
         }
         static Extra read(Properties p,String type){
             if(!p.containsKey("fields.version")){
@@ -105,9 +126,17 @@ final class ContentLanguageCache {
             if(count<0||count>2)throw new IllegalArgumentException("Invalid biography proof count");
             String retry=required(p,"fields.retryable");if(!retry.equals("true")&&!retry.equals("false"))throw new IllegalArgumentException("Invalid supplemental retry state");
             Set<String> proofs=new LinkedHashSet<>();for(int n=0;n<count;n++)if(!proofs.add(required(p,"fields.bioProof."+n)))throw new IllegalArgumentException("Duplicate biography proof");
+            Set<String> editorialProofs=new LinkedHashSet<>();String editorial="",editorialState="NOT_REQUESTED";
+            if(version>=2){
+                int editorialCount=Integer.parseInt(required(p,"fields.editorialProofCount"));
+                if(editorialCount<0||editorialCount>2)throw new IllegalArgumentException("Invalid editorial proof count");
+                for(int n=0;n<editorialCount;n++)if(!editorialProofs.add(required(p,"fields.editorialProof."+n)))throw new IllegalArgumentException("Duplicate editorial proof");
+                editorial=required(p,"fields.editorial");editorialState=required(p,"fields.editorialState");
+            }else for(String name:p.stringPropertyNames())if(name.startsWith("fields.editorial"))throw new IllegalArgumentException("Mixed legacy editorial properties");
             Extra value=new Extra(version,Boolean.parseBoolean(retry),required(p,"fields.biography"),proofs,
-                required(p,"fields.artistState"),required(p,"fields.albumState"),required(p,"fields.biographyState"));
-            if(!type.equals("artists")&&!value.biography.isEmpty())throw new IllegalArgumentException("Biography resource mismatch");return value;
+                required(p,"fields.artistState"),required(p,"fields.albumState"),required(p,"fields.biographyState"),editorial,editorialProofs,editorialState);
+            if(!type.equals("artists")&&!value.biography.isEmpty())throw new IllegalArgumentException("Biography resource mismatch");
+            if(!type.equals("albums")&&!value.editorial.isEmpty())throw new IllegalArgumentException("Editorial resource mismatch");return value;
         }
         private static String required(Properties p,String name){String v=p.getProperty(name);if(v==null)throw new IllegalArgumentException("Missing supplemental property");return v;}
     }
@@ -131,6 +160,7 @@ final class ContentLanguageCache {
                 String provenance,String resourceType,String displayStorefront,Extra extra) {
             this.extra=Objects.requireNonNull(extra);
             if(!"artists".equals(resourceType)&&!extra.biography.isEmpty())throw new IllegalArgumentException("Biography resource mismatch");
+            if(!"albums".equals(resourceType)&&!extra.editorial.isEmpty())throw new IllegalArgumentException("Editorial resource mismatch");
             this.displayStorefront = bounded(displayStorefront, 16);
             this.resourceType = type(resourceType);
             this.outcome = Objects.requireNonNull(outcome); this.catalogId = bounded(catalogId, 128);
@@ -144,10 +174,12 @@ final class ContentLanguageCache {
         boolean hasDisplay() { return outcome == Outcome.VERIFIED || outcome == Outcome.SUPPORTED_RESPONSE; }
         Result retainFailedFields(Entry previous){
             if(previous==null||extra.version==0||!extra.retryable)return this;
-            boolean artistFailed=extra.artistState.equals("FAILED"),albumFailed=extra.albumState.equals("FAILED"),bioFailed=extra.biographyState.equals("FAILED");
+            boolean artistFailed=extra.artistState.equals("FAILED"),albumFailed=extra.albumState.equals("FAILED"),bioFailed=extra.biographyState.equals("FAILED"),editorialFailed=extra.editorialState.equals("FAILED");
             Extra retained=new Extra(extra.version,true,bioFailed?previous.extra.biography:extra.biography,
                 bioFailed?previous.extra.biographyBaselines:extra.biographyBaselines,
-                artistFailed?"FAILED_RETAINED":extra.artistState,albumFailed?"FAILED_RETAINED":extra.albumState,bioFailed?"FAILED_RETAINED":extra.biographyState);
+                artistFailed?"FAILED_RETAINED":extra.artistState,albumFailed?"FAILED_RETAINED":extra.albumState,bioFailed?"FAILED_RETAINED":extra.biographyState,
+                editorialFailed?previous.extra.editorial:extra.editorial,editorialFailed?previous.extra.editorialBaselines:extra.editorialBaselines,
+                editorialFailed?"FAILED_RETAINED":extra.editorialState);
             return new Result(outcome,catalogId,storefront,requestedLanguage,actualLanguage,title,
                 artistFailed?previous.artist:artist,albumFailed?previous.album:album,provenance,resourceType,displayStorefront,retained);
         }
@@ -653,6 +685,11 @@ final class ContentLanguageCache {
                 Set<String> conflicts = new HashSet<>();
                 Map<String, Map<String, Entry>> sourceIndex = new HashMap<>();
                 Map<String, Entry> cached = store.load(j.ticket.account, j.ticket.language, conflicts, sourceIndex);
+                // A force refresh bypasses every pre-run disk entry. Once a
+                // result has been durably activated in this run, another proven
+                // source membership may reuse that exact current Entry. Keeping
+                // the object (not just its ID) rejects later alias revocations.
+                Map<String,Entry> forcedThisRun=new HashMap<>();
                 List<File> rows=store.rows(j);
                 if ("library".equals(j.scope)) {
                     Set<String> present=new HashSet<>(),songSources=new HashSet<>();
@@ -686,13 +723,19 @@ final class ContentLanguageCache {
                     else if (item.preserveOriginal) r = Result.unavailable(item, j.ticket.language, Outcome.CUSTOM_PRESERVED);
                     else if (!validResourceId(item.resourceType, item.catalogId)) r = Result.unavailable(item, j.ticket.language, Outcome.UNMATCHED);
                     else {
-                        Entry e = j.force || conflicts.contains(item.identityKey()) ? null : cached.get(item.identityKey());
+                        Entry e = conflicts.contains(item.identityKey()) ? null : cached.get(item.identityKey());
+                        if (j.force && e != forcedThisRun.get(item.identityKey())) e = null;
                         if (e != null && (!e.acceptsItem(item)
                                 || (!item.storefront.isEmpty() && !item.storefront.equals(e.storefront)))) e = null;
                         try {
                             if(e!=null&&source.needsRefresh(e))e=null;
-                            r = e == null ? source.fetch(item, j.ticket.language, j.force) : new Result(e.outcome, e.catalogId,
-                                e.storefront, e.language, e.actualLanguage, e.title, e.artist, e.album, e.provenance, e.resourceType, e.displayStorefront,e.extra);
+                            if (e == null) {
+                                // An unsuccessful subsequent attempt must not
+                                // leave an earlier result marked fresh here.
+                                forcedThisRun.remove(item.identityKey());
+                                r = source.fetch(item, j.ticket.language, j.force);
+                            } else r = new Result(e.outcome, e.catalogId, e.storefront, e.language, e.actualLanguage,
+                                e.title, e.artist, e.album, e.provenance, e.resourceType, e.displayStorefront,e.extra);
                             if (r == null) throw new IOException("Missing source outcome");
                             if (r.hasDisplay()) validate(j.ticket, item, r);
                         } catch (Exception failure) {
@@ -714,6 +757,8 @@ final class ContentLanguageCache {
                         if (previous != null && !previous.storefront.equals(e.storefront)) conflicts.add(e.identityKey());
                         if (conflicts.contains(e.identityKey())) cached.remove(e.identityKey()); else cached.put(e.identityKey(), e);
                         indexSources(sourceIndex, e);
+                        if (j.force && !conflicts.contains(e.identityKey()) && !e.extra.retryable)
+                            forcedThisRun.put(e.identityKey(),e);
                         if (eligible(j)) listener.activated(e);
                     }
                     if (!eligible(j)) return;

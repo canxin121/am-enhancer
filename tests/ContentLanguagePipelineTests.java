@@ -26,7 +26,122 @@ public final class ContentLanguagePipelineTests {
     }
     static void run(Store store,Fixture fixture,Job job)throws Exception{new Runner(store,fixture,t->fixture.permitted,e->{}).run(job);}
     static File dir()throws IOException{return Files.createTempDirectory("am-language-pipeline-").toFile();}
+
+    static Item alias(String source,String id,boolean downloaded,boolean preserve,String title,String sf){
+        return new Item(source,id,sf,downloaded,preserve,title,"original artist","original album");
+    }
+    static final class ForceSource implements Source {
+        final List<Item> items;final Map<String,Integer> calls=new HashMap<>();
+        int fetches,auxiliaryCalls;boolean permitted=true,allForced=true,failFirst,retryable;String account=ACCOUNT;
+        Runnable afterAuxiliary;
+        ForceSource(Item...items){this.items=Arrays.asList(items);}
+        public String accountNamespace(){return account;}
+        public Page scan(String scope,String cursor,int limit){return new Page(items,"",true);}
+        public Result fetch(Item item,String language,boolean force)throws Exception{
+            fetches++;allForced&=force;calls.put(item.catalogId,calls.getOrDefault(item.catalogId,0)+1);
+            if(failFirst&&fetches==1)throw new IOException("synthetic resource failure");
+            Extra extra=new Extra(Extra.VERSION,retryable,"",Collections.emptySet(),retryable?"FAILED":"OFFICIAL_RESPONSE","OFFICIAL_RESPONSE","NOT_APPLICABLE");
+            return new Result(Outcome.VERIFIED,item.catalogId,item.storefront.isEmpty()?"us":item.storefront,language,language,
+                "fresh "+item.originalTitle,"fresh artist","fresh album","forced fixture","songs",item.storefront.isEmpty()?"us":item.storefront,extra);
+        }
+        public boolean needsRefresh(Entry entry){return entry.extra.retryable;}
+        public Outcome afterItem(Item item,Result result,boolean force){auxiliaryCalls++;if(afterAuxiliary!=null)afterAuxiliary.run();return Outcome.VERIFIED;}
+    }
+    static void forcedAliasReuse()throws Exception{
+        Item a=alias("cloud:i.force-a","41",false,false,"original A","us");
+        Item b=alias("library:202","42",false,false,"original B","us");
+        Item c=alias("library:201","41",true,false,"original A","us");
+        Item d=alias("cloud:i.force-b","41",false,false,"original A","us");
+        File root=dir();ForceSource source=new ForceSource(a,b,c,d);
+        try(Store store=new Store(root,DEFAULT_LIMIT)){
+            Job old=store.begin(ACCOUNT,"zh-Hans",20,"library",false);
+            store.activate(old,a,new Result(Outcome.VERIFIED,"41","us","zh-Hans","zh-Hans","old target","old artist","old album","old fixture"),t->true);
+            Job job=store.begin(ACCOUNT,"zh-Hans",21,"library",true);
+            new Runner(store,source,t->source.permitted,e->{}).run(job);
+            check(source.fetches==2,"force refresh fetches each complete identity once within this run, despite interleaved aliases: expected=2 actual="+source.fetches);
+            check(source.allForced&&source.calls.get("41")==1&&source.calls.get("42")==1,"both distinct resources really bypass pre-run material");
+            List<String> order=new ArrayList<>();for(File row:store.rows(job))order.add(store.item(row).catalogId);
+            check(order.equals(Arrays.asList("41","42","41","41")),"fixture executes actual hashed inventory order A then B then A then A");
+            Entry saved=store.load(ACCOUNT,"zh-Hans").get("41");
+            check(saved.title.equals("fresh original A"),"pre-run cached target never satisfies force refresh");
+            check(saved.sourceIds.equals(new LinkedHashSet<>(Arrays.asList(a.sourceId,c.sourceId,d.sourceId))),"every independently proven alias is activated durably");
+            check(saved.downloaded,"a later downloaded membership strengthens the shared pin");
+            check(job.processed==4&&job.verified==4&&source.auxiliaryCalls==4,"query deduplication preserves all member and independent lyric processing");
+            source.fetches=0;source.calls.clear();source.auxiliaryCalls=0;
+            Job second=store.begin(ACCOUNT,"zh-Hans",22,"library",true);
+            new Runner(store,source,t->source.permitted,e->{}).run(second);
+            check(source.fetches==2&&source.auxiliaryCalls==4,"a new forced run starts empty and refreshes both resources again");
+        }
+        try(Store cold=new Store(root,DEFAULT_LIMIT)){
+            Entry saved=cold.load(ACCOUNT,"zh-Hans").get("41");
+            check(saved.sourceIds.size()==3&&saved.downloaded,"all fresh-run aliases and downloaded pin survive cold disk load");
+        }
+        try(Store store=new Store(dir(),DEFAULT_LIMIT)){
+            ForceSource changed=new ForceSource(a,alias(c.sourceId,"41",true,false,"different full baseline","us"));
+            Job job=store.begin(ACCOUNT,"zh-Hans",23,"downloads",true);
+            new Runner(store,changed,t->true,e->{}).run(job);
+            check(changed.fetches==2,"same catalog identity with different original group is fetched and checked independently");
+            check(store.load(ACCOUNT,"zh-Hans").get("41").sourceIds.size()==1,"incompatible original groups cannot gain one another's aliases");
+        }
+        try(Store store=new Store(dir(),DEFAULT_LIMIT)){
+            Item protectedItem=alias(c.sourceId,"41",true,true,"original A","us");
+            Job prior=store.begin(ACCOUNT,"zh-Hans",23,"downloads",false);
+            store.activate(prior,c,result(c,"zh-Hans"),t->true);
+            ForceSource protectedSource=new ForceSource(a,protectedItem,d);
+            Job job=store.begin(ACCOUNT,"zh-Hans",24,"downloads",true);
+            new Runner(store,protectedSource,t->true,e->{}).run(job);
+            check(protectedSource.fetches==2&&job.gaps==1,"mid-run alias revocation replaces the Entry; a later alias cannot reuse its stale fresh credential");
+            Entry retained=store.load(ACCOUNT,"zh-Hans").get("41");
+            check(!retained.allowsSource(protectedItem.sourceId)&&retained.allowsSource(a.sourceId)&&retained.allowsSource(d.sourceId),"protected source is withdrawn while later independently proven aliases still activate");
+            check(protectedSource.auxiliaryCalls==3,"protected source still reaches the independent auxiliary preservation path");
+        }
+        try(Store store=new Store(dir(),DEFAULT_LIMIT)){
+            ForceSource failures=new ForceSource(a,c,d);failures.failFirst=true;
+            Job job=store.begin(ACCOUNT,"zh-Hans",25,"downloads",true);
+            new Runner(store,failures,t->true,e->{}).run(job);
+            check(failures.fetches==2&&job.failed==1&&job.processed==3,"failed first result is not memoized; later aliases continue and reuse only subsequent committed success");
+            check(failures.auxiliaryCalls==3,"metadata failure does not suppress independent per-member lyrics");
+            Entry saved=store.load(ACCOUNT,"zh-Hans").get("41");
+            check(!saved.allowsSource(a.sourceId)&&saved.allowsSource(c.sourceId)&&saved.allowsSource(d.sourceId),"failed member never inherits successful aliases");
+        }
+        try(Store store=new Store(dir(),DEFAULT_LIMIT)){
+            ForceSource incomplete=new ForceSource(a,c,d);incomplete.retryable=true;
+            Job job=store.begin(ACCOUNT,"zh-Hans",26,"downloads",true);
+            new Runner(store,incomplete,t->true,e->{}).run(job);
+            check(incomplete.fetches==3&&job.failed==3,"retryable supplemental failures are not eligible for fresh-run reuse");
+        }
+        try(Store store=new Store(dir(),DEFAULT_LIMIT)){
+            Job old=store.begin(ACCOUNT,"zh-Hans",27,"downloads",false);
+            Item foreign=alias("cloud:i.foreign","41",false,false,"original A","gb");
+            store.activate(old,a,result(a,"zh-Hans"),t->true);
+            store.activate(old,foreign,new Result(Outcome.VERIFIED,"41","gb","zh-Hans","zh-Hans","foreign","artist","album","fixture"),t->true);
+            ForceSource conflict=new ForceSource(a,c,d);
+            Job job=store.begin(ACCOUNT,"zh-Hans",28,"downloads",true);
+            new Runner(store,conflict,t->true,e->{}).run(job);
+            check(conflict.fetches==3,"a storefront conflict prevents within-run reuse for every member");
+            check(!store.load(ACCOUNT,"zh-Hans").containsKey("41"),"deduplication never removes conflicting storefront protection");
+        }
+        try(Store store=new Store(dir(),DEFAULT_LIMIT)){
+            ForceSource pause=new ForceSource(a,b,c,d);
+            Job job=store.begin(ACCOUNT,"zh-Hans",29,"downloads",true);
+            new Runner(store,pause,t->pause.permitted,e->{pause.permitted=false;}).run(job);
+            check(pause.fetches==1&&job.processed==0,"guard invalidation after first committed activation stops the next membership");
+            pause.permitted=true;
+            new Runner(store,pause,t->pause.permitted,e->{}).run(job);
+            check(pause.fetches==3&&job.processed==4,"resume begins a new force freshness set while retaining committed disk state");
+        }
+        try(Store store=new Store(dir(),DEFAULT_LIMIT)){
+            ForceSource accountChanged=new ForceSource(a,c,d);
+            accountChanged.afterAuxiliary=()->accountChanged.account=digest("changed-account");
+            Job job=store.begin(ACCOUNT,"zh-Hans",30,"downloads",true);
+            new Runner(store,accountChanged,t->true,e->{}).run(job);
+            check(accountChanged.fetches==1&&job.processed==0,"account change after acquisition stops later aliases before reuse or checkpoint");
+            check(store.load(digest("changed-account"),"zh-Hans").isEmpty(),"fresh results are never published into another account namespace");
+        }
+    }
+
     public static void main(String[]args)throws Exception{
+        forcedAliasReuse();
         File root=dir();Fixture f=new Fixture();f.items.add(item("songs","7",true));f.items.add(item("albums","7",false));f.items.add(item("artists","7",false));f.items.add(item("playlists","pl.test-7",false));
         try(Store store=new Store(root,DEFAULT_LIMIT)){
             Job job=store.begin(ACCOUNT,"ja-JP",1,"library",false);run(store,f,job);

@@ -43,6 +43,7 @@ final class ContentLanguageRequestPolicy {
     }
     static boolean metadataPath(String path, Map<String,String> query) {
         if (path == null || path.contains("%") || path.contains("..") || path.contains("//")) return false;
+        if (editorialPath(path)) return true;
         if (path.matches("/v1/catalog/[a-zA-Z]{2}/(songs|albums|artists|playlists)(?:/[A-Za-z0-9,_-]+(?:\\.[A-Za-z0-9,_-]+)*)?(?:/(tracks|songs|albums|artists|relationships)(?:/(tracks|songs|albums|artists))?)?/?")) return true;
         if (path.matches("/v1/catalog/[a-zA-Z]{2}/(search|charts)/?")) {
             String types = query == null ? null : query.get("types");
@@ -59,6 +60,26 @@ final class ContentLanguageRequestPolicy {
             return any;
         }
         return false;
+    }
+    /** Exact read-only editorial routes audited in the supported host; no station/play endpoints. */
+    static boolean editorialPath(String path) {
+        if (path == null || path.contains("%") || path.contains("..") || path.contains("//")) return false;
+        return path.matches("/v1/editorial/[a-zA-Z]{2}/groupings(?:/[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)?/?")
+            || path.matches("/v1/editorial/[a-zA-Z]{2}/(rooms|multirooms|multiplex)/[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*/?")
+            || path.matches("/v1/editorial/[a-zA-Z]{2}/editorial-items/?");
+    }
+    /** A frozen editorial scope may select its display storefront; catalog, account and playback routes cannot use this operation. */
+    static String editorialStorefront(String url,String expected,String selected) {
+        try {
+            if(expected==null || !expected.matches("[a-z]{2}") || selected==null || !selected.matches("[a-z]{2}"))return null;
+            URI uri=new URI(url);String path=uri.getRawPath();
+            if(!editorialPath(path) || !expected.equals(path.split("/",-1)[3].toLowerCase(Locale.ROOT))
+                || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo()!=null || uri.getFragment()!=null
+                || uri.getPort()!=-1 && uri.getPort()!=443
+                || !("amp-api.music.apple.com".equalsIgnoreCase(uri.getHost()) || "api.music.apple.com".equalsIgnoreCase(uri.getHost())))return null;
+            String changed=path.replaceFirst("^/v1/editorial/[a-zA-Z]{2}","/v1/editorial/"+selected);
+            return uri.getScheme()+"://"+uri.getRawAuthority()+changed+(uri.getRawQuery()==null?"":"?"+uri.getRawQuery());
+        }catch(Exception rejected){return null;}
     }
     static boolean namespaceTarget(String className, String id, String type, String href, String path, String url, Map<?,?> input) {
         Map<String,String> params = copy(input); if (params == null) return false;

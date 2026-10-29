@@ -87,11 +87,17 @@ final class HostRuntime {static volatile android.content.Context context;static 
 "cn/cxits/amenhancer/BuildStamp.java": r'''package cn.cxits.amenhancer;final class BuildStamp{static final String ID="synthetic-runtime";}''',
 "cn/cxits/amenhancer/ContentLanguagePreferences.java": r'''
 package cn.cxits.amenhancer;
-final class ContentLanguagePreferences{static String safe(String value){return value==null?"":value;} }
+final class ContentLanguagePreferences{
+    static String safe(String value){return value==null?"":value;}
+    static String safeEditorialStorefront(String value){try{return ContentLanguagePolicy.editorialStorefront(value);}catch(IllegalArgumentException bad){return "";}}
+}
 ''',
 "cn/cxits/amenhancer/ContentLanguageRequestHooks.java": r'''
 package cn.cxits.amenhancer;
-final class ContentLanguageRequestHooks{ static void invalidateCapabilities() {}static android.os.Bundle diagnostics(){return new android.os.Bundle();} }
+final class ContentLanguageRequestHooks{
+    private static long epoch;static void invalidateCapabilities(){epoch++;}static long capabilityEpoch(){return epoch;}
+    static android.os.Bundle diagnostics(){return new android.os.Bundle();}
+}
 ''',
 "cn/cxits/amenhancer/ContentLanguageDisplayHooks.java": r'''
 package cn.cxits.amenhancer;
@@ -132,6 +138,28 @@ final class ContentLanguageHostSource implements Source {
         return new Page(items.subList(start,end),end==items.size()?"":Integer.toString(end),end==items.size());
     }
     Item verifiedVisibleItem(Item item){return item.sourceId.startsWith("catalog:") ? item : null;}
+    static final AtomicInteger warmCalls=new AtomicInteger(),warmPublished=new AtomicInteger();
+    static volatile boolean warmFailure;static volatile String warmRegion="",warmThread="",publishedRegion="";
+    static volatile java.util.function.BooleanSupplier warmGuard;
+    static volatile CountDownLatch warmEntered,warmRelease;
+    boolean warmEditorialCapabilities(String region,java.util.function.BooleanSupplier allowed)throws Exception {
+        warmCalls.incrementAndGet();warmRegion=region;warmThread=Thread.currentThread().getName();warmGuard=allowed;
+        if(!ContentLanguageRuntime.sourceGenerationCurrent(ContentLanguageRuntime.sourceGeneration()))
+            throw new AssertionError("capability warm lacks its bounded worker permit");
+        CountDownLatch entered=warmEntered,release=warmRelease;
+        if(entered!=null){warmEntered=null;entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
+        if(warmFailure)throw new java.io.IOException("synthetic optional capability failure");
+        if(!allowed.getAsBoolean())return false;
+        publishedRegion=region;warmPublished.incrementAndGet();return true;
+    }
+    static final AtomicInteger largestBatch=new AtomicInteger();
+    static volatile java.util.function.BooleanSupplier lastBatchGuard;
+    static volatile Runnable onPrefetch;
+    void prefetchVisibleCatalog(java.util.List<Item> items,String language,java.util.function.BooleanSupplier allowed){
+        if(!allowed.getAsBoolean())throw new AssertionError("prefetch entered without its scoped runtime/network permit");
+        largestBatch.accumulateAndGet(items.size(),Math::max);lastBatchGuard=allowed;
+        Runnable action=onPrefetch;if(action!=null){onPrefetch=null;action.run();}
+    }
     public Result fetch(Item i,String lang,boolean force)throws Exception{
         fetches.incrementAndGet();CountDownLatch entered=fetchEntered,release=fetchRelease;
         if(entered!=null){fetchEntered=null;entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
@@ -160,12 +188,14 @@ package cn.cxits.amenhancer; final class ContentLanguageLyricsCache {static fina
 package cn.cxits.amenhancer;
 final class ContentLanguageLyricsHooks {
     static volatile boolean active,lastPreserve;static final java.util.concurrent.atomic.AtomicInteger rebuildCalls=new java.util.concurrent.atomic.AtomicInteger();
+    static volatile Runnable onRebuild;
     static boolean enabled(){return active;}static void invalidateAccount(){}static void ready(java.io.File root,String account,long epoch){}
     static android.os.Bundle status(){return new android.os.Bundle();}
     static void reconcileInventory(java.util.Set<String> sources,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket){}
     static android.os.Bundle clearSelected(java.io.File root,String account,long epoch,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket){return new android.os.Bundle();}
     static ContentLanguageCache.Outcome rebuild(ContentLanguageHostSource source,ContentLanguageCache.Item item,boolean force,boolean online,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket){
-        if(!active)return null;rebuildCalls.incrementAndGet();lastPreserve=item.preserveOriginal;return item.preserveOriginal?ContentLanguageCache.Outcome.CUSTOM_PRESERVED:ContentLanguageCache.Outcome.VERIFIED;
+        if(!active)return null;Runnable action=onRebuild;if(action!=null){onRebuild=null;action.run();}
+        rebuildCalls.incrementAndGet();lastPreserve=item.preserveOriginal;return item.preserveOriginal?ContentLanguageCache.Outcome.CUSTOM_PRESERVED:ContentLanguageCache.Outcome.VERIFIED;
     }
 }
 ''',
@@ -217,7 +247,12 @@ public final class ContentLanguageRuntimeFixtureTests {
     }
     static ExecutorService worker()throws Exception{return (ExecutorService)field("worker");}
     static <T>T work(Callable<T> work)throws Exception{return worker().submit(work).get(15,TimeUnit.SECONDS);}
-    static void barrier()throws Exception{work(()->null);}
+    static void barrier()throws Exception{
+        // Drain the bounded first-frame visible admission window as well as
+        // immediate worker tasks before asserting an offline/invalidated state.
+        ((ScheduledExecutorService)worker()).schedule(()->{},40,TimeUnit.MILLISECONDS).get(15,TimeUnit.SECONDS);
+        work(()->null);
+    }
     static void until(BooleanSupplier done,String why)throws Exception{
         long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(12);
         while(!done.getAsBoolean()){if(System.nanoTime()>end)throw new AssertionError("timeout: "+why+" state="+state());Thread.sleep(10);}
@@ -278,6 +313,121 @@ public final class ContentLanguageRuntimeFixtureTests {
         check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get("880006").extra.version==Extra.VERSION),"legacy visible entry upgrades durably");
         android.os.SystemClock.advance(601_000);ContentLanguageRuntime.observeVisible("songs","880006",null,raw);barrier();
         equal(legacyFetches+1,ContentLanguageHostSource.fetches.get(),"complete supplemental entry is not fetched again after queue backoff expires");
+        ContentLanguageHostSource.largestBatch.set(0);
+        CountDownLatch heldEntered=new CountDownLatch(1),heldRelease=new CountDownLatch(1);
+        Future<?> held=worker().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        check(heldEntered.await(10,TimeUnit.SECONDS),"hold worker while one visible page enters the queue");
+        for(int n=1;n<=8;n++)ContentLanguageRuntime.observeVisible("songs","88100"+n,null,raw);
+        heldRelease.countDown();held.get(10,TimeUnit.SECONDS);
+        until(()->"target-881008-us".equals(ContentLanguageRuntime.lookupResource("songs","881008","title",ORIGINAL)),"all eight visible rows complete individually");barrier();
+        equal(8,ContentLanguageHostSource.largestBatch.get(),"runtime passes current row and at most seven pending rows to prefetch");
+        check(!ContentLanguageHostSource.lastBatchGuard.getAsBoolean(),"prefetch permit expires after its visible owner completes");
+        for(int n=1;n<=8;n++){final String id="88100"+n;check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey(id)),"every batch member still commits through its individual durable guard");}
+        int blockedAfterBatch=ContentLanguageHostSource.fetches.get();
+        ContentLanguageHostSource.onPrefetch=()->android.net.ConnectivityManager.online=false;
+        ContentLanguageRuntime.observeVisible("songs","881009",null,raw);barrier();
+        equal(blockedAfterBatch,ContentLanguageHostSource.fetches.get(),"network withdrawn during prefetch prevents the subsequent resource fetch");
+        equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs","881009","title",ORIGINAL),"incomplete prefetch never becomes an active display result");
+        android.net.ConnectivityManager.online=true;
+        ContentLanguageLyricsHooks.active=true;
+        ContentLanguageHostSource.inventory=Collections.singletonList(item("visible-fairness","882001","us",false));
+        CountDownLatch bulkEntered=new CountDownLatch(1),bulkRelease=new CountDownLatch(1),lyricsEntered=new CountDownLatch(1);
+        ContentLanguageHostSource.fetchEntered=bulkEntered;ContentLanguageHostSource.fetchRelease=bulkRelease;
+        java.util.concurrent.atomic.AtomicBoolean visibleBeforeLyrics=new java.util.concurrent.atomic.AtomicBoolean();
+        ContentLanguageLyricsHooks.onRebuild=()->{
+            visibleBeforeLyrics.set("target-882002-us".equals(ContentLanguageRuntime.lookupResource("songs","882002","title",ORIGINAL)));
+            lyricsEntered.countDown();
+        };
+        ContentLanguageRuntime.command("start","library",true,true);
+        check(bulkEntered.await(10,TimeUnit.SECONDS),"bulk metadata reaches its controlled boundary");
+        ContentLanguageRuntime.observeVisible("songs","882002",null,raw);bulkRelease.countDown();
+        check(lyricsEntered.await(10,TimeUnit.SECONDS),"bulk reaches lyric stage after metadata");
+        check(visibleBeforeLyrics.get(),"a queued current page row is serviced before bulk lyric work begins");
+        barrier();ContentLanguageLyricsHooks.active=false;ContentLanguageHostSource.inventory=Collections.emptyList();
+        work(()->{
+            Item v1=new Item("catalog:songs:880007","880007","us",false,false,ORIGINAL,"original-artist","original-album");
+            Job seed=store().begin(ContentLanguageHostSource.currentNamespace(),"zh-Hans",revision,"library",false);
+            Extra oldFields=new Extra(1,false,"",Collections.emptySet(),"PRESERVED_OFFICIAL_CREDIT","PRESERVED_OFFICIAL_CREDIT","NOT_APPLICABLE");
+            store().activate(seed,v1,new Result(Outcome.VERIFIED,v1.catalogId,"us","zh-Hans","zh-Hans","legacy-v1-visible","original-artist","original-album","fixture-v1-fields","songs","us",oldFields),t->true);return null;
+        });
+        ContentLanguageRuntime.invalidateAccount();until(()->"legacy-v1-visible".equals(ContentLanguageRuntime.lookupResource("songs","880007","title",ORIGINAL)),"v1 names survive cold cache publication");barrier();
+        int v1Fetches=ContentLanguageHostSource.fetches.get();long sameRevision=revision;
+        android.net.ConnectivityManager.online=false;ContentLanguageRuntime.observeVisible("songs","880007",null,raw);barrier();
+        equal(v1Fetches,ContentLanguageHostSource.fetches.get(),"offline v1 entry never requests upgrade");
+        check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get("880007").extra.version==1),"offline v1 retains its honest material version");
+        equal("legacy-v1-visible",ContentLanguageRuntime.lookupResource("songs","880007","title",ORIGINAL),"offline v1 name remains readable");
+        android.net.ConnectivityManager.online=true;android.os.SystemClock.advance(31_000);ContentLanguageRuntime.observeVisible("songs","880007",null,raw);
+        until(()->ContentLanguageHostSource.fetches.get()==v1Fetches+1,"complete old v1 requests current canonical/editorial materials online");barrier();
+        check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get("880007").extra.version==Extra.VERSION&&Extra.VERSION>=2),"v1 upgrades to current durable supplemental schema");
+        equal(sameRevision,revision,"material migration does not change user policy revision");
+    }
+    static void editorialConfig(String language,String region,boolean advanceRevision){
+        Bundle prefs=new Bundle(),outer=new Bundle();prefs.putString("catalogLanguage",language);
+        prefs.putString("editorialStorefront",region);prefs.putLong("revision",advanceRevision?++revision:revision);
+        outer.putBundle("contentLanguages",prefs);ContentLanguageRuntime.onConfig(outer);
+    }
+    static void editorialCapabilityWarm()throws Exception {
+        ContentLanguageLyricsHooks.active=false;ContentLanguageHostSource.warmFailure=false;
+        android.net.ConnectivityManager.online=true;editorialConfig("","",true);barrier();
+        ContentLanguageHostSource.warmCalls.set(0);ContentLanguageHostSource.warmPublished.set(0);
+        int accountReads=ContentLanguageHostSource.accountReads.get();
+        editorialConfig("","",false);barrier();
+        equal(0,ContentLanguageHostSource.warmCalls.get(),"original content with account region needs no capability warm");
+        equal(accountReads,ContentLanguageHostSource.accountReads.get(),"unchanged original selection still avoids account I/O");
+        editorialConfig("","cn",true);barrier();
+        equal(1,ContentLanguageHostSource.warmCalls.get(),"region-only selection warms official capabilities without a catalog rebuild");
+        equal("cn",ContentLanguageHostSource.publishedRegion,"selected region reaches the capability adapter");
+        check(ContentLanguageHostSource.warmThread.startsWith("AMEnhancer-content-language"),"network capability work stays on the owner worker");
+        check(!ContentLanguageRuntime.sourceGenerationCurrent(ContentLanguageRuntime.sourceGeneration()),"editorial permit is withdrawn after warm completion");
+        check(!ContentLanguageHostSource.warmGuard.getAsBoolean(),"captured warm callback is no longer authorized when idle");
+        editorialConfig("","cn",false);barrier();
+        android.os.SystemClock.advance(240000);editorialConfig("","cn",false);barrier();
+        equal(1,ContentLanguageHostSource.warmCalls.get(),"equal polls and four minutes do not repeat warm work");
+        android.os.SystemClock.advance(61000);editorialConfig("","cn",false);barrier();
+        equal(2,ContentLanguageHostSource.warmCalls.get(),"five-minute elapsed window permits another observed maintenance warm");
+        editorialConfig("","jp",false);barrier();
+        equal(3,ContentLanguageHostSource.warmCalls.get(),"region change revokes the throttle even if a caller repeats the revision");
+        ContentLanguageRequestHooks.invalidateCapabilities();editorialConfig("","jp",false);barrier();
+        equal(4,ContentLanguageHostSource.warmCalls.get(),"explicit capability epoch invalidation cannot leave an empty table throttled");
+
+        android.net.ConnectivityManager.online=false;editorialConfig("","tw",true);barrier();
+        equal(4,ContentLanguageHostSource.warmCalls.get(),"offline maintenance never invokes the network adapter");
+        android.net.ConnectivityManager.online=true;editorialConfig("","tw",false);barrier();
+        equal(5,ContentLanguageHostSource.warmCalls.get(),"returning network can warm an attempt that was never started");
+        editorialConfig("zh-Hans","cn",true);barrier();seed("zh-Hans","887001","preserved-during-warm-failure");
+        ContentLanguageRuntime.invalidateAccount();
+        until(()->"preserved-during-warm-failure".equals(ContentLanguageRuntime.lookupResource("songs","887001","title",ORIGINAL)),"seeded names load before optional warm failure");barrier();
+        Object names=field("active");String beforeState=state();int before=ContentLanguageHostSource.warmCalls.get();
+        ContentLanguageHostSource.warmFailure=true;android.os.SystemClock.advance(301000);
+        editorialConfig("zh-Hans","cn",false);barrier();
+        equal(before+1,ContentLanguageHostSource.warmCalls.get(),"optional warm actually reaches injected failure");
+        check(names==field("active"),"optional capability failure must not clear or replace the existing name snapshot");
+        equal("preserved-during-warm-failure",ContentLanguageRuntime.lookupResource("songs","887001","title",ORIGINAL),"network capability failure preserves valid persisted names");
+        equal(beforeState,state(),"optional capability failure does not overwrite rebuild/runtime state");
+        editorialConfig("zh-Hans","cn",false);barrier();
+        equal(before+1,ContentLanguageHostSource.warmCalls.get(),"failed attempts are bounded by the same warm throttle");
+        ContentLanguageHostSource.warmFailure=false;
+
+        int published=ContentLanguageHostSource.warmPublished.get();
+        CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+        ContentLanguageHostSource.warmEntered=entered;ContentLanguageHostSource.warmRelease=release;
+        editorialConfig("zh-Hans","jp",true);check(entered.await(10,TimeUnit.SECONDS),"optional source reaches asynchronous capability boundary");
+        java.util.function.BooleanSupplier late=ContentLanguageHostSource.warmGuard;
+        editorialConfig("zh-Hans","cn",true);check(!late.getAsBoolean(),"old region work loses permission synchronously");
+        release.countDown();barrier();
+        equal(published+1,ContentLanguageHostSource.warmPublished.get(),"late old-region result is rejected and only current region is published");
+        equal("cn",ContentLanguageHostSource.publishedRegion,"coalesced maintenance retains the latest region");
+        published=ContentLanguageHostSource.warmPublished.get();entered=new CountDownLatch(1);release=new CountDownLatch(1);
+        ContentLanguageHostSource.warmEntered=entered;ContentLanguageHostSource.warmRelease=release;
+        editorialConfig("zh-Hans","tw",true);check(entered.await(10,TimeUnit.SECONDS),"network-loss test reaches held warm");
+        android.net.ConnectivityManager.online=false;release.countDown();barrier();
+        equal(published,ContentLanguageHostSource.warmPublished.get(),"network withdrawal rejects a late capability result");
+        check(!ContentLanguageRuntime.sourceGenerationCurrent(ContentLanguageRuntime.sourceGeneration()),"network failure leaves no background permit");
+        android.net.ConnectivityManager.online=true;
+        long frozenRequestEpoch=ContentLanguageRequestHooks.capabilityEpoch();
+        ContentLanguageRuntime.invalidateLibrary();
+        check(ContentLanguageRequestHooks.capabilityEpoch()!=frozenRequestEpoch,"native library incarnation reset revokes already frozen editorial request capabilities");
+        editorialConfig("","",true);barrier();
     }
     static void originalPollsStayQuiet(String phase)throws Exception{
         // Drain any bounded transition/trailing refresh before measuring idle polls.
@@ -456,6 +606,46 @@ public final class ContentLanguageRuntimeFixtureTests {
         ContentLanguageHostSource.identity=identity;ContentLanguageRuntime.invalidateAccount();barrier();
         selected("");barrier();
         equal(original,ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,artist.sourceId,artist.originalTitle,"","",original),"restore-original withdraws biography projection");
+        android.net.ConnectivityManager.online=true;
+    }
+    static void editorialProjection() throws Exception {
+        java.io.File editorialRoot=Files.createTempDirectory("am-editorial-runtime-fixture-").toFile();
+        work(()->{store().close();setField("store",new Store(editorialRoot,DEFAULT_LIMIT));setField("source",null);setField("job",null);return null;});
+        ContentLanguageHostSource.signedOut=false;ContentLanguageLyricsHooks.active=false;
+        android.net.ConnectivityManager.online=true;selected("zh-Hans");barrier();
+        Item album=typedItem("albums","97003","library:9703","Original Album","Original Artist");
+        String original="<p>Original album &amp; official</p>",target="<p>官方专辑 &amp; 介绍</p>";
+        Set<String> proofs=new LinkedHashSet<>(Arrays.asList(digest(original),digest(target)));
+        work(()->{
+            Job seed=store().begin(ContentLanguageHostSource.currentNamespace(),"zh-Hans",revision,"library",false);
+            Extra extra=new Extra(Extra.VERSION,false,"",Collections.emptySet(),"PRESERVED_OFFICIAL_CREDIT","NOT_APPLICABLE","NOT_APPLICABLE",target,proofs,"OFFICIAL_RESPONSE");
+            store().activate(seed,album,new Result(Outcome.SUPPORTED_RESPONSE,album.catalogId,"us","zh-Hans","",
+                "官方专辑","官方艺人","","fixture-editorial","albums","us",extra),t->true);return null;
+        });
+        ContentLanguageRuntime.invalidateAccount();barrier();
+        equal(target,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,album.originalTitle,album.originalArtist,"",original),"persisted editorial requires exact whole-name and HTML proofs");
+        equal(target,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,null,album.originalTitle,album.originalArtist,"",original),"verified catalog album can read its own editorial");
+        equal(original,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,"library:unknown",album.originalTitle,album.originalArtist,"",original),"editorial cannot borrow another source alias");
+        equal(original,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,album.originalTitle,"Edited Artist","",original),"editorial preserves an independently edited artist field");
+        equal(original,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,"Edited Album",album.originalArtist,"",original),"editorial preserves an edited album name");
+        equal("<p>Manual text</p>",ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,album.originalTitle,album.originalArtist,"","<p>Manual text</p>"),"name proof cannot replace an edited document");
+        equal(target,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,album.originalTitle,album.originalArtist,"",target),"already official target editorial remains stable");
+        equal(original,ContentLanguageRuntime.lookupAlbumEditorial("97004",album.sourceId,album.originalTitle,album.originalArtist,"",original),"another album edition cannot borrow editorial");
+        int fetches=ContentLanguageHostSource.fetches.get();android.net.ConnectivityManager.online=false;
+        work(()->{store().close();setField("store",new Store(editorialRoot,DEFAULT_LIMIT));setField("source",null);setField("job",null);return null;});
+        ContentLanguageRuntime.invalidateAccount();barrier();
+        equal(target,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,album.originalTitle,album.originalArtist,"",original),"cold disk reload preserves editorial and alias without network");
+        equal(fetches,ContentLanguageHostSource.fetches.get(),"offline editorial lookup never performs HTTP");
+        selected("ja-JP");barrier();
+        equal(original,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,album.originalTitle,album.originalArtist,"",original),"different language cannot borrow album editorial");
+        selected("zh-Hans");barrier();
+        equal(target,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,album.originalTitle,album.originalArtist,"",original),"returning to language reloads its own document");
+        String identity=ContentLanguageHostSource.identity;ContentLanguageHostSource.identity="editorial-other-account";
+        ContentLanguageRuntime.invalidateAccount();barrier();
+        equal(original,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,album.originalTitle,album.originalArtist,"",original),"different account cannot borrow album editorial");
+        ContentLanguageHostSource.identity=identity;ContentLanguageRuntime.invalidateAccount();barrier();
+        selected("");barrier();
+        equal(original,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,album.originalTitle,album.originalArtist,"",original),"restore-original withdraws album editorial");
         android.net.ConnectivityManager.online=true;
     }
     public static void main(String[]args)throws Exception{
@@ -637,6 +827,8 @@ public final class ContentLanguageRuntimeFixtureTests {
         visibleRequests(diskRoot);
         trustedSourceIndex();
         biographyProjection();
+        editorialProjection();
+        editorialCapabilityWarm();
         System.out.println(checks+" actual Runtime/disk assertions passed with synthetic host; no Android, LSPosed, Apple HTTP or actual UI acceptance");
     }
 }
