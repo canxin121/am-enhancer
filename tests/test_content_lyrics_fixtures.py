@@ -34,7 +34,7 @@ package android.os; public class Looper {private static final Looper MAIN=new Lo
 "android/os/Handler.java": r'''
 package android.os; import java.util.concurrent.*;
 public class Handler {static final ConcurrentLinkedQueue<Runnable> tasks=new ConcurrentLinkedQueue<>();public Handler(Looper ignored){}
-public boolean post(Runnable r){tasks.add(r);return true;}public static void drain(){for(Runnable r;(r=tasks.poll())!=null;)r.run();}}
+public boolean post(Runnable r){tasks.add(r);cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("handler_post","task="+r.getClass().getName()+" queued="+tasks.size());return true;}public static void drain(){for(Runnable r;(r=tasks.poll())!=null;){cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("handler_run","task="+r.getClass().getName()+" remaining="+tasks.size());r.run();}}}
 ''',
 "android/view/View.java": r'''
 package android.view;public class View{public static final int VISIBLE=0,GONE=8;public int visibility=VISIBLE;public boolean selected;
@@ -78,7 +78,7 @@ package de.robv.android.xposed;import java.lang.reflect.*;import java.util.*;
 public class XposedBridge{public static final Map<Method,XC_MethodHook> hooks=new HashMap<>();private static final ThreadLocal<Member> original=new ThreadLocal<>();public static boolean isOriginal(Member m){return m.equals(original.get());}
 public static Object hookMethod(Member m,XC_MethodHook hook){if(hooks.put((Method)m,hook)!=null)throw new AssertionError("duplicate hook");return hook;}
 public static Object invokeOriginalMethod(Member m,Object owner,Object[] args)throws Throwable{Member previous=original.get();original.set(m);try{return ((Method)m).invoke(owner,args);}catch(InvocationTargetException e){throw e.getCause();}finally{if(previous==null)original.remove();else original.set(previous);}}
-public static Object invoke(Method m,Object owner,Object...args)throws Exception{XC_MethodHook h=hooks.get(m);XC_MethodHook.MethodHookParam p=new XC_MethodHook.MethodHookParam();p.thisObject=owner;p.args=args;
+public static Object invoke(Method m,Object owner,Object...args)throws Exception{XC_MethodHook h=hooks.get(m);XC_MethodHook.MethodHookParam p=new XC_MethodHook.MethodHookParam();p.thisObject=owner;p.args=args;cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.hook(m,owner,args,"before");
 // The host player owns its current PlaybackItem independently of whether a module
 // short-circuits loadLyrics. Model that lifetime before running the callback.
 // A temporary new Song() otherwise has only the module's intentional weak owner.
@@ -87,12 +87,12 @@ if(owner instanceof com.apple.android.music.player.viewmodel.PlayerLyricsViewMod
  if(m.getName().equals("loadLyrics")&&args.length==1)vm.fixtureCurrentPlaybackItem=(com.apple.android.music.model.PlaybackItem)args[0];
  else if(m.getName().equals("onCleared"))vm.fixtureCurrentPlaybackItem=null;
 }
-try{if(h!=null)h.beforeHookedMethod(p);if(!p.early)try{p.result=invokeOriginalMethod(m,owner,p.args);}catch(Throwable e){p.failure=e;}if(h!=null)h.afterHookedMethod(p);if(p.failure!=null)throw p.failure;return p.result;}
+try{if(h!=null)h.beforeHookedMethod(p);if(!p.early)try{p.result=invokeOriginalMethod(m,owner,p.args);}catch(Throwable e){p.failure=e;}if(h!=null)h.afterHookedMethod(p);cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.hook(m,owner,args,"after");if(p.failure!=null)throw p.failure;return p.result;}
 catch(Exception e){throw e;}catch(Error e){throw e;}catch(Throwable e){throw new RuntimeException(e);}}
 }
 ''',
 "cn/cxits/amenhancer/HostRuntime.java": r'''
-package cn.cxits.amenhancer;final class HostRuntime{static void log(String type,String value){if(value.contains("<tt"))throw new AssertionError("lyric text logged");}}
+package cn.cxits.amenhancer;final class HostRuntime{static void log(String type,String value){if(value.contains("<tt"))throw new AssertionError("lyric text logged");ContentLanguageLyricsFixtureDiagnostics.record(type,value);}}
 ''',
 "cn/cxits/amenhancer/ContentLanguageRuntime.java": r'''
 package cn.cxits.amenhancer;final class ContentLanguageRuntime{static volatile long generation=10;static long sourceGeneration(){return generation;}static boolean isAuditedHost(){return true;}}
@@ -173,8 +173,8 @@ public static void setLyricsTranslationSelected(boolean value){try{java.lang.ref
 package com.apple.android.music.ttml.javanative.model;
 import java.util.*;
 public class SongInfo{
-public static class Owned{public boolean dead;public void deallocate(){dead=true;}void check(){if(dead)throw new IllegalStateException("synthetic owned pointer used after release");}}
-public static class SongInfoPtr extends Owned{final SongInfoNative song;public SongInfoPtr(SongInfoNative s){song=s;}public SongInfoNative get(){check();return song;}}
+public static class Owned{public volatile boolean dead;public void deallocate(){dead=true;}void check(){if(dead)throw new IllegalStateException("synthetic owned pointer used after release");}}
+public static class SongInfoPtr extends Owned{final SongInfoNative song;public volatile java.util.concurrent.CountDownLatch fixtureReleased;public SongInfoPtr(SongInfoNative s){song=s;s.fixturePointer=this;cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("pointer_created","pointer="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(this));}public SongInfoNative get(){check();return song;}public void deallocate(){super.deallocate();java.util.concurrent.CountDownLatch signal=fixtureReleased;if(signal!=null)signal.countDown();cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("pointer_released","pointer="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(this));}}
 public static class Strings extends Owned{final List<String> items;public Strings(String...v){items=Arrays.asList(v);}public long size(){check();return items.size();}public String get(long i){check();return items.get((int)i);}}
 public static class Vector extends Owned{final List<Object> items;public Vector(Object...v){items=Arrays.asList(v);}public long size(){check();return items.size();}public Object get(long i){check();return items.get((int)i);}}
 public static class Ref extends Owned{final Object value;public Ref(Object v){value=v;}public Object get(){check();return value;}}
@@ -183,9 +183,10 @@ public static class Word extends Timing{Word(int c){super(c);}public int getWord
 public static class Line extends Timing{Line(int c){super(c);}public int getLineId(){return 1;}public Vector getWords(){return new Vector(new Ref(new Word(clock)));}}
 public static class Section extends Timing{Section(int c){super(c);}public Vector getLines(){return new Vector(new Ref(new Line(clock)));}}
 public static class SongInfoNative extends Owned{
+public SongInfoPtr fixturePointer;
 public long adam,queue;public String lyricsId="",translation="",script="",pronunciation="";public final String data;public int translationSets;
 public SongInfoNative(String d){data=d;if(d.contains("embedded-wrong"))adam=999;}
-public long getAdamId(){return adam;}public long getQueueId(){return queue;}public void setAdamId(long id){adam=id;}public void setQueueId(long q){queue=q;}public void setLyricsId(String id){lyricsId=id;}
+public long getAdamId(){return adam;}public long getQueueId(){return queue;}public void setAdamId(long id){adam=id;}public void setQueueId(long q){queue=q;com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.atQueue(this,q);}public void setLyricsId(String id){lyricsId=id;}
 public String getLanguage(){return "en";}public int getDuration(){return 1000;}public long getTiming(){return 1;}public Vector getSections(){return new Vector(new Ref(new Section(data.contains("changed-clock")?99:0)));}
 public String getTranslation(){return translation;}public Strings generateLegacyLyricsLines(String ignored){return new Strings("original first","original second");}
 public Strings generateLegacyLyricsLinesTranslations(String language,String ignored){return hasTranslation(language)?new Strings("translated first","translated second"):new Strings();}
@@ -201,12 +202,40 @@ public boolean setScript(String s){if(!hasScript(s))return false;script=s;return
 "com/apple/android/music/ttml/javanative/TTMLParser.java": r'''
 package com.apple.android.music.ttml.javanative;
 import com.apple.android.music.ttml.javanative.model.SongInfo;
+import java.util.concurrent.*;
 public class TTMLParser{public static class TTMLParserNative extends SongInfo.Owned{
-public static volatile java.util.concurrent.CountDownLatch entered,release;public static volatile SongInfo.SongInfoPtr last;
-public TTMLParserNative(){}public SongInfo.SongInfoPtr songInfoFromTTML(String text){if(text.contains("parse-error"))throw new IllegalArgumentException("synthetic parser rejection");
-if(entered!=null){entered.countDown();try{if(!release.await(2,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("test parser timed out");}catch(InterruptedException e){throw new RuntimeException(e);}}
-last=new SongInfo.SongInfoPtr(new SongInfo.SongInfoNative(text));return last;}}}
+private static final ConcurrentHashMap<Long,ParseGate> gates=new ConcurrentHashMap<>();
+// Observation-only legacy probe. Tests must never use this to own another parse's pointer.
+public static volatile SongInfo.SongInfoPtr last;
+public static final class ParseGate implements AutoCloseable{
+ public final long queue;
+ public final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1),deallocated=new CountDownLatch(1);
+ private volatile SongInfo.SongInfoPtr pointer;
+ private ParseGate(long queue){this.queue=queue;}
+ public SongInfo.SongInfoPtr pointer(){SongInfo.SongInfoPtr value=pointer;if(value==null)throw new AssertionError("parser gate has not captured its pointer");return value;}
+ private void capture(SongInfo.SongInfoNative song){
+  synchronized(this){if(pointer!=null)return;pointer=song.fixturePointer;if(pointer==null)throw new AssertionError("parser pointer missing");pointer.fixtureReleased=deallocated;}
+  cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("parse_gate_entered","queue="+queue+" pointer="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(pointer));
+  entered.countDown();
+  try{if(!release.await(2,TimeUnit.SECONDS))throw new AssertionError("test parser timed out");}
+  catch(InterruptedException error){Thread.currentThread().interrupt();throw new AssertionError("parser gate interrupted",error);}
+ }
+ public void close(){release.countDown();gates.remove(queue,this);}
+}
+public static ParseGate blockQueue(long queue){
+ ParseGate gate=new ParseGate(queue);if(gates.putIfAbsent(queue,gate)!=null)throw new AssertionError("duplicate parser queue gate");return gate;
+}
+public static void atQueue(SongInfo.SongInfoNative song,long queue){ParseGate gate=gates.get(queue);if(gate!=null)gate.capture(song);}
+public static boolean hasBlockedParse(){for(ParseGate gate:gates.values())if(gate.entered.getCount()==0&&gate.release.getCount()!=0)return true;return false;}
+public TTMLParserNative(){}public SongInfo.SongInfoPtr songInfoFromTTML(String text){
+ if(text.contains("parse-error"))throw new IllegalArgumentException("synthetic parser rejection");
+ cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("parser_enter","previous="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(last));
+ SongInfo.SongInfoPtr parsed=new SongInfo.SongInfoPtr(new SongInfo.SongInfoNative(text));last=parsed;
+ cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("parser_return","owned_pointer="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(parsed));
+ return parsed;
+}}}
 ''',
+
 }
 
 for name, text in fixtures.items():
@@ -217,8 +246,8 @@ module = Path("app/src/main/java/cn/cxits/amenhancer")
 production = [module / (name + ".java") for name in (
     "ContentLanguagePolicy", "ContentLanguageCache", "ContentLanguageLyricsPolicy", "ContentLanguageLyricsCache",
     "ContentLanguageLyricsNative", "ContentLanguageLyricsHooks", "ContentLanguageLyricsStaticHooks")]
-sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java")]
+sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
 subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsTests", str(root / "disk")], check=True)
+subprocess.run(["java", "-Damenhancer.fixtureOverlapRefresh=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics", str(root / "disk")], check=True)
 subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsOwnershipTests", str(root / "ownership-disk")], check=True)

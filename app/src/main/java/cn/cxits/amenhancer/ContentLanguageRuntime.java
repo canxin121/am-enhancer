@@ -164,7 +164,12 @@ final class ContentLanguageRuntime {
         if (targetLanguage.isEmpty() && !ContentLanguageLyricsHooks.enabled()) {
             synchronized (ContentLanguageRuntime.class) {
                 if (epoch != policyEpoch) return false;
+                // Original display is also a prepared snapshot. Equal configuration
+                // polls must not invalidate its models again; clearSnapshot() and
+                // account/policy invalidation revoke this epoch just like a disk load.
+                if (epoch == loadedEpoch && loadedAccount.isEmpty() && loadedLanguage.isEmpty()) return true;
                 permitted = false; clearSnapshot(); runtimeState = "ORIGINAL_DISPLAY";
+                loadedEpoch = epoch;
             }
             refreshViews(); return true;
         }

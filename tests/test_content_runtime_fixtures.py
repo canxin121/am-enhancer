@@ -38,7 +38,14 @@ public final class Bundle {
     public void putLong(String k,long v){values.put(k,v);}public void putInt(String k,int v){values.put(k,v);}public void putBoolean(String k,boolean v){values.put(k,v);}
 }
 ''',
-"android/os/SystemClock.java": r'''package android.os;public final class SystemClock{public static long elapsedRealtime(){return System.nanoTime()/1000000;}}''',
+"android/os/SystemClock.java": r'''
+package android.os;
+public final class SystemClock {
+    private static final java.util.concurrent.atomic.AtomicLong offset=new java.util.concurrent.atomic.AtomicLong();
+    public static long elapsedRealtime(){return System.nanoTime()/1000000+offset.get();}
+    public static void advance(long millis){offset.addAndGet(millis);}
+}
+''',
 "android/content/pm/PackageInfo.java": r'''package android.content.pm;public final class PackageInfo{public String versionName="6.5.3";}''',
 "android/content/pm/PackageManager.java": r'''
 package android.content.pm;
@@ -214,6 +221,21 @@ public final class ContentLanguageRuntimeFixtureTests {
     static String state(){return ContentLanguageRuntime.status().getString("state","");}
     static void selected(String language){Bundle b=new Bundle(),outer=new Bundle();b.putString("catalogLanguage",language);b.putLong("revision",++revision);outer.putBundle("contentLanguages",b);ContentLanguageRuntime.onConfig(outer);}
     static void repeatSelection(String language){Bundle b=new Bundle(),outer=new Bundle();b.putString("catalogLanguage",language);b.putLong("revision",revision);outer.putBundle("contentLanguages",b);ContentLanguageRuntime.onConfig(outer);}
+    static void originalPollsStayQuiet(String phase)throws Exception{
+        // Drain any bounded transition/trailing refresh before measuring idle polls.
+        barrier();((ScheduledExecutorService)worker()).schedule(()->{},900,TimeUnit.MILLISECONDS).get(10,TimeUnit.SECONDS);barrier();
+        int refreshes=ContentLanguageDisplayHooks.refreshes.get(),accountReads=ContentLanguageHostSource.accountReads.get();
+        long policy=ContentLanguageRuntime.sourceGeneration(),display=ContentLanguageRuntime.projectionGeneration();
+        for(int i=0;i<4;i++){
+            // Each simulated two-second poll is outside the real refresh debounce.
+            android.os.SystemClock.advance(2000);repeatSelection("");barrier();
+            equal(refreshes,ContentLanguageDisplayHooks.refreshes.get(),phase+": unchanged poll does not rebind observed models");
+        }
+        equal(policy,ContentLanguageRuntime.sourceGeneration(),phase+": unchanged polls retain policy generation");
+        equal(display,ContentLanguageRuntime.projectionGeneration(),phase+": unchanged polls retain display generation");
+        equal(accountReads,ContentLanguageHostSource.accountReads.get(),phase+": original display needs no account read");
+        check(!((java.util.concurrent.atomic.AtomicBoolean)field("refreshPending")).get(),phase+": unchanged polls leave no trailing rebind");
+    }
     static Store store()throws Exception{return (Store)field("store");}
     static Item item(String source,String id,String sf,boolean downloaded){
         String alias="library:"+Math.abs((source+":"+id).hashCode());displaySources.put(id,alias);
@@ -231,6 +253,22 @@ public final class ContentLanguageRuntimeFixtureTests {
     public static void main(String[]args)throws Exception{
         HostRuntime.context=new android.content.Context(Files.createTempDirectory("am-runtime-fixture-").toFile());
         ContentLanguageRuntime.install(ContentLanguageRuntimeFixtureTests.class.getClassLoader());
+        selected("");barrier();
+        check(ContentLanguageDisplayHooks.refreshes.get()>0,"initial original policy still requests its bounded initial binding");
+        equal("ORIGINAL_DISPLAY",state(),"initial original state is prepared without a source");
+        equal(null,field("store"),"default original state does not open persistent storage");
+        equal(0,ContentLanguageHostSource.constructors.get(),"default original state does not construct source");
+        originalPollsStayQuiet("fresh original policy");
+        int originalRefreshes=ContentLanguageDisplayHooks.refreshes.get();long originalEpoch=ContentLanguageRuntime.sourceGeneration();
+        android.os.SystemClock.advance(2000);ContentLanguageRuntime.invalidateAccount();barrier();
+        check(ContentLanguageRuntime.sourceGeneration()>originalEpoch,"original account invalidation still revokes its prepared generation");
+        check(ContentLanguageDisplayHooks.refreshes.get()>originalRefreshes,"account invalidation still refreshes original display once prepared");
+        originalPollsStayQuiet("original after account invalidation");
+        originalRefreshes=ContentLanguageDisplayHooks.refreshes.get();originalEpoch=ContentLanguageRuntime.sourceGeneration();
+        android.os.SystemClock.advance(2000);selected("");barrier();
+        check(ContentLanguageRuntime.sourceGeneration()>originalEpoch,"same-language new revision still advances policy generation");
+        check(ContentLanguageDisplayHooks.refreshes.get()>originalRefreshes,"new original policy revision still requests a refresh");
+        originalPollsStayQuiet("original after new policy revision");
         android.app.Application.process=HostApp.PACKAGE+":secondary";selected("zh-Hans");
         until(()->"SECONDARY_PROCESS".equals(state()),"secondary process gate");barrier();
         equal(null,field("store"),"secondary process does not acquire persistent writer");
@@ -310,9 +348,13 @@ public final class ContentLanguageRuntimeFixtureTests {
         equal("target-6-us",lookup("6"),"resumed work uses newly allowed network policy");
         ContentLanguageRuntime.command("retry","library",true,true);until(()->"FINISHED".equals(state()),"retry updates policy");barrier();
         equal(true,work(()->store().current().wifiOnly),"retry wifi preference persisted");
-        int accountReads=ContentLanguageHostSource.accountReads.get();ContentLanguageHostSource.signedOut=true;selected("");
+        int accountReads=ContentLanguageHostSource.accountReads.get();ContentLanguageHostSource.signedOut=true;
+        originalRefreshes=ContentLanguageDisplayHooks.refreshes.get();android.os.SystemClock.advance(2000);selected("");
         until(()->"ORIGINAL_DISPLAY".equals(state()),"restore original display without account");barrier();
         equal(accountReads,ContentLanguageHostSource.accountReads.get(),"original display restoration does not require account/source");
+        equal(ORIGINAL,lookup("6"),"restoring original withdraws a previously active translated display");
+        check(ContentLanguageDisplayHooks.refreshes.get()>originalRefreshes,"restoring original still notifies previously bound models");
+        originalPollsStayQuiet("restored original while signed out");
         ContentLanguageHostSource.signedOut=false;
         int calls=android.content.Context.hostCalls;
         for(int i=0;i<100;i++){lookup("5");ContentLanguageRuntime.status();}

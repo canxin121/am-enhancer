@@ -291,17 +291,21 @@ public final class ContentLanguageLyricsTests {
         equal(ContentLanguageCache.Outcome.VERIFIED,ContentLanguageLyricsHooks.rebuild(source,item,false,false,t->true,ticket),"new negative result retains valid offline target group");
         equal(afterMissing,source.calls,"retained target remains offline");
         source.response="good";
-        PlayerLyricsViewModel closing=new PlayerLyricsViewModel();
-        com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.entered=new java.util.concurrent.CountDownLatch(1);
-        com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.release=new java.util.concurrent.CountDownLatch(1);
-        XposedBridge.invoke(load,closing,new Song());
-        check(com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.entered.await(1,java.util.concurrent.TimeUnit.SECONDS),"module parser entered on worker");
-        XposedBridge.invoke(PlayerLyricsViewModel.class.getMethod("onCleared"),closing);
-        SongInfo.SongInfoPtr previousPointer=com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.last;
-        com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.release.countDown();
-        drainUntil(()->com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.last!=previousPointer&&com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.last.dead);
-        equal(null,closing.lyrics.value,"cleared VM receives no delayed native pointer");
-        com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.entered=null;com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.release=null;
+        PlayerLyricsViewModel closing=new PlayerLyricsViewModel();Song closingSong=new Song();closingSong.queue=701;
+        // A queue-scoped gate captures this load's pointer. A global parser "last"
+        // can be overwritten by a different live ViewModel's scheduled refresh.
+        try(com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.ParseGate gate=
+                com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.blockQueue(closingSong.queue)){
+            XposedBridge.invoke(load,closing,closingSong);
+            check(gate.entered.await(1,java.util.concurrent.TimeUnit.SECONDS),"module parser entered on worker for closing queue");
+            SongInfo.SongInfoPtr closingPointer=gate.pointer();
+            XposedBridge.invoke(PlayerLyricsViewModel.class.getMethod("onCleared"),closing);
+            gate.release.countDown();
+            check(gate.deallocated.await(3,java.util.concurrent.TimeUnit.SECONDS),"cleared VM's exact parsed pointer is released");
+            Handler.drain(); // May run another live owner's pending refresh.
+            check(closingPointer.dead,"closing pointer remains released after other owner refreshes");
+            equal(null,closing.lyrics.value,"cleared VM receives no delayed native pointer");
+        }
         PlayerLyricsViewModel publicationRace=new PlayerLyricsViewModel();java.util.concurrent.atomic.AtomicReference<SongInfo.SongInfoPtr> refused=new java.util.concurrent.atomic.AtomicReference<>();
         publicationRace.lyrics.beforeSet=value->{refused.set((SongInfo.SongInfoPtr)((kotlin.Pair<?,?>)value).getFirst());ContentLanguageLyricsHooks.invalidateAccount();};
         XposedBridge.invoke(load,publicationRace,new Song());drainUntil(()->refused.get()!=null);
