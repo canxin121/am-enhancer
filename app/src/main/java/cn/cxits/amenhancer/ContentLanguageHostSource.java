@@ -789,7 +789,11 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         int contentType=((Number)call(model,"getContentType")).intValue();
         String name=model.getClass().getName();
         boolean album=resource.equals("albums");
-        boolean supported=name.equals("com.apple.android.music.model."+(album?"AlbumCollectionItem":"ArtistCollectionItem"))
+        // The audited native album result factory returns the concrete Album.
+        // Keep an exact allowlist; inheritance alone is not a source contract.
+        boolean supported=(album
+            ?name.equals("com.apple.android.music.model.AlbumCollectionItem") || name.equals("com.apple.android.music.model.Album")
+            :name.equals("com.apple.android.music.model.ArtistCollectionItem"))
             && (album?contentType==3:contentType==6||contentType==33);
         String catalog=text(call(model,"getId")),cloud=text(call(model,"getCloudId"));
         String title=text(call(model,"getTitle")),artist=album?text(call(model,"getArtistName")):"";

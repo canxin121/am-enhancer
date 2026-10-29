@@ -31,6 +31,12 @@ public class %sCollectionItem implements CollectionItemView {
  public int getAlbumMediaType(){alive();return mediaType;}
 }
 """ % (kind,number,kind)
+    fixtures["com/apple/android/music/model/Album.java"] = """
+package com.apple.android.music.model;
+public final class Album extends AlbumCollectionItem {
+ public Album(long p,String c,String cloud,String t,String a,boolean d){super(p,c,cloud,t,a,d);}
+}
+"""
     fixtures["fixture/NativeInventory.java"] = """
 package fixture;
 import java.util.*;import java.util.concurrent.*;import com.apple.android.music.model.*;
@@ -78,7 +84,7 @@ public final class NativeInventory {
   public int l(){return cloudVersion;}public int k(){return downloadVersion;}
   public Object getItemAtIndex(int n){
    if(released)throw new AssertionError("released result used");Object value=items.get(n);
-   if(value instanceof AlbumCollectionItem){AlbumCollectionItem v=(AlbumCollectionItem)value;AlbumCollectionItem copy=new AlbumCollectionItem(v.persistent,v.catalog,v.cloud,v.title,v.artist,v.downloaded);copy.contentType=v.contentType;copy.mediaType=v.mediaType;copy.owner=this;return copy;}
+   if(value instanceof AlbumCollectionItem){AlbumCollectionItem v=(AlbumCollectionItem)value;Album copy=new Album(v.persistent,v.catalog,v.cloud,v.title,v.artist,v.downloaded);copy.contentType=v.contentType;copy.mediaType=v.mediaType;copy.owner=this;return copy;}
    if(value instanceof ArtistCollectionItem){ArtistCollectionItem v=(ArtistCollectionItem)value;ArtistCollectionItem copy=new ArtistCollectionItem(v.persistent,v.catalog,v.cloud,v.title,v.artist,v.downloaded);copy.contentType=v.contentType;copy.mediaType=v.mediaType;copy.owner=this;return copy;}
    return value;
   }

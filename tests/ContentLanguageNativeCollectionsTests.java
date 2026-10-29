@@ -93,6 +93,31 @@ public final class ContentLanguageNativeCollectionsTests {
         }
         throw new AssertionError("song inventory did not finish");
     }
+    static boolean collectionModelSupported(ContentLanguageHostSource source,String type,Object model)throws Exception{
+        java.lang.reflect.Method convert=ContentLanguageHostSource.class.getDeclaredMethod("collectionRow",String.class,Object.class,int.class);
+        convert.setAccessible(true);Object row=convert.invoke(source,type,model,0);
+        Field supported=row.getClass().getDeclaredField("supported");supported.setAccessible(true);return supported.getBoolean(row);
+    }
+    static void nativeAlbumModelContract()throws Exception{
+        reset();ContentLanguageHostSource source=source(1);
+        AlbumCollectionItem base=new AlbumCollectionItem(500,"9001","l.album","Album","Album Artist",true);
+        NativeInventory.Results result=new NativeInventory.Results(Collections.singletonList(base));
+        try{
+            Object nativeModel=result.getItemAtIndex(0);
+            equal(Album.class,nativeModel.getClass(),"native album fixture matches the audited concrete factory return type");
+            check(collectionModelSupported(source,"albums",nativeModel),"audited concrete native Album is accepted");
+        }finally{result.release();}
+        check(collectionModelSupported(source,"albums",base),"existing exact AlbumCollectionItem contract remains supported");
+        AlbumCollectionItem unknown=new AlbumCollectionItem(500,"9001","l.album","Album","Album Artist",true){};
+        check(!collectionModelSupported(source,"albums",unknown),"arbitrary AlbumCollectionItem subclass is not authorized by inheritance");
+        Album wrongType=new Album(500,"9001","l.album","Album","Album Artist",true);wrongType.contentType=5;
+        check(!collectionModelSupported(source,"albums",wrongType),"concrete Album still requires music album content type");
+        Album proper=new Album(500,"9001","l.album","Album","Album Artist",true);
+        check(!collectionModelSupported(source,"artists",proper),"an Album never becomes an artist source");
+        ArtistCollectionItem artist=new ArtistCollectionItem(600,"8001","r.artist","Artist","",false);
+        check(collectionModelSupported(source,"artists",artist),"existing exact artist contract is unchanged");
+        check(!collectionModelSupported(source,"albums",artist),"an ArtistCollectionItem never becomes an album source");
+    }
     static void oldProfileCollectionGuard() throws Exception {
         reset();seed(1);
         ContentLanguageHostSource source=source(0);
@@ -362,7 +387,7 @@ public final class ContentLanguageNativeCollectionsTests {
         equal("Performer",NativeInventory.songs.get(0).artist,"collection scan never replaces song artist with album artist");
     }
     public static void main(String[] args)throws Exception{
-        oldProfileCollectionGuard();profilesAndPersistedAliases();remoteReuseAndRole();preservedAndAmbiguous();downloadedIntersection();tailRecoveryAndGuards();damagedSnapshotFlags();boundedAssociationMemo();cancellationOwnership();cancellationBeforeSubscription();editedCollectionBaseline();
+        nativeAlbumModelContract();oldProfileCollectionGuard();profilesAndPersistedAliases();remoteReuseAndRole();preservedAndAmbiguous();downloadedIntersection();tailRecoveryAndGuards();damagedSnapshotFlags();boundedAssociationMemo();cancellationOwnership();cancellationBeforeSubscription();editedCollectionBaseline();
         System.out.println(checks+" native collection production-adapter assertions passed; real host query ABI and displayed language require device validation");
     }
 }

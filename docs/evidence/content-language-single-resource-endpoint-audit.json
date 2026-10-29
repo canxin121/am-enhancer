@@ -111,13 +111,41 @@
         "finding": "Returns the owner's cloudId String field directly; this getter does not format a numeric PID or catalog ID."
       }
     ],
+    "nativeAssignmentFacts": [
+      {
+        "owner": "w5.a",
+        "method": "b(SVEntitySRef, boolean)",
+        "model": "com.apple.android.music.model.Album",
+        "cloudSource": "getDataProperty(804), read as text and passed unchanged to setCloudId",
+        "catalogSource": "get64BitNumericProperty(0), separately converted to the model id string",
+        "persistentSource": "get64BitNumericProperty(2), separately stored as persistentId"
+      },
+      {
+        "owner": "w5.a",
+        "method": "c(SVEntitySRef)",
+        "model": "com.apple.android.music.model.ArtistCollectionItem",
+        "cloudSource": "getDataProperty(803), read as text and passed unchanged to setCloudId",
+        "catalogSource": "get64BitNumericProperty(0), separately converted to the model id string",
+        "persistentSource": "SVEntityNativeInstance.persistentID(), separately stored as persistentId"
+      },
+      {
+        "owner": "com.apple.android.music.mediaapi.models.Album and Artist",
+        "method": "toCollectionItemView",
+        "cloudSource": "LibraryAttributes.getCloudId; the artist conversion additionally requires ArtistLibraryAttributes"
+      },
+      {
+        "owner": "com.apple.android.music.model.AlbumCollectionItem",
+        "method": "uniteDataFrom",
+        "cloudSource": "Copies a non-null cloud string from another AlbumCollectionItem; does not create a new identity mapping"
+      }
+    ],
     "moduleFacts": [
       "collectionRow retains persistentId, getId and getCloudId as separate values.",
       "The association request uses the cloud string unchanged; no l./r. prefix or catalog-to-cloud conversion is added.",
       "A successful response still requires one entity, the exact library resource type and cloud ID, and no root continuation.",
       "Existing catalog association consistency, original-field matching, complete native membership/source proof, revision and account checks remain in place."
     ],
-    "remaining": "The getter alone does not prove how the cloudId field was populated. Constructor/property-loader provenance and live sanitized ID-shape confirmation remain pending; no numeric-to-universal conversion is inferred."
+    "remaining": "The original native assignments are now traced to textual data properties 804 (album) and 803 (artist), separately from numeric catalog and persistent identities. A named native property contract or matching live response is still required to prove universal-library-ID semantics. No prefix synthesis or numeric-to-universal conversion is inferred."
   },
   "validation": {
     "oldProduction": {

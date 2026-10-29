@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "date": "2026-10-29",
+  "scope": "Exact native music-album model contract; source-code and synthetic regression evidence only.",
+  "status": "REGRESSION_PASSED_DEVICE_NOT_VERIFIED",
+  "host": {
+    "package": "com.apple.android.music",
+    "versionName": "6.5.3",
+    "versionCode": 1599,
+    "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733"
+  },
+  "dexFacts": [
+    {
+      "symbol": "com.apple.android.medialibrary.library.a.L(H5.g)",
+      "finding": "The native album inventory uses the album result path through z5.e."
+    },
+    {
+      "symbol": "com.apple.android.medialibrary.results.a.getItemAtIndex(int)",
+      "finding": "The music-album branch calls w5.a.b; the TV-season branch is separate."
+    },
+    {
+      "symbol": "w5.a.b(SVEntitySRef, boolean)",
+      "finding": "Constructs the exact class com.apple.android.music.model.Album."
+    },
+    {
+      "symbol": "com.apple.android.music.model.AlbumCollectionItem.getCloudId / BaseContentItem.getId",
+      "finding": "Cloud and catalog fields remain separate; the class fix does not change their values or identity rules."
+    }
+  ],
+  "defect": {
+    "symbol": "ContentLanguageHostSource.collectionRow",
+    "finding": "The source allowlist accepted exact AlbumCollectionItem but omitted the concrete Album returned by the audited native factory. The old fixture also converted album results to the base class, hiding this mismatch."
+  },
+  "change": {
+    "file": "app/src/main/java/cn/cxits/amenhancer/ContentLanguageHostSource.java",
+    "allowedAlbumClasses": [
+      "com.apple.android.music.model.AlbumCollectionItem",
+      "com.apple.android.music.model.Album"
+    ],
+    "requiredAlbumContentType": 3,
+    "artistContractUnchanged": {
+      "class": "com.apple.android.music.model.ArtistCollectionItem",
+      "contentTypes": [
+        6,
+        33
+      ]
+    },
+    "arbitrarySubclassAllowed": false
+  },
+  "guardsRetained": [
+    "Native PID, catalog/cloud consistency and complete member-source evidence.",
+    "Native query revision and account/policy generation checks.",
+    "Official whole-original-field comparison and custom/imported-content protection.",
+    "Distinct artist/album roles and exact class matching.",
+    "The unverified older collection-query profile remains blocked before native entry."
+  ],
+  "regression": {
+    "fixture": "tests/fixtures/content_native_collections.py",
+    "fixtureCorrection": "Native album results now return the concrete Album while retaining the existing result-lifetime checks.",
+    "test": "tests/ContentLanguageNativeCollectionsTests.java",
+    "addedAssertions": 8,
+    "cases": [
+      "Factory result has exact Album class.",
+      "Audited Album with music content type is supported.",
+      "Exact AlbumCollectionItem remains supported.",
+      "An arbitrary AlbumCollectionItem subclass is rejected.",
+      "Album with the wrong content type is rejected.",
+      "Album is rejected as an artist source.",
+      "Exact ArtistCollectionItem remains supported.",
+      "ArtistCollectionItem is rejected as an album source."
+    ],
+    "executionReceipt": {
+      "executedBy": "root",
+      "oldProduction": "FAIL_AS_EXPECTED: audited concrete native Album is accepted",
+      "fixedProduction": {
+        "nativeCollectionAssertions": 174,
+        "inventoryAssertions": 64,
+        "httpAssertions": 58,
+        "fieldIntegrationAssertions": 20
+      },
+      "status": "PASS_SYNTHETIC_ONLY"
+    }
+  },
+  "device": {
+    "status": "NOT_VERIFIED",
+    "note": "The reported 399a528 device run predates this exact-class source repair. No native-album UI, full rebuild or offline acceptance is inferred from these fixtures."
+  },
+  "privacy": {
+    "privateIds": false,
+    "privateLabels": false,
+    "credentials": false,
+    "appleImplementation": false,
+    "rawLogs": false
+  }
+}
