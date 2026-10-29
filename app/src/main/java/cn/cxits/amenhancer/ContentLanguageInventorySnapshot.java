@@ -49,11 +49,19 @@ final class ContentLanguageInventorySnapshot {
             if(count<1 || count>100 || n>=count)throw new IOException("Incomplete inventory page");
             String prefix=n+".";
             result.add(new ContentLanguageCache.Item(page.getProperty(prefix+"source",""),page.getProperty(prefix+"catalog",""),page.getProperty(prefix+"storefront",""),
-                Boolean.parseBoolean(page.getProperty(prefix+"downloaded")),Boolean.parseBoolean(page.getProperty(prefix+"preserve")),page.getProperty(prefix+"title",""),
+                requiredFlag(page,prefix+"downloaded"),requiredFlag(page,prefix+"preserve"),page.getProperty(prefix+"title",""),
                 page.getProperty(prefix+"artist",""),page.getProperty(prefix+"album",""),page.getProperty(prefix+"type","songs")));
         }
         boolean complete=offset+result.size()==total;
         return new ContentLanguageCache.Page(result,complete?"":parts[0]+":"+(offset+result.size()),complete);
+    }
+    // save() has always written both flags, including false. Missing or malformed
+    // fields are damaged evidence, never permission to clear preservation or pin.
+    private static boolean requiredFlag(Properties values,String key) throws IOException {
+        String value=values.getProperty(key);
+        if("true".equals(value))return true;
+        if("false".equals(value))return false;
+        throw new IOException("Invalid inventory flag");
     }
     private File directory(String account,String token) throws IOException {
         if(root==null || !account.matches("[a-f0-9]{64}"))throw new IOException("Invalid inventory account");

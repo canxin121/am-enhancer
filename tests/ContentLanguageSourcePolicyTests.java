@@ -100,16 +100,32 @@ public final class ContentLanguageSourcePolicyTests {
         check(ContentLanguageSourcePolicy.readStorefrontCandidates("ja-JP","jp").equals(Collections.singletonList("jp")),"read candidates deduplicate account region");
         check(ContentLanguageSourcePolicy.negotiate("zh-Hans",Arrays.asList("en-US")).isEmpty(),"candidate preference never fabricates supported capability");
         String[] completedScopes={"downloads","cloud","library","selected:library-songs:i.one","selected:library-albums:l.one","selected:library-playlists:p.one"};
-        int[] completedPhases={1,3,5,1,2,2};
+        int[] completedPhases={3,5,7,1,2,2};
         for(int i=0;i<completedScopes.length;i++) {
             String completed=ContentLanguageSourcePolicy.ScanCursor.nextNative(completedPhases[i],"",7,8);
             check(ContentLanguageSourcePolicy.completedNativeCursor(completedScopes[i],completed).nativeDownloads==8,"complete native revision retained for "+completedScopes[i]);
             invalid=false;try{ContentLanguageSourcePolicy.completedNativeCursor(completedScopes[i],"");}catch(IllegalArgumentException expected){invalid=true;}
             check(invalid,"missing complete native evidence rejected for "+completedScopes[i]);
         }
-        invalid=false;try{ContentLanguageSourcePolicy.completedNativeCursor("library",ContentLanguageSourcePolicy.ScanCursor.nextNative(5,"unfinished-page",7,8));}catch(IllegalArgumentException expected){invalid=true;}
+        invalid=false;try{ContentLanguageSourcePolicy.completedNativeCursor("library",ContentLanguageSourcePolicy.ScanCursor.nextNative(7,"unfinished-page",7,8));}catch(IllegalArgumentException expected){invalid=true;}
         check(invalid,"unfinished native cursor cannot authorize completion");
         check(ContentLanguageSourcePolicy.completedNativeCursor("cache","")==null&&ContentLanguageSourcePolicy.completedNativeCursor("selected:songs:123","")==null,"non-native snapshots do not fabricate native revision requirements");
+        int[] oldTerminals={1,3,5};String[] expanded={"downloads","cloud","library"};
+        for(int i=0;i<expanded.length;i++){
+            invalid=false;try{ContentLanguageSourcePolicy.completedNativeCursor(expanded[i],ContentLanguageSourcePolicy.ScanCursor.nextNative(oldTerminals[i],"",7,8));}catch(IllegalArgumentException expected){invalid=true;}
+            check(invalid,"old complete cursor cannot certify new collection sources "+expanded[i]);
+        }
+        check(ContentLanguageSourcePolicy.requiresNetworkScan("downloads",ContentLanguageSourcePolicy.ScanCursor.nextNative(1,"",7,8)),"download collection cloud mapping follows network policy");
+        String nativeNext=ContentLanguageSourcePolicy.Cursor.next(50,7,8),snapshot=UUID.randomUUID().toString()+":1";
+        String encoded=ContentLanguageSourcePolicy.CollectionCursor.snapshot(nativeNext,snapshot,false);
+        ContentLanguageSourcePolicy.CollectionCursor recoveredCollection=new ContentLanguageSourcePolicy.CollectionCursor(encoded);
+        check(recoveredCollection.nativeCursor.equals(nativeNext)&&recoveredCollection.snapshotCursor.equals(snapshot)&&!recoveredCollection.lastNativePage,"collection alias tail retains next native page");
+        check(new ContentLanguageSourcePolicy.CollectionCursor(ContentLanguageSourcePolicy.CollectionCursor.snapshot("",snapshot,true)).lastNativePage,"final native page can retain a pending cloud alias");
+        check(new ContentLanguageSourcePolicy.CollectionCursor(ContentLanguageSourcePolicy.CollectionCursor.nativePage(nativeNext)).snapshotCursor.isEmpty(),"native continuation does not fabricate snapshot evidence");
+        invalid=false;try{ContentLanguageSourcePolicy.CollectionCursor.snapshot("",snapshot,false);}catch(IllegalArgumentException expected){invalid=true;}
+        check(invalid,"unfinished native collection cannot have no continuation");
+        invalid=false;try{new ContentLanguageSourcePolicy.CollectionCursor("c1:1::"+Base64.getUrlEncoder().encodeToString("../foreign:0".getBytes(java.nio.charset.StandardCharsets.UTF_8)));}catch(IllegalArgumentException expected){invalid=true;}
+        check(invalid,"collection snapshot cursor cannot escape private namespace");
         System.out.println("ContentLanguageSourcePolicyTests: "+checks+" offline checks passed; no host validation");
     }
 }

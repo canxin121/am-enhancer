@@ -45,6 +45,12 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private int nameResponseBytes;
     private final Map<String,NativeTrust> nativeTrust = new HashMap<>();
     private final Map<String,ContentLanguageCache.Item> visibleNativeProof = new HashMap<>();
+    private final Set<Long> nativeDownloadedMembers = new HashSet<>();
+    private final Map<String,CollectionIndex> collectionIndices = new HashMap<>();
+    private final Map<String,CollectionAudit> collectionAudits = new HashMap<>();
+    private final Map<String,CollectionAssociation> collectionAssociations = new HashMap<>();
+    private long collectionAssociationBytes;
+
     private String trustAccount="";
     private boolean nativeLibraryComplete, nativeDownloadsComplete, trustRevisionReady;
     private int nativeCloudRevision, nativeDownloadRevision;
@@ -53,12 +59,16 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
 
     private static final class Profile {
         final String api, custom, storefront, raw, query, rx, context, suspension, storesOwner, storesGetter, storesType, consumer, dispose, resultHelper, inventoryMethod, downloadSetter;
+        final String albumInventoryMethod,artistInventoryMethod,albumMembersMethod,artistMembersMethod,collectionFilter;
         Profile(String api,String custom,String storefront,String raw,String query,String rx,String context,String suspension,
                 String storesOwner,String storesGetter,String storesType) {
             this.api=api;this.custom=custom;this.storefront=storefront;this.raw=raw;this.query=query;this.rx=rx;
             this.context=context;this.suspension=suspension;this.storesOwner=storesOwner;this.storesGetter=storesGetter;this.storesType=storesType;
             boolean old=api.equals("s8.F"); consumer=old?"Wf.e":"dg.e";dispose=old?"f":"e";resultHelper=old?"ug.r":"Bg.s";
             inventoryMethod=old?"g":"v";downloadSetter=old?"c":"d";
+            albumInventoryMethod=old?"y":"L";artistInventoryMethod=old?"n":"B";
+            albumMembersMethod=old?"s":"E";artistMembersMethod=old?"D":"z";
+            collectionFilter=old?"F5.d":"G5.d";
         }
     }
     private static final Profile[] PROFILES = {
@@ -226,11 +236,19 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         verifyNativeCheckpoint(checkpoint);
         if("cache".equals(scope))return scanCache(checkpoint.inner,limit);
         if("downloads".equals(scope)) {
-            if(checkpoint.inner.isEmpty())resetTrust(account);
-            if(checkpoint.phase!=0)throw new UnsupportedScopeException();
-            ContentLanguageCache.Page result=scanNative("downloads",checkpoint.inner,limit);
+            if(checkpoint.phase==0) {
+                if(checkpoint.inner.isEmpty())resetTrust(account);
+                ContentLanguageCache.Page result=scanNative("downloads",checkpoint.inner,limit);
+                verifyNativeCheckpoint(checkpoint);
+                return new ContentLanguageCache.Page(result.items,ContentLanguageSourcePolicy.ScanCursor.nextNative(result.complete?1:0,result.nextCursor,nativeCloudRevision,nativeDownloadRevision),false);
+            }
+            if(checkpoint.phase<1 || checkpoint.phase>2)throw new UnsupportedScopeException();
+            ensureNativeTrust(account);verifyNativeCheckpoint(checkpoint);
+            ContentLanguageCache.Page result=scanNativeCollections(checkpoint.phase==1?"albums":"artists",true,checkpoint.inner,limit);
             verifyNativeCheckpoint(checkpoint);
-            return new ContentLanguageCache.Page(result.items,ContentLanguageSourcePolicy.ScanCursor.nextNative(result.complete?1:0,result.nextCursor,nativeCloudRevision,nativeDownloadRevision),result.complete);
+            return new ContentLanguageCache.Page(result.items,ContentLanguageSourcePolicy.ScanCursor.nextNative(
+                result.complete?checkpoint.phase+1:checkpoint.phase,result.nextCursor,nativeCloudRevision,nativeDownloadRevision),
+                result.complete&&checkpoint.phase==2);
         }
         if("library".equals(scope) && checkpoint.phase<2) {
             if(checkpoint.phase==0 && checkpoint.inner.isEmpty())resetTrust(account);
@@ -241,15 +259,24 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         }
         if(selection.selected)return scanSelected(selection,checkpoint,limit);
         if("cloud".equals(scope) && checkpoint.phase==0 && checkpoint.inner.isEmpty())resetTrust(account);
+        int nativeStart="library".equals(scope)?5:3;
+        if(checkpoint.phase>=nativeStart) {
+            if(checkpoint.phase>nativeStart+1)throw new UnsupportedScopeException();
+            ensureNativeTrust(account);verifyNativeCheckpoint(checkpoint);
+            ContentLanguageCache.Page result=scanNativeCollections(checkpoint.phase==nativeStart?"albums":"artists",false,checkpoint.inner,limit);
+            verifyNativeCheckpoint(checkpoint);
+            return new ContentLanguageCache.Page(result.items,ContentLanguageSourcePolicy.ScanCursor.nextNative(
+                result.complete?checkpoint.phase+1:checkpoint.phase,result.nextCursor,nativeCloudRevision,nativeDownloadRevision),
+                result.complete&&checkpoint.phase==nativeStart+1);
+        }
         int phase="library".equals(scope)?checkpoint.phase-2:checkpoint.phase;
         if(phase<0 || phase>2)throw new UnsupportedScopeException();
         String type=new String[]{"songs","albums","artists"}[phase];
         String path="/v1/me/library/"+type+"?limit="+limit+"&include=catalog";
         ensureNativeTrust(account);verifyNativeCheckpoint(checkpoint);
         ContentLanguageCache.Page result=scanRemote(path,checkpoint.inner,limit,"library-"+type,"",false);
-        boolean complete=result.complete && phase==2;
         return new ContentLanguageCache.Page(result.items,ContentLanguageSourcePolicy.ScanCursor.nextNative(
-            result.complete?checkpoint.phase+1:checkpoint.phase,result.complete?"":result.nextCursor,nativeCloudRevision,nativeDownloadRevision),complete);
+            result.complete?checkpoint.phase+1:checkpoint.phase,result.complete?"":result.nextCursor,nativeCloudRevision,nativeDownloadRevision),false);
     }
 
     private ContentLanguageCache.Page scanSelected(ContentLanguageSourcePolicy.Scope scope,ContentLanguageSourcePolicy.ScanCursor checkpoint,int limit) throws Exception {
@@ -322,6 +349,12 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(library && "songs".equals(resource)) {
                 NativeTrust trust=nativeTrust.get(id);
                 if(trust!=null && trust.matches(catalog,title,artist,album)) {preserve=trust.preserve;downloaded=trust.downloaded;}
+            }else if(library && ("albums".equals(resource)||"artists".equals(resource))) {
+                if(resource.equals("artists"))artist="";
+                CollectionAssociation association=association(entity,resource,id);
+                rememberAssociation(resource,id,association);
+                CollectionAudit trust=remoteCollection(resource,id,catalog,title,artist);
+                if(trust!=null){preserve=!trust.qualified;downloaded=trust.downloaded;}
             }
             items.add(new ContentLanguageCache.Item((library?"cloud:":"catalog:"+resource+":")+id,catalog,"",downloaded,preserve,title,artist,
                 "songs".equals(resource)?album:"",resource));
@@ -402,7 +435,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
 
     private void resetTrust(String account) {
-        nativeTrust.clear();visibleNativeProof.clear();trustAccount=account;nativeLibraryComplete=false;nativeDownloadsComplete=false;trustRevisionReady=false;
+        nativeTrust.clear();visibleNativeProof.clear();nativeDownloadedMembers.clear();collectionIndices.clear();collectionAudits.clear();collectionAssociations.clear();collectionAssociationBytes=0;
+        trustAccount=account;nativeLibraryComplete=false;nativeDownloadsComplete=false;trustRevisionReady=false;
     }
     private void ensureNativeTrust(String account) throws Exception {
         if(!account.equals(trustAccount))resetTrust(account);
@@ -423,16 +457,34 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     /** Worker-only: visible library objects need the same raw native origin proof as a full rebuild. */
     ContentLanguageCache.Item verifiedVisibleItem(ContentLanguageCache.Item observed) throws Exception {
         if(observed.sourceId.equals("catalog:"+observed.resourceType+":"+observed.catalogId))return observed;
+        if("albums".equals(observed.resourceType)||"artists".equals(observed.resourceType))return verifiedCollectionVisible(observed);
         if(!"songs".equals(observed.resourceType))return null;
         ensureNativeTrust(accountNamespace());
-        ContentLanguageCache.Item proof=visibleNativeProof.get(observed.sourceId);
+        ContentLanguageCache.Item proof=visibleNativeProof.get(proofKey(observed.resourceType,observed.sourceId));
         if(proof==null || !proof.catalogId.equals(observed.catalogId)
                 || !ContentLanguageSourcePolicy.baselineMatches(observed.originalTitle,observed.originalArtist,observed.originalAlbum,
                     proof.originalTitle,proof.originalArtist,proof.originalAlbum))return null;
         return new ContentLanguageCache.Item(observed.sourceId,proof.catalogId,proof.storefront,proof.downloaded,
             proof.preserveOriginal,proof.originalTitle,proof.originalArtist,proof.originalAlbum,proof.resourceType);
     }
+
+    private ContentLanguageCache.Item verifiedCollectionVisible(ContentLanguageCache.Item observed) throws Exception {
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        CollectionIndex index=ensureCollectionIndex(observed.resourceType);CollectionRow row=null;
+        if(observed.sourceId.startsWith("library:")) {
+            try {long id=Long.parseLong(observed.sourceId.substring("library:".length()));if(id!=0)row=index.byPersistent.get(id);}
+            catch(NumberFormatException invalid){return null;}
+        }else if(observed.sourceId.startsWith("cloud:"))row=index.byCloud.get(observed.sourceId.substring("cloud:".length()));
+        if(row==null)return null;
+        CollectionAssociation link=readAssociation(row);String catalog=collectionCatalog(row,link);
+        if(!catalog.equals(observed.catalogId) || !ContentLanguageSourcePolicy.baselineMatches(
+                observed.originalTitle,observed.originalArtist,observed.originalAlbum,row.title,row.artist,""))return null;
+        if(observed.sourceId.startsWith("cloud:") && (link==null || !link.matches(row,catalog)))return null;
+        CollectionAudit audit=auditCollection(row,catalog);checkCurrent(account,generation,policy);
+        return row.item(observed.sourceId,catalog,!audit.qualified,audit.downloaded);
+    }
     private void rememberVisibleProof(String alias,ContentLanguageCache.Item item) throws Exception {
+        alias=proofKey(item.resourceType,alias);
         if(visibleNativeProof.size()>=200000 && !visibleNativeProof.containsKey(alias))throw new ContentLanguageInventoryIndex.LimitException();
         ContentLanguageCache.Item previous=visibleNativeProof.get(alias);
         if(previous==null){visibleNativeProof.put(alias,item);return;}
@@ -624,6 +676,411 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         found.put(key,item);
     }
 
+
+    private static String proofKey(String type,String alias){return type+"\n"+alias;}
+    private static String collectionKey(String type,long id){return type+"\n"+id;}
+
+    private static final class CollectionRow {
+        final String type,catalog,cloud,title,artist;
+        final long persistent;
+        final int offset,contentType,albumMediaType;
+        final boolean malformed,supported,downloaded;
+        CollectionRow(String type,long persistent,int offset,String catalog,String cloud,String title,String artist,
+                int contentType,int albumMediaType,boolean malformed,boolean supported,boolean downloaded) {
+            this.type=type;this.persistent=persistent;this.offset=offset;this.catalog=catalog;this.cloud=cloud;
+            this.title=title;this.artist=artist;this.contentType=contentType;this.albumMediaType=albumMediaType;
+            this.malformed=malformed;this.supported=supported;this.downloaded=downloaded;
+        }
+        CollectionRow detached(){return this;}
+        boolean same(CollectionRow other) {
+            return other!=null && persistent==other.persistent && type.equals(other.type) && catalog.equals(other.catalog)
+                && cloud.equals(other.cloud) && title.equals(other.title) && artist.equals(other.artist)
+                && contentType==other.contentType && albumMediaType==other.albumMediaType
+                && malformed==other.malformed && supported==other.supported && downloaded==other.downloaded;
+        }
+        ContentLanguageCache.Item item(String alias,String resolved,boolean preserve,boolean pin) {
+            return new ContentLanguageCache.Item(alias,resolved,"",pin,preserve,title,artist,"",type);
+        }
+    }
+    private static final class CollectionPage {
+        final List<CollectionRow> rows; final String next; final boolean complete;
+        CollectionPage(List<CollectionRow> rows,String next,boolean complete){this.rows=rows;this.next=next;this.complete=complete;}
+    }
+    private static final class CollectionIndex {
+        final Map<Long,CollectionRow> byPersistent=new HashMap<>();
+        final Map<String,CollectionRow> byCloud=new HashMap<>();
+        final Set<String> ambiguousCloud=new HashSet<>();
+        long bytes;
+        void add(CollectionRow row) throws Exception {
+            if(byPersistent.containsKey(row.persistent))throw new InventoryChangedException();
+            bytes+=256L+2L*(row.catalog.length()+row.cloud.length()+row.title.length()+row.artist.length());
+            if(byPersistent.size()>=100000 || bytes>32L*1024*1024)throw new ContentLanguageInventoryIndex.LimitException();
+            CollectionRow saved=row.detached();byPersistent.put(saved.persistent,saved);
+            if(!saved.cloud.isEmpty() && !ambiguousCloud.contains(saved.cloud)) {
+                if(byCloud.put(saved.cloud,saved)!=null){byCloud.remove(saved.cloud);ambiguousCloud.add(saved.cloud);}
+            }
+        }
+    }
+    private static final class CollectionAssociation {
+        final String catalog,title,artist;
+        final boolean valid;
+        CollectionAssociation(String catalog,String title,String artist,boolean valid){this.catalog=catalog;this.title=title;this.artist=artist;this.valid=valid;}
+        long bytes(String key){return 256L+2L*(key.length()+catalog.length()+title.length()+artist.length());}
+        boolean matches(CollectionRow row,String resolved) {
+            return valid && catalog.equals(resolved)
+                && ContentLanguageSourcePolicy.baselineMatches(title,artist,"",row.title,row.artist,"");
+        }
+    }
+    private static final class CollectionAudit {
+        final CollectionRow row; final String catalog; final boolean qualified,downloaded; final int members;
+        CollectionAudit(CollectionRow row,String catalog,boolean qualified,boolean downloaded,int members) {
+            this.row=row.detached();this.catalog=catalog;this.qualified=qualified;this.downloaded=downloaded;this.members=members;
+        }
+        ContentLanguageCache.Item nativeItem(){return row.item("library:"+row.persistent,catalog,!qualified,downloaded);}
+    }
+
+    private Object nativeQuery(Profile p,boolean downloads,int offset,int limit) throws Exception {
+        Object builder=type(p.query+".f$a").getDeclaredConstructor().newInstance();
+        Class<?> mediaType=type(p.query+".g$c");
+        call(builder,"c",new Class<?>[]{mediaType},mediaType.getField("MediaTypeSong").get(null));
+        Object query=call(builder,"a");Class<?> downloadType=type(p.query+".g$a");
+        call(query,p.downloadSetter,new Class<?>[]{downloadType},downloadType.getField(downloads?"Downloaded":"None").get(null));
+        Object rangeOwner=call(query,"h");Field field=rangeOwner.getClass().getDeclaredField("b");
+        if(field.getType()!=type(RANGE))throw new HostBoundaryUnavailableException();
+        field.setAccessible(true);Object old=field.get(rangeOwner);
+        field.set(rangeOwner,type(RANGE).getDeclaredConstructor(int.class,int.class).newInstance(offset,limit));
+        releasePointer(old);return query;
+    }
+    private Object readyNativeLibrary() throws Exception {
+        Object library=type(LIBRARY).getDeclaredMethod("W").invoke(null);
+        if(library==null || !Boolean.TRUE.equals(call(library,"isReady")))throw new HostNotReadyException();
+        return library;
+    }
+    private void verifyNativeResult(Object results,int count,int cloud,int downloads) throws Exception {
+        if(Boolean.TRUE.equals(call(results,"g")) || count!=((Number)call(results,"getItemCount")).intValue()
+                || cloud!=((Number)call(results,"l")).intValue() || downloads!=((Number)call(results,"k")).intValue())
+            throw new InventoryChangedException();
+        if(!trustRevisionReady || cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision)
+            throw new InventoryChangedException();
+    }
+    private CollectionRow collectionRow(String resource,Object model,int offset) throws Exception {
+        if(model==null)throw new IOException("Missing native collection model");
+        long persistent=((Number)call(model,"getPersistentId")).longValue();
+        if(persistent==0)throw new IOException("Missing native collection identity");
+        int contentType=((Number)call(model,"getContentType")).intValue();
+        String name=model.getClass().getName();
+        boolean album=resource.equals("albums");
+        boolean supported=name.equals("com.apple.android.music.model."+(album?"AlbumCollectionItem":"ArtistCollectionItem"))
+            && (album?contentType==3:contentType==6||contentType==33);
+        String catalog=text(call(model,"getId")),cloud=text(call(model,"getCloudId"));
+        String title=text(call(model,"getTitle")),artist=album?text(call(model,"getArtistName")):"";
+        boolean malformed=(!catalog.isEmpty() && !ContentLanguageSourcePolicy.resourceId(resource,catalog))
+            || (!cloud.isEmpty() && !ContentLanguageSourcePolicy.libraryId(cloud)) || title.isEmpty()
+            || title.length()>4096 || artist.length()>4096;
+        if(catalog.length()>128)catalog="";if(cloud.length()>192)cloud="";
+        if(title.length()>4096)title="";if(artist.length()>4096)artist="";
+        int media=album?((Number)call(model,"getAlbumMediaType")).intValue():0;
+        return new CollectionRow(resource,persistent,offset,catalog,cloud,title,artist,contentType,media,malformed,supported,
+            Boolean.TRUE.equals(call(model,"isDownloaded")));
+    }
+
+    /** Same query object and range contract, distinct audited host operations. */
+    private CollectionPage readNativeCollections(String resource,boolean downloadsOnly,String cursor,int limit) throws Exception {
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        Profile p=requireProfile();ContentLanguageSourcePolicy.Cursor position=new ContentLanguageSourcePolicy.Cursor(cursor);
+        Object query=nativeQuery(p,downloadsOnly,position.offset,limit),results=null;
+        try {
+            String method=resource.equals("albums")?p.albumInventoryMethod:p.artistInventoryMethod;
+            Object single=call(readyNativeLibrary(),method,new Class<?>[]{type(p.query+".g")},query);
+            results=awaitLibrary(single,p,policy);checkCurrent(account,generation,policy);
+            if(results==null)throw new IOException("Empty native collection response");
+            List<CollectionRow> rows=new ArrayList<>();int count,cloud,downloads;
+            synchronized(results) {
+                if(Boolean.TRUE.equals(call(results,"g")))throw new InventoryChangedException();
+                count=((Number)call(results,"getItemCount")).intValue();
+                cloud=((Number)call(results,"l")).intValue();downloads=((Number)call(results,"k")).intValue();
+                if(count<0 || count>limit || !position.matches(cloud,downloads))throw new InventoryChangedException();
+                verifyNativeResult(results,count,cloud,downloads);
+                Set<Long> ids=new HashSet<>();
+                for(int i=0;i<count;i++) {
+                    CollectionRow row=collectionRow(resource,call(results,"getItemAtIndex",new Class<?>[]{int.class},i),position.offset+i);
+                    if(!ids.add(row.persistent))throw new InventoryChangedException();rows.add(row);
+                }
+                verifyNativeResult(results,count,cloud,downloads);
+            }
+            checkCurrent(account,generation,policy);
+            boolean complete=count<limit;
+            ContentLanguageTrace.event("CONTENT_INVENTORY_PAGE","source","native_collection_index","type",resource,
+                "scope",downloadsOnly?"downloads":"library","offset",Integer.toString(position.offset),
+                "count",Integer.toString(count),"limit",Integer.toString(limit),"complete",Boolean.toString(complete));
+            return new CollectionPage(rows,complete?"":ContentLanguageSourcePolicy.Cursor.next(position.offset+count,cloud,downloads),complete);
+        } finally {if(results!=null)try{call(results,"release");}catch(Exception ignored){}}
+    }
+
+    /** Stores bounded scalar evidence and offsets; never retains host models. */
+    private CollectionIndex ensureCollectionIndex(String resource) throws Exception {
+        ensureNativeTrust(accountNamespace());CollectionIndex known=collectionIndices.get(resource);if(known!=null)return known;
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        CollectionIndex index=new CollectionIndex();String cursor="";
+        do {
+            CollectionPage page=readNativeCollections(resource,false,cursor,ContentLanguageCache.PAGE_SIZE);
+            for(CollectionRow row:page.rows)index.add(row);cursor=page.next;
+        }while(!cursor.isEmpty());
+        checkCurrent(account,generation,policy);collectionIndices.put(resource,index);return index;
+    }
+    /** Create the native filter while the rechecked real DTO's result is live.
+     * No host model or result-borrowed pointer escapes this method. */
+    private Object openCollectionFilter(CollectionRow expected) throws Exception {
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        Profile p=requireProfile();Object query=nativeQuery(p,false,expected.offset,1),results=null,filter=null;boolean delivered=false;
+        try {
+            String method=expected.type.equals("albums")?p.albumInventoryMethod:p.artistInventoryMethod;
+            results=awaitLibrary(call(readyNativeLibrary(),method,new Class<?>[]{type(p.query+".g")},query),p,policy);
+            checkCurrent(account,generation,policy);
+            if(results==null)throw new IOException("Missing native collection reread");
+            synchronized(results) {
+                if(Boolean.TRUE.equals(call(results,"g")))throw new InventoryChangedException();
+                int count=((Number)call(results,"getItemCount")).intValue();
+                int cloud=((Number)call(results,"l")).intValue(),downloads=((Number)call(results,"k")).intValue();
+                verifyNativeResult(results,count,cloud,downloads);
+                if(count!=1)throw new InventoryChangedException();
+                Object model=call(results,"getItemAtIndex",new Class<?>[]{int.class},0);
+                CollectionRow actual=collectionRow(expected.type,model,expected.offset);
+                if(!expected.same(actual) || !actual.supported)throw new InventoryChangedException();
+                Class<?> filterType=type(p.collectionFilter),view=type("com.apple.android.music.model.CollectionItemView");
+                Method factory=filterType.getMethod("a",view);
+                if(!Modifier.isStatic(factory.getModifiers()) || factory.getReturnType()!=filterType)throw new HostBoundaryUnavailableException();
+                filter=factory.invoke(null,model);
+                if(filter==null)throw new HostBoundaryUnavailableException();
+                verifyNativeResult(results,count,cloud,downloads);
+            }
+            checkCurrent(account,generation,policy);delivered=true;return filter;
+        } finally {
+            if(results!=null)try{call(results,"release");}catch(Exception ignored){}
+            if(!delivered && filter!=null)call(filter,"d");
+        }
+    }
+
+    private ContentLanguageCache.Item nativeMember(Object results,int index) throws Exception {
+        Object song=call(results,"getItemAtIndex",new Class<?>[]{int.class},index);
+        if(song==null)throw new IOException("Missing native collection member");
+        long persistent=((Number)call(song,"getPersistentId")).longValue();
+        if(persistent==0)throw new IOException("Missing native member identity");
+        boolean supported=song.getClass().getName().equals("com.apple.android.music.model.Song")
+            && ((Number)call(song,"getContentType")).intValue()==1;
+        String catalog=supported?text(call(song,"getSubscriptionStoreId")):"";
+        if(!ContentLanguageSourcePolicy.catalogId(catalog))catalog="";
+        boolean preserve=!supported || Boolean.TRUE.equals(call(song,"hasCustomLyrics"))
+            || Boolean.TRUE.equals(call(song,"isArtistUploadedContent")) || !explicitSubscription(results,index,persistent,catalog);
+        return new ContentLanguageCache.Item("library:"+persistent,catalog,"",Boolean.TRUE.equals(call(song,"isDownloaded")),preserve,
+            text(call(song,"getTitle")),supported?text(call(song,"getArtistName")):"",supported?text(call(song,"getCollectionName")):"");
+    }
+
+    /**
+     * The host factory preserves Album/AlbumArtist/Artist role and PID semantics.
+     * The filter remains alive through each asynchronous native operation.
+     */
+    private CollectionAudit auditCollection(CollectionRow supplied,String catalog) throws Exception {
+        String key=collectionKey(supplied.type,supplied.persistent);
+        CollectionAudit old=collectionAudits.get(key);
+        if(old!=null && old.row.same(supplied) && old.catalog.equals(catalog))return old;
+        if(!supplied.supported) {
+            ContentLanguageTrace.event("CONTENT_INVENTORY_VALIDATION","source","native_collection_members","type",supplied.type,
+                "complete","false","identity_match","false","preserved","true","reason","unsupported_collection_model");
+            return new CollectionAudit(supplied,catalog,false,false,0);
+        }
+        CollectionRow row=supplied;
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        Profile p=requireProfile();Class<?> filterType=type(p.collectionFilter);
+        ContentLanguageCollectionProof.Context context=new ContentLanguageCollectionProof.Context(account,UUID.randomUUID().toString(),nativeCloudRevision,nativeDownloadRevision);
+        ContentLanguageCollectionProof proof=new ContentLanguageCollectionProof(context);
+        ContentLanguageCollectionProof.Kind kind=row.type.equals("albums")?ContentLanguageCollectionProof.Kind.ALBUM:ContentLanguageCollectionProof.Kind.ARTIST;
+        Set<Long> members=new HashSet<>();String cursor="";boolean anyDownload=false;
+        do {
+            ContentLanguageSourcePolicy.Cursor position=new ContentLanguageSourcePolicy.Cursor(cursor);
+            Object filter=openCollectionFilter(row),results=null;boolean deferFilter=false;
+            if(filter==null)throw new HostBoundaryUnavailableException();
+            try {
+                checkCurrent(account,generation,policy);
+                Object query=nativeQuery(p,false,position.offset,ContentLanguageCache.PAGE_SIZE);
+                String method=row.type.equals("albums")?p.albumMembersMethod:p.artistMembersMethod;
+                Object single=call(readyNativeLibrary(),method,new Class<?>[]{filterType,type(p.query+".g")},filter,query);
+                try {results=awaitLibrary(single,p,policy);}
+                catch(CancellationException|TimeoutException|InterruptedException unfinished){deferFilter=true;throw unfinished;}
+                checkCurrent(account,generation,policy);
+                if(results==null)throw new IOException("Empty native membership response");
+                int count,cloud,downloads;
+                synchronized(results) {
+                    if(Boolean.TRUE.equals(call(results,"g")))throw new InventoryChangedException();
+                    count=((Number)call(results,"getItemCount")).intValue();
+                    cloud=((Number)call(results,"l")).intValue();downloads=((Number)call(results,"k")).intValue();
+                    if(count<0 || count>ContentLanguageCache.PAGE_SIZE || !position.matches(cloud,downloads))throw new InventoryChangedException();
+                    verifyNativeResult(results,count,cloud,downloads);
+                    for(int i=0;i<count;i++) {
+                        ContentLanguageCache.Item item=nativeMember(results,i);
+                        long member=Long.parseLong(item.sourceId.substring("library:".length()));
+                        if(!members.add(member))throw new InventoryChangedException();
+                        if(members.size()>100000)throw new ContentLanguageInventoryIndex.LimitException();
+                        ContentLanguageCache.Item global=visibleNativeProof.get(proofKey("songs",item.sourceId));
+                        boolean trusted=global!=null && global.catalogId.equals(item.catalogId)
+                            && ContentLanguageSourcePolicy.baselineMatches(item.originalTitle,item.originalArtist,item.originalAlbum,
+                                global.originalTitle,global.originalArtist,global.originalAlbum);
+                        boolean protectedMember=item.preserveOriginal || !trusted || global.preserveOriginal;
+                        // Only the exhausted local download query authorizes offline
+                        // membership; collection flags and unfiltered Song flags do not.
+                        boolean downloaded=global!=null && nativeDownloadedMembers.contains(member);anyDownload|=downloaded;
+                        ContentLanguageCollectionProof.Member evidence=new ContentLanguageCollectionProof.Member(kind,member,row.persistent,catalog,
+                            protectedMember?ContentLanguageCollectionProof.Origin.UNKNOWN:ContentLanguageCollectionProof.Origin.EXPLICIT_SUBSCRIPTION,
+                            protectedMember,downloaded);
+                        proof.add(context,ContentLanguageCollectionProof.Scan.LIBRARY,evidence);
+                        // The complete global native download index supplies this
+                        // intersection; the member query always includes all siblings.
+                        if(downloaded)proof.add(context,ContentLanguageCollectionProof.Scan.DOWNLOADS,evidence);
+                    }
+                    verifyNativeResult(results,count,cloud,downloads);
+                }
+                checkCurrent(account,generation,policy);
+                cursor=count<ContentLanguageCache.PAGE_SIZE?"":ContentLanguageSourcePolicy.Cursor.next(position.offset+count,cloud,downloads);
+                ContentLanguageTrace.event("CONTENT_INVENTORY_PAGE","source","native_collection_members","type",row.type,
+                    "resource",ContentLanguageTrace.ref("resource",row.type+":"+catalog),"model",ContentLanguageTrace.ref("model",row.type+":library:"+row.persistent),
+                    "offset",Integer.toString(position.offset),
+                    "count",Integer.toString(count),"total",Integer.toString(members.size()),"complete",Boolean.toString(cursor.isEmpty()));
+            } finally {
+                if(results!=null)try{call(results,"release");}catch(Exception ignored){}
+                // On cancellation the host operation may still retain the filter;
+                // let its own finalizer release it after those references disappear.
+                if(!deferFilter)call(filter,"d");
+            }
+        }while(!cursor.isEmpty());
+        proof.complete(context,ContentLanguageCollectionProof.Scan.LIBRARY);
+        if(!nativeLibraryComplete || !nativeDownloadsComplete)throw new InventoryChangedException();
+        proof.complete(context,ContentLanguageCollectionProof.Scan.DOWNLOADS);
+        ContentLanguageCollectionProof.Proof result=proof.lookup(context,kind,row.persistent);
+        checkCurrent(account,generation,policy);
+        CollectionAudit audit=new CollectionAudit(row,catalog,!row.malformed && ContentLanguageSourcePolicy.resourceId(row.type,catalog)
+            && result!=null && result.qualified,anyDownload,members.size());
+        if(collectionAudits.size()>=100000 && !collectionAudits.containsKey(key))throw new ContentLanguageInventoryIndex.LimitException();
+        collectionAudits.put(key,audit);
+        ContentLanguageTrace.event("CONTENT_INVENTORY_VALIDATION","source","native_collection_members","type",row.type,
+            "resource",ContentLanguageTrace.ref("resource",row.type+":"+catalog),"model",ContentLanguageTrace.ref("model",row.type+":library:"+row.persistent),
+            "count",Integer.toString(members.size()),
+            "complete","true","identity_match",Boolean.toString(audit.qualified),"preserved",Boolean.toString(!audit.qualified),
+            "reason",audit.qualified?"explicit_members_verified":"member_or_empty_protected");
+        return audit;
+    }
+
+    private CollectionAssociation association(JSONObject entity,String resource,String expectedId) throws Exception {
+        if(entity==null || !("library-"+resource).equals(jsonString(entity,"type")) || !expectedId.equals(jsonString(entity,"id")))
+            throw new IdentityMismatchException();
+        JSONObject attrs=entity.optJSONObject("attributes");String catalog=catalogAssociation(entity,resource);
+        String title=attrs==null?"":jsonString(attrs,"name"),artist=resource.equals("albums")&&attrs!=null?jsonString(attrs,"artistName"):"";
+        boolean valid=ContentLanguageSourcePolicy.resourceId(resource,catalog) && !title.isEmpty() && title.length()<=4096 && artist.length()<=4096;
+        return new CollectionAssociation(catalog,title.length()>4096?"":title,artist.length()>4096?"":artist,valid);
+    }
+    private void rememberAssociation(String resource,String id,CollectionAssociation value) throws Exception {
+        String key=proofKey(resource,id);CollectionAssociation old=collectionAssociations.get(key);
+        if(collectionAssociations.size()>=100000 && old==null)throw new ContentLanguageInventoryIndex.LimitException();
+        if(old!=null && (!old.catalog.equals(value.catalog)||!old.title.equals(value.title)||!old.artist.equals(value.artist)))
+            value=new CollectionAssociation("","","",false);
+        long bytes=collectionAssociationBytes-(old==null?0:old.bytes(key))+value.bytes(key);
+        if(bytes>32L*1024*1024)throw new ContentLanguageInventoryIndex.LimitException();
+        collectionAssociations.put(key,value);collectionAssociationBytes=bytes;
+    }
+    private CollectionAssociation readAssociation(CollectionRow row) throws Exception {
+        if(row.cloud.isEmpty() || !ContentLanguageSourcePolicy.libraryId(row.cloud))return null;
+        String key=proofKey(row.type,row.cloud);CollectionAssociation cached=collectionAssociations.get(key);
+        if(cached!=null){traceAssociation(row,cached,true);return cached;}
+        String path="/v1/me/library/"+row.type+"/"+row.cloud+"?limit=1&include=catalog";
+        CollectionAssociation value;
+        try {
+            JSONObject response=new JSONObject(readAuthorizedJson(path,2*1024*1024));checkJsonErrors(response);
+            JSONArray data=response.optJSONArray("data");
+            if(data==null || data.length()!=1 || !jsonString(response,"next").isEmpty())throw new IdentityMismatchException();
+            value=association(data.getJSONObject(0),row.type,row.cloud);
+        }catch(ContentMissingException absent){value=new CollectionAssociation("","","",false);}
+        rememberAssociation(row.type,row.cloud,value);traceAssociation(row,value,false);return value;
+    }
+    private static void traceAssociation(CollectionRow row,CollectionAssociation value,boolean cached) {
+        ContentLanguageTrace.event("CONTENT_INVENTORY_VALIDATION","source","native_collection_catalog","type",row.type,
+            "model",ContentLanguageTrace.ref("model",row.type+":library:"+row.persistent),"cache_hit",Boolean.toString(cached),
+            "identity_match",Boolean.toString(value.valid),"reason",value.valid?"official_catalog_association":"missing_or_ambiguous_association");
+    }
+    private static String collectionCatalog(CollectionRow row,CollectionAssociation association) {
+        if(row.malformed || (association!=null && !association.valid))return "";
+        if(association!=null && !association.catalog.isEmpty() && !row.catalog.isEmpty() && !association.catalog.equals(row.catalog))return "";
+        return row.catalog.isEmpty()?(association!=null && association.valid?association.catalog:""):row.catalog;
+    }
+    private CollectionAudit remoteCollection(String resource,String cloud,String catalog,String title,String artist) throws Exception {
+        CollectionIndex index=ensureCollectionIndex(resource);CollectionRow row=index.byCloud.get(cloud);
+        if(row==null)return null;
+        CollectionAssociation value=collectionAssociations.get(proofKey(resource,cloud));
+        String resolved=collectionCatalog(row,value);
+        if(!resolved.equals(catalog) || value==null || !value.matches(row,resolved)
+                || !ContentLanguageSourcePolicy.baselineMatches(title,artist,"",row.title,row.artist,""))return null;
+        CollectionAudit audit=auditCollection(row,resolved);
+        ContentLanguageCache.Item nativeItem=audit.nativeItem();rememberVisibleProof(nativeItem.sourceId,nativeItem);
+        ContentLanguageCache.Item cloudItem=row.item("cloud:"+cloud,resolved,!audit.qualified,audit.downloaded);
+        rememberVisibleProof(cloudItem.sourceId,cloudItem);return audit;
+    }
+
+    private ContentLanguageCache.Page scanNativeCollections(String resource,boolean downloadsOnly,String cursor,int limit) throws Exception {
+        String account=accountNamespace();ensureNativeTrust(account);
+        ContentLanguageSourcePolicy.CollectionCursor state=new ContentLanguageSourcePolicy.CollectionCursor(cursor);
+        ContentLanguageInventorySnapshot snapshots=new ContentLanguageInventorySnapshot(inventoryRoot);
+        if(!state.snapshotCursor.isEmpty())return collectionSnapshotPage(account,resource,state,snapshots,limit);
+        long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        // A collection's Downloaded filter may mean "all tracks downloaded".
+        // Exhaust the complete native collection index and intersect real member
+        // PIDs with the completed local downloaded-Song index instead.
+        CollectionPage page=readNativeCollections(resource,false,state.nativeCursor,Math.max(1,limit/2));
+        List<ContentLanguageCache.Item> items=new ArrayList<>();int skipped=0;
+        CollectionIndex index=ensureCollectionIndex(resource);
+        for(CollectionRow row:page.rows) {
+            CollectionRow authoritative=index.byPersistent.get(row.persistent);
+            if(authoritative==null || !authoritative.same(row))throw new InventoryChangedException();
+            if(downloadsOnly) {
+                // The preliminary proof publishes no alias. Missing native catalog
+                // may be resolved only after a real download intersection is found.
+                CollectionAudit membership=auditCollection(row,row.malformed?"":row.catalog);
+                if(!membership.downloaded){skipped++;continue;}
+            }
+            CollectionAssociation link=readAssociation(row);
+            String catalog=collectionCatalog(row,link);CollectionAudit audit=auditCollection(row,catalog);
+            boolean pin=audit.downloaded;
+            ContentLanguageCache.Item nativeItem=row.item("library:"+row.persistent,catalog,!audit.qualified,pin);
+            items.add(nativeItem);rememberVisibleProof(nativeItem.sourceId,nativeItem);
+            if(!row.cloud.isEmpty() && ContentLanguageSourcePolicy.libraryId(row.cloud)) {
+                boolean allowed=index.byCloud.get(row.cloud)==authoritative && link!=null && link.matches(row,catalog) && audit.qualified;
+                ContentLanguageCache.Item cloud=row.item("cloud:"+row.cloud,catalog,!allowed,pin);
+                items.add(cloud);rememberVisibleProof(cloud.sourceId,cloud);
+            }
+        }
+        checkCurrent(account,generation,policy);
+        ContentLanguageTrace.event("CONTENT_INVENTORY_VALIDATION","source","native_collection_selection","type",resource,
+            "scope",downloadsOnly?"downloads":"library","count",Integer.toString(items.size()),"total",Integer.toString(page.rows.size()),
+            "rejected",Integer.toString(skipped),"reason",downloadsOnly?"download_member_intersection":"full_native_collections");
+        String snapshot=snapshots.save(account,items);boolean published=false;
+        try {
+            checkCurrent(account,generation,policy);
+            ContentLanguageSourcePolicy.CollectionCursor staged=new ContentLanguageSourcePolicy.CollectionCursor(
+                ContentLanguageSourcePolicy.CollectionCursor.snapshot(page.next,snapshot,page.complete));
+            ContentLanguageCache.Page result=collectionSnapshotPage(account,resource,staged,snapshots,limit);published=true;return result;
+        }finally{if(!published)snapshots.discardUnpublished(account,snapshot);}
+    }
+    private ContentLanguageCache.Page collectionSnapshotPage(String account,String resource,ContentLanguageSourcePolicy.CollectionCursor state,
+            ContentLanguageInventorySnapshot snapshots,int limit) throws Exception {
+        long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        ContentLanguageCache.Page slice=snapshots.read(account,state.snapshotCursor,limit);
+        for(ContentLanguageCache.Item item:slice.items)
+            if(!resource.equals(item.resourceType) || !(item.sourceId.startsWith("library:")||item.sourceId.startsWith("cloud:")))
+                throw new InventoryChangedException();
+        checkCurrent(account,generation,policy);
+        boolean complete=slice.complete&&state.lastNativePage;
+        String next=complete?"":slice.complete?ContentLanguageSourcePolicy.CollectionCursor.nativePage(state.nativeCursor)
+            :ContentLanguageSourcePolicy.CollectionCursor.snapshot(state.nativeCursor,slice.nextCursor,state.lastNativePage);
+        return new ContentLanguageCache.Page(slice.items,next,complete);
+    }
+
     private static final class NativeTrust {
         final String catalog,title,artist,album;final boolean preserve,downloaded;
         NativeTrust(){catalog=title=artist=album="";preserve=true;downloaded=false;}
@@ -660,7 +1117,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         try {
             // The version-specific entry schedules the genuine read on the host executor.
             Object single=call(library,p.inventoryMethod,new Class<?>[]{type(p.query+".g")},query);
-            results=awaitLibrary(single,p);
+            results=awaitLibrary(single,p,policy);
             checkCurrent(expectedAccount,generation,policy);
             if(results==null) throw new IOException("Empty inventory response");
             int count,cloud,downloads;
@@ -691,6 +1148,11 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                     ContentLanguageCache.Item item=new ContentLanguageCache.Item("library:"+persistent,catalog,"",downloaded,preserve,
                         text(call(song,"getTitle")),supportedSong?text(call(song,"getArtistName")):"",supportedSong?text(call(song,"getCollectionName")):"");
                     items.add(item);
+                    if("downloads".equals(scope)) {
+                        if(nativeDownloadedMembers.size()>=100000 && !nativeDownloadedMembers.contains(persistent))
+                            throw new ContentLanguageInventoryIndex.LimitException();
+                        nativeDownloadedMembers.add(persistent);
+                    }
                     rememberVisibleProof(item.sourceId,item);
                     ContentLanguageTrace.event("CONTENT_INVENTORY_ITEM","source","native_index","resource",traceResource(item),"type",item.resourceType,
                         "downloaded",Boolean.toString(downloaded),"preserved",Boolean.toString(preserve),"identity_match",Boolean.toString(!catalog.isEmpty()),
@@ -1018,7 +1480,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         return value;
     }
 
-    private Object awaitLibrary(Object single,Profile p) throws Exception {
+    private Object awaitLibrary(Object single,Profile p,long policy) throws Exception {
         Class<?> consumer=type(p.consumer);
         consumer.getMethod("accept",Object.class);
         CountDownLatch completed=new CountDownLatch(1);
@@ -1044,7 +1506,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         Object subscription=call(single,"k",new Class<?>[]{consumer,consumer},success,failed);
         boolean delivered=false;
         try {
-            awaitCompletion(completed,ContentLanguageRuntime.sourceGeneration());
+            awaitCompletion(completed,policy);
             if(error.get()!=null) throw cleanFailure(error.get());
             delivered=true; return answer.get();
         } finally {

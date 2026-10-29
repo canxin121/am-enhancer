@@ -1,0 +1,211 @@
+{
+  "schema": 1,
+  "scope": "Static DEX facts only; no runtime coverage assertion",
+  "extraction": "Methods sections only; avoids same-named-field selection",
+  "hosts": [
+    {
+      "version": "6.5.3",
+      "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+      "dex": "classes.dex",
+      "methods": [
+        {
+          "owner": "LG5/d;",
+          "name": "a",
+          "descriptor": "(Lcom/apple/android/music/model/CollectionItemView;)LG5/d;",
+          "access": "0x0009 (PUBLIC STATIC)",
+          "dexMethodBodySha256": "e9a6e0a11a566bf8853fb63f2912c6e6939374595258a1e70b914d26d81b1d3c"
+        },
+        {
+          "owner": "LG5/d;",
+          "name": "d",
+          "descriptor": "()V",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "8ae766e38a1b5a68253a733230611988b900f765ca61c5725c1ec131e1c70745"
+        },
+        {
+          "owner": "LG5/d;",
+          "name": "finalize",
+          "descriptor": "()V",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "f3edb2c413c9b09665b3726244a368dd35dff37847212f744b7f578ad94f03b8"
+        },
+        {
+          "owner": "LH5/h;",
+          "name": "k",
+          "descriptor": "()Ljava/util/List;",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "a750f384ea7ecd1523159c69b91c58acef9fbee237d6cc19e1168f3878304905"
+        },
+        {
+          "owner": "LH5/h;",
+          "name": "l",
+          "descriptor": "(Ljava/util/List;)V",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "689125b2223f57efe1a9aa35d3e9faf6cebe99dede0e97f6e1a55c8797953788"
+        },
+        {
+          "owner": "Lcom/apple/android/medialibrary/library/a;",
+          "name": "B",
+          "descriptor": "(LH5/g;)LZf/o;",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "67362e90a690a7ee1539af036f6dff291e6a072226347800ed7793d641255faa"
+        },
+        {
+          "owner": "Lcom/apple/android/medialibrary/library/a;",
+          "name": "E",
+          "descriptor": "(LG5/d;LH5/g;)LZf/o;",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "95666be26e8ccf29ddf08c82c80e5a10cb39dac63783cff7b58021b7637486ab"
+        },
+        {
+          "owner": "Lcom/apple/android/medialibrary/library/a;",
+          "name": "L",
+          "descriptor": "(LH5/g;)LZf/o;",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "3a21a9f5c469e96c500ec0718bf11c6fb6e1da33001ad08e04102b054aeb7912"
+        },
+        {
+          "owner": "Lcom/apple/android/medialibrary/library/a;",
+          "name": "z",
+          "descriptor": "(LG5/d;LH5/g;)LZf/o;",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "806db16d3beff3c3669c12e3af5c9f59e5027b4801cc01ac6bcb9e7374aed9b4"
+        },
+        {
+          "owner": "Lz5/e;",
+          "name": "x",
+          "descriptor": "(Lcom/apple/android/medialibrary/javanative/medialibrary/library/SVMediaLibrary$SVMediaLibraryPtr;LH5/g;Ly5/a;LA5/h;LA5/l;)Lng/j;",
+          "access": "0x0009 (PUBLIC STATIC)",
+          "dexMethodBodySha256": "cfa5df7346f086f6c512aa4cfe47837d93e4a71b378724c60562e6c9dff434ff"
+        },
+        {
+          "owner": "Lz5/e;",
+          "name": "w",
+          "descriptor": "(LZf/q;)V",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "6b667a29639c0cb1a46b4d0be821b3c89c6839ef938e8ddfb543e45b2916b167"
+        }
+      ],
+      "missingMethods": [],
+      "emissionOffsets": {
+        "errorCall": "03d6",
+        "errorReturn": "03d9",
+        "successCall": "03e3",
+        "successReturn": "03e6"
+      },
+      "nativeMemberQueryOffsets": {
+        "album": "02f0",
+        "artist": "02bb"
+      }
+    },
+    {
+      "version": "6.5.2",
+      "apkSha256": "a05a36a5678015fd49d8c73aed2087e7a2f8f3232376733a2cf2f82623895736",
+      "dex": "classes.dex",
+      "methods": [
+        {
+          "owner": "LF5/d;",
+          "name": "a",
+          "descriptor": "(Lcom/apple/android/music/model/CollectionItemView;)LF5/d;",
+          "access": "0x0009 (PUBLIC STATIC)",
+          "dexMethodBodySha256": "eaff674a97e90ceed6f3023da0cf7584f9f4e0bbd911ec1386e6faf5934eb131"
+        },
+        {
+          "owner": "LF5/d;",
+          "name": "d",
+          "descriptor": "()V",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "f866b9593c8e8a5c1b6e2032e2334476b8455109ad1cdddabe57eacda58e20b5"
+        },
+        {
+          "owner": "LF5/d;",
+          "name": "finalize",
+          "descriptor": "()V",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "05a2c03e3e6f0186f12ab5fc2fcb55ed934b6ff511108f9e4935c859ad06c998"
+        },
+        {
+          "owner": "LG5/h;",
+          "name": "k",
+          "descriptor": "()Ljava/util/List;",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "c5566cd194b72bf5f1907bf6af9c45c6b00d7550512b3312b641670e0ca13f38"
+        },
+        {
+          "owner": "LG5/h;",
+          "name": "l",
+          "descriptor": "(Ljava/util/List;)V",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "5d4f8c655278e0fa4a6eee1b9c4e3e4ba8a9649c417bf60a44128e375b51b561"
+        },
+        {
+          "owner": "Lcom/apple/android/medialibrary/library/a;",
+          "name": "D",
+          "descriptor": "(LF5/d;LG5/g;)LSf/o;",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "e064b48b6a8e949ec976c19894ad9dad0653d9f36ab4f9cee268bf18c7e9dc41"
+        },
+        {
+          "owner": "Lcom/apple/android/medialibrary/library/a;",
+          "name": "n",
+          "descriptor": "(LG5/g;)LSf/o;",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "14a6415ba450f87af4aede61a4f19cb17ae50a625ff916d6b476d4cce1069c90"
+        },
+        {
+          "owner": "Lcom/apple/android/medialibrary/library/a;",
+          "name": "s",
+          "descriptor": "(LF5/d;LG5/g;)LSf/o;",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "69b0c0f7c941efcc93a668ee22e8bd12e41de01cd2ac809bd40fcfa79fde729d"
+        },
+        {
+          "owner": "Lcom/apple/android/medialibrary/library/a;",
+          "name": "y",
+          "descriptor": "(LG5/g;)LSf/o;",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "610d4ec10deb79d15216ce514ff378d715bf43bb5d053977f188766d0421cdd4"
+        },
+        {
+          "owner": "Ly5/e;",
+          "name": "x",
+          "descriptor": "(Lcom/apple/android/medialibrary/javanative/medialibrary/library/SVMediaLibrary$SVMediaLibraryPtr;LG5/g;LRe/Y;Lz5/g;LRe/Y;)Lgg/j;",
+          "access": "0x0009 (PUBLIC STATIC)",
+          "dexMethodBodySha256": "77e581eb2be8864fbd2842f30c94e70d2160c2ae142ab43f7ef3bae4b1cd42ec"
+        },
+        {
+          "owner": "Ly5/e;",
+          "name": "w",
+          "descriptor": "(LSf/q;)V",
+          "access": "0x0011 (PUBLIC FINAL)",
+          "dexMethodBodySha256": "1638be9aa987c0bd5483070183737769d2dbdc9de9d1a719c2b2d4dad9d89cc3"
+        }
+      ],
+      "missingMethods": [],
+      "emissionOffsets": {
+        "errorCall": "03d6",
+        "errorReturn": "03d9",
+        "successCall": "03e3",
+        "successReturn": "03e6"
+      },
+      "nativeMemberQueryOffsets": {
+        "album": "02f0",
+        "artist": "02bb"
+      }
+    }
+  ],
+  "ownershipFacts": [
+    "Filter factory reads CollectionItemView contentType and persistentId and creates a separate PID filter.",
+    "Filter d() releases its non-null SVItemInfoNativePtr and nulls the field; finalize() calls d().",
+    "Query h.l(List) constructs a LinkedList retaining the same filter objects; h.k() clones the list, not the filters.",
+    "Operation e.x retains the query in field g; asynchronous w obtains the filter from the query and uses it for native member queries and collection metadata.",
+    "w emits its error or completed result only after native use; both emission paths return without further filter access.",
+    "A module cancellation or timeout is not proof that host asynchronous native use has ended. Keep filter ownership with host references until native completion; never immediately deallocate a pending filter.",
+    "Module source constructs a filter while the actual collection results wrapper is locked and alive, then keeps only copied scalars and the independent filter."
+  ],
+  "limitations": [
+    "Only the supplied 6.5.2 and 6.5.3 APKs were audited.",
+    "The audit does not prove an LSPosed hook is installed, a real collection inventory is complete, or a displayed field uses the cache.",
+    "Native collection downloaded filters are not relied upon; downloaded coverage is derived from completed downloaded-song PID inventory and complete collection membership."
+  ]
+}

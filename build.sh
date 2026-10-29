@@ -50,6 +50,8 @@ javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/Conte
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageAdbDiagnosticsTests
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageSourcePolicy.java tests/ContentLanguageSourcePolicyTests.java
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageSourcePolicyTests
+javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageCollectionProof.java tests/ContentLanguageCollectionProofTests.java
+java -cp build/test-java cn.cxits.amenhancer.ContentLanguageCollectionProofTests
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageSelection.java tests/ContentLanguageSelectionTests.java
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageSelectionTests
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageMetadataProvenance.java tests/ContentLanguageMetadataProvenanceTests.java

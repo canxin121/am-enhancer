@@ -136,17 +136,57 @@ final class ContentLanguageSourcePolicy {
         }
     }
 
+    /** Native collection pages may emit both PID and cloud memberships. Their
+     * module-owned snapshot tail must survive a one-item page or cold restart. */
+    static final class CollectionCursor {
+        final String nativeCursor,snapshotCursor;
+        final boolean lastNativePage;
+        CollectionCursor(String value) {
+            if(value==null || value.isEmpty()){nativeCursor=snapshotCursor="";lastNativePage=false;return;}
+            if(value.length()>2048)throw new IllegalArgumentException("Oversized collection cursor");
+            String[] parts=value.split(":",-1);
+            try {
+                if(parts.length==2 && parts[0].equals("c0")) {
+                    nativeCursor=unpack(parts[1]);snapshotCursor="";lastNativePage=false;
+                    if(nativeCursor.isEmpty())throw new IllegalArgumentException("Missing native collection cursor");
+                    new Cursor(nativeCursor);return;
+                }
+                if(parts.length==4 && parts[0].equals("c1") && (parts[1].equals("0")||parts[1].equals("1"))) {
+                    lastNativePage=parts[1].equals("1");nativeCursor=unpack(parts[2]);snapshotCursor=unpack(parts[3]);
+                    if(lastNativePage!=nativeCursor.isEmpty() || !snapshotCursor.matches("[a-f0-9-]{36}:[0-9]{1,6}"))
+                        throw new IllegalArgumentException("Invalid collection snapshot cursor");
+                    if(!nativeCursor.isEmpty())new Cursor(nativeCursor);
+                    return;
+                }
+            } catch(IllegalArgumentException invalid){throw new IllegalArgumentException("Invalid collection cursor");}
+            throw new IllegalArgumentException("Unknown collection cursor");
+        }
+        static String nativePage(String next) {
+            if(next==null || next.isEmpty())throw new IllegalArgumentException("Missing collection continuation");
+            new Cursor(next);return "c0:"+pack(next);
+        }
+        static String snapshot(String next,String snapshot,boolean last) {
+            String encoded="c1:"+(last?"1":"0")+":"+pack(next)+":"+pack(snapshot);
+            new CollectionCursor(encoded);return encoded;
+        }
+        private static String pack(String value){return Base64.getUrlEncoder().withoutPadding().encodeToString(value.getBytes(StandardCharsets.UTF_8));}
+        private static String unpack(String value){return new String(Base64.getUrlDecoder().decode(value),StandardCharsets.UTF_8);}
+    }
+
     static boolean requiresNetworkScan(String scope,String cursor) {
         Scope selected=scope(scope);ScanCursor page=new ScanCursor(cursor);
-        return selected.selected || "cloud".equals(scope) || ("library".equals(scope) && page.phase>=2);
+        return selected.selected || "cloud".equals(scope) || ("library".equals(scope) && page.phase>=2)
+            || ("downloads".equals(scope) && page.phase>=1);
     }
 
     /** The complete inventory retains its native revision even after pagination ends. */
     static ScanCursor completedNativeCursor(String scope,String cursor) {
         Scope selected=scope(scope);int terminal;
-        if("library".equals(scope))terminal=5;
-        else if("downloads".equals(scope))terminal=1;
-        else if("cloud".equals(scope))terminal=3;
+        // Collection inventory follows every pre-existing phase. A former
+        // terminal cursor cannot certify these newly required native sources.
+        if("library".equals(scope))terminal=7;
+        else if("downloads".equals(scope))terminal=3;
+        else if("cloud".equals(scope))terminal=5;
         else if(selected.selected && selected.library)terminal=selected.tracks()?2:1;
         else return null;
         ScanCursor checkpoint=new ScanCursor(cursor);

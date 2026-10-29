@@ -162,30 +162,33 @@ public final class ContentLanguageInventoryFixtureTests{
   fails(ContentLanguageHostSource.InventoryChangedException.class,()->nativeCheckpoint.invoke(checking,stale),"persisted native revision rejects mixed cold phases");
   ContentLanguageHostSource downloaded=new ContentLanguageHostSource(ContentLanguageInventoryFixtureTests.class.getClassLoader(),"fixture-salt",directory);
   Page completeDownloads=downloaded.scan("downloads","",100);
+  check(!completeDownloads.complete,"old download terminal is not complete before native collections");
+  while(!completeDownloads.complete)completeDownloads=downloaded.scan("downloads",completeDownloads.nextCursor,100);
+  final Page finishedDownloads=completeDownloads;
   check(completeDownloads.complete&&ContentLanguageSourcePolicy.completedNativeCursor("downloads",completeDownloads.nextCursor).nativeCloud==7,"completed native scan persists its revision proof instead of clearing cursor");
   ContentLanguageHostSource coldValidation=new ContentLanguageHostSource(ContentLanguageInventoryFixtureTests.class.getClassLoader(),"fixture-salt",directory);
   int networkReads=Server.requests+Server.typedRequests;ContentLanguageRequestHooks.observed=false;
   coldValidation.validateInventory("downloads",completeDownloads.nextCursor);ContentLanguageRequestHooks.observed=true;
   check(NativeInventory.lastLimit==1&&NativeInventory.lastOffset==0&&networkReads==Server.requests+Server.typedRequests,"cold complete inventory validates native range one without HTTP");
   NativeInventory.cloud=9;ContentLanguageHostSource changedNative=new ContentLanguageHostSource(ContentLanguageInventoryFixtureTests.class.getClassLoader(),"fixture-salt",directory);
-  fails(ContentLanguageHostSource.InventoryChangedException.class,()->changedNative.validateInventory("downloads",completeDownloads.nextCursor),"cold resume rejects changed native library generation");NativeInventory.cloud=7;
+  fails(ContentLanguageHostSource.InventoryChangedException.class,()->changedNative.validateInventory("downloads",finishedDownloads.nextCursor),"cold resume rejects changed native library generation");NativeInventory.cloud=7;
   NativeInventory.downloads=10;ContentLanguageHostSource changedDownloads=new ContentLanguageHostSource(ContentLanguageInventoryFixtureTests.class.getClassLoader(),"fixture-salt",directory);
-  fails(ContentLanguageHostSource.InventoryChangedException.class,()->changedDownloads.validateInventory("downloads",completeDownloads.nextCursor),"cold resume rejects changed download generation");NativeInventory.downloads=8;
+  fails(ContentLanguageHostSource.InventoryChangedException.class,()->changedDownloads.validateInventory("downloads",finishedDownloads.nextCursor),"cold resume rejects changed download generation");NativeInventory.downloads=8;
   int nativeReads=NativeInventory.reads;
   fails(ContentLanguageHostSource.InventoryChangedException.class,()->coldValidation.validateInventory("library",""),"missing legacy complete evidence demands a new full scan");
   check(nativeReads==NativeInventory.reads,"missing completion evidence fails before querying native library");
-  String completeCloud=ContentLanguageSourcePolicy.ScanCursor.nextNative(3,"",7,8);coldValidation.validateInventory("cloud",completeCloud);
+  String completeCloud=ContentLanguageSourcePolicy.ScanCursor.nextNative(5,"",7,8);coldValidation.validateInventory("cloud",completeCloud);
   check(networkReads==Server.requests+Server.typedRequests,"cloud inventory resume revalidates local authority without claiming a fresh cloud snapshot");
   NativeInventory.onRead=()->ContentLanguageRuntime.generation++;
-  fails(java.util.concurrent.CancellationException.class,()->coldValidation.validateInventory("downloads",completeDownloads.nextCursor),"late native validation cannot survive policy cancellation");
+  fails(java.util.concurrent.CancellationException.class,()->coldValidation.validateInventory("downloads",finishedDownloads.nextCursor),"late native validation cannot survive policy cancellation");
   raw("/v1/me/library/albums?limit=100&include=catalog",response(new JSONArray(),"",0));
   raw("/v1/me/library/artists?limit=100&include=catalog",response(new JSONArray(),"",0));
   ContentLanguageHostSource completeCloudScan=new ContentLanguageHostSource(ContentLanguageInventoryFixtureTests.class.getClassLoader(),"fixture-salt",directory);
-  Page cloudPage=completeCloudScan.scan("cloud","",100);cloudPage=completeCloudScan.scan("cloud",cloudPage.nextCursor,100);cloudPage=completeCloudScan.scan("cloud",cloudPage.nextCursor,100);
-  check(cloudPage.complete&&ContentLanguageSourcePolicy.completedNativeCursor("cloud",cloudPage.nextCursor).phase==3,"all cloud phases retain the final native authority revision");
+  Page cloudPage=completeCloudScan.scan("cloud","",100);for(int phaseIndex=1;phaseIndex<5;phaseIndex++)cloudPage=completeCloudScan.scan("cloud",cloudPage.nextCursor,100);
+  check(cloudPage.complete&&ContentLanguageSourcePolicy.completedNativeCursor("cloud",cloudPage.nextCursor).phase==5,"all cloud phases retain the final native authority revision");
   ContentLanguageHostSource completeLibraryScan=new ContentLanguageHostSource(ContentLanguageInventoryFixtureTests.class.getClassLoader(),"fixture-salt",directory);
-  Page libraryPage=completeLibraryScan.scan("library","",100);for(int phaseIndex=1;phaseIndex<5;phaseIndex++)libraryPage=completeLibraryScan.scan("library",libraryPage.nextCursor,100);
-  check(libraryPage.complete&&ContentLanguageSourcePolicy.completedNativeCursor("library",libraryPage.nextCursor).phase==5,"native downloads and cloud library phases retain one final completion proof");
+  Page libraryPage=completeLibraryScan.scan("library","",100);for(int phaseIndex=1;phaseIndex<7;phaseIndex++)libraryPage=completeLibraryScan.scan("library",libraryPage.nextCursor,100);
+  check(libraryPage.complete&&ContentLanguageSourcePolicy.completedNativeCursor("library",libraryPage.nextCursor).phase==7,"native downloads and cloud library phases retain one final completion proof");
   raw("/v1/me/library/songs/i.selected?limit=100&include=catalog",response(array(entity("library-songs","i.selected","Selected")),"",1));
   Page selectedLibrary=completeLibraryScan.scan("selected:library-songs:i.selected","",100);
   check(selectedLibrary.complete&&ContentLanguageSourcePolicy.completedNativeCursor("selected:library-songs:i.selected",selectedLibrary.nextCursor).phase==1,"selected library entity keeps its completed native revision");
@@ -255,11 +258,16 @@ public final class ServerException extends Exception{private final int status;
 '''
 fixtures["cn/cxits/amenhancer/ContentLanguageHttpFailureTests.java"] = Path("tests/ContentLanguageHttpFailureTests.java").read_text(encoding="utf-8")
 
+exec(compile(Path("tests/fixtures/content_native_collections.py").read_text(), "native_collection_contracts", "exec"))
+add_native_collection_fixtures(fixtures)
+fixtures["cn/cxits/amenhancer/ContentLanguageNativeCollectionsTests.java"] = Path("tests/ContentLanguageNativeCollectionsTests.java").read_text()
+
 files=[]
 for name,content in fixtures.items():
  path=src/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content,encoding='utf-8');files.append(str(path))
 production=Path('app/src/main/java/cn/cxits/amenhancer')
-names=['ContentLanguagePolicy','ContentLanguageCache','ContentLanguageSourcePolicy','ContentLanguageInventoryIndex','ContentLanguageInventorySnapshot','ContentLanguageHostSource']
+names=['ContentLanguagePolicy','ContentLanguageCache','ContentLanguageSourcePolicy','ContentLanguageInventoryIndex','ContentLanguageInventorySnapshot','ContentLanguageCollectionProof','ContentLanguageHostSource']
 subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),*[str(production/(n+'.java')) for n in names],*files],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageInventoryFixtureTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageHttpFailureTests',str(root/'http-failure-disk')],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageNativeCollectionsTests'],check=True)
