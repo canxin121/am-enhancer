@@ -327,20 +327,23 @@ final class ContentLanguageLyricsHooks {
             p.setResult(null);
             worker.execute(()->{
                 ContentLanguageLyricsCache.Guard current=()->token==epoch.get()&&namespace.equals(account)&&key.equals(selection.key())&&isCurrent(owner);
-                ContentLanguageLyricsNative.Parsed parsed=null;
+                ContentLanguageLyricsNative.Parsed parsed=null;String phase="LYRICS_CACHE_READ";
                 try{
                     ContentLanguageLyricsCache.Record record=store.read(ref,current);reads.incrementAndGet();check(current);
-                    parsed=parseRecord(record,queue);ContentLanguageLyricsNative.Choice choice=nativeApi.select(parsed.song,selection);check(current);
+                    loadTrace("CACHE_READ",owner,"READ");phase="LYRICS_CACHE_PARSE";
+                    parsed=parseRecord(record,queue);phase="LYRICS_CACHE_SELECT";
+                    ContentLanguageLyricsNative.Choice choice=nativeApi.select(parsed.song,selection);check(current);
+                    loadTrace("NATIVE_SELECTION",owner,"SELECTED");
                     final ContentLanguageLyricsNative.Parsed ready=parsed;parsed=null;
                     new Handler(Looper.getMainLooper()).post(()->publish(owner,ready,choice,current,original));
-                }catch(Exception failure){recordFailure(failure);fallback(owner,current,original);}
+                }catch(Exception failure){recordFailure(phase,failure);fallback(owner,current,original);}
                 finally{if(parsed!=null)parsed.close();}
             });
-        }catch(Throwable failure){fatal(failure);recordFailure(failure);}
+        }catch(Throwable failure){fatal(failure);recordFailure("LYRICS_LOAD",failure);}
     }
     private static void publish(Owner owner,ContentLanguageLyricsNative.Parsed parsed,ContentLanguageLyricsNative.Choice choice,
                                 ContentLanguageLyricsCache.Guard guard,Method original){
-        boolean transferred=false;
+        boolean transferred=false;String phase="LYRICS_PUBLISH_VALIDATE";
         try(ContentLanguageLyricsNative.Parsed owned=parsed){
             check(guard);Object vm=owner.vm.get(),item=owner.item.get();if(vm==null||item==null)return;
             ContentLanguageCache.Item now=identity(item);if(now==null||!same(owner.identity,now)||((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue()!=owner.queue)return;
@@ -350,25 +353,27 @@ final class ContentLanguageLyricsHooks {
             Object pair=Class.forName("kotlin.Pair",false,loader).getDeclaredConstructor(Object.class,Object.class).newInstance(pointer,null);
             Object live=ContentLanguageLyricsNative.call(vm,"getLyricsResult");
             Publication prior=publishing.get(),publication=new Publication(owner,pair);publishing.set(publication);
-            try{ContentLanguageLyricsNative.call(live,"setValue",new Class<?>[]{Object.class},pair);}
+            try{phase="LYRICS_PUBLISH_RESULT";ContentLanguageLyricsNative.call(live,"setValue",new Class<?>[]{Object.class},pair);}
             finally{
                 if(prior==null)publishing.remove();else publishing.set(prior);
                 // The result hook confirms delivery immediately before the host setter.
                 // An observer may throw after retaining the pointer; it still owns that
                 // delivered value. A cancelled/skipped setter never receives ownership.
-                if(publication.delivered){parsed.detach();transferred=true;}
+                if(publication.delivered){parsed.detach();transferred=true;loadTrace("RESULT_DELIVERY",owner,"DELIVERED");}
             }
             check(guard);
             if(ContentLanguageLyricsNative.call(live,"getValue")!=pair)return;
+            phase="LYRICS_PUBLISH_TIMELINE";
             ContentLanguageLyricsNative.call(vm,"buildTimeRangeToLyricsMap",new Class<?>[]{pointer.getClass()},pointer);
-        }catch(Exception failure){recordFailure(failure);fallback(owner,guard,original);}
+            loadTrace("TIMELINE_BIND",owner,"BOUND");
+        }catch(Exception failure){recordFailure(phase,failure);fallback(owner,guard,original);}
         finally{if(!transferred)synchronized(ContentLanguageLyricsHooks.class){pointers.removeIf(p->p.pointer.get()==parsed.pointer);}}
     }
     private static void fallback(Owner owner,ContentLanguageLyricsCache.Guard guard,Method original){
         new Handler(Looper.getMainLooper()).post(()->{
             if(!guard.current())return;Object vm=owner.vm.get(),item=owner.item.get();if(vm==null||item==null)return;
-            owner.moduleManaged=false;
-            try{XposedBridge.invokeOriginalMethod(original,vm,new Object[]{item});}catch(Throwable e){fatal(e);recordFailure(e);}
+            owner.moduleManaged=false;loadTrace("HOST_FALLBACK",owner,"REQUESTED");
+            try{XposedBridge.invokeOriginalMethod(original,vm,new Object[]{item});}catch(Throwable e){fatal(e);recordFailure("LYRICS_HOST_FALLBACK",e);}
         });
     }
     private static ContentLanguageCache.Item identity(Object item)throws Exception{
@@ -408,7 +413,7 @@ final class ContentLanguageLyricsHooks {
         return found;
     }
     private static void associateNative(Object fragment,Object pointer){
-        try{associateNativeWithVm(field(fragment,"h1"),pointer);}catch(Throwable failure){fatal(failure);recordFailure(failure);}
+        try{associateNativeWithVm(field(fragment,"h1"),pointer);}catch(Throwable failure){fatal(failure);recordFailure("LYRICS_FRAGMENT_ASSOCIATE",failure);}
     }
     private static void associateNativeWithVm(Object vm,Object pointer){
         if(pointer==null||!enabled()||account.isEmpty()||!ContentLanguageRuntime.isAuditedHost()||projection(pointer)!=null)return;
@@ -425,7 +430,7 @@ final class ContentLanguageLyricsHooks {
                 if(token!=epoch.get()||account.isEmpty()||!isCurrent(owner))return;
                 pointers.removeIf(p->p.pointer.get()==null);pointers.add(new Projection(pointer,owner,choice,token));while(pointers.size()>32)pointers.remove(0);
             }
-        }catch(Throwable failure){fatal(failure);recordFailure(failure);}
+        }catch(Throwable failure){fatal(failure);recordFailure("LYRICS_NATIVE_ASSOCIATE",failure);}
     }
     static NativeSelection trustedNative(Object vm,Object pointer){
         associateNativeWithVm(vm,pointer);Projection p=projection(pointer);
@@ -440,7 +445,7 @@ final class ContentLanguageLyricsHooks {
             if(projection.choice.translationAvailable)return projection.choice.translation;
             if(!wanted.translation.isEmpty())return wanted.translation;
             try{return current()?Objects.toString(ContentLanguageLyricsNative.call(ContentLanguageLyricsNative.call(pointer(),"get"),"getTranslation"),""):"";}
-            catch(Exception failure){recordFailure(failure);return "";}
+            catch(Exception failure){recordFailure("LYRICS_NATIVE_TRUST",failure);return "";}
         }
         boolean translationAvailable()throws Exception{
             if(!current())return false;if(!wanted.translation.isEmpty())return projection.choice.translationAvailable;
@@ -460,7 +465,7 @@ final class ContentLanguageLyricsHooks {
                 for(Owner owner:owners)if(owner.vm.get()==vm&&owner.generation==epoch.get()&&owner.queue==queue&&same(owner.identity,current))return;
             }
             loadMethod.invoke(vm,item);
-        }catch(Throwable failure){fatal(failure);recordFailure(failure);}
+        }catch(Throwable failure){fatal(failure);recordFailure("LYRICS_REFRESH_CHECK",failure);}
     }
     private static final class Owner{
         final WeakReference<Object> vm,item,live;final ContentLanguageCache.Item identity;final long queue,generation;final String namespace;volatile boolean moduleManaged;
@@ -481,7 +486,7 @@ final class ContentLanguageLyricsHooks {
                 if(allowed&&p.args.length==1&&p.args[0]!=null){Object pointer=ContentLanguageLyricsNative.call(p.args[0],"getFirst");allowed=pointer!=null&&nativeIdentity(current,pointer);}
                 else allowed=false;
                 if(allowed)publication.delivered=true;else{staleResults.incrementAndGet();p.setResult(null);}
-            }catch(Throwable failure){fatal(failure);staleResults.incrementAndGet();p.setResult(null);recordFailure(failure);}
+            }catch(Throwable failure){fatal(failure);staleResults.incrementAndGet();p.setResult(null);recordFailure("LYRICS_RESULT_GUARD",failure);}
             return;
         }
         if(!enabled()||account.isEmpty()||!ContentLanguageRuntime.isAuditedHost())return;
@@ -493,7 +498,7 @@ final class ContentLanguageLyricsHooks {
             if(owner.moduleManaged)allowed=false;
             else if(p.args[0]!=null){Object pointer=ContentLanguageLyricsNative.call(p.args[0],"getFirst");if(pointer!=null)allowed&=nativeIdentity(owner,pointer);}
             if(!allowed){staleResults.incrementAndGet();p.setResult(null);}
-        }catch(Throwable failure){fatal(failure);staleResults.incrementAndGet();p.setResult(null);recordFailure(failure);}
+        }catch(Throwable failure){fatal(failure);staleResults.incrementAndGet();p.setResult(null);recordFailure("LYRICS_RESULT_GUARD",failure);}
     }
     private static void guardMap(XC_MethodHook.MethodHookParam p){
         if(!enabled()||account.isEmpty()||!ContentLanguageRuntime.isAuditedHost())return;
@@ -509,7 +514,7 @@ final class ContentLanguageLyricsHooks {
                 Object selected=pair==null?null:ContentLanguageLyricsNative.call(pair,"getFirst");allowed&=pointer!=null&&pointer==selected;
             }
             if(!allowed){staleResults.incrementAndGet();p.setResult(null);}
-        }catch(Throwable failure){fatal(failure);staleResults.incrementAndGet();p.setResult(null);recordFailure(failure);}
+        }catch(Throwable failure){fatal(failure);staleResults.incrementAndGet();p.setResult(null);recordFailure("LYRICS_TIMELINE_GUARD",failure);}
     }
     private static boolean nativeIdentity(Owner owner,Object pointer)throws Exception{
         Object item=owner.item.get();ContentLanguageCache.Item current=identity(item);if(current==null||!same(owner.identity,current))return false;
@@ -534,7 +539,7 @@ final class ContentLanguageLyricsHooks {
             Object binding=field(fragment,"g0");if(binding!=null){Object button=field(binding,"j0");if(button instanceof View){((View)button).setVisibility(trans||pron?View.VISIBLE:View.GONE);((View)button).setSelected(showT||showP);}}
             Object controls=field(fragment,"a");if(controls!=null){setField(controls,"a0",trans);setField(controls,"b0",pron);}
             ContentLanguageLyricsStaticHooks.refreshUntimed(fragment,pointer);
-        }catch(Throwable failure){fatal(failure);recordFailure(failure);}
+        }catch(Throwable failure){fatal(failure);recordFailure("LYRICS_DISPLAY_SELECTION",failure);}
     }
     private static void projectVisible(XC_MethodHook.MethodHookParam p,boolean translation){
         if(p.hasThrowable()||p.args.length!=1)return;Projection projection=projection(p.args[0]);if(projection==null)return;
@@ -548,7 +553,7 @@ final class ContentLanguageLyricsHooks {
                 if(mode.equals("host"))return;available=availability(vm,status,false,translation);
             }
             p.setResult(available&&selected(vm,translation));
-        }catch(Throwable failure){fatal(failure);recordFailure(failure);}
+        }catch(Throwable failure){fatal(failure);recordFailure("LYRICS_DISPLAY_VISIBILITY",failure);}
     }
     private static boolean availability(Object vm,String status,boolean value,boolean translation)throws Exception{
         return status.equals("FOLLOW_HOST")?Boolean.TRUE.equals(ContentLanguageLyricsNative.call(ContentLanguageLyricsNative.call(vm,
@@ -572,10 +577,18 @@ final class ContentLanguageLyricsHooks {
         worker.schedule(()->new Handler(Looper.getMainLooper()).post(()->{
             refreshing.set(false);List<Owner> snapshot;synchronized(ContentLanguageLyricsHooks.class){snapshot=new ArrayList<>(owners);}
             for(Owner owner:snapshot){Object vm=owner.vm.get(),item=owner.item.get();if(vm==null||item==null||loadMethod==null)continue;
-                try{loadMethod.invoke(vm,item);}catch(Throwable e){fatal(e);recordFailure(e);}}
+                try{loadMethod.invoke(vm,item);}catch(Throwable e){fatal(e);recordFailure("LYRICS_REFRESH_LOAD",e);}}
         }),500,TimeUnit.MILLISECONDS);
     }
     private static void check(ContentLanguageLyricsCache.Guard guard)throws ContentLanguageLyricsCache.CancelledException{if(!guard.current())throw new ContentLanguageLyricsCache.CancelledException();}
-    private static void recordFailure(Throwable failure){lastFailure=failure.getClass().getSimpleName();if(failed.incrementAndGet()<=6)HostRuntime.log("CONTENT_LYRICS_OPERATION_FAILED",lastFailure);}
+    private static void loadTrace(String stage,Owner owner,String outcome){
+        ContentLanguageTrace.event("CONTENT_LYRIC_LOAD","stage",stage,"resource",ContentLanguageTrace.ref("songs",owner.identity.catalogId),
+            "source","module_cache","state",outcome,"visual_verified","false");
+    }
+    private static void recordFailure(String stage,Throwable failure){
+        lastFailure=failure.getClass().getSimpleName();failed.incrementAndGet();
+        // Bounded priority diagnostics retain class/callsite only, never exception messages or lyric text.
+        ContentLanguageTrace.failure(stage,failure);
+    }
     private static void fatal(Throwable failure){if(failure instanceof VirtualMachineError||failure instanceof ThreadDeath)throw (Error)failure;}
 }
