@@ -29,6 +29,28 @@ public final class ContentLanguageFieldResolverTests {
         s=run(artist("1","Li Ronghao","Official original"),artist("1",cn,"\u5b98\u65b9\u4ecb\u7ecd"),noRead);check(!s.biography.isEmpty()&&s.biographyBaselines.size()==2,"official biography retains both authorized original digests");check(s.biographyBaselines.contains(ContentLanguageFieldResolver.digest("Official original")),"original bio proof preserved");check(!s.biographyBaselines.contains(ContentLanguageFieldResolver.digest("User edited")),"custom biography not authorized");
         s=run(artist("1","Li Ronghao","Original"),artist("1",cn,""),noRead);check(s.biography.isEmpty()&&s.biographyState.equals("TARGET_NOT_PRESENT"),"no target biography keeps host original");
         s=run(artist("1","Li Ronghao",""),artist("1",cn,"Official"),noRead);check(s.biographyBaselines.contains(ContentLanguageFieldResolver.digest("")),"proven absent original may gain official biography");
+        ContentLanguageFieldResolver.Resource unchangedInline=song("Only English Title","Li Ronghao","English Album",a,bl);
+        int[] canonicalReads={0};
+        ContentLanguageFieldResolver.Related canonical=(t,i,l)->{canonicalReads[0]++;check(t.equals("artists")&&i.equals("1"),"canonical fallback requests the exact linked artist identity");return artist("1",l?cn:"Li Ronghao","");};
+        s=run(source,unchangedInline,canonical);
+        check(s.artist.equals(cn),"unchanged inline artist name must consult the independently localized official resource");
+        check(canonicalReads[0]==2&&s.artistState.equals("LINKED_OFFICIAL_RESPONSE")&&!s.retryable,"canonical source and target are both verified once");
+        check(unchangedInline.title.equals("Only English Title")&&s.album.equals("\u4e2d\u6587\u4e13\u8f91"),"canonical artist fallback does not replace song title or unrelated album result");
+        s=run(source,unchangedInline,(t,i,l)->artist(l?"9":"1",l?cn:"Li Ronghao",""));
+        check(s.artist.equals("Li Ronghao")&&s.artistState.equals("RELATED_IDENTITY_MISMATCH"),"wrong canonical target identity cannot supply an artist name");
+        s=run(source,unchangedInline,(t,i,l)->artist(l?"1":"9",l?cn:"Li Ronghao",""));
+        check(s.artistState.equals("RELATED_IDENTITY_MISMATCH"),"wrong canonical source identity cannot authorize unchanged inline credit");
+        ContentLanguageFieldResolver.Relation billed=rel("artists","1","Li Ronghao feat. Guest");
+        s=run(song("Only English Title","Li Ronghao feat. Guest","English Album",billed,al),song("Only English Title","Li Ronghao feat. Guest","English Album",billed,bl),canonical);
+        check(s.artist.equals("Li Ronghao feat. Guest")&&s.artistState.equals("SOURCE_CREDIT_NOT_CANONICAL"),"canonical fallback must not collapse a featured inline credit into the primary artist");
+        s=run(source,unchangedInline,(t,i,l)->{if(l)throw new IOException("synthetic canonical target unavailable");return artist("1","Li Ronghao","");});
+        check(s.artist.equals("Li Ronghao")&&s.artistState.equals("FAILED")&&s.retryable,"canonical target transport failure preserves credit and is retryable");
+        check(s.album.equals("\u4e2d\u6587\u4e13\u8f91"),"canonical artist transport failure still processes the album field");
+        s=run(source,unchangedInline,(t,i,l)->artist("1","Li Ronghao",""));
+        check(s.artist.equals("Li Ronghao")&&s.artistState.equals("PRESERVED_OFFICIAL_CREDIT")&&!s.retryable,"same canonical official text is retained without inventing a translation");
+        s=run(source,song("Only English Title","Li Ronghao","English Album",b,al),(t,i,l)->new ContentLanguageFieldResolver.Resource("albums","2",l?"\u4e2d\u6587\u4e13\u8f91":"English Album","Li Ronghao","","",null,null));
+        check(s.album.equals("\u4e2d\u6587\u4e13\u8f91")&&s.artist.equals(cn),"same-ID canonical album fallback retains its release and independently resolved artist");
+        try{run(source,unchangedInline,(t,i,l)->{current=false;return artist("1","Li Ronghao","");});throw new AssertionError("canonical response crossed a cancelled generation");}catch(java.util.concurrent.CancellationException expected){checks++;}finally{current=true;}
         current=false;try{run(source,target,noRead);throw new AssertionError();}catch(java.util.concurrent.CancellationException expected){checks++;}finally{current=true;}
         try{run(source,missing,(t,i,l)->{throw new java.util.concurrent.CancellationException();});throw new AssertionError("cancelled related request was swallowed");}catch(java.util.concurrent.CancellationException expected){checks++;}
         try{run(source,new ContentLanguageFieldResolver.Resource("albums","100","t","a","","",a,null),noRead);throw new AssertionError();}catch(IllegalArgumentException expected){checks++;}

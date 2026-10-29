@@ -15,6 +15,7 @@ public final class ContentLanguageFieldIntegrationTests {
     }
     static JSONObject relation(String type,String id){return new JSONObject().put("data",new JSONArray().put(new JSONObject().put("type",type).put("id",id)));}
     static JSONObject song(String artistId){return entity("songs","100","Only English Title","Li Ronghao","English Album").put("relationships",new JSONObject().put("artists",relation("artists",artistId)).put("albums",relation("albums","2")));}
+    static JSONObject inlineSong(String name){return song("1").put("relationships",new JSONObject().put("artists",new JSONObject().put("data",new JSONArray().put(entity("artists","1",name,"","")))).put("albums",relation("albums","2")));}
     static void raw(String type,String id,String language,JSONObject entity){raw(type,id,language,entity,false);}
     static void raw(String type,String id,String language,JSONObject entity,boolean biography){
         ContentLanguageInventoryFixtureTests.raw("/v1/catalog/us/"+type+"/"+id+"?l="+language+(biography?"&extend=artistBio":""),new JSONObject().put("data",new JSONArray().put(entity)));
@@ -37,6 +38,14 @@ public final class ContentLanguageFieldIntegrationTests {
         check(result.title.equals("Only English Title")&&result.album.equals("\u4e2d\u6587\u4e13\u8f91"),"title and album remain independent");
         check(result.outcome==Outcome.SUPPORTED_RESPONSE&&result.actualLanguage.isEmpty(),"response does not claim field language verification");
         check(result.extra.version==Extra.VERSION&&!result.extra.retryable,"supplemental payload is complete and versioned");
+        raw("songs","100","en-US",inlineSong("Li Ronghao"));raw("songs","100","zh-Hans",inlineSong("Li Ronghao"));
+        result=source().fetch(item,"zh-Hans",false);
+        check(result.artist.equals("\u674e\u8363\u6d69")&&result.extra.artistState.equals("LINKED_OFFICIAL_RESPONSE"),"production unchanged inline credit must consult same-ID canonical source and target resources");
+        check(result.title.equals("Only English Title")&&result.album.equals("\u4e2d\u6587\u4e13\u8f91")&&!result.extra.retryable,"canonical fallback preserves owner edition, title and independent album result");
+        raw("artists","1","en-US",entity("artists","9","Wrong person","",""));result=source().fetch(item,"zh-Hans",false);
+        check(result.artist.equals("Li Ronghao")&&result.extra.retryable,"production canonical source identity failure preserves reliable fields and remains retryable");
+        raw("artists","1","en-US",entity("artists","1","Li Ronghao","",""));
+        raw("songs","100","en-US",song("1"));
         raw("songs","100","zh-Hans",song("9"));result=source().fetch(item,"zh-Hans",false);
         check(result.artist.equals("Li Ronghao")&&result.extra.artistState.equals("RELATION_IDENTITY_CHANGED"),"mismatched artist relationship is refused");
         check(result.album.equals("\u4e2d\u6587\u4e13\u8f91"),"artist mismatch does not suppress independent album");

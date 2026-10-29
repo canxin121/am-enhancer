@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "scope": "Independent names from already validated official single-resource relationships; no device acceptance implied",
+  "boundary": {
+    "relationship": "complete, exactly one source and one target, same resource type and ID",
+    "canonicalFallback": "both nonempty inline names equal and source credit equals target credit",
+    "canonicalReads": "source and target documents for that same relationship ID; reject missing or mismatched type/ID",
+    "creditProtection": "source credit must equal canonical source name; target credit must equal source credit or canonical target name",
+    "fastPath": "different inline relationship names retain existing verified inline path; identifier-only relationships do not receive duplicate reads",
+    "ownerProtection": "existing complete owner baseline, account, language, source and edition checks remain authoritative"
+  },
+  "failureBehavior": {
+    "transport": "preserve reliable original fields, report FAILED, retryable true, continue independent fields",
+    "wrongIdentity": "never project wrong ID/type; production HostSource identity exception remains retryable",
+    "lateGeneration": "reject on current-generation check",
+    "sameOfficialText": "retain returned official name without inventing localized text"
+  },
+  "regression": {
+    "oldFailure": "unchanged inline artist name must consult the independently localized official resource",
+    "oldProductionFailure": "production unchanged inline credit must consult same-ID canonical source and target resources",
+    "fixedResolverAssertions": 75,
+    "fixedProductionFieldAssertions": 23,
+    "inventoryAssertions": 64,
+    "httpFailureAssertions": 58,
+    "nativeCollectionAssertions": 174,
+    "reportedBy": "root execution on Mac, 2026-10-29"
+  },
+  "cacheMigration": {
+    "requiredMaterialVersion": 2,
+    "owner": "additive Extra VERSION 2 editorial/cache implementation",
+    "requirements": [
+      "old VERSION 1 names, biography proofs and source aliases remain readable offline",
+      "online needsRefresh and visible-cache admission must reacquire VERSION 1 PRESERVED results",
+      "a failed supplemental refresh remains retryable while reliable old fields remain available",
+      "content-language selection revision and USB route/output revision do not change"
+    ],
+    "validation": "separate cache/runtime migration regressions required"
+  },
+  "actualUiAcceptance": {
+    "Lovers": "NOT_VERIFIED_FOR_THIS_FIX",
+    "FreeSoul": "NOT_VERIFIED_FOR_THIS_FIX"
+  },
+  "privateDataIncluded": false
+}

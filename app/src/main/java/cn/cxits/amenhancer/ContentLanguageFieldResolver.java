@@ -112,6 +112,15 @@ final class ContentLanguageFieldResolver {
         if(original==null||selected==null)throw new Rejected("RELATION_NOT_SINGLE_COMPLETE");
         if(!original.id.equals(selected.id))throw new Rejected("RELATION_IDENTITY_CHANGED");
         String sourceName=name(original,false,reader,current),targetName=name(selected,true,reader,current);
+        if(!original.name.isEmpty()&&!selected.name.isEmpty()&&original.name.equals(selected.name)
+                &&sourceCredit.equals(targetCredit)){
+            // Embedded relationship names can remain in the owner's old language
+            // while the same related resource has an official localized name.
+            // Both complete canonical documents still have to identify this exact
+            // relation, and the full credit guards below remain authoritative.
+            sourceName=canonicalName(original,false,reader,current);
+            targetName=canonicalName(selected,true,reader,current);
+        }
         if(sourceName.isEmpty()||targetName.isEmpty())throw new Rejected("RELATED_NAME_NOT_PRESENT");
         // Never collapse a collaboration, featured credit or song-specific billing
         // into one artist merely because the server returned a primary relation.
@@ -121,6 +130,9 @@ final class ContentLanguageFieldResolver {
     }
     private static String name(Link link,boolean target,Related reader,Current current)throws Exception {
         if(!link.name.isEmpty())return link.name;
+        return canonicalName(link,target,reader,current);
+    }
+    private static String canonicalName(Link link,boolean target,Related reader,Current current)throws Exception {
         current.check();Resource resource=reader.load(link.type,link.id,target);current.check();
         if(resource==null||!link.type.equals(resource.type)||!link.id.equals(resource.id))throw new Rejected("RELATED_IDENTITY_MISMATCH");
         return resource.title;
