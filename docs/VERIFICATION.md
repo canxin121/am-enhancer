@@ -1,3 +1,17 @@
+# AM Enhancer 0.1.0 — user-selected red music icon (latest)
+
+**APK:** `AM-Enhancer-0.1.0-cea2300a.apk` · SHA-256 `27c61f0dcb31921cd6ce6f542bd03fb1fcebdcdaf262ec6b63d0328c029eb2aa` · GitHub Actions run `40651818678`. Compiled source commit `3fdb086a2471fdcfdf15893ac0e19abe58543345`, build ID `cea2300a50c2d0cda710b0414441b1d08668fc33f1b79c6e8ea73fd404cad540`, fixed version `0.1.0 / 4008` and original signing certificate.
+
+**Exact signed APK tested on Android 14 and Android 17:** 29 runtime icon checks each, bound to this APK SHA-256: real `PackageManager` launcher/USB chooser loaded the red-white user artwork, Android 8+ adaptive icon and Android 13+ themed icon, all six round/legacy density variants, no black AM monogram remaining. Build also passed 1246 pure renderer handoff checks, 300 consecutive track changes and all native PCM tests, with no native audio source changes. User physical DAC/ROM/LSPosed injection not tested in this icon-only change.
+
+The README icon and prepared social-preview PNG have been committed in both private and public repositories. **GitHub's actual social preview setting requires a separate manual upload in repository Settings**, since GitHub has no public API for this artwork; committing the PNG alone does not change OpenGraph. Details: [BRANDING.md](BRANDING.md).
+
+Machine-checkable receipt: [AM_ENHANCER_SELECTED_ICON_0.1.0.json](../verification/AM_ENHANCER_SELECTED_ICON_0.1.0.json).
+
+Previous verification history follows.
+
+---
+
 # AM Enhancer 0.1.0 — renamed project, signed updater and author links
 
 **Current package:** `cn.cxits.amenhancer`, label and LSPosed identity **AM Enhancer**, version **0.1.0 / 4008** locked. Signed APK SHA-256: `5d03216bcc713c59cf0ca284cccc6b79430dc2fa53eaeae5574118eb13eb6752`.

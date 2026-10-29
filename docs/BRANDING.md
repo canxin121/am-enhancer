@@ -4,7 +4,7 @@
 background, two soft concentric sound rings, one white musical note). This is
 not a new design or the previous black “AM” monogram.
 
-Original attachment: the supplied 1254 × 1254-pixel red music-note PNG,
+Original attachment: `image(20261028-072208).png`, 1254 × 1254 pixels,
 SHA-256 `c4923f73578fa1c4348844ff726379afcc3e41c7a38839a86f63fa70a9464ee6`.
 To keep Git and APK resources lightweight, the committed generating source is a
 visually equivalent 384 × 384 WebP encoding at

@@ -42,6 +42,9 @@ public final class EnhancerUpdateInstaller extends Activity {
   close=style.action("关闭",this::finish);close.setTextColor(style.secondary);LinearLayout.LayoutParams d=new LinearLayout.LayoutParams(-1,style.dp(50));d.topMargin=style.dp(10);root.addView(close,d);
   setContentView(root);
   if(state!=null){String path=state.getString("candidate","");if(!path.isEmpty()&&new File(path).isFile())checkFile(new File(path),null);return;}
+  // Android may recreate this Activity for the PackageInstaller status callback.
+  // Do not accidentally open the APK picker instead of handling the system install result.
+  if(ACTION_STATUS.equals(getIntent().getAction())){handleInstallResult(getIntent());return;}
   if("remote".equals(getIntent().getAction()))download();else chooseDocument();
  }
  @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(ACTION_STATUS.equals(intent.getAction()))handleInstallResult(intent);}

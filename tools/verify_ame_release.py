@@ -28,6 +28,14 @@ with zipfile.ZipFile(a) as z:
  assert z.read('assets/xposed_init').decode().strip()=='cn.cxits.amenhancer.HookEntry'
  assert hashlib.sha256(z.read('assets/update-certificate.der')).hexdigest()=='e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5'
  assert len([v for v in z.namelist() if v.startswith('lib/') and v.endswith('.so')])==3
+ for arch in ('arm64-v8a','armeabi-v7a','x86_64'):
+  data=z.read('lib/'+arch+'/libamhifi_usb.so')
+  assert b'Java_cn_cxits_amenhancer_NativeUsb_nativeOpen' in data,arch
+  assert b'Java_org_research_amhifi_NativeUsb_' not in data,arch
+ embedded=z.read('assets/legacy-sink.dex')
+ assert b'cn/cxits/amenhancer/bridge/LegacyAudioSinkBridge' in embedded
+ assert b'org/research/amhifi' not in embedded
+
  assert all('pcm_probe' not in v and not v.endswith(('.jks','.keystore','.ttf','.otf','.woff','.woff2')) for v in z.namelist())
 counts={}
 for api in [37,34]:

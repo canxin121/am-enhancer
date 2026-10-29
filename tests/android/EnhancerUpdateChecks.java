@@ -93,7 +93,17 @@ public final class EnhancerUpdateChecks extends Instrumentation {
    req.putString("mode","remote");out=(Bundle)dispatch.invoke(null,provider,target,req);intent=out.getParcelable("action");
    ok(intent!=null&&pkg.equals(intent.getCreatorPackage()),"signed-public update download enters the same consent-controlled native installer");
   }
-  MessageDigest sha=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(current)){byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)sha.update(buf,0,n);}
+  // Android can recreate this non-exported Activity to deliver a package installation result.
+   Intent callback=new Intent().setClassName(pkg,pkg+".EnhancerUpdateInstaller")
+       .setAction(pkg+".UPDATE_INSTALL_STATUS")
+       .putExtra(PackageInstaller.EXTRA_STATUS,PackageInstaller.STATUS_FAILURE_ABORTED)
+       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+   Activity restored=startActivitySync(callback);
+   Field view=restored.getClass().getDeclaredField("status");view.setAccessible(true);
+   android.widget.TextView message=(android.widget.TextView)view.get(restored);
+   ok(message!=null&&message.getText().toString().contains("更新未安装"),"recreated installer handles Android result instead of opening a new file chooser");
+   runOnMainSync(restored::finish);
+   MessageDigest sha=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(current)){byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)sha.update(buf,0,n);}
   StringBuilder hash=new StringBuilder();for(byte b:sha.digest())hash.append(String.format(Locale.ROOT,"%02x",b&255));
   result.putString("stream",history+"\nENHANCER_UPDATE_CHECKS_PASSED="+passed+"\nTESTED_APK_SHA256="+hash+"\nOffline real public signature, Android PackageManager and native module provider; no physical install or browser login was performed.\n");
   finish(Activity.RESULT_OK,result);

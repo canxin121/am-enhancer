@@ -1,0 +1,41 @@
+{
+  "package": "cn.cxits.amenhancer",
+  "displayName": "AM Enhancer",
+  "versionName": "0.1.0",
+  "versionCode": 4008,
+  "apkSha256": "daf9fd33baecfc63b718ac7454c35f7b65a6ac37176c888829e95c02a21bb80b",
+  "sameDeveloperCertificate": true,
+  "build": {
+    "schema": 1,
+    "buildId": "243a4505630806f2278e2bdb9d673abcd275b296e3568a89feae0053fe6db343",
+    "buildEpoch": 1793169413,
+    "sourceCommit": "ebe60565d5686229f31dcd88f61e7d956c69e545",
+    "versionName": "0.1.0",
+    "versionCode": 4008
+  },
+  "newLsposedEntrypoint": true,
+  "signedPublicUpdateFeedValidated": true,
+  "currentPublishedUpdateAvailable": false,
+  "elevenTopLevelApplePreferences": true,
+  "manualUpdateRequestsUserConsent": true,
+  "actualPhysicalDacAndUserPhoneNotVerified": true,
+  "tests": {
+    "EnhancerUpdateChecks-api37": 29,
+    "HostSettingsChecks-api37": 83,
+    "UsbAttachPolicyChecks-api37": 27,
+    "AutomaticDacChecks-api37": 174,
+    "UsbDisableChecks-api37": 16,
+    "RendererHandoffChecks-api37": 250,
+    "EnhancerUpdateChecks-api34": 29,
+    "HostSettingsChecks-api34": 83,
+    "UsbAttachPolicyChecks-api34": 27,
+    "AutomaticDacChecks-api34": 174,
+    "UsbDisableChecks-api34": 16,
+    "RendererHandoffChecks-api34": 250,
+    "AudioOutputChecks-api37": 38521,
+    "DiagnosticChecks-api37": 463,
+    "LiveRouteChecks-api37": 56,
+    "AndroidChecks-api37": 114,
+    "backgroundMs": 80790
+  }
+}
