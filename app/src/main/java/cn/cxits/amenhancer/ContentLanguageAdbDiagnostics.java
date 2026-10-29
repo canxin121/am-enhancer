@@ -1,0 +1,57 @@
+package cn.cxits.amenhancer;
+import java.util.*;
+import java.util.regex.*;
+/** Shell-only, read-only diagnostic formatting. Never exports arbitrary bundles or response bodies. */
+final class ContentLanguageAdbDiagnostics {
+    static final String BEGIN="AM_ENHANCER_CONTENT_BEGIN", END="AM_ENHANCER_CONTENT_END";
+    static final int MAX_RECORDS=384, MAX_CHARS=192*1024;
+    private static final Pattern PAIR=Pattern.compile("(?:^|\\s)([a-z][a-z0-9_]*)=([^\\s]+)");
+    private static Set<String> set(String value){return new HashSet<>(Arrays.asList(value.split(" ")));}
+    private static final Set<String> TOKENS=set("action cause field method outcome owner profile reason root_cause scope selection source stage state type");
+    private static final Set<String> NUMBERS=set("accepted account_generation api attempt baseline_mask bytes changed_mask coalesced conflicts count critical_accepted critical_delivered critical_queue_dropped critical_queued critical_seen critical_sink_failures critical_suppressed delivered display_epoch duration_ms epoch event_types failed gaps http_status l_count limit loaded lyric_failed metadata_failed native_selections offset origin_elapsed_ms page pending phase pid policy_epoch processed pronunciation_count protocol query_count queue_dropped queued quota rejected responses revision scanned scope_revision script_count seen sink_failures status_code suppressed total translation_count verified");
+    private static final Set<String> FLAGS=set("audited baseline_match body cache_hit changed closed complete current downloaded eligible final_ready force identity_match marker namespace_ready network network_allowed network_required observed offline permitted preserved pronunciation_available ready script_available server_verified translation_available visual_verified wifi_only");
+    private static final Set<String> LANGUAGES=set("actual_language final_language language lyrics_language negotiated_language prior_language requested_language script_language selected_language");
+    private static final Set<String> REFS=set("cursor job job_ref model request resource");
+    private static final Set<String> IDENTITY=set("CONFIG_REFRESH_FAILED HOOK_LOADED HOST_EVENTS_DROPPED RUNTIME_BOUND RUNTIME_MISMATCH RUNTIME_RELOAD_REQUIRED SESSION_START");
+    private static final Set<String> BUILDS=set("build commit installed");
+
+    static boolean allowedCaller(int caller,int owner){return caller==0||caller==2000||caller==owner;}
+    static boolean allowedEvent(String event){return event!=null&&(event.matches("CONTENT_[A-Z0-9_]{1,48}")||IDENTITY.contains(event));}
+    static String cleanDetail(String raw,String event){
+        if(raw==null)return "";
+        if(raw.length()>16384)return "reason=OVERSIZED_DETAIL_REJECTED";
+        Matcher pairs=PAIR.matcher(raw);Set<String> used=new HashSet<>();StringBuilder out=new StringBuilder();
+        while(pairs.find()&&used.size()<64){
+            String key=pairs.group(1),value=pairs.group(2);if(!used.add(key))continue;
+            boolean known=true,valid=false;
+            if(REFS.contains(key))valid=value.matches("[a-f0-9]{24}|none|unavailable|redacted");
+            else if(BUILDS.contains(key)||(key.equals("loaded")&&IDENTITY.contains(event)))valid=value.matches("[a-f0-9]{12}|[a-f0-9]{40}|[a-f0-9]{64}|unknown|unavailable|none");
+            else if(NUMBERS.contains(key))try{Long.parseLong(value);valid=value.matches("-?[0-9]{1,20}");}catch(NumberFormatException ignored){}
+            else if(FLAGS.contains(key))valid=value.equals("true")||value.equals("false");
+            else if(LANGUAGES.contains(key))valid=value.length()<=400&&value.matches("[A-Za-z]{2,12}(?:-[A-Za-z0-9]{1,8}){0,5}(?:,[A-Za-z]{2,12}(?:-[A-Za-z0-9]{1,8}){0,5}){0,7}");
+            else if(TOKENS.contains(key))valid=value.matches("[A-Za-z0-9_.-]{1,96}");
+            else if(key.equals("session"))valid=value.matches("[a-f0-9]{16,64}");
+            else if(key.equals("at"))valid=value.length()<=600&&value.matches("[A-Za-z0-9_.$:<>-]+");
+            else if(key.equals("module"))valid=value.matches("[0-9]{1,4}(?:\\.[0-9]{1,4}){1,3}");
+            else if(key.equals("process"))valid=value.matches("[0-9]{1,10}|com\\.apple\\.android\\.music(?::[A-Za-z0-9_.-]{1,64})?");
+            else if(key.equals("path"))valid=value.equals("unknown")||value.equals("/v1/me/storefront")||value.matches("/v1/(?:catalog/\\{storefront\\}|me/library|storefronts)(?:/(?:songs|albums|artists|playlists|search|charts|recommendations|tracks|equivalents|syllable-lyrics|lyrics|\\{resource\\}|\\{storefront\\}))*");
+            else if(key.equals("counters"))valid=value.equals("process_total");
+            else if(key.equals("suppressed_by_event"))valid=value.length()<=1800&&value.matches("CONTENT_[A-Z0-9_]{1,48}:[0-9]{1,20}(?:,CONTENT_[A-Z0-9_]{1,48}:[0-9]{1,20}){0,95}");
+            else known=false;
+            if(!known)continue;
+            String pair=key+"="+(valid?value:"redacted");if(out.length()+pair.length()+1>4096)break;
+            if(out.length()!=0)out.append(' ');out.append(pair);
+        }
+        return out.toString();
+    }
+    static final class Window {
+        final ArrayDeque<String> rows=new ArrayDeque<>();int chars,omitted;
+        void add(String row){
+            if(row==null||row.length()>16384){omitted++;return;}
+            rows.addLast(row);chars+=row.length()+1;
+            while(rows.size()>MAX_RECORDS||chars>MAX_CHARS){chars-=rows.removeFirst().length()+1;omitted++;}
+        }
+        String render(){StringBuilder b=new StringBuilder(BEGIN).append('\n');for(String row:rows)b.append(row).append('\n');return b.append(END).toString();}
+    }
+    private ContentLanguageAdbDiagnostics(){}
+}

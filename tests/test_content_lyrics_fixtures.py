@@ -244,7 +244,7 @@ for name, text in fixtures.items():
     target.write_text(text)
 module = Path("app/src/main/java/cn/cxits/amenhancer")
 production = [module / (name + ".java") for name in (
-    "ContentLanguagePolicy", "ContentLanguageCache", "ContentLanguageLyricsPolicy", "ContentLanguageLyricsCache",
+    "ContentLanguageTrace", "ContentLanguagePolicy", "ContentLanguageCache", "ContentLanguageLyricsPolicy", "ContentLanguageLyricsCache",
     "ContentLanguageLyricsNative", "ContentLanguageLyricsHooks", "ContentLanguageLyricsStaticHooks")]
 sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]

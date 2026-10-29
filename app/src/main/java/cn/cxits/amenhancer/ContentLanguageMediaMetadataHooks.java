@@ -617,7 +617,12 @@ final class ContentLanguageMediaMetadataHooks {
     }
     /** Runtime preparation calls this on its worker, never from a display getter. */
     static void prepareProvenance(File root) {
-        try { ContentLanguageMetadataProvenance.prepare(root);ContentLanguageTrace.event("CONTENT_METADATA_CONTRACT","stage","provenance_prepared","ready",Boolean.toString(ContentLanguageMetadataProvenance.ready())); }
+        boolean wasReady = ContentLanguageMetadataProvenance.ready();
+        try {
+            ContentLanguageMetadataProvenance.prepare(root);
+            boolean ready = ContentLanguageMetadataProvenance.ready();
+            if (!wasReady || !ready) ContentLanguageTrace.event("CONTENT_METADATA_CONTRACT","stage","provenance_prepared","ready",Boolean.toString(ready));
+        }
         catch (Exception failure) { failure("provenance_storage", failure); }
     }
 

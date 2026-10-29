@@ -169,7 +169,20 @@ public final class ConfigProvider extends ContentProvider {
         if(owner!=null){Parcel data=Parcel.obtain();try{data.writeInterfaceToken("cn.cxits.amenhancer.Lease");data.writeString(reason);data.writeLong(prefs(getContext()).getLong("revision",0));owner.transact(IBinder.FIRST_CALL_TRANSACTION,data,null,IBinder.FLAG_ONEWAY);}catch(Exception ignored){}finally{data.recycle();}}
         drop();
     }
-    public synchronized Bundle call(String method,String arg,Bundle extras){
+    @Override public Bundle call(String method,String arg,Bundle extras){
+        if("contentDiagnostics".equals(method)){
+            if(!ContentLanguageAdbDiagnostics.allowedCaller(Binder.getCallingUid(),android.os.Process.myUid()))
+                throw new SecurityException("ADB shell diagnostics only");
+            Bundle result=new Bundle();result.putBoolean("readOnly",true);result.putString("installedBuild",BuildStamp.ID);
+            try{result.putString("events",logs.contentLanguageTail());result.putString("state","READY");}
+            catch(java.io.IOException failure){result.putString("state","DIAGNOSTIC_READ_FAILED");}
+            return result;
+        }
+        return authenticatedCall(method,arg,extras);
+    }
+    // Preserve the existing control-plane lock and authentication. Diagnostic I/O
+    // above never holds the USB lease/output control monitor.
+    private synchronized Bundle authenticatedCall(String method,String arg,Bundle extras){
         authorize();Context c=getContext();int caller=Binder.getCallingUid();
         if("read".equals(method))return settings();
         if("resumeLease".equals(method))return restoreLease(caller,extras);

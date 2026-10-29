@@ -80,6 +80,27 @@ final class DiagnosticLog {
             updateBytes();return new Snapshot(result,stats());
         }).get(8,TimeUnit.SECONDS);}catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();throw new IOException("Could not snapshot local diagnostics: "+e.getClass().getSimpleName(),e);}
     }
+    /** Bounded, re-sanitized history for an explicitly authorized ADB shell. */
+    String contentLanguageTail() throws IOException {
+        Snapshot snapshot=snapshot();ContentLanguageAdbDiagnostics.Window out=new ContentLanguageAdbDiagnostics.Window();
+        for(byte[] data:snapshot.files.values())for(String line:new String(data,StandardCharsets.UTF_8).split("\n")){
+            if(line.length()>16384)continue;
+            try{
+                JSONObject original=new JSONObject(line);String event=original.optString("event","");
+                if(!ContentLanguageAdbDiagnostics.allowedEvent(event))continue;
+                String session=original.optString("session","");
+                if(!session.matches("[a-f0-9-]{16,64}"))continue;
+                JSONObject row=new JSONObject();row.put("schema",1);row.put("event",event);row.put("session",session);
+                row.put("detail",ContentLanguageAdbDiagnostics.cleanDetail(original.optString("detail",""),event));
+                for(String key:new String[]{"seq","wall_ms","elapsed_ms","pid","queue_dropped_total"}){
+                    long value=original.optLong(key,-1);if(value>=0)row.put(key,value);
+                }
+                row.put("source","host".equals(original.optString("source"))?"host":"module");
+                row.put("level",level(original.optString("level","I")));out.add(row.toString());
+            }catch(JSONException damaged){/* Damaged rows do not authorize exporting raw text. */}
+        }
+        return out.render();
+    }
     String tail()throws IOException{
         Snapshot s=snapshot();ArrayDeque<String> lines=new ArrayDeque<>();
         for(byte[] data:s.files.values()){for(String line:new String(data,StandardCharsets.UTF_8).split("\n")){lines.addLast(line);while(lines.size()>18)lines.removeFirst();}}

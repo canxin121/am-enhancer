@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Bounded, read-only AM Enhancer content-language diagnostics.
 
-Default source is tag-filtered logcat; export reads an existing user-selected SAF
+Default source is tag-filtered logcat; provider reads bounded module history
+through a shell-only ContentProvider call without su. Export reads an existing user-selected SAF
 ZIP. Private rolling logs require explicit --source private and an already
 authorized su policy. Denial stops immediately; no privilege fallback is used.
 Raw phone output is parsed in memory, never saved. The events file and bounded
@@ -45,7 +46,7 @@ TOKENS = set("""stage reason state action scope source outcome type field profil
 method cause root_cause owner selection""".split())
 NUMBERS = set("""revision policy_epoch display_epoch epoch scope_revision
 account_generation duration_ms count total loaded conflicts scanned processed
-verified responses gaps bytes quota attempt phase page offset limit http_status
+verified responses gaps failed lyric_failed metadata_failed pending queued coalesced rejected bytes quota attempt phase page offset limit http_status
 l_count query_count changed_mask baseline_mask status_code native_selections
 translation_count script_count pronunciation_count origin_elapsed_ms accepted
 delivered suppressed queue_dropped sink_failures event_types seen queued
@@ -373,7 +374,7 @@ def failure_state(response, source):
         b"permission denied", b"access denied", b"not permitted", b"not allowed",
         b"superuser request denied", b"root access is disabled"))
     if denied:
-        return "PRIVATE_ACCESS_DENIED" if source == "private" else "LOGCAT_ACCESS_DENIED"
+        return "PRIVATE_ACCESS_DENIED" if source == "private" else "PROVIDER_ACCESS_DENIED" if source == "provider" else "LOGCAT_ACCESS_DENIED"
     if response.code:
         if any(marker in text for marker in (b"device offline", b"device not found",
                                             b"no devices", b"device disconnected")):
@@ -382,9 +383,15 @@ def failure_state(response, source):
             return "DEVICE_UNAUTHORIZED"
         if source == "private" and response.code == 44:
             return "PRIVATE_LOGS_NOT_CREATED"
-        return "PRIVATE_READ_FAILED" if source == "private" else "LOGCAT_READ_FAILED"
+        return "PRIVATE_READ_FAILED" if source == "private" else "PROVIDER_READ_FAILED" if source == "provider" else "LOGCAT_READ_FAILED"
     if source == "private" and stdout and not stdout.startswith(b"{"):
         return "PRIVATE_INVALID_OUTPUT"
+    if source == "provider":
+        payload = response.stdout.decode("utf-8", "replace")
+        if "AM_ENHANCER_CONTENT_BEGIN\n" not in payload:
+            if "SecurityException" in payload or "Permission Denial" in payload:
+                return "PROVIDER_ACCESS_DENIED"
+            return "PROVIDER_PROTOCOL_UNAVAILABLE"
     return ""
 
 
@@ -409,7 +416,22 @@ def valid_serial(value):
     return re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", value or "") is not None and not value.startswith("emulator-")
 
 
+def provider_lines(payload):
+    """Unwrap only our bounded protocol. Never save provider errors or raw bundles."""
+    begin, end = "AM_ENHANCER_CONTENT_BEGIN\n", "\nAM_ENHANCER_CONTENT_END"
+    if payload.count(begin) != 1 or payload.count(end) != 1:
+        raise CaptureError("PROVIDER_PROTOCOL_UNAVAILABLE")
+    first = payload.index(begin) + len(begin)
+    last = payload.index(end, first - 1)
+    if last < first - 1 or last - first > 192 * 1024:
+        raise CaptureError("PROVIDER_INVALID_OUTPUT")
+    return payload[first:last].splitlines()
+
+
 def device_command(args, serial):
+    if args.source == "provider":
+        return [args.adb, "-s", serial, "shell", "content", "call", "--uri",
+                "content://cn.cxits.amenhancer.config/control", "--method", "contentDiagnostics"]
     if args.source == "logcat":
         return [args.adb, "-s", serial, "logcat", "-d", "-t", "1200", "-v",
                 "threadtime", "-s", "AMEnhancer:I", "*:S"]
@@ -650,7 +672,8 @@ def capture(args):
                             # In particular, private denial/nonzero status is terminal.
                             raise CaptureError(error)
                         manifest["captures"] += 1
-                        lines = response.stdout.decode("utf-8", "replace").splitlines()
+                        payload = response.stdout.decode("utf-8", "replace")
+                        lines = provider_lines(payload) if args.source == "provider" else payload.splitlines()
                         if args.source == "logcat":
                             frames = [frame for line in lines if (frame := selected_logcat(line, privacy)) is not None]
                             rows = overlap.accept(frames)
@@ -660,7 +683,7 @@ def capture(args):
                         else:
                             rows = []
                             for line in lines:
-                                row = selected_record(line, "private", privacy)
+                                row = selected_record(line, args.source, privacy)
                                 if row is not None:
                                     if seen.accept(row):
                                         rows.append(row)
@@ -700,8 +723,8 @@ def capture(args):
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
-    result.add_argument("--source", choices=("logcat", "export", "private"), default="logcat",
-                        help="logcat needs no su; private is explicit and never a fallback")
+    result.add_argument("--source", choices=("logcat", "provider", "export", "private"), default="logcat",
+                        help="provider and logcat need no su; private is explicit and never a fallback")
     result.add_argument("--input", type=Path, help="Existing user-exported SAF ZIP; export mode only")
     result.add_argument("--adb", default="adb")
     result.add_argument("--serial", help="Explicit authorized physical phone; never saved as text")

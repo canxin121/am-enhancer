@@ -139,6 +139,7 @@ final class ContentLanguageHostSource implements Source {
             "target-"+i.catalogId+"-"+(i.storefront.isEmpty()?"us":i.storefront),"artist","album","synthetic-runtime");
     }
     static final class AuthorizationRequiredException extends Exception{}static final class InventoryChangedException extends Exception{}
+    static final class AccountChangedException extends Exception{}static final class HostNotReadyException extends Exception{}
 }
 ''',
 "cn/cxits/amenhancer/ContentLanguageMediaMetadataHooks.java": r'''

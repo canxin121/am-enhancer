@@ -256,7 +256,12 @@ final class ContentLanguageLyricsHooks {
             refreshObserved();return choice.complete()?ContentLanguageCache.Outcome.VERIFIED:ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE;
         }catch(ContentLanguageHostSource.AuthorizationRequiredException e){return ContentLanguageCache.Outcome.AUTH_REQUIRED;}
         catch(ContentLanguageHostSource.ContentMissingException e){missing.incrementAndGet();return ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE;}
-        catch(IdentityException e){failed.incrementAndGet();lastFailure="LYRIC_IDENTITY_MISMATCH";return ContentLanguageCache.Outcome.UNMATCHED;}
+        catch(IdentityException|ContentLanguageLyricsNative.CatalogIdentityException e){
+            failed.incrementAndGet();lastFailure="LYRIC_IDENTITY_MISMATCH";
+            ContentLanguageTrace.failure("LYRIC_IDENTITY",e,"resource",ContentLanguageTrace.ref("resource","songs:"+item.catalogId),
+                "outcome","UNMATCHED","action","PRESERVE_ORIGINAL_AND_CONTINUE");
+            return ContentLanguageCache.Outcome.UNMATCHED;
+        }
     }
     private static void activate(ContentLanguageLyricsCache.Record record,ContentLanguageLyricsCache.Guard guard)throws IOException{
         synchronized(ContentLanguageLyricsHooks.class){

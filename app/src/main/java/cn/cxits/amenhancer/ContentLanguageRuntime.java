@@ -340,6 +340,7 @@ final class ContentLanguageRuntime {
             out.putString("jobState", j.state); out.putString("scope", j.scope); out.putString("reason", j.reason);
             out.putBoolean("scanComplete", j.scanComplete); out.putInt("discovered", j.discovered); out.putInt("processed", j.processed);
             out.putInt("verified", j.verified); out.putInt("responses", j.responses); out.putInt("gaps", j.gaps);
+            out.putInt("failed", j.failed); out.putInt("lyricFailed", j.lyricFailed);
             out.putInt("lyricProcessed", j.lyricProcessed); out.putInt("lyricAvailable", j.lyricAvailable); out.putInt("lyricGaps", j.lyricGaps);
         }
         return out;
@@ -447,7 +448,7 @@ final class ContentLanguageRuntime {
                 HostRuntime.log("CONTENT_REBUILD_CHECKPOINT", "state=" + target.state + " scanned=" + target.discovered
                     + " processed=" + target.processed + " verified=" + target.verified + " response_language_unknown=" + target.responses
                     + " gaps=" + target.gaps + " host_display_acceptance_unverified=true");
-                ContentLanguageTrace.event("CONTENT_JOB_CHECKPOINT", "job_ref", ContentLanguageTrace.ref("job", target.ticket.jobId), "scope_revision", Long.toString(target.ticket.revision), "state", target.state, "scanned", Integer.toString(target.discovered), "processed", Integer.toString(target.processed), "verified", Integer.toString(target.verified), "responses", Integer.toString(target.responses), "gaps", Integer.toString(target.gaps), "complete", Boolean.toString(target.scanComplete));
+                ContentLanguageTrace.event("CONTENT_JOB_CHECKPOINT", "job_ref", ContentLanguageTrace.ref("job", target.ticket.jobId), "scope_revision", Long.toString(target.ticket.revision), "state", target.state, "scanned", Integer.toString(target.discovered), "processed", Integer.toString(target.processed), "verified", Integer.toString(target.verified), "responses", Integer.toString(target.responses), "gaps", Integer.toString(target.gaps), "failed", Integer.toString(target.failed), "lyric_failed", Integer.toString(target.lyricFailed), "complete", Boolean.toString(target.scanComplete));
             } catch (Exception failure) {
                 ContentLanguageCache.Job failed;
                 String failedState;
@@ -499,6 +500,20 @@ final class ContentLanguageRuntime {
         final String traceRevision = Long.toString(running.ticket.revision);
         return new ContentLanguageCache.Source() {
             public String accountNamespace() throws Exception { return source.accountNamespace(); }
+            public ContentLanguageCache.Outcome itemFailure(ContentLanguageCache.Item item, String stage, Exception failure) throws Exception {
+                // Never continue with stale identity, an invalid inventory, or an unwritable store.
+                if (failure instanceof ContentLanguageHostSource.AccountChangedException
+                        || failure instanceof ContentLanguageHostSource.InventoryChangedException
+                        || failure instanceof ContentLanguageHostSource.AuthorizationRequiredException
+                        || failure instanceof ContentLanguageHostSource.HostNotReadyException
+                        || failure instanceof ContentLanguageLyricsCache.SpaceException
+                        || failure instanceof ContentLanguageInventoryIndex.SpaceException
+                        || failure instanceof ContentLanguageInventoryIndex.ChangedException) throw failure;
+                ContentLanguageCache.Outcome outcome = ContentLanguageCache.Source.super.itemFailure(item, stage, failure);
+                ContentLanguageTrace.failure("ITEM_" + stage, failure, "job_ref", traceJobRef, "scope_revision", traceRevision,
+                    "resource", ContentLanguageTrace.ref("resource", item.resourceType + ":" + item.catalogId), "outcome", outcome.name(), "action", "CONTINUE_NEXT_RESOURCE");
+                return outcome;
+            }
             public ContentLanguageCache.Page scan(String scope, String cursor, int limit) throws Exception {
                 boolean networkRequired = ContentLanguageSourcePolicy.requiresNetworkScan(scope, cursor);
                 boolean allowed = !networkRequired || networkAllowed(running);

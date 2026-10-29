@@ -22,6 +22,13 @@ final class ContentLanguageCache {
         default Outcome afterItem(Item item, Result metadata, boolean force) throws Exception { return null; }
         default void inventoryComplete(Set<String> presentSongSources) throws Exception {}
         default void validateInventory(String scope, String cursor) throws Exception {}
+        /** Only resource acquisition/validation is isolated. Storage and account guards remain fatal. */
+        default Outcome itemFailure(Item item, String stage, Exception failure) throws Exception {
+            if (failure instanceof SpaceException || failure instanceof InventoryCheckpointException
+                    || failure instanceof InterruptedException || failure instanceof java.util.concurrent.CancellationException
+                    || failure instanceof SecurityException) throw failure;
+            return Outcome.FAILED;
+        }
     }
     interface Guard { boolean current(Ticket ticket); }
     interface Listener { void activated(Entry entry); }
@@ -101,7 +108,7 @@ final class ContentLanguageCache {
         volatile boolean scanComplete;
         boolean wifiOnly = true;
         int minimumDiscovered;
-        volatile int discovered, processed, verified, responses, gaps, lyricProcessed, lyricAvailable, lyricGaps;
+        volatile int discovered, processed, verified, responses, gaps, lyricProcessed, lyricAvailable, lyricGaps, failed, lyricFailed;
         Job(Ticket ticket, String scope, boolean force) { this.ticket = ticket; this.scope = scope; this.force = force; }
     }
     static final class Entry {
@@ -398,7 +405,7 @@ final class ContentLanguageCache {
         }
         synchronized void recount(Job j) throws IOException {
             List<File> committed=rows(j);
-            j.discovered = j.processed = j.verified = j.responses = j.gaps = j.lyricProcessed = j.lyricAvailable = j.lyricGaps = 0;
+            j.discovered = j.processed = j.verified = j.responses = j.gaps = j.lyricProcessed = j.lyricAvailable = j.lyricGaps = j.failed = j.lyricFailed = 0;
             for (File f : committed) {
                 Properties p = read(f); Item restored=itemFrom(p);
                 if(!f.getName().equals(restored.key()+".properties"))throw new InventoryCheckpointException("Inventory resource identity changed");
@@ -406,9 +413,11 @@ final class ContentLanguageCache {
                 if (!"PENDING".equals(s)) try { Outcome.valueOf(s); }
                 catch (IllegalArgumentException badState) { throw new InventoryCheckpointException("Invalid inventory result state",badState); }
                 if ("PENDING".equals(s)) continue;
+                if ("FAILED".equals(s)) j.failed++;
                 j.processed++; if ("VERIFIED".equals(s)) j.verified++; else if ("SUPPORTED_RESPONSE".equals(s)) j.responses++; else if (!"NOT_REQUESTED".equals(s)) j.gaps++;
                 String lyrics = p.getProperty("lyricsState", "");
                 if (!lyrics.isEmpty()) {
+                    if ("FAILED".equals(lyrics)) j.lyricFailed++;
                     try { Outcome.valueOf(lyrics); } catch (IllegalArgumentException badState) { throw new InventoryCheckpointException("Invalid lyric result state",badState); }
                     j.lyricProcessed++; if ("VERIFIED".equals(lyrics)) j.lyricAvailable++; else j.lyricGaps++;
                 }
@@ -613,11 +622,17 @@ final class ContentLanguageCache {
                         Entry e = j.force || conflicts.contains(item.identityKey()) ? null : cached.get(item.identityKey());
                         if (e != null && (!e.acceptsItem(item)
                                 || (!item.storefront.isEmpty() && !item.storefront.equals(e.storefront)))) e = null;
-                        r = e == null ? source.fetch(item, j.ticket.language, j.force) : new Result(e.outcome, e.catalogId,
-                            e.storefront, e.language, e.actualLanguage, e.title, e.artist, e.album, e.provenance, e.resourceType, e.displayStorefront);
+                        try {
+                            r = e == null ? source.fetch(item, j.ticket.language, j.force) : new Result(e.outcome, e.catalogId,
+                                e.storefront, e.language, e.actualLanguage, e.title, e.artist, e.album, e.provenance, e.resourceType, e.displayStorefront);
+                            if (r == null) throw new IOException("Missing source outcome");
+                            if (r.hasDisplay()) validate(j.ticket, item, r);
+                        } catch (Exception failure) {
+                            if (!eligible(j)) return;
+                            r = Result.unavailable(item, j.ticket.language, source.itemFailure(item, "METADATA", failure));
+                        }
                     }
                     if (!eligible(j)) return;
-                    if (r == null) throw new IOException("Missing source outcome");
                     if (r.outcome == Outcome.CUSTOM_PRESERVED || r.outcome == Outcome.UNMATCHED) {
                         Map<String, Entry> affected = sourceIndex.remove(sourceKey);
                         if(affected!=null)revoke(j,item.sourceId,affected.values(),cached,conflicts);
@@ -638,19 +653,28 @@ final class ContentLanguageCache {
                         // Remains pending: Resume must not skip an interrupted request.
                         j.state = r.outcome.name(); j.reason = r.outcome.name(); store.save(j); store.recount(j); return;
                     }
-                    Outcome lyrics = source.afterItem(item, r, j.force);
+                    Outcome lyrics;
+                    try { lyrics = source.afterItem(item, r, j.force); }
+                    catch (Exception failure) {
+                        if (!eligible(j)) return;
+                        lyrics = source.itemFailure(item, "LYRICS", failure);
+                    }
                     if (!eligible(j)) return;
                     if (lyrics == Outcome.WAITING_NETWORK || lyrics == Outcome.AUTH_REQUIRED) {
                         j.state = lyrics.name(); j.reason = "LYRICS_" + lyrics.name(); store.save(j); store.recount(j); return;
                     }
+                    // A lyric failure never erases a successfully activated name group.
+                    // Both outcomes are durable, so Retry targets only the failed row.
                     store.mark(j, item, r.outcome, lyrics); j.processed++;
+                    if (r.outcome == Outcome.FAILED) j.failed++;
+                    if (lyrics == Outcome.FAILED) j.lyricFailed++;
                     if (lyrics != null) { j.lyricProcessed++; if (lyrics == Outcome.VERIFIED) j.lyricAvailable++; else j.lyricGaps++; }
                     if (r.outcome == Outcome.VERIFIED) j.verified++; else if (r.outcome == Outcome.SUPPORTED_RESPONSE) j.responses++; else if (r.outcome != Outcome.NOT_REQUESTED) j.gaps++;
                 }
                 if (!eligible(j)) return;
                 store.recount(j);
                 j.state = j.gaps == 0 && j.responses == 0 && j.lyricGaps == 0 ? "FINISHED" : "FINISHED_WITH_GAPS";
-                j.reason = j.responses > 0 ? "FIELD_LANGUAGE_UNVERIFIED" : j.lyricGaps > 0 ? "LYRICS_PARTIAL" : ""; store.save(j);
+                j.reason = j.failed + j.lyricFailed > 0 ? "ITEM_FAILURES" : j.responses > 0 ? "FIELD_LANGUAGE_UNVERIFIED" : j.lyricGaps > 0 ? "LYRICS_PARTIAL" : ""; store.save(j);
             } catch (WaitingNetworkException e) {
                 if (!eligible(j)) return;
                 j.state = "WAITING_NETWORK"; j.reason = "INVENTORY_NETWORK_REQUIRED"; store.save(j); store.recount(j);

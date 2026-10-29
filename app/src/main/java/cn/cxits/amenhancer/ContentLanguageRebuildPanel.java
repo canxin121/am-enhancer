@@ -124,6 +124,7 @@ final class ContentLanguageRebuildPanel {
             + " 条 · 显示读取替换 " + s.getLong("projectionHits")
             + "\n名称缓存 " + (s.getLong("bytes") / 1024) + " / " + (s.getLong("quota") / 1024) + " KiB"
             + "\n歌词已处理 " + s.getInt("lyricProcessed") + " · 所选素材可用 " + s.getInt("lyricAvailable") + " · 缺失/保留 " + s.getInt("lyricGaps")
+            + "\n逐项失败：名称 " + s.getInt("failed") + " · 歌词 " + s.getInt("lyricFailed") + "（其他资源继续；可重试失败项）"
             + "\n歌词缓存 " + (lyrics==null?0:lyrics.getLong("bytes")/1024) + " / " + (lyrics==null?0:lyrics.getLong("quota")/1024) + " KiB"
             + " · 离线读取 " + (lyrics==null?0:lyrics.getLong("cacheReads"))
             + diagnostics + "\n此面板显示实际计数；完整页面与冷启动断网效果仍需设备验收。";

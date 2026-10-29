@@ -38,9 +38,14 @@ javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/Conte
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguagePolicyTests
 bash tools/test_content_language_trace.sh
 python3 tests/test_content_capture.py
+python3 tests/test_content_provider_capture.py
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageCache.java tests/ContentLanguageCacheTests.java tests/ContentLanguagePipelineTests.java
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageCacheTests
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguagePipelineTests
+javac --release 8 -cp build/test-java -d build/test-java tests/ContentLanguageFailureIsolationTests.java
+java -cp build/test-java cn.cxits.amenhancer.ContentLanguageFailureIsolationTests
+javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageAdbDiagnostics.java tests/ContentLanguageAdbDiagnosticsTests.java
+java -cp build/test-java cn.cxits.amenhancer.ContentLanguageAdbDiagnosticsTests
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageSourcePolicy.java tests/ContentLanguageSourcePolicyTests.java
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageSourcePolicyTests
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageSelection.java tests/ContentLanguageSelectionTests.java

@@ -429,12 +429,13 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
 
     String readAuthorizedJson(String path,int maximumChars) throws Exception {
         long started=System.nanoTime();String template=ContentLanguageTrace.path(path);
-        ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","begin","source","authorized_raw","path",template);
+        String request=ContentLanguageTrace.ref("request",UUID.randomUUID().toString());
+        ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","begin","source","authorized_raw","request",request,"path",template);
         try {
             String response=readAuthorizedJsonInternal(path,maximumChars);
-            ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","response_chars","source","authorized_raw","path",template,"count",Integer.toString(response.length()),"duration_ms",elapsed(started));
+            ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","response_chars","source","authorized_raw","request",request,"path",template,"count",Integer.toString(response.length()),"duration_ms",elapsed(started));
             return response;
-        } catch(Exception failure) {ContentLanguageTrace.failure("authorized_raw_read",failure,"path",template,"duration_ms",elapsed(started));throw failure;}
+        } catch(Exception failure) {ContentLanguageTrace.failure("authorized_raw_read",failure,"request",request,"path",template,"duration_ms",elapsed(started));throw failure;}
     }
 
     private String readAuthorizedJsonInternal(String path,int maximumChars) throws Exception {
@@ -773,8 +774,13 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         } catch(AuthorizationRequiredException e) { return unavailable(item,language,ContentLanguageCache.Outcome.AUTH_REQUIRED); }
         catch(ContentMissingException e) { return unavailable(item,language,ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE); }
         catch(IdentityMismatchException e) { return unavailable(item,language,ContentLanguageCache.Outcome.UNMATCHED); }
-        catch(TimeoutException e) { return unavailable(item,language,ContentLanguageCache.Outcome.WAITING_NETWORK); }
-        catch(IOException e) { ContentLanguageTrace.failure("metadata_io",e,"resource",traceResource(item),"language",language);return unavailable(item,language,ContentLanguageCache.Outcome.WAITING_NETWORK); }
+        catch(TimeoutException e) {
+            ContentLanguageTrace.failure("metadata_timeout",e,"resource",traceResource(item),"language",language);
+            return unavailable(item,language,ContentLanguageCache.Outcome.FAILED);
+        }
+        // An endpoint/parse failure is not proof the whole device is offline.
+        // Runtime checks actual connectivity before each subsequent item.
+        catch(IOException e) { ContentLanguageTrace.failure("metadata_io",e,"resource",traceResource(item),"language",language);return unavailable(item,language,ContentLanguageCache.Outcome.FAILED); }
     }
 
     private BaselineComparison officialBaseline(Object client,ContentLanguageCache.Item item,String storefront,Capability capability,

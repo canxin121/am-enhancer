@@ -52,6 +52,11 @@ final class ContentLanguageLyricsNative {
         if(value==null||!value.matches("[1-9][0-9]{0,19}"))return false;
         try{return Long.parseLong(value)>0;}catch(NumberFormatException unrepresentable){return false;}
     }
+    /** A rejected document is a resource result, not a reason to abort a library rebuild. */
+    static final class CatalogIdentityException extends IllegalStateException {
+        final String reason;
+        CatalogIdentityException(String reason) { super("Lyric native identity rejected"); this.reason = reason; }
+    }
     Parsed parse(String ttml, String expectedCatalog, long queueId, String lyricsId) throws Exception {
         if(!supportsCatalog(expectedCatalog))throw new IllegalArgumentException("Lyric native catalog ID not representable");
         if (ttml == null || ttml.isEmpty() || ttml.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > ContentLanguageLyricsCache.MAX_DOCUMENT_BYTES
@@ -65,7 +70,15 @@ final class ContentLanguageLyricsNative {
             Object song = call(pointer, "get");
             if (song == null || Boolean.TRUE.equals(optional(song, "isNull"))) throw new IllegalStateException("Lyric parser returned no song");
             long expected = Long.parseLong(expectedCatalog), embedded = ((Number)call(song,"getAdamId")).longValue();
-            if (expected <= 0 || (embedded != 0 && embedded != expected)) throw new IllegalStateException("Lyric catalog mismatch");
+            if (expected <= 0 || (embedded != 0 && embedded != expected)) {
+                String reason = embedded < 0 ? "NATIVE_ID_UNASSIGNED_NEGATIVE" : "EMBEDDED_OTHER_CATALOG";
+                ContentLanguageTrace.event("CONTENT_LYRIC_IDENTITY", "resource", ContentLanguageTrace.ref("resource", "songs:" + expectedCatalog),
+                    "model", embedded > 0 ? ContentLanguageTrace.ref("resource", "songs:" + embedded) : "none",
+                    "reason", reason, "identity_match", "false");
+                // Do not treat a negative sentinel or another edition as verified
+                // without a separately audited host/parser contract.
+                throw new CatalogIdentityException(reason);
+            }
             // Host does exactly this after parsing the independently identified response.
             call(song,"setAdamId",new Class<?>[]{long.class},expected);
             call(song,"setQueueId",new Class<?>[]{long.class},queueId);
