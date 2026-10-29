@@ -43,6 +43,29 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private final LinkedHashMap<String,CachedNames> nameResponses=new LinkedHashMap<>(16,0.75f,true);
     private final LinkedHashMap<String,CachedFields> fieldResponses=new LinkedHashMap<>(16,0.75f,true);
     private int fieldResponseBytes;
+    // One synchronous metadata fetch may read the same exact catalog body for
+    // names and supplemental fields. Keep only this already observed response,
+    // then release it when that fetch returns; force starts a fresh scope.
+    private final ThreadLocal<RawReadReuse> rawReadReuse=new ThreadLocal<>();
+    private static final class RawReadReuse {
+        private static final int LIMIT=16,MAX_BYTES=1024*1024;
+        final LinkedHashMap<String,String> responses=new LinkedHashMap<>();
+        int bytes,hits,reads;
+        String get(String key,int maximumChars)throws IOException {
+            String value=responses.get(key);
+            if(value!=null){if(value.length()>maximumChars)throw new IOException("Authorized read response too large");hits++;}
+            return value;
+        }
+        void put(String key,String value){
+            int size=2*(key.length()+value.length());if(size>MAX_BYTES)return;
+            String old=responses.remove(key);if(old!=null)bytes-=2*(key.length()+old.length());
+            while(!responses.isEmpty()&&(responses.size()>=LIMIT||bytes+size>MAX_BYTES)){
+                Map.Entry<String,String> first=responses.entrySet().iterator().next();
+                bytes-=2*(first.getKey().length()+first.getValue().length());responses.remove(first.getKey());
+            }
+            responses.put(key,value);bytes+=size;
+        }
+    }
     private final LongSupplier monotonicNanos;
     private int nameResponseBytes;
     private final Map<String,NativeTrust> nativeTrust = new HashMap<>();
@@ -524,10 +547,23 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(maximumChars<1 || maximumChars>2*1024*1024)throw new IllegalArgumentException("Unbounded response");
         String url=ContentLanguageSourcePolicy.rawReadUrl(path),account=accountNamespace();
         long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        checkCurrent(account,generation,policy);
+        RawReadReuse reuse=rawReadReuse.get();
+        String reuseKey=account+"\n"+generation+"\n"+policy+"\n"+ContentLanguageRequestHooks.capabilityEpoch()+"\n"+url;
+        if(reuse!=null){
+            String cached=reuse.get(reuseKey,maximumChars);
+            if(cached!=null){
+                checkCurrent(account,generation,policy);
+                ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","reused_verified_read","source","authorized_raw",
+                    "path",ContentLanguageTrace.path(path),"cache_hit","true","count",Integer.toString(cached.length()));
+                return cached;
+            }
+        }
         Profile p=requireProfile();Object client=requireApi();
         try(ContentLanguageRequestHooks.Scope scope=ContentLanguageRequestHooks.beginReadOnly(url)) {
             Object raw=type(p.raw).getDeclaredConstructor(String.class,type(CONTINUATION),type(p.api)).newInstance(scope.requestUrl(),null,client);
-            requests.incrementAndGet();Object response=await(raw,"invoke",new Class<?>[0],new Object[0],true);
+            requests.incrementAndGet();if(reuse!=null)reuse.reads++;
+            Object response=await(raw,"invoke",new Class<?>[0],new Object[0],true);
             checkCurrent(account,generation,policy);
             if(!scope.finalObserved()) {
                 ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","boundary","source","authorized_raw","path",ContentLanguageTrace.path(path),"observed","false");
@@ -542,6 +578,9 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 catch(NumberFormatException e){throw new IOException("Invalid host response status");}
                 throw new IOException("Host read response failed");
             }
+            // Only the successful response with a witnessed exact final read
+            // boundary is reusable. Parsers still validate each use separately.
+            if(reuse!=null)reuse.put(reuseKey,json);
             return json;
         }
     }
@@ -1217,6 +1256,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
 
     public ContentLanguageCache.Result fetch(ContentLanguageCache.Item item,String language,boolean force) throws Exception {
         long started=System.nanoTime();
+        RawReadReuse previous=rawReadReuse.get(),reuse=new RawReadReuse();rawReadReuse.set(reuse);
         ContentLanguageTrace.event("CONTENT_FETCH_START","resource",traceResource(item),"type",item.resourceType,"language",language,
             "force",Boolean.toString(force),"downloaded",Boolean.toString(item.downloaded),"preserved",Boolean.toString(item.preserveOriginal));
         try {
@@ -1225,6 +1265,12 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 "outcome",result.outcome.name(),"duration_ms",elapsed(started));
             return result;
         } catch(Exception failure) {ContentLanguageTrace.failure("metadata_fetch",failure,"resource",traceResource(item),"language",language,"duration_ms",elapsed(started));throw failure;}
+        finally {
+            ContentLanguageTrace.event("CONTENT_FETCH_READS","resource",traceResource(item),"source","authorized_raw",
+                "responses",Integer.toString(reuse.reads),"count",Integer.toString(reuse.hits),"bytes",Integer.toString(reuse.bytes));
+            reuse.responses.clear();
+            if(previous==null)rawReadReuse.remove();else rawReadReuse.set(previous);
+        }
     }
 
     private ContentLanguageCache.Result fetchInternal(ContentLanguageCache.Item item,String language,boolean force) throws Exception {

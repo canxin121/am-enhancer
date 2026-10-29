@@ -262,6 +262,7 @@ public final class ServerException extends Exception{private final int status;
 '''
 fixtures["cn/cxits/amenhancer/ContentLanguageHttpFailureTests.java"] = Path("tests/ContentLanguageHttpFailureTests.java").read_text(encoding="utf-8")
 fixtures["cn/cxits/amenhancer/ContentLanguageFieldIntegrationTests.java"] = Path("tests/ContentLanguageFieldIntegrationTests.java").read_text(encoding="utf-8")
+fixtures["cn/cxits/amenhancer/ContentLanguageReadReuseTests.java"] = Path("tests/ContentLanguageReadReuseTests.java").read_text(encoding="utf-8")
 
 exec(compile(Path("tests/fixtures/content_native_collections.py").read_text(), "native_collection_contracts", "exec"))
 add_native_collection_fixtures(fixtures)
@@ -277,3 +278,4 @@ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageIn
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageHttpFailureTests',str(root/'http-failure-disk')],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageNativeCollectionsTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageFieldIntegrationTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageReadReuseTests'],check=True)
