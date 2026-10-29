@@ -213,6 +213,7 @@ final class ContentLanguageDisplayHooks {
         Method relationships = entity.getMethod("getRelationships");
         Class<?> relation = Class.forName(prefix + "internals.Relationship", false, loader);
         Method entities = relation.getMethod("getEntities");
+        LibraryCatalogFields collectionCatalog = LibraryCatalogFields.load(loader, entity);
         Map<Class<?>, Identity> identities = new HashMap<>();
         Set<Method> subtitles = new HashSet<>();
         for (String[] spec : new String[][] {{"Song", "songs"}, {"LibrarySong", "songs"},
@@ -233,18 +234,42 @@ final class ContentLanguageDisplayHooks {
                     String linked = "", parameter = "";
                     Object attrs = attributes.invoke(owner);
                     Object params = attrs == null ? null : playParams.invoke(attrs);
-                    if (params != null) parameter = resourceId(resourceType, playCatalog.invoke(params));
+                    if (params != null) {
+                        Object value = playCatalog.invoke(params);
+                        parameter = resourceId(resourceType, value);
+                        if (value != null && !((String) value).isEmpty() && parameter.isEmpty()) return null;
+                    }
                     Object map = relationships.invoke(owner);
                     Object rel = map instanceof Map ? ((Map<?, ?>) map).get("catalog") : null;
                     Object values = rel == null ? null : entities.invoke(rel);
+                    if (rel != null && !(values instanceof Object[])) return null;
                     if (values instanceof Object[]) {
                         Object[] rows = (Object[]) values;
                         if (rows.length != 1 || rows[0] == null || !entity.isInstance(rows[0])
                                 || !resourceType.equals(type.invoke(rows[0]))) return null;
                         linked = resourceId(resourceType, id.invoke(rows[0]));
+                        if (linked.isEmpty()) return null;
                     }
                     if (!linked.isEmpty() && !parameter.isEmpty() && !linked.equals(parameter)) return null;
                     catalog = linked.isEmpty() ? parameter : linked;
+                    if (resourceType.equals("albums") || resourceType.equals("artists")) {
+                        // Native LibraryAlbum has no catalog relationship or PlayParams:
+                        // its explicit store association lives in AlbumLibraryAttributes.
+                        // Do not call MediaEntity.catalogId(): the base returns the
+                        // library ID and the album override may select the first variant.
+                        String nativeCatalog = collectionCatalog.read(owner, resourceType);
+                        if (nativeCatalog == null || (!nativeCatalog.isEmpty()
+                                && !catalog.isEmpty() && !nativeCatalog.equals(catalog))) {
+                            traceGuard("collection_catalog_conflict", null, owner, "identity");
+                            return null;
+                        }
+                        if (!nativeCatalog.isEmpty()) {
+                            catalog = nativeCatalog;
+                            ContentLanguageTrace.event("CONTENT_DISPLAY_IDENTITY", "owner", model.getSimpleName(),
+                                "type", resourceType, "resource", ContentLanguageTrace.ref("resource", resourceType + ":" + catalog),
+                                "source", "explicit_collection_catalog");
+                        }
+                    }
                 }
                 if (catalog.isEmpty()) return null;
                 Object local = pid.invoke(owner);
@@ -285,6 +310,73 @@ final class ContentLanguageDisplayHooks {
         };
         hook(title, "title", resolve, false);
         for (Method subtitle : subtitles) hook(subtitle, "artist", resolve, false);
+    }
+
+    /**
+     * Audited 6.5.3 fields, independent of JADX's colliding getId/catalogId names.
+     * This only resolves a resource identity; it never grants a cache source alias.
+     * A missing contract disables this extra path without disabling other models.
+     */
+    private static final class LibraryCatalogFields {
+        final Class<?> albumAttributes;
+        final Method libraryAttributes, storeId, meta, catalogIds;
+        LibraryCatalogFields(Class<?> albumAttributes, Method libraryAttributes, Method storeId, Method meta, Method catalogIds) {
+            this.albumAttributes = albumAttributes; this.libraryAttributes = libraryAttributes;
+            this.storeId = storeId; this.meta = meta; this.catalogIds = catalogIds;
+        }
+        static LibraryCatalogFields load(ClassLoader loader, Class<?> entity) {
+            try {
+                String prefix = "com.apple.android.music.mediaapi.models.internals.";
+                Class<?> library = Class.forName(prefix + "LibraryAttributes", false, loader);
+                Class<?> album = Class.forName(prefix + "AlbumLibraryAttributes", false, loader);
+                Class<?> meta = Class.forName(prefix + "Meta", false, loader);
+                return new LibraryCatalogFields(album, getter(entity, "getLibraryAttributes", library),
+                    getter(album, "getStoreId", String.class), getter(entity, "getMeta", meta),
+                    getter(meta, "getCatalogIds", String[].class));
+            } catch (Throwable failure) {
+                reportFailure("collection_identity_contract", failure);
+                return new LibraryCatalogFields(null, null, null, null, null);
+            }
+        }
+        // Empty means no association. Null means supplied evidence is ambiguous,
+        // malformed or contradictory, and must reject even another valid candidate.
+        String read(Object owner, String type) throws Exception {
+            if (meta == null) return "";
+            Object metadata = meta.invoke(owner);
+            String[] candidates = metadata == null ? null : (String[]) catalogIds.invoke(metadata);
+            String fromMeta = "";
+            if (candidates != null && candidates.length != 0) {
+                if (candidates.length != 1) {
+                    traceGuard("collection_catalog_ambiguous", null, owner, "identity");
+                    return null;
+                }
+                fromMeta = resourceId(type, candidates[0]);
+                if (fromMeta.isEmpty()) {
+                    traceGuard("collection_catalog_invalid", null, owner, "identity");
+                    return null;
+                }
+            }
+            String fromStore = "";
+            if (type.equals("albums")) {
+                Object attrs = libraryAttributes.invoke(owner);
+                if (attrs != null) {
+                    if (attrs.getClass() != albumAttributes) {
+                        traceGuard("collection_attributes_type", null, owner, "identity");
+                        return null;
+                    }
+                    Object value = storeId.invoke(attrs);
+                    if (value != null && !((String) value).isEmpty()) {
+                        fromStore = resourceId(type, value);
+                        if (fromStore.isEmpty()) {
+                            traceGuard("collection_catalog_invalid", null, owner, "identity");
+                            return null;
+                        }
+                    }
+                }
+            }
+            if (!fromStore.isEmpty() && !fromMeta.isEmpty() && !fromStore.equals(fromMeta)) return null;
+            return fromStore.isEmpty() ? fromMeta : fromStore;
+        }
     }
 
     private static String cloudAlias(Object value) {

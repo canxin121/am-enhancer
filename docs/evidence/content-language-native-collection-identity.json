@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "scope": "Static identity evidence only; display/cache/real-host acceptance is separate",
+  "apk": {
+    "package": "com.apple.android.music",
+    "version": "6.5.3",
+    "sha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+    "dex": "classes2.dex"
+  },
+  "facts": [
+    {
+      "owner": "com.apple.android.music.mediaapi.models.MediaEntity",
+      "methods": [
+        "catalogId()Ljava/lang/String;",
+        "getId()Ljava/lang/String;"
+      ],
+      "observed": "Both base methods return the entity id field. A library entity id is not by itself an official catalog association.",
+      "evidence": "original DEX"
+    },
+    {
+      "owner": "com.apple.android.music.mediaapi.models.LibraryAlbum",
+      "method": "catalogId()Ljava/lang/String;",
+      "observed": "Uses AlbumLibraryAttributes.getStoreId first; fallback reads Meta.getCatalogIds and selects through Cg.p.I(Object[]). Module does not invoke this selector and rejects multiple metadata candidates.",
+      "evidence": "original DEX",
+      "instructionOffsets": [
+        "000f:getStoreId",
+        "001d:getCatalogIds",
+        "0023:Cg.p.I"
+      ]
+    },
+    {
+      "owner": "com.apple.android.music.mediaapi.models.internals.AlbumLibraryAttributes",
+      "method": "<init>(Lcom/apple/android/music/model/AlbumCollectionItem;)V",
+      "observed": "Copies BaseContentItem.getId into storeId, keeping persistentId and cloudId as separate library source identities.",
+      "evidence": "original DEX",
+      "instructionOffsets": [
+        "0078:BaseContentItem.getId",
+        "0081:iput storeId"
+      ]
+    },
+    {
+      "owner": "com.apple.android.music.mediaapi.models.internals.Meta",
+      "method": "getCatalogIds()[Ljava/lang/String;",
+      "observed": "Optional catalog association array. Only one nonempty correctly typed catalog ID is accepted; every supplied official association must agree.",
+      "evidence": "method referenced in original DEX; return type verified in decompiled source"
+    },
+    {
+      "owner": "com.apple.android.music.mediaapi.models.internals.ArtistLibraryAttributes",
+      "observed": "No storeId field in inspected source. The native artist attributes carry source identity and counts; they do not justify reusing the album store association.",
+      "evidence": "inspected source contract; no artist store mapping inferred"
+    }
+  ],
+  "guards": [
+    "Exact LibraryAlbum/LibraryArtist class and declared resource type",
+    "No selection of the first among multiple catalog variants",
+    "Catalog relationship, PlayParams, native album storeId and metadata candidate must agree",
+    "Native storeId is accepted only from the exact AlbumLibraryAttributes class",
+    "No source alias is granted by resolving a catalog ID",
+    "Existing current account/language snapshot and full original field group matching remain required",
+    "No song-artist to album-artist substitution",
+    "No host identity, persistent fields, playback source or native database mutation"
+  ],
+  "remaining": [
+    "A matching typed cache entry and authorized library/cloud alias must already exist.",
+    "Native downloaded album/artist inventory and source-alias persistence are separate work.",
+    "Real host album/artist rendering has not been validated by the synthetic adapter fixtures."
+  ]
+}

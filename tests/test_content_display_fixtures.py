@@ -181,6 +181,8 @@ final class HostRuntime {
 package cn.cxits.amenhancer;
 final class ContentLanguageRuntime {
     static boolean selected = true;
+    static boolean accountKnown = true;
+    static int currentPolicy = 1, cachedPolicy = 1;
     static long projectionGeneration() { return 0; }
     static boolean isAuditedHost() { return true; }
     static String lookupResource(String type, String id, String field, String original) {
@@ -189,12 +191,15 @@ final class ContentLanguageRuntime {
     }
     static String lookupLibraryResource(String type, String id, String sourceId, String field, String original) {
         if (type.equals("songs")) return lookupLibrary(id, sourceId, field, original);
-        return sourceId.equals("cloud:i.album") && type.equals("albums") && id.equals("101") && original.equals("original-101:" + field)
+        boolean allowed = type.equals("albums") && (sourceId.equals("cloud:i.album") || sourceId.equals("library:601"))
+            || type.equals("artists") && sourceId.equals("cloud:i.artist");
+        return allowed && id.equals("101") && ("original-101:" + field).equals(original)
             ? lookupResource(type, id, field, original) : original;
     }
     // BEGIN_RAW_GROUP_FIXTURE
     static String[] lookupDisplayFields(String type, String id, String source, String title, String artist, String album) {
         String[] raw={title,artist,album};
+        if(!selected || !accountKnown || currentPolicy != cachedPolicy) return raw;
         if(!("original-"+id+":title").equals(title) || !("original-"+id+":artist").equals(artist)
                 || !(type.equals("songs") ? "original-"+id+":album" : "").equals(album)) return raw;
         String[] names={"title","artist","album"}, out=new String[3];
@@ -220,6 +225,9 @@ import de.robv.android.xposed.XposedBridge;
 import java.lang.reflect.Method;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
+import com.apple.android.music.mediaapi.models.LibraryAlbum;
+import com.apple.android.music.mediaapi.models.LibraryArtist;
+import com.apple.android.music.mediaapi.models.internals.*;
 public final class ContentLanguageDisplayFixtureTests {
     static int checks;
     static void equal(Object expected, Object actual, String label) {
@@ -227,6 +235,97 @@ public final class ContentLanguageDisplayFixtureTests {
         if (!Objects.equals(expected, actual)) throw new AssertionError(label + " expected=" + expected + " actual=" + actual);
     }
     static Object read(Object value, String name) throws Exception { return XposedBridge.read(value, name); }
+
+    static void collectionEvidence() throws Exception {
+        LibraryAlbum nativeAlbum = new LibraryAlbum();
+        nativeAlbum.id = "i.album";
+        AlbumLibraryAttributes attrs = new AlbumLibraryAttributes();
+        attrs.storeId = "101"; attrs.persistentId = 601;
+        nativeAlbum.libraryAttributes = attrs;
+        equal("target-albums-101:title", read(nativeAlbum, "getTitle"), "native album store association resolves without PlayParams or relationship");
+        equal("target-albums-101:artist", read(nativeAlbum, "getSubtitle"), "native album artist uses typed album projection");
+        equal("i.album", nativeAlbum.getId(), "library identity remains distinct from catalog association");
+        equal("101", attrs.storeId, "native store field is never mutated");
+        equal(0, nativeAlbum.catalogIdReads, "unsafe host catalogId selector is never invoked");
+        attrs.persistentId = 602;
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "store association does not grant an unscanned source alias");
+        attrs.persistentId = 601;
+        nativeAlbum.attributes.artist = "My edited album artist";
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "native store association still protects edited companion fields");
+        nativeAlbum.attributes.artist = "original-101:artist";
+        ContentLanguageRuntime.selected = false;
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "native album respects original-display policy");
+        ContentLanguageRuntime.selected = true;
+        ContentLanguageRuntime.accountKnown = false;
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "native album cannot bypass account snapshot");
+        ContentLanguageRuntime.accountKnown = true;
+        ContentLanguageRuntime.currentPolicy++;
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "native album cannot borrow a different policy cache generation");
+        ContentLanguageRuntime.cachedPolicy = ContentLanguageRuntime.currentPolicy;
+        Meta meta = new Meta(); nativeAlbum.meta = meta;
+        meta.catalogIds = new String[] {"101"};
+        equal("target-albums-101:title", read(nativeAlbum, "getTitle"), "single metadata candidate corroborates native store association");
+        meta.catalogIds = new String[] {"101", "202"};
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "multiple release candidates veto a valid native store association");
+        meta.catalogIds = new String[] {"101", "101"};
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "duplicate metadata rows do not prove a single candidate");
+        meta.catalogIds = new String[] {"202"};
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "metadata and native store disagreement rejected");
+        meta.catalogIds = new String[] {null};
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "null metadata candidate rejected");
+        meta.catalogIds = new String[] {"i.album"};
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "library-shaped metadata candidate rejected");
+        meta.catalogIds = new String[0];
+        equal("target-albums-101:title", read(nativeAlbum, "getTitle"), "empty optional metadata does not invent another candidate");
+        meta.catalogIds = new String[] {"101"};
+        attrs.storeId = "i.album";
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "invalid native store association vetoes metadata fallback");
+        attrs.storeId = "000";
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "zero native store association rejected");
+        attrs.storeId = "";
+        equal("target-albums-101:title", read(nativeAlbum, "getTitle"), "unique metadata mapping may resolve absent native store association");
+        attrs.storeId = "101";
+        nativeAlbum.attributes.params = new PlayParams(); nativeAlbum.attributes.params.catalogId = "202";
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "PlayParams disagreement with native store rejected");
+        nativeAlbum.attributes.params.catalogId = "101";
+        equal("target-albums-101:title", read(nativeAlbum, "getTitle"), "three agreeing official identity sources accepted");
+        nativeAlbum.attributes.params.catalogId = "i.album";
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "invalid supplied PlayParams cannot be ignored in favor of store association");
+        nativeAlbum.attributes.params.catalogId = "101";
+        Relationship malformed = new Relationship();
+        nativeAlbum.relationships.put("catalog", malformed);
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "present incomplete catalog relationship cannot be ignored");
+        com.apple.android.music.mediaapi.models.Album badLinked = new com.apple.android.music.mediaapi.models.Album();
+        badLinked.id = "i.album"; malformed.entities = new com.apple.android.music.mediaapi.models.MediaEntity[] {badLinked};
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "invalid catalog relationship id cannot borrow valid native association");
+        nativeAlbum.relationships.clear();
+        nativeAlbum.libraryAttributes = new LibraryAttributes();
+        nativeAlbum.libraryAttributes.persistentId = 601;
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "unexpected native attributes type cannot assert album store association");
+        nativeAlbum.libraryAttributes = attrs; nativeAlbum.attributes.params = null; nativeAlbum.meta = null;
+        nativeAlbum.onTitleRead = () -> { attrs.storeId = "202"; nativeAlbum.onTitleRead = null; };
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "reused album changing identity during getter cannot inherit prior projection");
+        attrs.storeId = "101";
+        equal("target-albums-101:title", read(nativeAlbum, "getTitle"), "complete current album identity projects after reuse settles");
+        nativeAlbum.meta = meta; attrs.storeId = "";
+        nativeAlbum.id = "101"; attrs.persistentId = 0;
+        equal(nativeAlbum.title, read(nativeAlbum, "getTitle"), "numeric library id cannot borrow the verified cloud source alias");
+        nativeAlbum.id = "i.album"; nativeAlbum.libraryAttributes = null;
+        equal("target-albums-101:title", read(nativeAlbum, "getTitle"), "unique cloud album metadata mapping retains cloud source guard");
+
+        LibraryArtist libraryArtist = new LibraryArtist();
+        libraryArtist.id = "i.artist"; libraryArtist.meta = new Meta();
+        libraryArtist.meta.catalogIds = new String[] {"101"};
+        equal("target-artists-101:title", read(libraryArtist, "getTitle"), "unique official library artist metadata stays in artist namespace");
+        libraryArtist.meta.catalogIds = new String[] {"101", "202"};
+        equal(libraryArtist.title, read(libraryArtist, "getTitle"), "library artist multiple catalog identities rejected");
+        libraryArtist.meta.catalogIds = new String[] {"101"};
+        libraryArtist.attributes.params = new PlayParams(); libraryArtist.attributes.params.catalogId = "202";
+        equal(libraryArtist.title, read(libraryArtist, "getTitle"), "library artist conflicting official association rejected");
+        libraryArtist.attributes.params = null; libraryArtist.meta = null; libraryArtist.id = "101";
+        equal(libraryArtist.title, read(libraryArtist, "getTitle"), "base catalogId returning library id does not establish an artist association");
+        equal(0, nativeAlbum.catalogIdReads, "all collection paths leave host first-candidate selector unused");
+    }
     public static void main(String[] args) throws Exception {
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
         int installed = XposedBridge.hooks.size();
@@ -368,6 +467,7 @@ public final class ContentLanguageDisplayFixtureTests {
         equal("target-albums-101:title", read(libraryEntity, "getTitle"), "single corroborated catalog mapping");
         libraryEntity.title = "Hand edited album";
         equal(libraryEntity.title, read(libraryEntity, "getTitle"), "custom cloud album baseline mismatch stays original");
+        collectionEvidence();
         int requested = ContentLanguageDisplayHooks.refresh();
         equal(true, requested > 0 && song.notifications > 0, "observed DataBinding models notified on main");
         equal(song.title, converted.title, "refresh never mutates host conversion output");
@@ -408,6 +508,18 @@ package com.apple.android.music.mediaapi.models.internals;
 import com.apple.android.music.mediaapi.models.MediaEntity;
 public class Relationship { public MediaEntity[] entities; public MediaEntity[] getEntities() { return entities; } }
 """
+fixtures["com/apple/android/music/mediaapi/models/internals/LibraryAttributes.java"] = """
+package com.apple.android.music.mediaapi.models.internals;
+public class LibraryAttributes { public long persistentId; public long getPersistentId() { return persistentId; } }
+"""
+fixtures["com/apple/android/music/mediaapi/models/internals/AlbumLibraryAttributes.java"] = """
+package com.apple.android.music.mediaapi.models.internals;
+public final class AlbumLibraryAttributes extends LibraryAttributes { public String storeId=""; public String getStoreId() { return storeId; } }
+"""
+fixtures["com/apple/android/music/mediaapi/models/internals/Meta.java"] = """
+package com.apple.android.music.mediaapi.models.internals;
+public final class Meta { public String[] catalogIds; public String[] getCatalogIds() { return catalogIds; } }
+"""
 fixtures["com/apple/android/music/mediaapi/models/MediaEntity.java"] = """
 package com.apple.android.music.mediaapi.models;
 import java.util.*;
@@ -417,11 +529,17 @@ public class MediaEntity {
     public Long persistent;
     public Boolean fromLibrary;
     public Attributes attributes = new Attributes();
+    public LibraryAttributes libraryAttributes;
+    public Meta meta;
+    public Runnable onTitleRead;
     public Map<String,Relationship> relationships = new HashMap<>();
-    public String getId() { return id; }
+    public final String getId() { return id; }
+    public String catalogId() { return id; }
+    public LibraryAttributes getLibraryAttributes() { return libraryAttributes; }
+    public Meta getMeta() { return meta; }
     public String getType() { return type; }
-    public String getTitle() { return title; }
-    public Long getPersistentId() { return persistent; }
+    public String getTitle() { if (onTitleRead != null) onTitleRead.run(); return title; }
+    public Long getPersistentId() { return libraryAttributes == null ? persistent : Long.valueOf(libraryAttributes.getPersistentId()); }
     public Boolean isFromLibrary() { return fromLibrary; }
     public String getUniversalCloudLibraryId() { return cloud; }
     public Attributes getAttributes() { return attributes; }
@@ -453,6 +571,19 @@ package com.apple.android.music.mediaapi.models;
 public class Library%s extends %s { public Library%s() { type="library-%s"; id="i.101"; } }
 """ % (kind, kind, kind, resource)
 
+fixtures["com/apple/android/music/mediaapi/models/LibraryAlbum.java"] = """
+package com.apple.android.music.mediaapi.models;
+import com.apple.android.music.mediaapi.models.internals.*;
+public final class LibraryAlbum extends Album {
+    public int catalogIdReads;
+    public LibraryAlbum() { type="library-albums"; id="i.101"; }
+    public String catalogId() {
+        catalogIdReads++;
+        if (libraryAttributes instanceof AlbumLibraryAttributes) return ((AlbumLibraryAttributes) libraryAttributes).storeId;
+        return meta == null || meta.catalogIds == null || meta.catalogIds.length == 0 ? null : meta.catalogIds[0];
+    }
+}
+"""
 fixtures["cn/cxits/amenhancer/ContentLanguageMediaMetadataHooks.java"] = """
 package cn.cxits.amenhancer;
 final class ContentLanguageMediaMetadataHooks {
