@@ -5,6 +5,8 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.view.ViewTreeObserver;
+import android.graphics.Rect;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -32,7 +34,7 @@ final class ContentLanguageRenderHooks {
     private static final Object AMBIGUOUS=new Object();
     private static final ThreadLocal<Scope> scope=new ThreadLocal<>();
     private static final List<Controller> controllers=new ArrayList<>();
-    private static final List<WeakReference<View>> views=new ArrayList<>();
+    private static final List<RecyclerObservation> views=new ArrayList<>();
     private static final AtomicBoolean posted=new AtomicBoolean();
     private static final AtomicLong refreshSerial=new AtomicLong(),passes=new AtomicLong(),refreshes=new AtomicLong();
     private static volatile Method recyclerAdapter, childPosition, childCount, childAt, itemCount;
@@ -239,14 +241,40 @@ final class ContentLanguageRenderHooks {
             @Override protected void afterHookedMethod(MethodHookParam p){if(!p.hasThrowable()&&p.thisObject instanceof View)observe((View)p.thisObject);}
         });installed++;
     }
-    private static final View.OnAttachStateChangeListener attachment=new View.OnAttachStateChangeListener(){
-        @Override public void onViewAttachedToWindow(View view){requestRefresh();}
-        @Override public void onViewDetachedFromWindow(View view){/* No polling or retained controller work while detached. */}
-    };
+    private static final class RecyclerObservation implements View.OnAttachStateChangeListener,ViewTreeObserver.OnPreDrawListener {
+        final WeakReference<View> reference;
+        WeakReference<ViewTreeObserver> observer=new WeakReference<>(null);
+        boolean visible,retired;
+        long scheduledSerial;
+        RecyclerObservation(View view){reference=new WeakReference<>(view);visible=visible(view);scheduledSerial=refreshSerial.get();}
+        void attach(){
+            View view=reference.get();if(retired||view==null||!view.isAttachedToWindow())return;
+            ViewTreeObserver next=view.getViewTreeObserver();if(observer.get()==next)return;
+            detach();if(next.isAlive()){next.addOnPreDrawListener(this);observer=new WeakReference<>(next);}
+        }
+        void detach(){ViewTreeObserver old=observer.get();observer.clear();if(old!=null&&old.isAlive())old.removeOnPreDrawListener(this);}
+        void retire(){if(retired)return;retired=true;detach();View view=reference.get();if(view!=null)view.removeOnAttachStateChangeListener(this);}
+        @Override public void onViewAttachedToWindow(View view){attach();visible=visible(view);requestRefresh();scheduledSerial=refreshSerial.get();}
+        @Override public void onViewDetachedFromWindow(View view){visible=false;detach();}
+        @Override public boolean onPreDraw(){
+            View view=reference.get();if(retired||view==null){retire();return true;}
+            boolean now=visible(view);
+            if(!now){visible=false;return true;}
+            if(!profileReady||!ContentLanguageRuntime.isAuditedHost())return true;
+            long current=refreshSerial.get();
+            if(!visible){visible=true;requestRefresh();scheduledSerial=refreshSerial.get();}
+            else if(scheduledSerial!=current){scheduledSerial=current;schedule();}
+            return true;
+        }
+    }
+    private static boolean visible(View view){return view!=null&&view.isAttachedToWindow()&&view.isShown()
+        &&view.getWindowVisibility()==View.VISIBLE&&view.getGlobalVisibleRect(new Rect());}
     private static void observe(View view){
         synchronized(views){
-            for(int i=views.size()-1;i>=0;i--){View current=views.get(i).get();if(current==null)views.remove(i);else if(current==view)return;}
-            if(views.size()>=MAX_VIEWS)views.remove(0);views.add(new WeakReference<>(view));view.addOnAttachStateChangeListener(attachment);
+            for(int i=views.size()-1;i>=0;i--){RecyclerObservation old=views.get(i);View current=old.reference.get();
+                if(current==null){old.retire();views.remove(i);}else if(current==view){old.attach();return;}}
+            if(views.size()>=MAX_VIEWS)views.remove(0).retire();
+            RecyclerObservation observed=new RecyclerObservation(view);views.add(observed);view.addOnAttachStateChangeListener(observed);observed.attach();
         }
     }
     private static void remember(Object owner,Profile profile){
@@ -261,7 +289,7 @@ final class ContentLanguageRenderHooks {
         if(!new Handler(Looper.getMainLooper()).postDelayed(ContentLanguageRenderHooks::refreshAttached,180))posted.set(false);
     }
     private static boolean attachedTo(List<View> visible,Object adapter)throws Exception{
-        for(View view:visible)if(view.isAttachedToWindow()&&view.isShown()&&recyclerAdapter.invoke(view)==adapter)return true;
+        for(View view:visible)if(visible(view)&&recyclerAdapter.invoke(view)==adapter)return true;
         return false;
     }
     private static void refreshAttached(){
@@ -277,8 +305,11 @@ final class ContentLanguageRenderHooks {
             ContentLanguageBiographyDisplayHooks.refreshAttached();
             List<View> visible=new ArrayList<>();
             synchronized(views){
-                for(int i=views.size()-1;i>=0;i--){View view=views.get(i).get();if(view==null)views.remove(i);
-                    else if(view.isAttachedToWindow()&&view.isShown())visible.add(view);}
+                for(int i=views.size()-1;i>=0;i--){RecyclerObservation observed=views.get(i);View view=observed.reference.get();
+                    if(view==null){observed.retire();views.remove(i);continue;}
+                    observed.visible=visible(view);
+                    if(observed.visible){observed.scheduledSerial=serial;visible.add(view);}
+                }
             }
             List<Controller> batch;synchronized(controllers){batch=new ArrayList<>(controllers);}
             for(Controller item:batch){
@@ -297,7 +328,7 @@ final class ContentLanguageRenderHooks {
                     if(item.profile.mode==Mode.REBIND){
                         LinkedHashSet<Integer> positions=new LinkedHashSet<>();
                         for(View view:visible){
-                            if(!view.isAttachedToWindow()||!view.isShown()||recyclerAdapter.invoke(view)!=adapter)continue;
+                            if(!visible(view)||recyclerAdapter.invoke(view)!=adapter)continue;
                             int count=(Integer)itemCount.invoke(adapter),children=Math.min(MAX_VISIBLE_REBINDS,(Integer)childCount.invoke(view));
                             for(int i=0;i<children&&positions.size()<MAX_VISIBLE_REBINDS;i++){
                                 Object child=childAt.invoke(view,i);if(!(child instanceof View))continue;
