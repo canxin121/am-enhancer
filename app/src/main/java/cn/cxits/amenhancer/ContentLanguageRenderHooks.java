@@ -83,6 +83,7 @@ final class ContentLanguageRenderHooks {
         profileReady=true;
         try{installRecycler(loader);}catch(Throwable e){failure("recycler_contract",e);}
         try{installAttributes(loader);}catch(Throwable e){failure("attribute_contract",e);}
+        ContentLanguageHeaderDisplayHooks.installVerified653(loader);
         // These concrete descriptors were checked against actual 6.5.3 DEX.
         controller(loader,"com.apple.android.music.profiles.ArtistEpoxyController",Mode.PASSIVE,ENTITY,"boolean","java.util.Set");
         controller(loader,"com.apple.android.music.collection.mediaapi.controller.AlbumPageController",Mode.PASSIVE,"com.apple.android.music.mediaapi.models.Album","java.util.Set");
@@ -208,6 +209,7 @@ final class ContentLanguageRenderHooks {
         long serial=refreshSerial.get();
         try{
             if(!profileReady||!ContentLanguageRuntime.isAuditedHost()||Looper.myLooper()!=Looper.getMainLooper())return;
+            ContentLanguageHeaderDisplayHooks.refreshAttached();
             List<Object> adapters=new ArrayList<>();
             synchronized(views){
                 for(int i=views.size()-1;i>=0;i--){

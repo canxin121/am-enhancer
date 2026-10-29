@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+  "versionName": "6.5.3",
+  "versionCode": 1599,
+  "fields": [
+    {
+      "owner": "Landroidx/databinding/ViewDataBinding;",
+      "field": "d",
+      "descriptor": "Landroid/view/View;"
+    },
+    {
+      "owner": "Ln7/l7;",
+      "field": "b0",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "owner": "Ln7/l7;",
+      "field": "W",
+      "descriptor": "Lcom/apple/android/music/common/views/CustomTextView;"
+    },
+    {
+      "owner": "Ln7/W3;",
+      "field": "p0",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "owner": "Ln7/W3;",
+      "field": "q0",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "owner": "Ln7/W3;",
+      "field": "c0",
+      "descriptor": "Lcom/apple/android/music/common/views/CustomTextView;"
+    },
+    {
+      "owner": "Ln7/W3;",
+      "field": "Y",
+      "descriptor": "Lcom/apple/android/music/common/views/CustomTextView;"
+    },
+    {
+      "owner": "Ln7/Z3;",
+      "field": "p0",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "owner": "Ln7/Z3;",
+      "field": "q0",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "owner": "Ln7/Z3;",
+      "field": "a0",
+      "descriptor": "Lcom/apple/android/music/common/views/CustomTextView;"
+    },
+    {
+      "owner": "Ln7/Z3;",
+      "field": "W",
+      "descriptor": "Lcom/apple/android/music/common/views/CustomTextView;"
+    },
+    {
+      "owner": "Lcom/apple/android/music/S;",
+      "field": "x",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "owner": "Lcom/apple/android/music/y;",
+      "field": "N",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "owner": "Lcom/apple/android/music/y;",
+      "field": "O",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "owner": "Lcom/apple/android/music/z;",
+      "field": "N",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "owner": "Lcom/apple/android/music/z;",
+      "field": "O",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "owner": "Lcom/apple/android/music/profiles/ArtistEpoxyController$d;",
+      "field": "Q",
+      "descriptor": "Lcom/apple/android/music/mediaapi/models/MediaEntity;"
+    },
+    {
+      "owner": "Lcom/apple/android/music/profiles/ArtistEpoxyController$d;",
+      "field": "P",
+      "descriptor": "Lcom/apple/android/music/profiles/ArtistEpoxyController;"
+    },
+    {
+      "owner": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController$d;",
+      "field": "c0",
+      "descriptor": "Lcom/apple/android/music/mediaapi/models/Album;"
+    },
+    {
+      "owner": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController$d;",
+      "field": "b0",
+      "descriptor": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;"
+    },
+    {
+      "owner": "Lk6/q;",
+      "field": "a",
+      "descriptor": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;"
+    },
+    {
+      "owner": "Lk6/q;",
+      "field": "b",
+      "descriptor": "Lcom/apple/android/music/mediaapi/models/Album;"
+    },
+    {
+      "owner": "Lk6/r;",
+      "field": "a",
+      "descriptor": "Lcom/apple/android/music/collection/mediaapi/controller/AlbumPageController;"
+    },
+    {
+      "owner": "Lk6/r;",
+      "field": "b",
+      "descriptor": "Lcom/apple/android/music/mediaapi/models/Album;"
+    }
+  ],
+  "exactExecuteBindings": [
+    "n7.m7",
+    "n7.X3",
+    "n7.Y3",
+    "n7.a4"
+  ],
+  "fullAndDiffBindModels": [
+    "com.apple.android.music.S",
+    "com.apple.android.music.y",
+    "com.apple.android.music.z"
+  ],
+  "hookCount": 10,
+  "scope": "Static DEX ABI and concrete binding controls only; no live display acceptance",
+  "runtimeAcceptancePassed": false
+}

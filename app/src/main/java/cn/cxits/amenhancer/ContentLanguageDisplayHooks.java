@@ -49,6 +49,7 @@ final class ContentLanguageDisplayHooks {
     private static Method[] songLabels;
     private static final Map<Class<?>, Identity> contentIdentities = new HashMap<>();
     private static final Map<Class<?>, Identity> entityIdentities = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<Class<?>, HeaderAccess> headerAccess = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<Class<?>, Method> observedTypes = new HashMap<>();
     private static final Set<Member> originalGuards = new HashSet<>();
     private static final List<ModelOrigin> modelOrigins = new ArrayList<>();
@@ -298,6 +299,8 @@ final class ContentLanguageDisplayHooks {
                 return new Key(resourceType, catalog, alias, raw, -1, alias == null);
             };
             identities.put(model, identity);
+            if (resourceType.equals("albums") || resourceType.equals("artists"))
+                headerAccess.put(model, new HeaderAccess(resourceType, id, type, pid, cloud, attributes, title, artistName));
             if (resourceType.equals("songs") || resourceType.equals("albums")) subtitles.add(getter(model, "getSubtitle", String.class));
             // All audited model conversions must retain raw labels. This includes
             // main-thread conversion, where a generic thread check is insufficient.
@@ -620,6 +623,109 @@ final class ContentLanguageDisplayHooks {
             }
             return value == null ? original : value;
         } catch (Throwable failure) { reportFailure("render_attribute", failure); return original; }
+        finally { insideLookup.remove(); }
+    }
+
+    /** Exact entity data used by audited header bindings. Raw identity is retained
+     * only to restore this binding's own original text when a cache disappears;
+     * it never authorizes a catalog mapping or a translated cache lookup. */
+    private static final class HeaderAccess {
+        final String type;
+        final Method id, declaredType, pid, cloud, attributes, title, artist;
+        HeaderAccess(String type, Method id, Method declaredType, Method pid, Method cloud,
+                Method attributes, Method title, Method artist) {
+            this.type=type; this.id=id; this.declaredType=declaredType; this.pid=pid; this.cloud=cloud;
+            this.attributes=attributes; this.title=title; this.artist=artist;
+        }
+        HeaderRaw read(Object owner) throws Exception {
+            String declared=(String)declaredType.invoke(owner);
+            if (!type.equals(declared) && !("library-"+type).equals(declared)) return null;
+            String ownId=(String)id.invoke(owner), cloudId=(String)cloud.invoke(owner);
+            Object persistent=pid.invoke(owner);
+            long local=persistent instanceof Long ? ((Long)persistent).longValue() : 0;
+            if ((ownId==null || ownId.isEmpty()) && local==0) return null;
+            Object attrs=attributes.invoke(owner);
+            if (attrs==null) return null;
+            String name=(String)title.invoke(owner);
+            if (name==null) return null;
+            String artistName=type.equals("artists") ? "" : (String)artist.invoke(attrs);
+            return new HeaderRaw(owner,attrs,type,declared,ownId,cloudId,local,
+                new String[]{name,artistName,""});
+        }
+    }
+    private static final class HeaderRaw {
+        final Object owner, attributes;
+        final String type, declaredType, id, cloud;
+        final long persistent;
+        final String[] labels;
+        HeaderRaw(Object owner,Object attrs,String type,String declared,String id,String cloud,long pid,String[] labels) {
+            this.owner=owner;attributes=attrs;this.type=type;declaredType=declared;this.id=id;this.cloud=cloud;persistent=pid;this.labels=labels;
+        }
+        boolean same(HeaderRaw b) {
+            return b!=null && owner==b.owner && attributes==b.attributes && persistent==b.persistent
+                && type.equals(b.type) && declaredType.equals(b.declaredType) && Objects.equals(id,b.id)
+                && Objects.equals(cloud,b.cloud) && Arrays.equals(labels,b.labels);
+        }
+    }
+    static final class HeaderSnapshot {
+        private final HeaderRaw raw;
+        private final Key key;
+        final long generation;
+        final String type, originalTitle, originalArtist, title, artist;
+        final boolean hasCatalog;
+        HeaderSnapshot(HeaderRaw raw,Key key,long generation,String[] display) {
+            this.raw=raw;this.key=key;this.generation=generation;type=raw.type;hasCatalog=key!=null;
+            originalTitle=raw.labels[0];originalArtist=raw.labels[1];title=display[0];artist=display[1];
+        }
+    }
+    /** Memory-only, whole-group lookup; only the concrete main-thread header
+     * adapter may consume it. A missing/rejected catalog returns host originals. */
+    static HeaderSnapshot captureHeaderSnapshot(Object owner) {
+        if (!ContentLanguageRuntime.isAuditedHost() || Looper.getMainLooper()==null
+                || Looper.myLooper()!=Looper.getMainLooper() || !renderAttributeAccessAllowed()) return null;
+        HeaderAccess access=owner==null ? null : headerAccess.get(owner.getClass());
+        Identity identity=owner==null ? null : entityIdentities.get(owner.getClass());
+        if (access==null || identity==null) return null;
+        long generation=ContentLanguageRuntime.projectionGeneration();
+        insideLookup.set(Boolean.TRUE);
+        try {
+            HeaderRaw raw=access.read(owner);
+            if (raw==null) return null;
+            Key key=identity.get(owner);
+            String[] display=raw.labels;
+            if (key!=null) {
+                if (!raw.type.equals(key.type) || !Arrays.equals(raw.labels,key.baseline)) return null;
+                if (!key.sourceResolved) ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline);
+                display=ContentLanguageRuntime.lookupDisplayFields(key.type,key.catalog,key.source,
+                    raw.labels[0],raw.labels[1],raw.labels[2]);
+                hits.incrementAndGet();
+            }
+            if (display==null || display.length!=3 || !raw.same(access.read(owner))
+                    || !Objects.equals(key,identity.get(owner)) || generation!=ContentLanguageRuntime.projectionGeneration()
+                    || !ContentLanguageRuntime.isAuditedHost()) return null;
+            return new HeaderSnapshot(raw,key,generation,display);
+        } catch(Throwable failure) { reportFailure("header_snapshot",failure);return null; }
+        finally { insideLookup.remove(); }
+    }
+    static boolean sameHeaderOwner(HeaderSnapshot prior,HeaderSnapshot current) {
+        if (prior==null || current==null || !prior.raw.same(current.raw)) return false;
+        // Revocation/missing cache may restore only the same host originals.
+        // A different positive catalog association never inherits this proof.
+        return prior.key==null || current.key==null || (prior.key.type.equals(current.key.type)
+            && prior.key.catalog.equals(current.key.catalog) && Objects.equals(prior.key.source,current.key.source));
+    }
+    static boolean isHeaderSnapshotCurrent(HeaderSnapshot snapshot) {
+        if (snapshot==null || !ContentLanguageRuntime.isAuditedHost() || Looper.myLooper()!=Looper.getMainLooper()
+                || snapshot.generation!=ContentLanguageRuntime.projectionGeneration() || !renderAttributeAccessAllowed()) return false;
+        HeaderAccess access=headerAccess.get(snapshot.raw.owner.getClass());
+        Identity identity=entityIdentities.get(snapshot.raw.owner.getClass());
+        if (access==null || identity==null) return false;
+        insideLookup.set(Boolean.TRUE);
+        try {
+            return snapshot.raw.same(access.read(snapshot.raw.owner))
+                && Objects.equals(snapshot.key,identity.get(snapshot.raw.owner))
+                && snapshot.generation==ContentLanguageRuntime.projectionGeneration() && ContentLanguageRuntime.isAuditedHost();
+        } catch(Throwable failure) { reportFailure("header_current",failure);return false; }
         finally { insideLookup.remove(); }
     }
 

@@ -60,6 +60,7 @@ java -cp build/test-java cn.cxits.amenhancer.ContentLanguageMetadataProvenanceTe
 python3 tests/test_content_request_fixtures.py
 python3 tests/test_content_display_fixtures.py
 python3 tests/test_content_render_fixtures.py
+python3 tests/test_content_header_fixtures.py
 python3 tests/test_content_metadata_fixtures.py
 python3 tests/test_content_inventory_fixtures.py
 python3 tests/test_content_lyrics_fixtures.py
