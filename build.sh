@@ -44,6 +44,8 @@ java -cp build/test-java cn.cxits.amenhancer.ContentLanguageCacheTests
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguagePipelineTests
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsCache.java tests/ContentLanguageFailureIsolationTests.java
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageFailureIsolationTests
+javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageVisibleQueue.java tests/ContentLanguageVisibleQueueTests.java
+java -cp build/test-java cn.cxits.amenhancer.ContentLanguageVisibleQueueTests
 javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageAdbDiagnostics.java tests/ContentLanguageAdbDiagnosticsTests.java
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageAdbDiagnosticsTests
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageSourcePolicy.java tests/ContentLanguageSourcePolicyTests.java

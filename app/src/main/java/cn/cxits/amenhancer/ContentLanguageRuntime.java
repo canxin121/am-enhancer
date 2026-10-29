@@ -14,6 +14,11 @@ final class ContentLanguageRuntime {
         Thread t = new Thread(r, "AMEnhancer-content-language"); t.setDaemon(true); return t;
     });
     private static final AtomicBoolean maintenanceQueued = new AtomicBoolean();
+    private static final ContentLanguageVisibleQueue visibleQueue=new ContentLanguageVisibleQueue();
+    private static final AtomicBoolean visibleScheduled=new AtomicBoolean();
+    private static final AtomicLong visibleFetches=new AtomicLong(),visibleActivations=new AtomicLong(),visibleFailures=new AtomicLong();
+    private static volatile long visibleRunningEpoch=-1;
+    private static volatile String visibleState="IDLE";
     private static final AtomicBoolean libraryResetPending = new AtomicBoolean();
     private static final AtomicBoolean refreshPending = new AtomicBoolean();
     private static volatile boolean resetPersistenceFailed;
@@ -26,7 +31,7 @@ final class ContentLanguageRuntime {
     private static volatile boolean permitted, auditedHost;
     static boolean isAuditedHost() { return auditedHost; }
     static long sourceGeneration() { return policyEpoch; }
-    static boolean sourceGenerationCurrent(long value) { return value == policyEpoch && permitted && auditedHost; }
+    static boolean sourceGenerationCurrent(long value) { return value == policyEpoch && auditedHost && (permitted || visibleRunningEpoch == value); }
     private static volatile ContentLanguageCache.Job job;
     private static volatile ConcurrentMap<String, ContentLanguageCache.Entry> active = new ConcurrentHashMap<>();
     private static volatile ContentLanguageCache.Store store;
@@ -37,6 +42,89 @@ final class ContentLanguageRuntime {
     private static long lastRefresh;
     private static String loadedAccount = "", loadedLanguage = "";
     private static long loadedEpoch = -1;
+    /** Called only by verified main-thread display identities. No disk, Binder or HTTP here. */
+    static void observeVisible(String type,String catalog,String sourceId,String[] raw) {
+        if(!auditedHost || language.isEmpty() || account.isEmpty() || raw==null || raw.length!=3
+                || !ContentLanguageSourcePolicy.resourceId(type,catalog))return;
+        for(String value:raw)if(value!=null && value.length()>4096)return;
+        if(raw[0]==null || raw[0].isEmpty())return;
+        ContentLanguageCache.Entry cached=active.get(ContentLanguageCache.identityKey(type,catalog));
+        if(cached!=null && cached.account.equals(account) && cached.language.equals(language)){
+            if(sourceId==null || (cached.allowsSource(sourceId)&&cached.originalTitle.equals(raw[0]) && cached.originalArtist.equals(raw[1]==null?"":raw[1]) && cached.originalAlbum.equals(raw[2]==null?"":raw[2])))return;
+        }
+        String alias=sourceId==null?"catalog:"+type+":"+catalog:sourceId;
+        ContentLanguageCache.Item item=new ContentLanguageCache.Item(alias,catalog,"",false,false,
+            raw[0],raw[1],raw[2],type);
+        ContentLanguageVisibleQueue.Admission admission=visibleQueue.offer(policyEpoch,item,android.os.SystemClock.elapsedRealtime());
+        if(admission==ContentLanguageVisibleQueue.Admission.ADDED){
+            ContentLanguageTrace.event("CONTENT_VISIBLE_QUEUED","resource",ContentLanguageTrace.ref("resource",type+":"+catalog),
+                "type",type,"source",sourceId==null?"catalog":"library","queued",Integer.toString(visibleQueue.size()));
+            scheduleVisible();
+        }
+    }
+    private static void scheduleVisible(){
+        if(!visibleScheduled.compareAndSet(false,true))return;
+        worker.execute(()->{
+            try{drainVisibleOne();}
+            finally{visibleScheduled.set(false);if(visibleQueue.size()!=0)scheduleVisible();}
+        });
+    }
+    /** Serialized on the same worker as inventory/cache writes; one visible item per yield. */
+    private static void drainVisibleOne(){
+        final long epoch=policyEpoch;
+        ContentLanguageVisibleQueue.Task task=visibleQueue.poll(epoch);if(task==null)return;
+        boolean retryable=true;long start=android.os.SystemClock.elapsedRealtime();
+        String resource=ContentLanguageTrace.ref("resource",task.item.resourceType+":"+task.item.catalogId);
+        visibleRunningEpoch=epoch;
+        try{
+            if(!prepare() || epoch!=policyEpoch || language.isEmpty() || account.isEmpty())return;
+            final String expectedAccount=account,expectedLanguage=language;final long expectedRevision=revision;
+            ContentLanguageCache.Ticket ticket=new ContentLanguageCache.Ticket(expectedAccount,expectedLanguage,expectedRevision,"visible-"+UUID.randomUUID());
+            ContentLanguageCache.Job visible=new ContentLanguageCache.Job(ticket,"visible",false);visible.wifiOnly=false;
+            ContentLanguageCache.Guard current=t->epoch==policyEpoch && visibleRunningEpoch==epoch && auditedHost
+                && expectedAccount.equals(account)&&expectedLanguage.equals(language)&&expectedRevision==revision;
+            if(!networkAllowed(visible)){visibleState="WAITING_NETWORK";return;}
+            if(!expectedAccount.equals(source.accountNamespace())){visibleState="ACCOUNT_CHANGED";return;}
+            visibleState="VERIFYING_SOURCE";
+            ContentLanguageCache.Item item=ContentLanguageDisplayHooks.withOriginalValues(()->source.verifiedVisibleItem(task.item));
+            if(item==null){visibleState="SOURCE_PROOF_UNAVAILABLE";retryable=false;
+                ContentLanguageTrace.event("CONTENT_VISIBLE_RESULT","resource",resource,"reason",visibleState,"outcome","UNMATCHED");return;}
+            if(!current.current(ticket))return;
+            visibleState="FETCHING";visibleFetches.incrementAndGet();
+            ContentLanguageCache.Result result=ContentLanguageDisplayHooks.withOriginalValues(()->source.fetch(item,expectedLanguage,false));
+            if(result==null)throw new IOException("Missing visible resource result");
+            if(!current.current(ticket))return;
+            if(result.hasDisplay()){
+                ContentLanguageCache.Entry entry=store.activate(visible,item,result,current);
+                if(entry!=null && current.current(ticket)){
+                    if(activateVisibleEntry(entry,current,ticket))visibleActivations.incrementAndGet();refreshViews();
+                }
+            }
+            visibleState=result.outcome.name();retryable=result.outcome==ContentLanguageCache.Outcome.FAILED
+                || result.outcome==ContentLanguageCache.Outcome.WAITING_NETWORK || result.outcome==ContentLanguageCache.Outcome.AUTH_REQUIRED
+                || result.outcome==ContentLanguageCache.Outcome.BASELINE_UNVERIFIED;
+            ContentLanguageTrace.event("CONTENT_VISIBLE_RESULT","resource",resource,"type",item.resourceType,"outcome",result.outcome.name(),
+                "source",task.item.sourceId.startsWith("catalog:")?"catalog":"library","duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-start),"visual_verified","false");
+        }catch(Exception failure){
+            visibleState=failure instanceof ContentLanguageCache.SpaceException?"SPACE_EXHAUSTED":"FAILED";
+            visibleFailures.incrementAndGet();ContentLanguageTrace.failure("VISIBLE_RESOURCE",failure,"resource",resource,"state",visibleState);
+        }finally{visibleRunningEpoch=-1;visibleQueue.finish(task,android.os.SystemClock.elapsedRealtime(),retryable);}
+    }
+    private static boolean activateVisibleEntry(ContentLanguageCache.Entry entry,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket){
+        synchronized(ContentLanguageRuntime.class){
+            if(!guard.current(ticket) || !entry.account.equals(account) || !entry.language.equals(language))return false;
+            if(conflicts.contains(entry.identityKey()))return false;
+            ContentLanguageCache.Entry old=active.get(entry.identityKey());
+            if(old!=null && !old.storefront.equals(entry.storefront)){
+                conflicts.add(entry.identityKey());active.remove(entry.identityKey());
+                ContentLanguageTrace.event("CONTENT_ACTIVATION_REJECTED","resource",ContentLanguageTrace.ref("resource",entry.resourceType+":"+entry.catalogId),"reason","STOREFRONT_CONFLICT");return false;
+            }
+            active.put(entry.identityKey(),entry);
+        }
+        ContentLanguageTrace.event("CONTENT_DISPLAY_ACTIVATED","resource",ContentLanguageTrace.ref("resource",entry.resourceType+":"+entry.catalogId),
+            "language",entry.language,"source","visible_resource","loaded",Integer.toString(active.size()),"visual_verified","false");
+        return true;
+    }
     private ContentLanguageRuntime() {}
 
     static void install(ClassLoader classLoader) {
@@ -333,6 +421,7 @@ final class ContentLanguageRuntime {
         out.putString("displayDiagnostics", ContentLanguageDisplayHooks.diagnostics());
         out.putBundle("lyrics", ContentLanguageLyricsHooks.status());
         out.putInt("loadedRecords", active.size());
+        out.putInt("visibleQueued",visibleQueue.size());out.putLong("visibleFetches",visibleFetches.get());out.putLong("visibleActivations",visibleActivations.get());out.putLong("visibleFailures",visibleFailures.get());out.putString("visibleState",visibleState);
         ContentLanguageCache.Store disk = store;
         if (disk != null) { out.putLong("bytes", disk.bytes()); out.putLong("quota", disk.quota()); out.putString("storageWarning",disk.maintenanceWarning()); }
         ContentLanguageCache.Job j = job;
@@ -506,9 +595,9 @@ final class ContentLanguageRuntime {
                         || failure instanceof ContentLanguageHostSource.InventoryChangedException
                         || failure instanceof ContentLanguageHostSource.AuthorizationRequiredException
                         || failure instanceof ContentLanguageHostSource.HostNotReadyException
+                        || failure instanceof ContentLanguageLyricsCache.SpaceException
                         || failure instanceof ContentLanguageLyricsCache.CancelledException
                         || failure instanceof ContentLanguageLyricsCache.StorageException
-                        || failure instanceof ContentLanguageLyricsCache.SpaceException
                         || failure instanceof ContentLanguageInventoryIndex.SpaceException
                         || failure instanceof ContentLanguageInventoryIndex.ChangedException) throw failure;
                 ContentLanguageCache.Outcome outcome = ContentLanguageCache.Source.super.itemFailure(item, stage, failure);
@@ -575,7 +664,7 @@ final class ContentLanguageRuntime {
                     ContentLanguageTrace.failure("AFTER_ITEM_LYRICS", failure, "job_ref", traceJobRef, "scope_revision", traceRevision,
                         "resource", ContentLanguageTrace.ref("resource", item == null ? null : item.resourceType + ":" + item.catalogId));
                     throw failure;
-                }
+                } finally { drainVisibleOne(); }
             }
         };
     }

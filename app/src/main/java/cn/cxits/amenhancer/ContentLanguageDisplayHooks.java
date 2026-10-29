@@ -146,7 +146,7 @@ final class ContentLanguageDisplayHooks {
             // A cloud/library-backed object without the verified persistent ID
             // cannot borrow another source's catalog projection.
             if (local == 0 && cloud instanceof String && !((String) cloud).isEmpty()) return null;
-            return local == 0 ? new Key(catalog, null)
+            return local == 0 ? new Key("songs", catalog, null, readLabels(owner, rawLabels), -1, true)
                 : new Key("songs", catalog, "library:" + local, readLabels(owner, rawLabels), -1);
         };
         for (String[] field : new String[][] {
@@ -178,7 +178,7 @@ final class ContentLanguageDisplayHooks {
                 long local = ((Long) pid.invoke(owner)).longValue();
                 String source = local != 0 ? "library:" + local : cloudAlias(cloud.invoke(owner));
                 if (source == null && Boolean.TRUE.equals(inLibrary.invoke(owner))) return null;
-                return new Key(resourceType, catalog, source, source == null ? null : readLabels(owner, rawLabels), -1);
+                return new Key(resourceType, catalog, source, readLabels(owner, rawLabels), -1, source == null);
             };
             if (title.getDeclaringClass() == base) contentIdentities.put(model, identity);
             else hook(title, "title", identity, true);
@@ -276,12 +276,12 @@ final class ContentLanguageDisplayHooks {
                 long localId = local instanceof Long ? (Long) local : 0;
                 String alias = localId != 0 ? "library:" + localId : cloudAlias(libraryClass ? ownId : cloud.invoke(owner));
                 if (alias == null && (libraryClass || Boolean.TRUE.equals(fromLibrary.invoke(owner)))) return null;
-                String[] raw = alias == null ? null : withOriginalValues(() -> {
+                String[] raw = withOriginalValues(() -> {
                     Object attrs = attributes.invoke(owner);
                     return new String[] {(String) title.invoke(owner), attrs == null ? null : (String) artistName.invoke(attrs),
                         !resourceType.equals("songs") ? "" : attrs == null ? null : (String) albumName.invoke(attrs)};
                 });
-                return new Key(resourceType, catalog, alias, raw, -1);
+                return new Key(resourceType, catalog, alias, raw, -1, alias == null);
             };
             identities.put(model, identity);
             if (resourceType.equals("songs") || resourceType.equals("albums")) subtitles.add(getter(model, "getSubtitle", String.class));
@@ -293,7 +293,7 @@ final class ContentLanguageDisplayHooks {
                         && method.getReturnType().getName().equals(MODEL + "CollectionItemView")
                         && parameters.length >= 1 && parameters.length <= 2
                         && parameters[0].getName().equals("android.os.Bundle")
-                        && (parameters.length == 1 || parameters[1] == boolean.class)) guardOriginal(method);
+                        && (parameters.length == 1 || parameters[1] == boolean.class)) guardModelConversion(method, identity);
                 else if ((method.getName().equals("hashCode") && parameters.length == 0 && method.getReturnType() == int.class)
                         || (method.getName().equals("equals") && parameters.length == 1
                             && parameters[0] == Object.class && method.getReturnType() == boolean.class)) guardOriginal(method);
@@ -396,18 +396,23 @@ final class ContentLanguageDisplayHooks {
 
     private static final class Key {
         final String type, catalog, source;
+        final boolean catalogDisplay;
         final String[] baseline;
         final long generation;
         Key(String catalog, String source) { this("songs", catalog, source); }
         Key(String type, String catalog, String source) { this(type, catalog, source, null, -1); }
         Key(String type, String catalog, String source, String[] baseline, long generation) {
+            this(type,catalog,source,baseline,generation,false);
+        }
+        Key(String type, String catalog, String source, String[] baseline, long generation, boolean catalogDisplay) {
+            this.catalogDisplay=catalogDisplay && source==null;
             this.type = type; this.catalog = catalog; this.source = source; this.baseline = baseline; this.generation = generation;
         }
         @Override public boolean equals(Object other) {
             if (!(other instanceof Key)) return false;
             Key key = (Key) other;
             return type.equals(key.type) && catalog.equals(key.catalog) && Objects.equals(source, key.source)
-                && generation == key.generation && Arrays.equals(baseline, key.baseline);
+                && generation == key.generation && catalogDisplay == key.catalogDisplay && Arrays.equals(baseline, key.baseline);
         }
         @Override public int hashCode() { return Objects.hash(type, catalog, source); }
     }
@@ -450,13 +455,16 @@ final class ContentLanguageDisplayHooks {
     /** A metadata decode may omit the cloud source alias. Keep provenance beside
      * its transient display model instead of writing any host identity field. */
     static void registerMetadataModel(Object model, String catalog, String source, String[] raw, long generation) {
+        registerModelOrigin(model,catalog,source,raw,generation,false);
+    }
+    private static void registerModelOrigin(Object model,String catalog,String source,String[] raw,long generation,boolean catalogDisplay){
         if (model == null || model.getClass() != songClass || raw == null || raw.length != 3
                 || catalogId(catalog).isEmpty() || generation != ContentLanguageRuntime.projectionGeneration()) return;
         synchronized (modelOrigins) {
             for (int i = modelOrigins.size() - 1; i >= 0; i--)
                 if (modelOrigins.get(i).model.get() == null || modelOrigins.get(i).model.get() == model) modelOrigins.remove(i);
             if (modelOrigins.size() >= MAX_OBSERVED) modelOrigins.remove(0);
-            modelOrigins.add(new ModelOrigin(model, new Key("songs", catalog, source, raw.clone(), generation)));
+            modelOrigins.add(new ModelOrigin(model, new Key("songs", catalog, source, raw.clone(), generation, catalogDisplay)));
             ContentLanguageTrace.event("CONTENT_DISPLAY_ORIGIN","stage","register","resource",ContentLanguageTrace.ref("resource","songs:"+catalog),
                 "model",traceModel(model),"display_epoch",Long.toString(generation));
         }
@@ -514,6 +522,14 @@ final class ContentLanguageDisplayHooks {
 
     private static String project(Key key, String field, String original) {
         hits.incrementAndGet();
+        if(key.baseline!=null && (key.source!=null || key.catalogDisplay))
+            ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline);
+        if(key.catalogDisplay && key.baseline!=null){
+            int index=field.equals("title")?0:field.equals("artist")?1:field.equals("album")?2:-1;
+            if(index<0 || !Objects.equals(original,key.baseline[index]))return original;
+            if(key.generation>=0 && key.generation!=ContentLanguageRuntime.projectionGeneration())return original;
+            return ContentLanguageRuntime.lookupResource(key.type,key.catalog,field,original);
+        }
         if (key.baseline != null) {
             int index = field.equals("title") ? 0 : field.equals("artist") ? 1 : field.equals("album") ? 2 : -1;
             if (index < 0) {traceGuard("unknown_field",key,null,field);return original;}
@@ -558,6 +574,32 @@ final class ContentLanguageDisplayHooks {
         // host fields. It must see the originals, or a language switch could leave
         // the previous projection embedded as the next object's supposed original.
         guardOriginal(fromPlayback);
+    }
+
+    /** Preserve raw host fields while retaining verified API-to-native catalog provenance beside the model. */
+    private static void guardModelConversion(Method method,Identity identity){
+        if(!originalGuards.add(method))return;
+        XposedBridge.hookMethod(method,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p){
+                enterOriginal();
+                try{p.setObjectExtra("amh.content.conversion",identity.get(p.thisObject));}
+                catch(Throwable failure){reportFailure("conversion_identity_before",failure);}
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p){
+                try{
+                    Object initial=p.getObjectExtra("amh.content.conversion"),model=p.getResult();
+                    if(p.hasThrowable() || !(initial instanceof Key) || model==null || model.getClass()!=songClass)return;
+                    Key key=(Key)initial;
+                    if(!"songs".equals(key.type) || key.baseline==null || !key.equals(identity.get(p.thisObject)))return;
+                    Object id=songClass.getMethod("getSubscriptionStoreId").invoke(model);
+                    if(!key.catalog.equals(id))return;
+                    String[] raw=readLabels(model,songLabels);
+                    for(int i=0;i<3;i++)if(!Objects.toString(raw[i],"").equals(Objects.toString(key.baseline[i],"")))return;
+                    registerModelOrigin(model,key.catalog,key.source,raw,ContentLanguageRuntime.projectionGeneration(),key.catalogDisplay);
+                }catch(Throwable failure){reportFailure("conversion_identity_after",failure);}
+                finally{leaveOriginal();}
+            }
+        });
     }
 
     private static void guardOriginal(Member member) {

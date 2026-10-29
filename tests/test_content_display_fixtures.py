@@ -180,6 +180,8 @@ final class HostRuntime {
 "cn/cxits/amenhancer/ContentLanguageRuntime.java": r'''
 package cn.cxits.amenhancer;
 final class ContentLanguageRuntime {
+    static int visibleObservations;
+    static void observeVisible(String type,String id,String source,String[] raw){visibleObservations++;if(raw==null||raw.length!=3)throw new AssertionError("missing raw observation");}
     static boolean selected = true;
     static boolean accountKnown = true;
     static int currentPolicy = 1, cachedPolicy = 1;
@@ -437,6 +439,23 @@ public final class ContentLanguageDisplayFixtureTests {
         com.apple.android.music.model.Album copied = (com.apple.android.music.model.Album)
             XposedBridge.invoke(entity.getClass().getMethod("toCollectionItemView", android.os.Bundle.class, boolean.class), entity, null, true);
         equal(entity.title, copied.title, "Entity conversion leaves persistent model fields original");
+        com.apple.android.music.mediaapi.models.Song online=new com.apple.android.music.mediaapi.models.Song();
+        online.persistent=0L;
+        com.apple.android.music.model.Song onlineModel=(com.apple.android.music.model.Song)XposedBridge.invoke(
+            online.getClass().getMethod("toCollectionItemView",android.os.Bundle.class,boolean.class),online,null,true);
+        equal(online.title,onlineModel.title,"online conversion does not bake projected text into host state");
+        equal(0L,onlineModel.persistent,"online song stays catalog-only instead of fabricating library membership");
+        equal("101",onlineModel.catalog,"online conversion keeps original playback catalog ID");
+        int seen=ContentLanguageRuntime.visibleObservations;
+        equal("target-101:title",read(onlineModel,"getTitle"),"verified online conversion permits PID-zero title display");
+        equal("target-101:artist",read(onlineModel,"getArtistName"),"verified online conversion permits artist display");
+        equal("target-101:album",read(onlineModel,"getCollectionName"),"verified online conversion permits album display");
+        if(ContentLanguageRuntime.visibleObservations<=seen)throw new AssertionError("visible catalog getter was not observed");
+        onlineModel.artist="edited-artist";
+        equal(onlineModel.title,read(onlineModel,"getTitle"),"changed companion label revokes catalog conversion provenance");
+        com.apple.android.music.model.Song unproven=new com.apple.android.music.model.Song();unproven.persistent=0;
+        equal(unproven.title,read(unproven,"getTitle"),"bare PID-zero song cannot borrow catalog display provenance");
+
         entity.type = "songs";
         equal(entity.title, read(entity, "getTitle"), "class and resource type mismatch rejected");
         entity.type = "albums"; entity.fromLibrary = true;
@@ -558,6 +577,12 @@ public class %s extends MediaEntity {
     public CollectionItemView toCollectionItemView(android.os.Bundle bundle, boolean include) throws Exception {
         com.apple.android.music.model.%s model = new com.apple.android.music.model.%s();
         model.title = (String) XposedBridge.read(this, "getTitle");
+        model.persistent = this.persistent==null ? 0L : this.persistent;
+        if (((Object)model) instanceof com.apple.android.music.model.Song) {
+            com.apple.android.music.model.Song song=(com.apple.android.music.model.Song)(Object)model;
+            song.catalog=this.type.startsWith("library-") && this.attributes.params!=null ? this.attributes.params.catalogId : this.id;
+            song.artist=this.attributes.artist; song.album=this.attributes.album;
+        }
         return model;
     }
     public int hashCode() {

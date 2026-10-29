@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+  "hostVersion": "6.5.3",
+  "dex": "classes2.dex",
+  "entity": "Lcom/apple/android/music/mediaapi/models/Song;",
+  "conversionSignature": "(Landroid/os/Bundle;Z)Lcom/apple/android/music/model/CollectionItemView;",
+  "adapter": "LA8/D;",
+  "adapterSignature": "(Lcom/apple/android/music/mediaapi/models/Song;Landroid/os/Bundle;)Lcom/apple/android/music/model/Song;",
+  "checks": {
+    "conversion_public": true,
+    "adapter_public_static": true,
+    "conversion_calls_exact_adapter": true,
+    "adapter_calls_getId": true,
+    "adapter_calls_getLibraryAttributes": true,
+    "adapter_calls_setTitle": true,
+    "adapter_calls_setArtistName": true,
+    "adapter_calls_setCollectionName": true,
+    "adapter_calls_setPersistentId": true,
+    "adapter_calls_setSubscriptionStoreId": true
+  },
+  "runtimeValidated": false,
+  "scope": "Exact descriptors, access flags and call instructions only; no response, UI, branch-result or identity acceptance implied",
+  "runtimeGuard": "Before/after source identity, exact Song result, same subscription catalog ID and all three original labels must match; no host field mutation"
+}

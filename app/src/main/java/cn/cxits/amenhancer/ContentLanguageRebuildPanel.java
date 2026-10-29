@@ -109,6 +109,9 @@ final class ContentLanguageRebuildPanel {
             + " · 扫描批次 " + (source == null ? 0 : source.getLong("pages"))
             + " · 名称请求命中 " + (requests == null ? 0 : requests.getLong("observed"))
             + " · 精确只读请求命中 " + (requests == null ? 0 : requests.getLong("rawObserved"));
+        diagnostics += "\n在线可见资源：排队 " + s.getInt("visibleQueued") + " · 获取 " + s.getLong("visibleFetches")
+            + " · 已缓存 " + s.getLong("visibleActivations") + " · 失败 " + s.getLong("visibleFailures")
+            + " · " + s.getString("visibleState","IDLE");
         String error = s.getString("error", "");
         if (!error.isEmpty()) diagnostics += "\n诊断：" + error;
         String storageWarning=s.getString("storageWarning", "");

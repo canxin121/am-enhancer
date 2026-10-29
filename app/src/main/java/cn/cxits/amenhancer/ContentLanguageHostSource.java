@@ -44,6 +44,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private final LongSupplier monotonicNanos;
     private int nameResponseBytes;
     private final Map<String,NativeTrust> nativeTrust = new HashMap<>();
+    private final Map<String,ContentLanguageCache.Item> visibleNativeProof = new HashMap<>();
     private String trustAccount="";
     private boolean nativeLibraryComplete, nativeDownloadsComplete, trustRevisionReady;
     private int nativeCloudRevision, nativeDownloadRevision;
@@ -401,7 +402,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
 
     private void resetTrust(String account) {
-        nativeTrust.clear();trustAccount=account;nativeLibraryComplete=false;nativeDownloadsComplete=false;trustRevisionReady=false;
+        nativeTrust.clear();visibleNativeProof.clear();trustAccount=account;nativeLibraryComplete=false;nativeDownloadsComplete=false;trustRevisionReady=false;
     }
     private void ensureNativeTrust(String account) throws Exception {
         if(!account.equals(trustAccount))resetTrust(account);
@@ -417,6 +418,31 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         int cloud=nativeCloudRevision,downloads=nativeDownloadRevision;
         scanNative("library","",1);
         if(cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision) {resetTrust(account);throw new InventoryChangedException();}
+    }
+
+    /** Worker-only: visible library objects need the same raw native origin proof as a full rebuild. */
+    ContentLanguageCache.Item verifiedVisibleItem(ContentLanguageCache.Item observed) throws Exception {
+        if(observed.sourceId.equals("catalog:"+observed.resourceType+":"+observed.catalogId))return observed;
+        if(!"songs".equals(observed.resourceType))return null;
+        ensureNativeTrust(accountNamespace());
+        ContentLanguageCache.Item proof=visibleNativeProof.get(observed.sourceId);
+        if(proof==null || !proof.catalogId.equals(observed.catalogId)
+                || !ContentLanguageSourcePolicy.baselineMatches(observed.originalTitle,observed.originalArtist,observed.originalAlbum,
+                    proof.originalTitle,proof.originalArtist,proof.originalAlbum))return null;
+        return new ContentLanguageCache.Item(observed.sourceId,proof.catalogId,proof.storefront,proof.downloaded,
+            proof.preserveOriginal,proof.originalTitle,proof.originalArtist,proof.originalAlbum,proof.resourceType);
+    }
+    private void rememberVisibleProof(String alias,ContentLanguageCache.Item item) throws Exception {
+        if(visibleNativeProof.size()>=200000 && !visibleNativeProof.containsKey(alias))throw new ContentLanguageInventoryIndex.LimitException();
+        ContentLanguageCache.Item previous=visibleNativeProof.get(alias);
+        if(previous==null){visibleNativeProof.put(alias,item);return;}
+        boolean same=previous.catalogId.equals(item.catalogId) && previous.resourceType.equals(item.resourceType)
+            && ContentLanguageSourcePolicy.baselineMatches(previous.originalTitle,previous.originalArtist,previous.originalAlbum,
+                item.originalTitle,item.originalArtist,item.originalAlbum);
+        if(same && previous.downloaded==item.downloaded && previous.preserveOriginal==item.preserveOriginal)return;
+        visibleNativeProof.put(alias,new ContentLanguageCache.Item(item.sourceId,item.catalogId,item.storefront,
+            previous.downloaded||item.downloaded,previous.preserveOriginal||item.preserveOriginal||!same,
+            item.originalTitle,item.originalArtist,item.originalAlbum,item.resourceType));
     }
 
     String currentStorefront() throws Exception {
@@ -665,12 +691,14 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                     ContentLanguageCache.Item item=new ContentLanguageCache.Item("library:"+persistent,catalog,"",downloaded,preserve,
                         text(call(song,"getTitle")),supportedSong?text(call(song,"getArtistName")):"",supportedSong?text(call(song,"getCollectionName")):"");
                     items.add(item);
+                    rememberVisibleProof(item.sourceId,item);
                     ContentLanguageTrace.event("CONTENT_INVENTORY_ITEM","source","native_index","resource",traceResource(item),"type",item.resourceType,
                         "downloaded",Boolean.toString(downloaded),"preserved",Boolean.toString(preserve),"identity_match",Boolean.toString(!catalog.isEmpty()),
                         "reason",preserve?"source_or_custom_protected":"explicit_subscription");
                     if(supportedSong) {
                         String cloudId=text(call(song,"getCloudLibraryUniversalId"));
                         if(ContentLanguageSourcePolicy.libraryId(cloudId)) {
+                            rememberVisibleProof("cloud:"+cloudId,item);
                             if(nativeTrust.size()>=100000 && !nativeTrust.containsKey(cloudId))throw new ContentLanguageInventoryIndex.LimitException();
                             NativeTrust known=nativeTrust.get(cloudId),value=new NativeTrust(item);
                             nativeTrust.put(cloudId,known!=null && !known.matches(item)?new NativeTrust():value);

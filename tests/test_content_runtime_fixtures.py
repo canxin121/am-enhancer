@@ -131,12 +131,13 @@ final class ContentLanguageHostSource implements Source {
         List<Item> items=inventory;int start=cursor.isEmpty()?0:Integer.parseInt(cursor),end=Math.min(items.size(),start+limit);
         return new Page(items.subList(start,end),end==items.size()?"":Integer.toString(end),end==items.size());
     }
+    Item verifiedVisibleItem(Item item){return item.sourceId.startsWith("catalog:") ? item : null;}
     public Result fetch(Item i,String lang,boolean force)throws Exception{
         fetches.incrementAndGet();CountDownLatch entered=fetchEntered,release=fetchRelease;
         if(entered!=null){fetchEntered=null;entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
         if(fetchOutcome!=Outcome.VERIFIED)return Result.unavailable(i,lang,fetchOutcome);
         return new Result(Outcome.VERIFIED,i.catalogId,i.storefront.isEmpty()?"us":i.storefront,lang,lang,
-            "target-"+i.catalogId+"-"+(i.storefront.isEmpty()?"us":i.storefront),"artist","album","synthetic-runtime");
+            "target-"+i.catalogId+"-"+(i.storefront.isEmpty()?"us":i.storefront),"artist","album","synthetic-runtime",i.resourceType);
     }
     static final class AuthorizationRequiredException extends Exception{}static final class InventoryChangedException extends Exception{}
     static final class AccountChangedException extends Exception{}static final class HostNotReadyException extends Exception{}
@@ -171,6 +172,7 @@ final class ContentLanguageLyricsHooks {
 package cn.cxits.amenhancer;
 final class ContentLanguageSourcePolicy {
     static boolean validScope(String scope){return ContentLanguageCache.validScope(scope);}
+    static boolean resourceId(String type,String id){return id!=null && (("songs".equals(type)||"albums".equals(type)||"artists".equals(type)) ? id.matches("[1-9][0-9]{0,19}") : "playlists".equals(type)&&id.startsWith("pl."));}
     static boolean requiresNetworkScan(String scope,String cursor){return "cloud".equals(scope)||scope.startsWith("selected:");}
 }
 ''',
@@ -222,6 +224,47 @@ public final class ContentLanguageRuntimeFixtureTests {
     static String state(){return ContentLanguageRuntime.status().getString("state","");}
     static void selected(String language){Bundle b=new Bundle(),outer=new Bundle();b.putString("catalogLanguage",language);b.putLong("revision",++revision);outer.putBundle("contentLanguages",b);ContentLanguageRuntime.onConfig(outer);}
     static void repeatSelection(String language){Bundle b=new Bundle(),outer=new Bundle();b.putString("catalogLanguage",language);b.putLong("revision",revision);outer.putBundle("contentLanguages",b);ContentLanguageRuntime.onConfig(outer);}
+    static void visibleRequests(java.io.File root)throws Exception{
+        work(()->{store().close();setField("store",new Store(root,DEFAULT_LIMIT));return null;});
+        ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;ContentLanguageLyricsHooks.active=false;
+        selected("zh-Hans");barrier();
+        String oldJob=work(()->store().current().ticket.jobId);
+        String[] raw={ORIGINAL,"original-artist","original-album"};
+        int before=ContentLanguageHostSource.fetches.get();
+        ContentLanguageHostSource.fetchEntered=new CountDownLatch(1);ContentLanguageHostSource.fetchRelease=new CountDownLatch(1);
+        CountDownLatch entered=ContentLanguageHostSource.fetchEntered,release=ContentLanguageHostSource.fetchRelease;
+        ContentLanguageRuntime.observeVisible("songs","880001",null,raw);
+        check(entered.await(10,TimeUnit.SECONDS),"visible request starts without a manual rebuild");
+        check(ContentLanguageRuntime.sourceGenerationCurrent(ContentLanguageRuntime.sourceGeneration()),"source permit exists only during scoped visible work");
+        for(int i=0;i<300;i++)ContentLanguageRuntime.observeVisible("songs","880001",null,raw);
+        equal(before+1,ContentLanguageHostSource.fetches.get(),"repeated title/artist/album getters coalesce one request");
+        release.countDown();until(()->"target-880001-us".equals(ContentLanguageRuntime.lookupResource("songs","880001","title",ORIGINAL)),"visible result projects");barrier();
+        equal(oldJob,work(()->store().current().ticket.jobId),"on-demand commit does not replace saved bulk job pointer");
+        check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey("880001")),"visible names durably stored for cold/offline use");
+        check(!ContentLanguageRuntime.sourceGenerationCurrent(ContentLanguageRuntime.sourceGeneration()),"idle source is not left globally permitted");
+        int cached=ContentLanguageHostSource.fetches.get();ContentLanguageRuntime.observeVisible("songs","880001",null,raw);barrier();
+        equal(cached,ContentLanguageHostSource.fetches.get(),"valid active cache avoids duplicate visible HTTP");
+        ContentLanguageHostSource.fetchEntered=new CountDownLatch(1);ContentLanguageHostSource.fetchRelease=new CountDownLatch(1);
+        entered=ContentLanguageHostSource.fetchEntered;release=ContentLanguageHostSource.fetchRelease;
+        ContentLanguageRuntime.observeVisible("songs","880002",null,raw);check(entered.await(10,TimeUnit.SECONDS),"old-language visible request blocked at source");
+        selected("ja-JP");release.countDown();barrier();
+        check(!work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey("880002")),"late old-language result never commits");
+        equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs","880002","title",ORIGINAL),"late result cannot contaminate current language");
+        ContentLanguageRuntime.observeVisible("songs","880003",null,raw);
+        ContentLanguageRuntime.observeVisible("albums","880003",null,raw);
+        until(()->"target-880003-us".equals(ContentLanguageRuntime.lookupResource("songs","880003","title",ORIGINAL))
+            && "target-880003-us".equals(ContentLanguageRuntime.lookupResource("albums","880003","title",ORIGINAL)),"same numeric ID keeps song and album resources separate");barrier();
+        check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"ja-JP").containsKey("albums:880003")),"typed online album persisted independently");
+        int noProof=ContentLanguageHostSource.fetches.get();ContentLanguageRuntime.observeVisible("songs","880004","library:999999",raw);barrier();
+        equal(noProof,ContentLanguageHostSource.fetches.get(),"unverified library origin never triggers label overwrite");
+        equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs","880004","title",ORIGINAL),"unverified original remains visible");
+        android.net.ConnectivityManager.online=false;
+        ContentLanguageRuntime.observeVisible("songs","880005",null,raw);barrier();equal(noProof,ContentLanguageHostSource.fetches.get(),"offline visible request never calls source");
+        android.net.ConnectivityManager.online=true;android.os.SystemClock.advance(31_000);
+        ContentLanguageRuntime.observeVisible("songs","880005",null,raw);
+        until(()->"target-880005-us".equals(ContentLanguageRuntime.lookupResource("songs","880005","title",ORIGINAL)),"observed resource retries after connectivity returns");barrier();
+        ContentLanguageRuntime.invalidateAccount();until(()->"target-880005-us".equals(ContentLanguageRuntime.lookupResource("songs","880005","title",ORIGINAL)),"published visible cache survives memory invalidation and disk reload");barrier();
+    }
     static void originalPollsStayQuiet(String phase)throws Exception{
         // Drain any bounded transition/trailing refresh before measuring idle polls.
         barrier();((ScheduledExecutorService)worker()).schedule(()->{},900,TimeUnit.MILLISECONDS).get(10,TimeUnit.SECONDS);barrier();
@@ -427,6 +470,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         equal(durableJob,((Job)field("job")).ticket.jobId,"failed start remains bound to its new durable job instead of obsolete memory task");
         check(!new java.io.File(new java.io.File(diskRoot,"jobs"),obsoleteJob).exists(),"failure handling cannot recreate pruned obsolete task");
         ContentLanguageFailureIsolationTests.runtimeBoundary(ContentLanguageRuntime.class);
+        visibleRequests(diskRoot);
         System.out.println(checks+" actual Runtime/disk assertions passed with synthetic host; no Android, LSPosed, Apple HTTP or actual UI acceptance");
     }
 }
@@ -434,9 +478,10 @@ public final class ContentLanguageRuntimeFixtureTests {
 }
 # Compile the real bounded/privacy-filtered logger instead of a diagnostic stub.
 fixtures["cn/cxits/amenhancer/ContentLanguageTrace.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageTrace.java").read_text(encoding="utf-8")
-# Exercise real storage types and disk operations at Runtime item isolation.
+# Exercise the real storage exception types and disk operations at Runtime item isolation.
 fixtures["cn/cxits/amenhancer/ContentLanguageLyricsCache.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsCache.java").read_text(encoding="utf-8")
 fixtures["cn/cxits/amenhancer/ContentLanguageFailureIsolationTests.java"] = Path("tests/ContentLanguageFailureIsolationTests.java").read_text(encoding="utf-8")
+fixtures["cn/cxits/amenhancer/ContentLanguageVisibleQueue.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageVisibleQueue.java").read_text(encoding="utf-8")
 
 files = []
 for name, content in fixtures.items():
