@@ -9,6 +9,10 @@ final class ContentLanguageLyricsNative {
     static final String SONG = "com.apple.android.music.ttml.javanative.model.SongInfo$SongInfoNative";
     static final String POINTER = "com.apple.android.music.ttml.javanative.model.SongInfo$SongInfoPtr";
     private final ClassLoader loader;
+    // Probe only a fixed, identity-free document. It is never persisted or displayed.
+    private static final String IDENTITY_PROBE = "<tt xmlns=\"http://www.w3.org/ns/ttml\" xml:lang=\"en\"><body><div><p begin=\"00:00:00.000\" end=\"00:00:01.000\">AM Enhancer parser probe</p></div></body></tt>";
+    private volatile int negativeSentinelState; // 0 unknown, 1 verified -1, 2 rejected
+
     ContentLanguageLyricsNative(ClassLoader loader) throws Exception {
         this.loader = loader;
         Class<?> parser = Class.forName(PARSER, false, loader), pointer = Class.forName(POINTER, false, loader), song = Class.forName(SONG, false, loader);
@@ -48,6 +52,22 @@ final class ContentLanguageLyricsNative {
                 && !pronunciationStatus.equals("OFFICIAL_UNAVAILABLE") && !pronunciationStatus.equals("SELECTION_REJECTED");
         }
     }
+    private synchronized boolean verifiedNegativeSentinel() throws Exception {
+        if (negativeSentinelState != 0) return negativeSentinelState == 1;
+        Object parser = null, pointer = null;
+        negativeSentinelState = 2; // A failed or unexpected probe remains fail-closed.
+        try {
+            parser = Class.forName(PARSER, false, loader).getDeclaredConstructor().newInstance();
+            pointer = call(parser, "songInfoFromTTML", new Class<?>[]{String.class}, IDENTITY_PROBE);
+            Object song = pointer == null ? null : call(pointer, "get");
+            if (song != null && !Boolean.TRUE.equals(optional(song, "isNull"))
+                    && ((Number) call(song, "getAdamId")).longValue() == -1) negativeSentinelState = 1;
+            ContentLanguageTrace.event("CONTENT_LYRIC_IDENTITY_AUDIT", "source", "FIXED_TTML",
+                "state", negativeSentinelState == 1 ? "UNASSIGNED_MINUS_ONE" : "UNEXPECTED_NATIVE_ID",
+                "audited", Boolean.toString(negativeSentinelState == 1));
+            return negativeSentinelState == 1;
+        } finally { release(pointer); release(parser); }
+    }
     static boolean supportsCatalog(String value) {
         if(value==null||!value.matches("[1-9][0-9]{0,19}"))return false;
         try{return Long.parseLong(value)>0;}catch(NumberFormatException unrepresentable){return false;}
@@ -70,7 +90,13 @@ final class ContentLanguageLyricsNative {
             Object song = call(pointer, "get");
             if (song == null || Boolean.TRUE.equals(optional(song, "isNull"))) throw new IllegalStateException("Lyric parser returned no song");
             long expected = Long.parseLong(expectedCatalog), embedded = ((Number)call(song,"getAdamId")).longValue();
-            if (expected <= 0 || (embedded != 0 && embedded != expected)) {
+            // Audited Apple 6.5.3 DEX assigns the response's catalog ID after
+            // songInfoFromTTML. A native -1 can therefore be an unassigned value,
+            // not a second resource. Accept it only after this exact parser also
+            // produces -1 for our fixed document. The response envelope and cache
+            // identity checks still precede this boundary; positive mismatches fail.
+            boolean unassigned = embedded == 0 || (embedded == -1 && verifiedNegativeSentinel());
+            if (expected <= 0 || (!unassigned && embedded != expected)) {
                 String reason = embedded < 0 ? "NATIVE_ID_UNASSIGNED_NEGATIVE" : "EMBEDDED_OTHER_CATALOG";
                 ContentLanguageTrace.event("CONTENT_LYRIC_IDENTITY", "resource", ContentLanguageTrace.ref("resource", "songs:" + expectedCatalog),
                     "model", embedded > 0 ? ContentLanguageTrace.ref("resource", "songs:" + embedded) : "none",

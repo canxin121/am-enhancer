@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "scope": "Static DEX control flow, not runtime or server validation",
+  "hostVersion": "6.5.3",
+  "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+  "dex": "classes3.dex",
+  "class": "com.apple.android.music.ttml.f",
+  "methods": [
+    {
+      "name": "f",
+      "path": "offline",
+      "parserInvokeOffset": "0x0040",
+      "setAdamIdOffset": "0x0048",
+      "setQueueIdOffset": "0x004f",
+      "readsAdamIdBeforeAssignment": false
+    },
+    {
+      "name": "e",
+      "path": "online coroutine",
+      "parserInvokeOffset": "0x009a",
+      "setAdamIdOffset": "0x00a2",
+      "setQueueIdOffset": "0x00a9",
+      "readsAdamIdBeforeAssignment": false
+    }
+  ],
+  "finding": "The host supplies catalog and queue identity after parsing TTML. Static instructions do not establish the native parser default value.",
+  "implementationGuard": "Only zero or minus one independently observed from this exact parser on a fixed identity-free TTML probe may be treated as unassigned. Positive mismatches and all other negative values remain rejected. Response envelope, cache account/resource and timeline guards remain mandatory.",
+  "auditNote": "DEX extraction must distinguish methods from fields; this class also declares a field named e. No Apple implementation or lyric text is retained in this evidence."
+}

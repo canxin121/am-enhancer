@@ -141,6 +141,18 @@ public final class ContentLanguageLyricsTests {
             equal("SELECTION_REJECTED",selected.translationStatus,"setter rejection is not success");
         }
         fails(IllegalStateException.class,()->api.parse(RAW+" embedded-wrong","123",0,""),"embedded other song rejected");
+        SongInfo.SongInfoNative.fixtureDefaultAdam=-1;
+        try {
+            ContentLanguageLyricsNative negativeApi=new ContentLanguageLyricsNative(ContentLanguageLyricsTests.class.getClassLoader());
+            try(ContentLanguageLyricsNative.Parsed parsed=negativeApi.parse(RAW,"123",88,"")){
+                equal(123L,ContentLanguageLyricsNative.call(parsed.song,"getAdamId"),"same parser's audited negative sentinel accepts independently identified response");
+                equal(88L,ContentLanguageLyricsNative.call(parsed.song,"getQueueId"),"sentinel audit preserves requested queue identity");
+            }
+            fails(ContentLanguageLyricsNative.CatalogIdentityException.class,()->negativeApi.parse(RAW+" embedded-wrong","123",0,""),"audited sentinel cannot permit a different positive catalog ID");
+            fails(ContentLanguageLyricsNative.CatalogIdentityException.class,()->negativeApi.parse(RAW+" embedded-negative-two","123",0,""),"unrecognized negative native IDs remain rejected");
+        } finally { SongInfo.SongInfoNative.fixtureDefaultAdam=0; }
+        ContentLanguageLyricsNative zeroApi=new ContentLanguageLyricsNative(ContentLanguageLyricsTests.class.getClassLoader());
+        fails(ContentLanguageLyricsNative.CatalogIdentityException.class,()->zeroApi.parse(RAW+" embedded-negative-one","123",0,""),"negative ID rejected when this parser's fixed document returns zero");
         fails(IllegalArgumentException.class,()->api.parse("<!DOCTYPE tt>"+RAW,"123",0,""),"external declarations rejected");
         fails(IllegalArgumentException.class,()->api.parse("<!ENTITY ext 'secret'>"+RAW,"123",0,""),"entity declaration rejected");
     }

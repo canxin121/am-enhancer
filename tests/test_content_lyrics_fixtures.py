@@ -185,7 +185,8 @@ public static class Section extends Timing{Section(int c){super(c);}public Vecto
 public static class SongInfoNative extends Owned{
 public SongInfoPtr fixturePointer;
 public long adam,queue;public String lyricsId="",translation="",script="",pronunciation="";public final String data;public int translationSets;
-public SongInfoNative(String d){data=d;if(d.contains("embedded-wrong"))adam=999;}
+public static volatile long fixtureDefaultAdam;
+public SongInfoNative(String d){data=d;adam=fixtureDefaultAdam;if(d.contains("embedded-wrong"))adam=999;if(d.contains("embedded-negative-one"))adam=-1;if(d.contains("embedded-negative-two"))adam=-2;}
 public long getAdamId(){return adam;}public long getQueueId(){return queue;}public void setAdamId(long id){adam=id;}public void setQueueId(long q){queue=q;com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.atQueue(this,q);}public void setLyricsId(String id){lyricsId=id;}
 public String getLanguage(){return "en";}public int getDuration(){return 1000;}public long getTiming(){return 1;}public Vector getSections(){return new Vector(new Ref(new Section(data.contains("changed-clock")?99:0)));}
 public String getTranslation(){return translation;}public Strings generateLegacyLyricsLines(String ignored){return new Strings("original first","original second");}
