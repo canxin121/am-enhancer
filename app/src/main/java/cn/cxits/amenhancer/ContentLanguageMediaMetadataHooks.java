@@ -41,6 +41,7 @@ final class ContentLanguageMediaMetadataHooks {
     private static final String PRIOR = "cn.cxits.amenhancer.metadata.prior";
     private static final String BEFORE = "cn.cxits.amenhancer.metadata.before";
     private static final List<WeakReference<Object>> managers = new ArrayList<>();
+    private static final List<ProvenanceMiss> provenanceMisses = new ArrayList<>();
     private static final AtomicBoolean refreshPosted = new AtomicBoolean();
     private static final AtomicInteger projected = new AtomicInteger(), restored = new AtomicInteger();
     private static final AtomicInteger refreshRequests = new AtomicInteger(), failures = new AtomicInteger();
@@ -124,7 +125,12 @@ final class ContentLanguageMediaMetadataHooks {
             @Override protected void afterHookedMethod(MethodHookParam param) {
                 ContentLanguageDisplayHooks.leaveOriginalValues();
                 if (!ContentLanguageRuntime.isAuditedHost()) {traceGuard("unaudited_host",null);return;}
-                if (!ContentLanguageMetadataProvenance.ready()) {traceGuard("provenance_unavailable",null);return;}
+                if (!ContentLanguageMetadataProvenance.ready()) {
+                    if (!param.hasThrowable() && param.getResult() != null) try {
+                        rememberProvenanceMiss(param.args[0], param.args[1], param.getObjectExtra(BEFORE));
+                    } catch (Throwable failure) { failure("provenance_retry_identity", failure); }
+                    traceGuard("provenance_unavailable",null);return;
+                }
                 if (param.hasThrowable() || param.getResult()==null) {traceGuard("host_error_or_empty_result",null);return;}
                 try {
                     Object before = param.getObjectExtra(BEFORE);
@@ -383,6 +389,7 @@ final class ContentLanguageMediaMetadataHooks {
                     managers.add(new WeakReference<>(param.thisObject));
                     ContentLanguageTrace.event("CONTENT_METADATA_CAPTURE","source","host_metadata_manager","count",Integer.toString(managers.size()));
                 }
+                if (ContentLanguageMetadataProvenance.ready()) retryProvenanceMisses();
             }
         });
     }
@@ -546,6 +553,78 @@ final class ContentLanguageMediaMetadataHooks {
         refreshGuardReady = true;
     }
 
+    private static final class ProvenanceMiss {
+        final WeakReference<Object> controller, item;
+        final Identity identity;
+        final long epoch;
+        ProvenanceMiss(Object controller, Object item, Identity identity, long epoch) {
+            this.controller=new WeakReference<>(controller);this.item=new WeakReference<>(item);
+            this.identity=identity;this.epoch=epoch;
+        }
+    }
+    private static void rememberProvenanceMiss(Object controller, Object item, Object before) throws Exception {
+        if (controller == null || !(before instanceof Identity) || !before.equals(identity(item))) return;
+        synchronized (provenanceMisses) {
+            provenanceMisses.removeIf(old -> old.controller.get() == null || old.item.get() == null || old.controller.get() == controller);
+            if (provenanceMisses.size() >= 4) provenanceMisses.remove(0);
+            provenanceMisses.add(new ProvenanceMiss(controller,item,(Identity)before,ContentLanguageRuntime.projectionGeneration()));
+        }
+        // Close the race where preparation completed after the construct guard.
+        if (ContentLanguageMetadataProvenance.ready()) retryProvenanceMisses();
+    }
+    /** One bounded retry, using the same host handler and publication guards as refresh(). */
+    private static void retryProvenanceMisses() {
+        if (!installed || !refreshGuardReady || updateMetadata == null || !ContentLanguageMetadataProvenance.ready()) return;
+        final List<Object> instances = new ArrayList<>();
+        synchronized (managers) {
+            for (WeakReference<Object> reference : managers) {
+                Object manager=reference.get();if(manager!=null)instances.add(manager);
+            }
+        }
+        if (instances.isEmpty()) return;
+        final List<ProvenanceMiss> missed;
+        synchronized (provenanceMisses) {
+            if (provenanceMisses.isEmpty()) return;
+            missed=new ArrayList<>(provenanceMisses);provenanceMisses.clear();
+        }
+        for (Object manager : instances) try {
+            Handler handler=(Handler)managerHandler.get(manager);
+            boolean accepted=handler.post(() -> {
+                try {
+                    if (!ContentLanguageRuntime.isAuditedHost()) return;
+                    Object session=managerSession.get(manager), controller=sessionController.get(session);
+                    Object item=controller==null?null:currentItem.invoke(controller);
+                    for (ProvenanceMiss miss : missed) {
+                        if (miss.controller.get()!=controller) continue;
+                        if (item==null || miss.item.get()!=item || miss.epoch!=ContentLanguageRuntime.projectionGeneration()
+                                || !miss.identity.equals(identity(item)) || controller!=sessionController.get(session)) {
+                            traceGuard("provenance_retry_stale",miss.identity);return;
+                        }
+                        dispatchRefresh(new RefreshWork(manager,controller,item,miss.identity,miss.epoch));
+                        return;
+                    }
+                } catch (Throwable failure) { failure("provenance_retry",failure); }
+            });
+            ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage",accepted?"provenance_retry_posted":"provenance_retry_rejected","visual_verified","false");
+        } catch (Throwable failure) { failure("provenance_retry_post",failure); }
+    }
+    private static void dispatchRefresh(RefreshWork work) throws Exception {
+        synchronized (refreshWork) {
+            refreshWork.removeIf(old -> old.coroutine != null && old.coroutine.get() == null);
+            if (refreshWork.size() >= 32) {ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","pending_limit","count",Integer.toString(refreshWork.size()));return;}
+            refreshWork.add(work);
+        }
+        RefreshWork prior = schedulingRefresh.get(); schedulingRefresh.set(work);
+        try {
+            updateMetadata.invoke(work.manager, work.controller, work.item); refreshRequests.incrementAndGet();
+            ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","host_callback_returned","resource",traceResource(work.identity),"visual_verified","false");
+        }
+        finally {
+            if (prior == null) schedulingRefresh.remove(); else schedulingRefresh.set(prior);
+            if (work.coroutine == null) synchronized (refreshWork) { refreshWork.remove(work); }
+        }
+    }
+
     static int refresh() {
         if (!installed || !ContentLanguageRuntime.isAuditedHost()) {ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","contract_or_audit_unavailable");return 0;}
         int adapterRequests = refreshAdapters();
@@ -575,21 +654,7 @@ final class ContentLanguageMediaMetadataHooks {
                             // its own handler. No playback or queue mutation API.
                             Identity id = identity(current);
                             if (id == null) {traceGuard("refresh_identity_missing",null);return;}
-                            RefreshWork work = new RefreshWork(manager, controller, current, id, ContentLanguageRuntime.projectionGeneration());
-                            synchronized (refreshWork) {
-                                refreshWork.removeIf(old -> old.coroutine != null && old.coroutine.get() == null);
-                                if (refreshWork.size() >= 32) {ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","pending_limit","count",Integer.toString(refreshWork.size()));return;}
-                                refreshWork.add(work);
-                            }
-                            RefreshWork prior = schedulingRefresh.get(); schedulingRefresh.set(work);
-                            try {
-                                updateMetadata.invoke(manager, controller, current); refreshRequests.incrementAndGet();
-                                ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","host_callback_returned","resource",traceResource(id),"visual_verified","false");
-                            }
-                            finally {
-                                if (prior == null) schedulingRefresh.remove(); else schedulingRefresh.set(prior);
-                                if (work.coroutine == null) synchronized (refreshWork) { refreshWork.remove(work); }
-                            }
+                            dispatchRefresh(new RefreshWork(manager, controller, current, id, ContentLanguageRuntime.projectionGeneration()));
                         }
                     } catch (Throwable failure) { failure("refresh", failure); }
                     finally { if (pending.decrementAndGet() == 0) refreshPosted.set(false); }
@@ -622,6 +687,7 @@ final class ContentLanguageMediaMetadataHooks {
             ContentLanguageMetadataProvenance.prepare(root);
             boolean ready = ContentLanguageMetadataProvenance.ready();
             if (!wasReady || !ready) ContentLanguageTrace.event("CONTENT_METADATA_CONTRACT","stage","provenance_prepared","ready",Boolean.toString(ready));
+            if (!wasReady && ready) retryProvenanceMisses();
         }
         catch (Exception failure) { failure("provenance_storage", failure); }
     }

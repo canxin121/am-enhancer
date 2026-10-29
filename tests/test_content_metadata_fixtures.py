@@ -280,7 +280,39 @@ public class ContentLanguageMetadataFixtureTests {
         return (v3.v)XposedBridge.invoke(P.class.getMethod("f",MediaPlayerController.class,PlayerQueueItem.class),null,controller,item);
     }
     static Song decode(v3.v metadata) throws Exception {return (Song)XposedBridge.invoke(P.class.getMethod("b",v3.v.class),null,metadata);}
+    static void provenanceRetry(String mode) throws Exception {
+        ContentLanguageDisplayHooks.install(ContentLanguageMetadataFixtureTests.class.getClassLoader());
+        StoreMediaItem item=new StoreMediaItem();item.persistent=501;
+        Queue queue=new Queue(item);MediaPlayerController controller=new MediaPlayerController();controller.current=queue;
+        m0 session=new m0(controller);
+        Q manager=(Q)XposedBridge.construct(Q.class.getConstructor(m0.class,Handler.class),session,new Handler(Looper.getMainLooper()));
+        equal(item.title,manager.j.d.a,"initial publication retains raw labels while key unavailable");
+        java.io.File root=java.nio.file.Files.createTempDirectory("ame-metadata-retry-fixture-").toFile();
+        ContentLanguageMediaMetadataHooks.prepareProvenance(root);
+        equal(0,manager.metadataRequests,"readiness retry never dispatches on preparation thread");
+        if(mode.equals("switch")) controller.current=new Queue(item);
+        if(mode.equals("cancel")) {ContentLanguageRuntime.selected=false;ContentLanguageRuntime.epoch++;}
+        Q.autoRun=false;
+        Handler.drain();
+        boolean reject=mode.equals("switch")||mode.equals("cancel");
+        equal(reject?0:1,manager.metadataRequests,"retry dispatch requires original controller item and policy");
+        if(mode.equals("late-switch")) controller.current=new Queue(item);
+        if(mode.equals("late-cancel")) {ContentLanguageRuntime.selected=false;ContentLanguageRuntime.epoch++;}
+        Q.drainCallbacks();
+        boolean publish=mode.equals("ready");
+        equal(publish?1:0,manager.publications,"stale readiness retry never publishes another item or cancelled policy");
+        if(publish) {
+            equal("target-zh-101:title",manager.last.a,"readiness retry republishes selected title");
+            equal("target-zh-101:artist",manager.last.b,"readiness retry republishes selected artist");
+            equal("101",manager.j.a,"readiness retry preserves playback identity");
+            equal("unchanged://asset",manager.j.uri,"readiness retry preserves playback URI");
+        }
+        ContentLanguageMediaMetadataHooks.prepareProvenance(root);Handler.drain();Q.drainCallbacks();
+        equal(publish?1:0,manager.publications,"repeated ready preparation never repeats retry");
+        System.out.println(checks+" provenance readiness retry assertions passed: "+mode+"; synthetic only");
+    }
     public static void main(String[] args)throws Exception {
+        if(args.length==2 && args[0].equals("retry")) {provenanceRetry(args[1]);return;}
         if(args.length==3 && args[0].equals("cold")) {
             ContentLanguageDisplayHooks.install(ContentLanguageMetadataFixtureTests.class.getClassLoader());
             ContentLanguageMediaMetadataHooks.prepareProvenance(new java.io.File(args[1]));
@@ -511,3 +543,5 @@ for name,content in fixtures.items():
 impl=Path("app/src/main/java/cn/cxits/amenhancer")
 subprocess.run(["javac","--release","8","-encoding","UTF-8","-d",str(classes),str(impl/"ContentLanguageDisplayHooks.java"),str(impl/"ContentLanguageMediaMetadataHooks.java"),str(impl/"ContentLanguageMetadataProvenance.java"),*files],check=True)
 subprocess.run(["java","-cp",str(classes),"cn.cxits.amenhancer.ContentLanguageMetadataFixtureTests"],check=True)
+for retry_mode in ("ready", "switch", "cancel", "late-switch", "late-cancel"):
+    subprocess.run(["java","-cp",str(classes),"cn.cxits.amenhancer.ContentLanguageMetadataFixtureTests","retry",retry_mode],check=True)
