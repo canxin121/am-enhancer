@@ -58,6 +58,15 @@ final class ContentLanguageLyricsCache {
                 scriptStatus, pronunciationStatus, true, fetchedAt);
         }
     }
+    /** Persistent cache failures are fatal to the job, unlike resource acquisition failures. */
+    static final class StorageException extends IOException {
+        StorageException(String message){super(message);}
+        StorageException(IOException cause){super("Lyric cache storage operation failed",cause);}
+    }
+    private static IOException storageFailure(IOException failure){
+        return failure instanceof CancelledException || failure instanceof SpaceException || failure instanceof StorageException
+            ? failure : new StorageException(failure);
+    }
     static final class SpaceException extends IOException { SpaceException() { super("Lyric cache full; retained offline data not evicted"); } }
     static final class CancelledException extends IOException {
         final ClearResult clearing;
@@ -115,7 +124,11 @@ final class ContentLanguageLyricsCache {
         long quota() { return quota; }
         int corruptRecords() { return corruptRecords; }
         boolean owns(File candidate)throws IOException{return root.getCanonicalFile().equals(candidate.getCanonicalFile());}
-        synchronized Record commit(Record record, Guard guard) throws IOException {
+        synchronized Record commit(Record record, Guard guard)throws IOException {
+            try {return commitStorage(record,guard);}
+            catch(IOException failure){throw storageFailure(failure);}
+        }
+        private Record commitStorage(Record record, Guard guard)throws IOException {
             check(guard);
             File folder = folder(record.account, record.selection);
             if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Cannot create lyric namespace");
@@ -153,6 +166,10 @@ final class ContentLanguageLyricsCache {
             return index(account,selection,guard,new HashSet<>());
         }
         synchronized Map<String,Reference> index(String account,String selection,Guard guard,Set<String> conflicts)throws IOException {
+            try {return indexStorage(account,selection,guard,conflicts);}
+            catch(IOException failure){throw storageFailure(failure);}
+        }
+        private Map<String,Reference> indexStorage(String account,String selection,Guard guard,Set<String> conflicts)throws IOException {
             File directory=folder(account,selection);
             File[] files=directory.listFiles((dir,name)->name.matches("[a-f0-9]{64}\\.lyrics"));
             Map<String,Reference> result=new HashMap<>();conflicts.clear();corruptRecords=0;
@@ -171,6 +188,10 @@ final class ContentLanguageLyricsCache {
             check(guard);return result;
         }
         synchronized Record read(Reference ref,Guard guard)throws IOException {
+            try {return readStorage(ref,guard);}
+            catch(IOException failure){throw storageFailure(failure);}
+        }
+        private Record readStorage(Reference ref,Guard guard)throws IOException {
             check(guard);Record r=ContentLanguageLyricsCache.read(new File(folder(ref.account,ref.selection),ref.key()+".lyrics"));
             if(!r.account.equals(ref.account)||!r.selection.equals(ref.selection)||!r.sourceId.equals(ref.sourceId)
                 ||!r.catalogId.equals(ref.catalogId)||!r.storefront.equals(ref.storefront)||!r.title.equals(ref.title)
@@ -178,6 +199,10 @@ final class ContentLanguageLyricsCache {
             check(guard);return r;
         }
         synchronized Set<String> retainedSources(String account,String selection,Guard guard)throws IOException {
+            try {return retainedSourcesStorage(account,selection,guard);}
+            catch(IOException failure){throw storageFailure(failure);}
+        }
+        private Set<String> retainedSourcesStorage(String account,String selection,Guard guard)throws IOException {
             File directory=folder(account,selection);
             File[] files=directory.listFiles((dir,name)->name.matches("[a-f0-9]{64}\\.retained"));
             Set<String> result=new HashSet<>();
@@ -190,6 +215,10 @@ final class ContentLanguageLyricsCache {
             check(guard);return result;
         }
         synchronized void reconcileInventory(String account,String selection,Set<String> presentSources,Guard guard)throws IOException {
+            try {reconcileInventoryStorage(account,selection,presentSources,guard);}
+            catch(IOException failure){throw storageFailure(failure);}
+        }
+        private void reconcileInventoryStorage(String account,String selection,Set<String> presentSources,Guard guard)throws IOException {
             check(guard);File directory=folder(account,selection);
             File[] files=directory.listFiles((dir,name)->name.matches("[a-f0-9]{64}\\.lyrics"));
             if(files==null){if(directory.exists())throw new IOException("Cannot reconcile lyric namespace");return;}
@@ -206,7 +235,11 @@ final class ContentLanguageLyricsCache {
                 bytes-=replaced;syncDirectory(directory);check(guard);
             }
         }
-        synchronized void revoke(String account, String selection, String sourceId, Guard guard) throws IOException {
+        synchronized void revoke(String account, String selection, String sourceId, Guard guard)throws IOException {
+            try {revokeStorage(account,selection,sourceId,guard);}
+            catch(IOException failure){throw storageFailure(failure);}
+        }
+        private void revokeStorage(String account, String selection, String sourceId, Guard guard)throws IOException {
             File[] files = folder(account, selection).listFiles((dir, name) -> name.matches("[a-f0-9]{64}\\.(lyrics|retained)"));
             if (files == null) return;
             IOException failed=null;

@@ -426,6 +426,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         check(!durableJob.equals(obsoleteJob),"new job pointer is already durable at injected checkpoint failure");
         equal(durableJob,((Job)field("job")).ticket.jobId,"failed start remains bound to its new durable job instead of obsolete memory task");
         check(!new java.io.File(new java.io.File(diskRoot,"jobs"),obsoleteJob).exists(),"failure handling cannot recreate pruned obsolete task");
+        ContentLanguageFailureIsolationTests.runtimeBoundary(ContentLanguageRuntime.class);
         System.out.println(checks+" actual Runtime/disk assertions passed with synthetic host; no Android, LSPosed, Apple HTTP or actual UI acceptance");
     }
 }
@@ -433,6 +434,9 @@ public final class ContentLanguageRuntimeFixtureTests {
 }
 # Compile the real bounded/privacy-filtered logger instead of a diagnostic stub.
 fixtures["cn/cxits/amenhancer/ContentLanguageTrace.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageTrace.java").read_text(encoding="utf-8")
+# Exercise real storage types and disk operations at Runtime item isolation.
+fixtures["cn/cxits/amenhancer/ContentLanguageLyricsCache.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsCache.java").read_text(encoding="utf-8")
+fixtures["cn/cxits/amenhancer/ContentLanguageFailureIsolationTests.java"] = Path("tests/ContentLanguageFailureIsolationTests.java").read_text(encoding="utf-8")
 
 files = []
 for name, content in fixtures.items():

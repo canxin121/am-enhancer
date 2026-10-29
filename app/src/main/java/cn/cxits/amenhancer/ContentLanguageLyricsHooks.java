@@ -199,7 +199,8 @@ final class ContentLanguageLyricsHooks {
         final String expected=account,key=wanted.key();
         ContentLanguageLyricsCache.Guard current=()->started==epoch.get()&&!expected.isEmpty()&&expected.equals(account)
             &&key.equals(selection.key())&&expected.equals(ticket.account)&&guard.current(ticket);
-        check(current);if(store==null||nativeApi==null)throw new IOException("Lyric host adapter not ready");
+        check(current);if(store==null)throw new ContentLanguageLyricsCache.StorageException("Lyric cache not ready");
+        if(nativeApi==null)throw new IOException("Lyric host adapter not ready");
         String identity=item.sourceId+"\n"+item.catalogId;
         if(item.preserveOriginal||!ContentLanguageLyricsNative.supportsCatalog(item.catalogId)){
             revoke(expected,key,item.sourceId,current);
@@ -267,8 +268,8 @@ final class ContentLanguageLyricsHooks {
         synchronized(ContentLanguageLyricsHooks.class){
             check(guard);lastClear=null;Map<String,ContentLanguageLyricsCache.Reference> next=new HashMap<>(active);
             ContentLanguageLyricsCache.Reference ref=new ContentLanguageLyricsCache.Reference(record),old=next.get(ref.identity());
-            if(conflicts.contains(ref.identity()))throw new IOException("Conflicting lyric storefront");
-            if(old!=null&&!old.storefront.equals(ref.storefront)){next.remove(ref.identity());active=Collections.unmodifiableMap(next);Set<String> bad=new HashSet<>(conflicts);bad.add(ref.identity());conflicts=Collections.unmodifiableSet(bad);throw new IOException("Conflicting lyric storefront");}
+            if(conflicts.contains(ref.identity()))throw new ContentLanguageLyricsCache.StorageException("Conflicting lyric storefront");
+            if(old!=null&&!old.storefront.equals(ref.storefront)){next.remove(ref.identity());active=Collections.unmodifiableMap(next);Set<String> bad=new HashSet<>(conflicts);bad.add(ref.identity());conflicts=Collections.unmodifiableSet(bad);throw new ContentLanguageLyricsCache.StorageException("Conflicting lyric storefront");}
             next.put(ref.identity(),ref);active=Collections.unmodifiableMap(next);
             if(revokedSources.contains(ref.sourceId)){Set<String> remaining=new HashSet<>(revokedSources);remaining.remove(ref.sourceId);revokedSources=Collections.unmodifiableSet(remaining);}
         }

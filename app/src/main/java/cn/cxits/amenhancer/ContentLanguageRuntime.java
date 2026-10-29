@@ -506,6 +506,8 @@ final class ContentLanguageRuntime {
                         || failure instanceof ContentLanguageHostSource.InventoryChangedException
                         || failure instanceof ContentLanguageHostSource.AuthorizationRequiredException
                         || failure instanceof ContentLanguageHostSource.HostNotReadyException
+                        || failure instanceof ContentLanguageLyricsCache.CancelledException
+                        || failure instanceof ContentLanguageLyricsCache.StorageException
                         || failure instanceof ContentLanguageLyricsCache.SpaceException
                         || failure instanceof ContentLanguageInventoryIndex.SpaceException
                         || failure instanceof ContentLanguageInventoryIndex.ChangedException) throw failure;
