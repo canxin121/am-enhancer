@@ -154,6 +154,59 @@ public final class ContentLanguageLyricsTests {
         fails(IllegalArgumentException.class,()->api.parse("<!DOCTYPE tt>"+RAW,"123",0,""),"external declarations rejected");
         fails(IllegalArgumentException.class,()->api.parse("<!ENTITY ext 'secret'>"+RAW,"123",0,""),"entity declaration rejected");
     }
+    public static final class DiagnosticSong extends SongInfo.SongInfoNative {
+        int translationReads,scriptReads,pronunciationReads;
+        SongInfo.Strings translations,scripts,pronunciations;
+        DiagnosticSong(){super(RAW);}
+        @Override public String getLanguage(){return "zh-Hans";}
+        @Override public SongInfo.Strings getTranslationLanguages(){translationReads++;return translations=new SongInfo.Strings(
+            "fr","en-US","de","es","it","pt","ja","ko","zh-Hans","ar","ru","<tt PRIVATE_LYRIC>","resource:5685129");}
+        @Override public SongInfo.Strings getScriptLanguages(){scriptReads++;return scripts=new SongInfo.Strings();}
+        @Override public SongInfo.Strings getPronunciationLanguages(){pronunciationReads++;return pronunciations=new SongInfo.Strings();}
+    }
+    private static List<String> selectionRows(String job)throws Exception{
+        Field field=ContentLanguageLyricsFixtureDiagnostics.class.getDeclaredField("history");field.setAccessible(true);
+        Object history=field.get(null);long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while(true){
+            List<String> rows=new ArrayList<>();
+            synchronized(history){for(Object line:(Iterable<?>)history){String text=String.valueOf(line);
+                if(text.contains("event=CONTENT_LYRIC_SELECTION ")&&text.contains(" job="+job+" "))rows.add(text);}}
+            if(rows.size()==3)return rows;
+            if(System.nanoTime()>end)throw new AssertionError("three actual asynchronous axis records not delivered");
+            Thread.sleep(2);
+        }
+    }
+    private static String axis(List<String> rows,String field){
+        for(String row:rows)if(row.contains(" field="+field+" "))return row;
+        throw new AssertionError("missing axis "+field);
+    }
+    private static void selectionDiagnostics()throws Exception{
+        ContentLanguageLyricsNative api=new ContentLanguageLyricsNative(ContentLanguageLyricsTests.class.getClassLoader());
+        ContentLanguageTrace.job("fixture-three-axis-diagnostics",901);String job=ContentLanguageTrace.currentJobRef();
+        DiagnosticSong song=new DiagnosticSong();
+        ContentLanguageLyricsNative.Choice choice=api.select(song,new ContentLanguageLyricsPolicy.Selection("fr","Hans","zh-Hans","Hans","on","host"));
+        equal(1,song.translationReads,"diagnostics reuse translation vector rather than reacquiring native ownership");
+        equal(1,song.scriptReads,"diagnostics reuse script vector");equal(1,song.pronunciationReads,"diagnostics reuse pronunciation vector");
+        check(song.translations.dead&&song.scripts.dead&&song.pronunciations.dead,"all three native vectors remain released exactly through existing read boundary");
+        check(choice.translationAvailable&&!choice.scriptAvailable&&!choice.pronunciationAvailable&&!choice.complete(),"three-axis AND remains unchanged despite one available translation");
+        List<String> rows=selectionRows(job);String translation=axis(rows,"translation"),script=axis(rows,"script"),pronunciation=axis(rows,"pronunciation");
+        check(translation.contains("state=AVAILABLE")&&translation.contains("translation_available=true")&&translation.contains("selection=on"),"translation status, material and display choice are distinct");
+        check(translation.contains("lyrics_language=fr,en-US,de,es,it,pt,ja,ko "),"offered keys stop at eight legal native entries");
+        check(translation.contains("count=13")&&translation.contains("loaded=8")&&translation.contains("rejected=2")&&translation.contains("reason=KEYS_FILTERED_AND_TRUNCATED"),"filtered and omitted keys have truthful bounded counters");
+        check(script.contains("actual_language=zh-Hans")&&script.contains("requested_language=Hans")&&script.contains("state=OFFICIAL_UNAVAILABLE")&&script.contains("script_available=false"),"original Hans is not mislabeled as an advertised alternative script");
+        check(pronunciation.contains("requested_language=zh-Hans")&&pronunciation.contains("script_language=Hans")&&pronunciation.contains("pronunciation_available=false"),"pronunciation language and script are independent request diagnostics");
+        for(String row:rows){check(row.contains("complete=false")&&row.contains("visual_verified=false"),"axis records carry aggregate material result without claiming visible success");
+            check(!row.contains("PRIVATE_LYRIC")&&!row.contains("5685129")&&!row.contains("<tt"),"illegal native keys cannot expose lyrics or resource values");}
+        ContentLanguageTrace.job("fixture-follow-host-diagnostics",902);job=ContentLanguageTrace.currentJobRef();
+        choice=api.select(new SongInfo.SongInfoNative(RAW),new ContentLanguageLyricsPolicy.Selection("","","","","on","host"));
+        check(choice.complete(),"no requested axes retain the existing follow-host complete rule");
+        for(String row:selectionRows(job))check(row.contains("state=NOT_REQUESTED")&&row.contains("complete=true"),"vacuous completion is explicitly distinguishable from selected material availability");
+        ContentLanguageTrace.job("fixture-rejected-selection-diagnostics",903);job=ContentLanguageTrace.currentJobRef();
+        choice=api.select(new SongInfo.SongInfoNative(RAW+" reject"),new ContentLanguageLyricsPolicy.Selection("fr","","","","on","host"));
+        check(!choice.complete()&&!choice.translationAvailable,"diagnostics do not alter native setter rejection");
+        translation=axis(selectionRows(job),"translation");
+        check(translation.contains("negotiated_language=fr")&&translation.contains("state=SELECTION_REJECTED")&&translation.contains("translation_available=false"),"advertised language and setter acceptance are reported separately");
+    }
     private static void clearDisk(Path root)throws Exception{
         Path path=root.resolve("clear-disk");String key=selection().key(),otherKey=ContentLanguageCache.digest("other-clear-selection");
         ContentLanguageCache.Item library=item(),catalog=new ContentLanguageCache.Item("catalog:songs:123","123","",false,false,"Original title","Original artist","Original album");
@@ -383,7 +436,7 @@ public final class ContentLanguageLyricsTests {
     }
     public static void main(String[] args)throws Exception{
         Path root=Paths.get(args[0]);if(Files.exists(root))try(java.util.stream.Stream<Path> files=Files.walk(root)){for(Path p:files.sorted(Comparator.reverseOrder()).toArray(Path[]::new))Files.delete(p);}
-        Files.createDirectories(root);policy();disk(root);clearDisk(root);nativeBoundary();hooks(root);
+        Files.createDirectories(root);policy();disk(root);clearDisk(root);nativeBoundary();selectionDiagnostics();hooks(root);
         System.out.println("Content lyric production fixtures: "+passed+" assertions; synthetic host/JNI only; real LSPosed validation not performed");
     }
 }

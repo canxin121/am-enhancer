@@ -91,13 +91,37 @@ final class ContentLanguageLyricsNative {
     }
     Choice select(Object song, ContentLanguageLyricsPolicy.Selection selection) throws Exception {
         String sourceLanguage = Objects.toString(call(song, "getLanguage"), "");
-        String translation = ContentLanguageLyricsPolicy.matchLanguage(selection.translation, languages(song, "Translation"));
-        String script = ContentLanguageLyricsPolicy.matchScript(selection.script, languages(song, "Script"));
-        String pronunciation = ContentLanguageLyricsPolicy.matchPronunciation(selection, languages(song, "Pronunciation"));
+        List<String> translations = languages(song, "Translation"), scripts = languages(song, "Script"), pronunciations = languages(song, "Pronunciation");
+        String translation = ContentLanguageLyricsPolicy.matchLanguage(selection.translation, translations);
+        String script = ContentLanguageLyricsPolicy.matchScript(selection.script, scripts);
+        String pronunciation = ContentLanguageLyricsPolicy.matchPronunciation(selection, pronunciations);
         boolean translated = choose(song, "Translation", translation), scripted = choose(song, "Script", script), pronounced = choose(song, "Pronunciation", pronunciation);
-        return new Choice(sourceLanguage, translation, script, pronunciation,
+        Choice choice = new Choice(sourceLanguage, translation, script, pronunciation,
             state(!selection.translation.isEmpty(), translation, translated), state(!selection.script.isEmpty(), script, scripted),
             state(!selection.pronunciation.isEmpty() || !selection.pronunciationScript.isEmpty(), pronunciation, pronounced), translated, scripted, pronounced);
+        traceChoice("translation", translations, selection.translation, "", translation, sourceLanguage, choice.translationStatus, translated, selection.translationDisplay, choice.complete());
+        traceChoice("script", scripts, selection.script, selection.script, script, sourceLanguage, choice.scriptStatus, scripted, "not_applicable", choice.complete());
+        traceChoice("pronunciation", pronunciations, selection.pronunciation, selection.pronunciationScript, pronunciation, sourceLanguage, choice.pronunciationStatus, pronounced, selection.pronunciationDisplay, choice.complete());
+        return choice;
+    }
+    /** Uses already copied/released native vectors; diagnostic sampling never changes selection. */
+    private static void traceChoice(String field, List<String> offered, String requested, String requestedScript,
+            String selected, String sourceLanguage, String status, boolean available, String display, boolean complete) {
+        try {
+            List<String> safe = new ArrayList<>(); int valid = 0, rejected = 0;
+            for (String key : offered) {
+                if (key == null || key.length() > 48 || !key.matches("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,5}")) { rejected++; continue; }
+                valid++; if (safe.size() < 8) safe.add(key);
+            }
+            String reason = rejected > 0 ? valid > 8 ? "KEYS_FILTERED_AND_TRUNCATED" : "KEYS_FILTERED"
+                : valid > 8 ? "KEYS_TRUNCATED" : "NATIVE_KEYS";
+            ContentLanguageTrace.event("CONTENT_LYRIC_SELECTION", "field", field, "source", "native_selection",
+                "lyrics_language", String.join(",", safe), "requested_language", requested, "script_language", requestedScript,
+                "negotiated_language", selected, "actual_language", sourceLanguage,
+                "state", status.equals("FOLLOW_HOST") ? "NOT_REQUESTED" : status, field + "_available", Boolean.toString(available),
+                "selection", display, "complete", Boolean.toString(complete), "count", Integer.toString(offered.size()),
+                "loaded", Integer.toString(safe.size()), "rejected", Integer.toString(rejected), "reason", reason, "visual_verified", "false");
+        } catch (RuntimeException ignored) { /* Logging cannot reject an otherwise valid native choice. */ }
     }
     private static String state(boolean requested, String selected, boolean applied) {
         if (!requested) return "FOLLOW_HOST";
