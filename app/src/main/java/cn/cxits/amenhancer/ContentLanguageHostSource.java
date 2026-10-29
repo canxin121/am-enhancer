@@ -491,11 +491,34 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(!"songs".equals(observed.resourceType))return null;
         ensureNativeTrust(accountNamespace());
         ContentLanguageCache.Item proof=visibleNativeProof.get(proofKey(observed.resourceType,observed.sourceId));
-        if(proof==null || !proof.catalogId.equals(observed.catalogId)
-                || !ContentLanguageSourcePolicy.baselineMatches(observed.originalTitle,observed.originalArtist,observed.originalAlbum,
-                    proof.originalTitle,proof.originalArtist,proof.originalAlbum))return null;
+        if(proof==null) {
+            visibleSourceRejection(observed,null,"NATIVE_ALIAS_UNAVAILABLE");return null;
+        }
+        if(!proof.catalogId.equals(observed.catalogId)) {
+            visibleSourceRejection(observed,proof,"CATALOG_ID_MISMATCH");return null;
+        }
+        if(!ContentLanguageSourcePolicy.baselineMatches(observed.originalTitle,observed.originalArtist,observed.originalAlbum,
+                proof.originalTitle,proof.originalArtist,proof.originalAlbum)) {
+            visibleSourceRejection(observed,proof,"ORIGINAL_GROUP_MISMATCH");return null;
+        }
         return new ContentLanguageCache.Item(observed.sourceId,proof.catalogId,proof.storefront,proof.downloaded,
             proof.preserveOriginal,proof.originalTitle,proof.originalArtist,proof.originalAlbum,proof.resourceType);
+    }
+
+    /** Fixed reasons distinguish the refused boundary without exposing source IDs or labels. */
+    private static void visibleSourceRejection(ContentLanguageCache.Item observed,ContentLanguageCache.Item proof,String reason) {
+        int mask=-1;
+        if(proof!=null) {
+            mask=(!observed.originalTitle.isEmpty()&&observed.originalTitle.equals(proof.originalTitle)?1:0)
+                |(observed.originalArtist.equals(proof.originalArtist)?2:0)
+                |(observed.originalAlbum.equals(proof.originalAlbum)?4:0);
+        }
+        String alias=observed.sourceId.startsWith("library:")?"native_library"
+            :observed.sourceId.startsWith("cloud:")?"cloud_library":"unknown";
+        ContentLanguageTrace.event("CONTENT_VISIBLE_SOURCE_PROOF","resource",traceResource(observed),
+            "type",observed.resourceType,"source",alias,"reason",reason,
+            "identity_match",Boolean.toString(proof!=null&&proof.catalogId.equals(observed.catalogId)),
+            "baseline_mask",Integer.toString(mask));
     }
 
     private ContentLanguageCache.Item verifiedCollectionVisible(ContentLanguageCache.Item observed) throws Exception {
@@ -941,6 +964,28 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             text(call(song,"getTitle")),supported?text(call(song,"getArtistName")):"",supported?text(call(song,"getCollectionName")):"");
     }
 
+    private InventoryChangedException traceCollectionInventory(InventoryChangedException failure,String reason,
+            CollectionRow row,String catalog,int offset,int count,boolean cursorCurrent) {
+        // This is the bounded failure lane: ordinary inventory detail can already
+        // have exhausted its sampling budget by the failing collection.
+        ContentLanguageTrace.failure("native_collection_inventory",failure,"source","native_collection_members",
+            "type",row.type,"resource",ContentLanguageTrace.ref("resource",row.type+":"+catalog),
+            "model",ContentLanguageTrace.ref("model",row.type+":library:"+row.persistent),
+            "reason",reason,"offset",Integer.toString(offset),"count",Integer.toString(count),
+            "limit",Integer.toString(ContentLanguageCache.PAGE_SIZE),"current",Boolean.toString(cursorCurrent));
+        return failure;
+    }
+    private void verifyCollectionResult(Object results,int count,int cloud,int downloads,
+            CollectionRow row,String catalog,ContentLanguageSourcePolicy.Cursor position) throws Exception {
+        try {verifyNativeResult(results,count,cloud,downloads);}
+        catch(InventoryChangedException failure) {
+            String reason=!trustRevisionReady?"member_inventory_unavailable"
+                :cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision?"member_inventory_revision_changed"
+                :"member_result_snapshot_changed";
+            throw traceCollectionInventory(failure,reason,row,catalog,position.offset,count,position.matches(cloud,downloads));
+        }
+    }
+
     /**
      * The host factory preserves Album/AlbumArtist/Artist role and PID semantics.
      * The filter remains alive through each asynchronous native operation.
@@ -976,11 +1021,16 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 if(results==null)throw new IOException("Empty native membership response");
                 int count,cloud,downloads;
                 synchronized(results) {
-                    if(Boolean.TRUE.equals(call(results,"g")))throw new InventoryChangedException();
+                    if(Boolean.TRUE.equals(call(results,"g")))throw traceCollectionInventory(new InventoryChangedException(),
+                        "member_result_invalidated",row,catalog,position.offset,-1,false);
                     count=((Number)call(results,"getItemCount")).intValue();
                     cloud=((Number)call(results,"l")).intValue();downloads=((Number)call(results,"k")).intValue();
-                    if(count<0 || count>ContentLanguageCache.PAGE_SIZE || !position.matches(cloud,downloads))throw new InventoryChangedException();
-                    verifyNativeResult(results,count,cloud,downloads);
+                    boolean cursorCurrent=position.matches(cloud,downloads);
+                    if(count<0 || count>ContentLanguageCache.PAGE_SIZE || !cursorCurrent)
+                        throw traceCollectionInventory(new InventoryChangedException(),count<0?"invalid_member_count"
+                            :count>ContentLanguageCache.PAGE_SIZE?"member_page_limit_exceeded":"member_cursor_revision_changed",
+                            row,catalog,position.offset,count,cursorCurrent);
+                    verifyCollectionResult(results,count,cloud,downloads,row,catalog,position);
                     for(int i=0;i<count;i++) {
                         ContentLanguageCache.Item item=nativeMember(results,i);
                         long member=Long.parseLong(item.sourceId.substring("library:".length()));
@@ -1002,7 +1052,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                         // intersection; the member query always includes all siblings.
                         if(downloaded)proof.add(context,ContentLanguageCollectionProof.Scan.DOWNLOADS,evidence);
                     }
-                    verifyNativeResult(results,count,cloud,downloads);
+                    verifyCollectionResult(results,count,cloud,downloads,row,catalog,position);
                 }
                 checkCurrent(account,generation,policy);
                 cursor=count<ContentLanguageCache.PAGE_SIZE?"":ContentLanguageSourcePolicy.Cursor.next(position.offset+count,cloud,downloads);

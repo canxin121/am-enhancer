@@ -146,7 +146,14 @@ final class ContentLanguageAlbumEditorialDialogHooks {
         return fragment!=null&&fragment.getClass()==origin.fragmentType&&controller!=null&&owner!=null&&page!=null
             &&controllerAlbum.get(controller)==owner&&pageController.get(controller)==page;
     }
-    private static boolean arguments(Origin origin,Bundle value){return value!=null&&Objects.equals(value.getString(bodyKey),origin.document)&&Objects.equals(value.getString(titleKey),origin.title);}
+    private static boolean arguments(Origin origin,Bundle value){
+        // Audited k6.x.I0 writes empty strings for null source arguments in both
+        // dialog variants. Match that Bundle representation without normalizing
+        // the source snapshot: a later null/empty source change must still fail
+        // sameEditorialOwner and the full original-document identity checks.
+        return value!=null&&Objects.equals(value.getString(bodyKey),text(origin.document))
+            &&Objects.equals(value.getString(titleKey),text(origin.title));
+    }
     private static boolean bound(Bound item,boolean attached)throws Exception{
         Origin origin=item.origin;Object fragment=origin.fragment.get(),binding=item.binding.get();View root=item.root.get();
         TextView title=item.title.get(),body=item.body.get();

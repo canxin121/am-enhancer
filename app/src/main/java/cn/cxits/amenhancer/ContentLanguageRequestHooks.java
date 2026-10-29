@@ -489,7 +489,8 @@ final class ContentLanguageRequestHooks {
         HostRuntime.log("CONTENT_CACHE_NAMESPACE_INSTALLED","getter used by repository cache key; raw command fields preserved; hits=0");
     }
     private static boolean editorialGroup(String kind,String id){
-        if("EDITORIAL_GROUPING".equals(kind))return "browse".equals(id)||"radio".equals(id);
+        // 6.5.3's L8.j uses the fixed "music" grouping for the modern New feed.
+        if("EDITORIAL_GROUPING".equals(kind))return "browse".equals(id)||"music".equals(id)||"radio".equals(id);
         return ("EDITORIAL_GROUPING_BY_ID".equals(kind)||"ROOM_ID".equals(kind)) && id!=null
             && id.length()<=256 && id.matches("[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*");
     }
@@ -520,7 +521,10 @@ final class ContentLanguageRequestHooks {
                         }
                     }
                     Scope scope=captured.scope;
-                    if(scope==AUTO){ContentLanguageTrace.event("CONTENT_EDITORIAL_REQUEST_SKIPPED","reason",ready?"FROZEN_AUTO":"BOUNDARY_NOT_READY","eligible",Boolean.toString(eligible));return;}
+                    // Only these fixed public grouping names may be emitted; room/group resource IDs remain private.
+                    String selection="EDITORIAL_GROUPING".equals(type)&&eligible?identity:"other";
+                    if(scope==AUTO){ContentLanguageTrace.event("CONTENT_EDITORIAL_REQUEST_SKIPPED","reason",!eligible?"TARGET_INELIGIBLE":ready?"FROZEN_AUTO":"BOUNDARY_NOT_READY",
+                        "source",type,"selection",selection,"eligible",Boolean.toString(eligible));return;}
                     if(!ready || !eligible || !Objects.equals(type,captured.kind) || !Objects.equals(identity,captured.id) || scope.closed){
                         traceRejected("EDITORIAL_GROUP","COMMAND_CHANGED",scope);q.setThrowable(new IllegalStateException("Scoped editorial group changed"));return;
                     }
@@ -529,7 +533,7 @@ final class ContentLanguageRequestHooks {
                     Map<String,String> localized=ContentLanguageRequestPolicy.namespace(original,scope.language);
                     if(localized==null){traceRejected("EDITORIAL_GROUP","PARAMETERS_CHANGED",scope);q.setThrowable(new IllegalStateException("Scoped editorial parameters changed"));return;}
                     localized.put(MARKER,scope.token);q.args[1]=localized;
-                    ContentLanguageTrace.event("CONTENT_EDITORIAL_REQUEST_PREPARED","source",type,"source_storefront",scope.sourceStorefront,"display_storefront",scope.storefront,
+                    ContentLanguageTrace.event("CONTENT_EDITORIAL_REQUEST_PREPARED","source",type,"selection",selection,"source_storefront",scope.sourceStorefront,"display_storefront",scope.storefront,
                         "language",scope.language,"scope_revision",Long.toString(scope.traceRevision),"request",ContentLanguageTrace.ref("request",scope.token),"query_count",Integer.toString(localized.size()));
                 }catch(Throwable error){
                     fatal(error);ContentLanguageTrace.failure("EDITORIAL_REQUEST",error);

@@ -180,10 +180,11 @@ final class HostRuntime {
 "cn/cxits/amenhancer/ContentLanguageRuntime.java": r'''
 package cn.cxits.amenhancer;
 final class ContentLanguageRuntime {
-    static int visibleObservations, aliasReads;
+    static int visibleObservations, renderedObservations, aliasReads;
     static boolean aliasAvailable=true, aliasAmbiguous;
     static long displayGeneration;
     static void observeVisible(String type,String id,String source,String[] raw){visibleObservations++;if(raw==null||raw.length!=3)throw new AssertionError("missing raw observation");}
+    static void observeVisible(String type,String id,String source,String[] raw,boolean rendered){observeVisible(type,id,source,raw);if(rendered)renderedObservations++;}
     static boolean selected = true;
     static boolean accountKnown = true;
     static int currentPolicy = 1, cachedPolicy = 1;
@@ -474,6 +475,25 @@ public final class ContentLanguageDisplayFixtureTests {
         } finally { ContentLanguageRuntime.aliasAvailable=true;ContentLanguageRenderHooks.active.remove(); }
     }
 
+    static void renderedAdmissionEvidence() throws Exception {
+        com.apple.android.music.mediaapi.models.Song row=new com.apple.android.music.mediaapi.models.Song();
+        int prior=ContentLanguageRuntime.renderedObservations;
+        read(row,"getTitle");
+        equal(prior,ContentLanguageRuntime.renderedObservations,"generic main-thread model getter is not current-page admission evidence");
+        ContentLanguageRenderHooks.active.set(Boolean.TRUE);
+        try{read(row,"getTitle");}
+        finally{ContentLanguageRenderHooks.active.remove();}
+        equal(true,ContentLanguageRuntime.renderedObservations>prior,"audited render-scoped getter receives current-page admission");
+        prior=ContentLanguageRuntime.renderedObservations;
+        com.apple.android.music.mediaapi.models.Artist artist=new com.apple.android.music.mediaapi.models.Artist();
+        ContentLanguageDisplayHooks.captureHeaderSnapshot(artist);
+        equal(true,ContentLanguageRuntime.renderedObservations>prior,"exact header binding receives render priority without granting a source alias");
+        prior=ContentLanguageRuntime.renderedObservations;
+        ContentLanguageRenderHooks.active.set(Boolean.TRUE);
+        try{ContentLanguageDisplayHooks.withOriginalValues(()->read(row,"getTitle"));}
+        finally{ContentLanguageRenderHooks.active.remove();}
+        equal(prior,ContentLanguageRuntime.renderedObservations,"raw conversion remains excluded even inside an audited render scope");
+    }
     public static void main(String[] args) throws Exception {
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
         int installed = XposedBridge.hooks.size();
@@ -635,6 +655,7 @@ public final class ContentLanguageDisplayFixtureTests {
         collectionEvidence();
         trustedSourceEvidence();
         renderedOwnerEvidence();
+        renderedAdmissionEvidence();
         int requested = ContentLanguageDisplayHooks.refresh();
         equal(true, requested > 0 && song.notifications > 0, "observed DataBinding models notified on main");
         equal(song.title, converted.title, "refresh never mutates host conversion output");

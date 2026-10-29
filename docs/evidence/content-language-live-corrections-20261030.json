@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "recordedLocalDate": "2026-10-30",
+  "timezone": "Asia/Singapore",
+  "basisProductionCommit": "e162466f73b74c06b0a7a6b757cbe492de2eb566",
+  "basisBuildStamp": "4734637feeae49e5f3d27a75745903cec69c25d06a84687f1acae9ae6e86754e",
+  "stage": "CORRECTIONS_REGRESSED_AWAITING_NEW_SIGNED_DEVICE_BUILD",
+  "deviceEvidence": "docs/evidence/content-language-device-validation-e162466.json",
+  "observed": {
+    "sameCertificateUpdateInstalled": true,
+    "newHostInjectionVerified": true,
+    "activeMediaVolume": 0,
+    "playbackState": 2,
+    "album": "Actual Chinese title, artist and collapsed official editorial; expanded dialog still original English title and empty body.",
+    "visibleLatency": "Working batch reads coexist with a FIFO backlog from prior generic getters; captured queue wait reached 64034 ms. This is queue wait, not measured final UI paint latency.",
+    "newFeed": "Modern fixed EDITORIAL_GROUPING music was excluded; Radio had a verified cn final request while New retained English headings.",
+    "fullLibrary": {
+      "scope": "library",
+      "force": false,
+      "discovered": 860,
+      "processed": 0,
+      "stop": "InventoryChangedException at native collection member count/cursor guard",
+      "existingCachesRetained": true
+    },
+    "sourceProof": "Some library-backed visible songs were rejected before official fetch. HMAC alone does not prove search Lovers and artist Top Songs 恋人 are one edition."
+  },
+  "corrections": [
+    {
+      "area": "visible scheduling",
+      "change": "Audited render/header evidence promotes an exact queued source+baseline; pending generic items may yield capacity. Poll and batch use the same bounded priority. In-flight work, identity checks, cooldown and durable commit remain unchanged.",
+      "limits": "Not a page-generation purge; all-rendered queues can still be full."
+    },
+    {
+      "area": "album editorial dialog",
+      "change": "Match audited k6.x.I0 null-to-empty Bundle representation without normalizing the original source snapshot or mutating saved arguments.",
+      "dex": "Both narrow and wide I0 branches; original document ownership/null-vs-empty races remain guarded."
+    },
+    {
+      "area": "New display region",
+      "change": "Allow only the additional audited fixed music grouping; preserve existing group identity, scope freeze, account/epoch, final URL, header and no-body GET checks.",
+      "dex": "L8.j.invokeSuspend EDITORIAL_GROUPING/music/withGroup/getGroupResponse; existing audited u8.E.y → u8.I → Ic.n.b → w8.k.a boundary.",
+      "exclusions": [
+        "FROM_PATH",
+        "APPLE_CURATOR_ID",
+        "unknown/personalized groups"
+      ]
+    },
+    {
+      "area": "Provider privacy formatter",
+      "change": "Retain three validated storefront codes and six exact redacted editorial route templates; reject raw IDs, queries and source bodies."
+    },
+    {
+      "area": "unresolved source boundary",
+      "change": "Distinguish native alias absent, catalog mismatch and original-group mismatch using only HMAC/fixed reason/boolean/field mask. All refusals remain."
+    },
+    {
+      "area": "unresolved inventory boundary",
+      "change": "Use the bounded critical lane to distinguish invalid result/count/cursor/global inventory revision and snapshot failures. All hard stops and releases remain."
+    }
+  ],
+  "regression": {
+    "oldProductionBehaviorFailuresConfirmed": [
+      "queue priority",
+      "display render admission",
+      "runtime fetch order",
+      "null original album dialog",
+      "modern music region",
+      "Provider region fields",
+      "visible source diagnostic boundary",
+      "collection critical diagnostic boundary"
+    ],
+    "fixedAssertions": {
+      "visibleQueue": 1080,
+      "display": 183,
+      "runtime": 242,
+      "runtimeFailureIsolation": 31,
+      "albumEditorialBindingAndDialog": 76,
+      "requestAndScope": 110,
+      "assemblerAndClient": 283,
+      "providerPrivacy": 51,
+      "inventoryAdapter": 64,
+      "httpFailure": 58,
+      "nativeCollections": 219,
+      "fieldIntegration": 23,
+      "rawReadReuse": 12,
+      "visibleBatch": 200,
+      "editorialWarm": 29,
+      "visibleSourceProof": 75
+    },
+    "privacyFixtureCorrection": "One new test initially expected the existing boolean body key to disappear; corrected to require body=redacted and no private content. Production allowlist was not loosened.",
+    "deviceAcceptanceInferredFromSynthetic": false
+  },
+  "protected": {
+    "versionName": "0.1.0",
+    "versionCode": 4008,
+    "audioNativeBridgeChanged": false,
+    "globalLocaleChanged": false,
+    "accountOrSubscriptionChanged": false,
+    "privateDatabaseWritten": false,
+    "originalDownloadsRemoved": false,
+    "rawLyricsExported": false
+  },
+  "next": [
+    "Same original certificate build/install and injected stamp verification.",
+    "Actual New/Radio region and album dialog UI.",
+    "Repeat source-refusal and inventory closure experiments with precise failure evidence, then implement the required source-contract fixes.",
+    "Existing-download online rebuild and paused offline cold start; separate lyric verification.",
+    "R01–R18 remain individually evidence-gated."
+  ]
+}

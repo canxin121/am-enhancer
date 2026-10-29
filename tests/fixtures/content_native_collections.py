@@ -42,7 +42,7 @@ package fixture;
 import java.util.*;import java.util.concurrent.*;import com.apple.android.music.model.*;
 public final class NativeInventory {
  public static int cloud=7,downloads=8,reads,lastLimit,lastOffset,memberReads,filterCreates,filterReleases,resultReleases,referenceReleases,borrowedModelReads;
- public static boolean ready=true,deferNextMember;public static Runnable onRead,onMemberRead;
+ public static boolean ready=true,deferNextMember,invalidMemberResult;public static Integer memberCountOverride;public static Runnable onRead,onMemberRead;
  public static final List<Song> songs=new ArrayList<>();
  public static final List<AlbumCollectionItem> albums=new ArrayList<>();
  public static final List<ArtistCollectionItem> artists=new ArrayList<>();
@@ -52,7 +52,7 @@ public final class NativeInventory {
  public static CountDownLatch subscribed;public static Runnable lateSuccess;
  public interface Filter {long pid();String role();boolean released();}
  public static final class Pending {public final Results result;Pending(Results r){result=r;}}
- public static void reset(){songs.clear();albums.clear();artists.clear();albumMembers.clear();artistMembers.clear();operations.clear();filters.clear();cloud=7;downloads=8;ready=true;onRead=onMemberRead=null;deferNextMember=false;lateSuccess=null;subscribed=null;reads=lastLimit=lastOffset=memberReads=filterCreates=filterReleases=resultReleases=referenceReleases=borrowedModelReads=0;}
+ public static void reset(){songs.clear();albums.clear();artists.clear();albumMembers.clear();artistMembers.clear();operations.clear();filters.clear();cloud=7;downloads=8;ready=true;onRead=onMemberRead=null;deferNextMember=invalidMemberResult=false;memberCountOverride=null;lateSuccess=null;subscribed=null;reads=lastLimit=lastOffset=memberReads=filterCreates=filterReleases=resultReleases=referenceReleases=borrowedModelReads=0;}
  public static Object read(String op,boolean downloaded,int offset,int limit,Filter filter){
   reads++;lastLimit=limit;lastOffset=offset;operations.add(op+":"+offset+":"+limit+":"+downloaded);
   if(onRead!=null){Runnable r=onRead;onRead=null;r.run();}
@@ -72,15 +72,15 @@ public final class NativeInventory {
   for(Object value:source)if(!downloaded||downloaded(value))selected.add(value);
   List<Object> page=new ArrayList<>();
   for(int i=offset;i<selected.size()&&page.size()<limit;i++)page.add(selected.get(i));
-  Results result=new Results(page);
+  Results result=new Results(page,filter!=null&&invalidMemberResult,filter==null?null:memberCountOverride);
   if(filter!=null&&deferNextMember){deferNextMember=false;return new Pending(result);}
   return result;
  }
  private static boolean downloaded(Object value){return value instanceof Song?((Song)value).downloadIndexed:value instanceof AlbumCollectionItem?((AlbumCollectionItem)value).downloaded:((ArtistCollectionItem)value).downloaded;}
  public static final class Results{
-  private boolean released;private final int cloudVersion=cloud,downloadVersion=downloads;private final List<Object> items;
-  public Results(){this(Collections.emptyList());}public Results(List<Object> values){items=new ArrayList<>(values);}
-  public boolean g(){return released;}public int getItemCount(){return released?0:items.size();}
+  private boolean released;private final boolean invalid;private final Integer countOverride;private final int cloudVersion=cloud,downloadVersion=downloads;private final List<Object> items;
+  public Results(){this(Collections.emptyList());}public Results(List<Object> values){this(values,false,null);}public Results(List<Object> values,boolean invalid,Integer countOverride){items=new ArrayList<>(values);this.invalid=invalid;this.countOverride=countOverride;}
+  public boolean g(){return released||invalid;}public int getItemCount(){return released?0:countOverride==null?items.size():countOverride;}
   public int l(){return cloudVersion;}public int k(){return downloadVersion;}
   public Object getItemAtIndex(int n){
    if(released)throw new AssertionError("released result used");Object value=items.get(n);

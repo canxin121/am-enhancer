@@ -616,7 +616,7 @@ final class ContentLanguageDisplayHooks {
             String value;
             if ("biography".equals(field)) {
                 if (!"artists".equals(key.type) || key.baseline == null) return original;
-                if (!key.sourceResolved) ContentLanguageRuntime.observeVisible(key.type, key.catalog, key.source, key.baseline);
+                if (!key.sourceResolved) ContentLanguageRuntime.observeVisible(key.type, key.catalog, key.source, key.baseline, true);
                 value = ContentLanguageRuntime.lookupArtistBiography(key.catalog, key.source,
                     key.baseline[0], key.baseline[1], key.baseline[2], original);
             } else value = project(key, field, original);
@@ -705,7 +705,7 @@ final class ContentLanguageDisplayHooks {
             String[] display=raw.labels;
             if (key!=null) {
                 if (!raw.type.equals(key.type) || !Arrays.equals(raw.labels,key.baseline)) return null;
-                if (!key.sourceResolved) ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline);
+                if (!key.sourceResolved) ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline,true);
                 display=ContentLanguageRuntime.lookupDisplayFields(key.type,key.catalog,key.source,
                     raw.labels[0],raw.labels[1],raw.labels[2]);
                 hits.incrementAndGet();
@@ -825,7 +825,7 @@ final class ContentLanguageDisplayHooks {
     private static String project(Key key, String field, String original) {
         hits.incrementAndGet();
         if(!key.sourceResolved && key.baseline!=null && (key.source!=null || key.catalogDisplay))
-            ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline);
+            ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline,ContentLanguageRenderHooks.isActive());
         if(key.catalogDisplay && key.baseline!=null){
             int index=field.equals("title")?0:field.equals("artist")?1:field.equals("album")?2:-1;
             if(index<0 || !Objects.equals(original,key.baseline[index]))return original;

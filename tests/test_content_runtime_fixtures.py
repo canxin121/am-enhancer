@@ -116,6 +116,7 @@ import java.util.concurrent.atomic.*;
 import static cn.cxits.amenhancer.ContentLanguageCache.*;
 final class ContentLanguageHostSource implements Source {
     static final AtomicInteger constructors=new AtomicInteger(),fetches=new AtomicInteger(),accountReads=new AtomicInteger();
+    static final List<String> fetchOrder=new CopyOnWriteArrayList<>();
     static volatile int constructorFailures;static volatile boolean signedOut;
     static volatile Outcome fetchOutcome=Outcome.VERIFIED;
     static volatile String identity="account-A";
@@ -161,7 +162,7 @@ final class ContentLanguageHostSource implements Source {
         Runnable action=onPrefetch;if(action!=null){onPrefetch=null;action.run();}
     }
     public Result fetch(Item i,String lang,boolean force)throws Exception{
-        fetches.incrementAndGet();CountDownLatch entered=fetchEntered,release=fetchRelease;
+        fetchOrder.add(i.catalogId);fetches.incrementAndGet();CountDownLatch entered=fetchEntered,release=fetchRelease;
         if(entered!=null){fetchEntered=null;entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
         if(fetchOutcome!=Outcome.VERIFIED)return Result.unavailable(i,lang,fetchOutcome);
         return new Result(Outcome.VERIFIED,i.catalogId,i.storefront.isEmpty()?"us":i.storefront,lang,lang,
@@ -260,12 +261,35 @@ public final class ContentLanguageRuntimeFixtureTests {
     static String state(){return ContentLanguageRuntime.status().getString("state","");}
     static void selected(String language){Bundle b=new Bundle(),outer=new Bundle();b.putString("catalogLanguage",language);b.putLong("revision",++revision);outer.putBundle("contentLanguages",b);ContentLanguageRuntime.onConfig(outer);}
     static void repeatSelection(String language){Bundle b=new Bundle(),outer=new Bundle();b.putString("catalogLanguage",language);b.putLong("revision",revision);outer.putBundle("contentLanguages",b);ContentLanguageRuntime.onConfig(outer);}
+    static void renderedVisible(String id,String[] raw)throws Exception{
+        try{ContentLanguageRuntime.class.getDeclaredMethod("observeVisible",String.class,String.class,String.class,String[].class,boolean.class).invoke(null,"songs",id,null,raw,true);}
+        catch(NoSuchMethodException oldProduction){ContentLanguageRuntime.observeVisible("songs",id,null,raw);}
+    }
+    static void renderedPriority(String[] raw)throws Exception{
+        CountDownLatch heldEntered=new CountDownLatch(1),heldRelease=new CountDownLatch(1);
+        Future<?> held=worker().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        check(heldEntered.await(10,TimeUnit.SECONDS),"hold coordinator while stale generic reads and the current page enqueue");
+        ContentLanguageHostSource.fetchOrder.clear();
+        for(int n=0;n<16;n++)ContentLanguageRuntime.observeVisible("songs",Integer.toString(889000+n),null,raw);
+        renderedVisible("889999",raw);
+        CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+        ContentLanguageHostSource.fetchEntered=entered;ContentLanguageHostSource.fetchRelease=release;
+        heldRelease.countDown();held.get(10,TimeUnit.SECONDS);
+        try{
+            check(entered.await(10,TimeUnit.SECONDS),"worker reaches first source verification");
+            equal("889999",ContentLanguageHostSource.fetchOrder.get(0),"current rendered row reaches verified fetch before the old getter backlog");
+        }finally{release.countDown();}
+        until(()->ContentLanguageHostSource.fetchOrder.size()==17,"lower-priority resources continue after the current row");barrier();
+        equal("target-889999-us",ContentLanguageRuntime.lookupResource("songs","889999","title",ORIGINAL),"priority still commits through durable verified display activation");
+        check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey("889999")),"render priority uses the same persistent language cache");
+    }
     static void visibleRequests(java.io.File root)throws Exception{
         work(()->{store().close();setField("store",new Store(root,DEFAULT_LIMIT));return null;});
         ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;ContentLanguageLyricsHooks.active=false;
         selected("zh-Hans");barrier();
         String oldJob=work(()->store().current().ticket.jobId);
         String[] raw={ORIGINAL,"original-artist","original-album"};
+        renderedPriority(raw);
         int before=ContentLanguageHostSource.fetches.get();
         ContentLanguageHostSource.fetchEntered=new CountDownLatch(1);ContentLanguageHostSource.fetchRelease=new CountDownLatch(1);
         CountDownLatch entered=ContentLanguageHostSource.fetchEntered,release=ContentLanguageHostSource.fetchRelease;

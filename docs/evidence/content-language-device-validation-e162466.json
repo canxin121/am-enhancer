@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "recordedUtc": "2026-10-29T16:04:00Z",
-  "stage": "SIGNED_VALIDATED_AWAITING_PAUSED_HOST",
+  "recordedUtc": "2026-10-29T16:51:20.547348+00:00",
+  "stage": "INSTALLED_DEVICE_FAILURES_REPRODUCED",
   "productionCommit": "e162466f73b74c06b0a7a6b757cbe492de2eb566",
   "collectorCommit": "925d399e45f84af08d8e850cd78db97b60f1b1fb",
   "build": {
@@ -40,26 +40,34 @@
     "appleMusicBaseApkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
     "activeRoute": "speaker",
     "activeMediaVolume": 0,
-    "playbackState": 3,
-    "hostPid": 32372,
-    "hostReloadedForNewBuild": false,
-    "newApkInstalled": false,
-    "installationGate": "Wait for nonplaying host under the user's instruction; no play, switch, resume or playing-host termination was issued.",
-    "installedModuleSha256": "90abcb0680931a36ab1430ff2d409d48ff88c5fc4c5d2d1cac6176f4acf5e2b6"
+    "playbackState": 2,
+    "hostPid": 17177,
+    "hostReloadedForNewBuild": true,
+    "newApkInstalled": true,
+    "installationGate": "Explicit pause-only commands were sent; installation and reload occurred only after no active Apple session/audio output was observed. New host remained paused; no play, next, previous or resume command was issued.",
+    "installedModuleSha256": "90c3787be3182e7aa20cb469dc5e0166349cdfbe3807b3b149efe340a5510421"
   },
   "actualInjection": {
-    "lastVerifiedCommit": "399a52815f520ee2c012521a4249cc1cbd83cf5c",
-    "lastVerifiedBuildStamp": "d66a644e97fda057700b4f3e6ae2ea8629f670b0e8ef31ad50c4ff644fa282ce",
+    "lastVerifiedCommit": "e162466f73b74c06b0a7a6b757cbe492de2eb566",
+    "lastVerifiedBuildStamp": "4734637feeae49e5f3d27a75745903cec69c25d06a84687f1acae9ae6e86754e",
     "priorCapture": "build/device-live/live-399a528-20261029",
-    "eventsWithExactBuild": 13065,
-    "eventsWithExactCommit": 13064,
-    "newBuildInjectionVerified": false,
-    "newBuildHookInstallationCount": null,
-    "newBuildHookHits": null,
-    "newBuildRenderExceptionResult": "NOT_RUN"
+    "eventsWithExactBuild": 15151,
+    "eventsWithExactCommit": 15150,
+    "newBuildInjectionVerified": true,
+    "newBuildHookInstallationCount": {
+      "display": 19,
+      "header": 10,
+      "albumEditorial": 10,
+      "albumEditorialDialog": 4,
+      "artistBiography": 8,
+      "render": 16
+    },
+    "newBuildHookHits": "Confirmed display/render/header callbacks plus actual public page text; dialog document projection still failed.",
+    "newBuildRenderExceptionResult": "No render_controller_refresh IllegalStateException in captured new-host PID17177 window.",
+    "currentCapture": "build/device-live/run-e162466-20261030-1/logcat-live"
   },
   "latestDiagnostics": {
-    "provider": "PROVIDER_PROTOCOL_UNAVAILABLE",
+    "provider": "RECOVERED_VIA_NATIVE_SETTINGS_BOOTSTRAP",
     "observedProviderError": "Could not find provider: cn.cxits.amenhancer.config",
     "packageInstalledEnabled": true,
     "providerRegisteredAndPublished": true,
@@ -69,8 +77,11 @@
     "latestTagEvents": {
       "CONFIG_REFRESH_FAILED": 2
     },
-    "cause": "UNRESOLVED_IN_CURRENT_OLD_HOST",
-    "privateEvidence": "build/device-live/preinstall-e162466-20261029"
+    "cause": "Initial provider lookup failure was resolved through the normal Apple native-settings connection; no root, shell bootstrap spoofing, visibility override or framework reset.",
+    "privateEvidence": "build/device-live/run-e162466-20261030-1",
+    "currentProviderRecords": 339,
+    "currentProviderState": "COMPLETE",
+    "currentProviderReadFailures": 0
   },
   "syntheticRegression": {
     "visibleBatch": 200,
@@ -102,9 +113,19 @@
     "inheritedAsNewBuildPass": false
   },
   "fullRebuild": {
-    "newBuildStatus": "NOT_RUN",
-    "counts": null,
-    "actualContinuationAfterFailure": null
+    "newBuildStatus": "FAILED_INVENTORY_CLOSURE",
+    "scope": "library",
+    "force": false,
+    "wifiOnly": true,
+    "counts": {
+      "discovered": 860,
+      "processed": 0,
+      "metadataFailed": 0,
+      "lyricsFailed": 0
+    },
+    "exception": "InventoryChangedException",
+    "boundary": "auditCollection member count or cursor guard",
+    "actualContinuationAfterFailure": "Not an item-processing failure: inventory integrity guard stopped before item processing, retaining prior caches. Exact count/revision branch pending bounded device diagnostics."
   },
   "offlineColdStart": {
     "newBuildStatus": "NOT_RUN",
@@ -115,121 +136,118 @@
     {
       "id": "R01",
       "scenario": "旧资料库、未下载、此前未打开的内容",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "FAILED_INVENTORY_CLOSURE",
       "newBuildUiEvidence": false
     },
     {
       "id": "R02",
       "scenario": "已存在旧语言曲库缓存",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "PARTIAL_COLD_CACHE_LOADED",
       "newBuildUiEvidence": false
     },
     {
       "id": "R03",
       "scenario": "既有下载重建后冷启动断网读取",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R04",
       "scenario": "未获取目标语言时的离线等待或回退",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R05",
       "scenario": "原有离线歌词与新增目标素材独立保存",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R06",
       "scenario": "官方缺失时逐字段回退",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "INCOMPLETE_SOURCE_PROOF_AND_INDEPENDENT_FIELDS",
       "newBuildUiEvidence": false
     },
     {
       "id": "R07",
       "scenario": "多页库存及不在当前视图的下载项",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "FAILED_INVENTORY_CLOSURE",
       "newBuildUiEvidence": false
     },
     {
       "id": "R08",
       "scenario": "快速语言切换与迟到结果隔离",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R09",
       "scenario": "暂停、进程重启、任务恢复",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "PARTIAL_NONPLAYING_COLD_START_ONLY",
       "newBuildUiEvidence": false
     },
     {
       "id": "R10",
       "scenario": "取消及恢复原始显示",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R11",
       "scenario": "跨账号及本地库实例隔离",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R12",
       "scenario": "发行版与多结果身份匹配",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R13",
       "scenario": "导入内容与手工标签保留",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R14",
       "scenario": "Apple 同步及播放对象重建后的投影",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R15",
       "scenario": "空间不足和缓存淘汰",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R16",
       "scenario": "新增、下载、重复列表与增量处理",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R17",
       "scenario": "USB 路由、所有权、revision 与播放保护",
-      "status": "NOT_RUN_HOST_PLAYING",
+      "status": "PARTIAL_SPEAKER_MUTED_USB_NOT_RUN",
       "newBuildUiEvidence": false
     },
     {
       "id": "R18",
       "scenario": "搜索、分组、通知、锁屏与页面复用",
-      "status": "NOT_RUN_HOST_PLAYING",
-      "newBuildUiEvidence": false
+      "status": "PARTIAL_SEARCH_AND_PAGINATION_WITH_REMAINING_ROWS",
+      "newBuildUiEvidence": true
     }
   ],
   "remaining": [
-    "Install the verified signed module once the host is not playing.",
-    "Confirm the exact new injected BuildStamp and recheck provider availability.",
-    "Measure first and later Top Songs page queue/request/UI latency.",
-    "Verify album names, independent artist fields, collapsed and expanded official editorial.",
-    "Select an explicit editorial display region and verify official returned content and actual Radio/New pages.",
-    "Run complete library, old-cache and existing-download rebuilds, inspect per-item continuation and checkpoints.",
-    "Complete existing-download and independent lyric cold/offline checks with network state restored.",
-    "Record every R01-R18 result without inheriting older-build observations."
+    "Install and verify the subsequent corrections under a new exact injected stamp.",
+    "Verify the modern music editorial entry and the null-source album notes dialog.",
+    "Resolve remaining visible-source proof refusals without guessing edition identity.",
+    "Resolve the native collection member inventory stop and complete the full library rebuild.",
+    "Complete existing-download and lyric cold-start offline verification and the remaining R01–R18 boundaries."
   ],
   "repository": {
     "branch": "fix/content-language-device-validation",
@@ -244,5 +262,14 @@
     "Restored editorial dialogs lacking live owner proof retain their original content.",
     "Local library search/sort/group indexes remain the host's original indexes.",
     "R11 account changes, R15 exhausted storage, R17 USB hardware and playback-dependent scenes have not been executed on this build."
-  ]
+  ],
+  "previousStage": "SIGNED_VALIDATED_AWAITING_PAUSED_HOST",
+  "actualPages": {
+    "search": "Artist Chinese; album Free Soul later became 纵横四海 / 李荣浩. Lovers retained English name/artist; source-proof cause not yet distinguished.",
+    "artistAndTopSongs": "Artist header and many song/artist rows Chinese across first and three later views. Mama & Papa and That Is It remained English at sampled later views.",
+    "album": "Actual 纵横四海 header, 李荣浩 artist and official Chinese collapsed editorial. More dialog remained Free Soul with empty body.",
+    "radio": "Selected cn produced a scoped final /v1/editorial/{storefront}/groupings request actual_storefront=cn, language=zh-Hans-CN and Chinese public editorial text. Full region acceptance remains partial.",
+    "new": "Actual modern music grouping was excluded; page retained English editorial headings. Fixed grouping missing from prior audited allowlist.",
+    "sourceContentInGit": false
+  }
 }

@@ -246,6 +246,21 @@ fixtures["Pg/l.java"] = fixtures["Ig/l.java"].replace("package Ig;", "package Pg
 fixtures["Vi/d.java"] = '''package Vi;public final class d{public static Object i(androidx.room.v db,boolean readOnly,boolean transaction,Pg.l callback)throws Exception{return Gc.C.j(db,readOnly,transaction,value->callback.invoke(value));}}'''
 fixtures["fixture/Connection.java"] = fixtures["fixture/Connection.java"].replace("public void close(){closed=true;}", "public String A0(int column){return F0(column);}public boolean O(int column){return Q(column);}public void y(int index,long value){z(index,value);}public void close(){closed=true;}")
 
+# Capture only the narrow source-proof event through the real privacy-filtered logger.
+fixtures["cn/cxits/amenhancer/HostRuntime.java"] = """
+package cn.cxits.amenhancer;
+final class HostRuntime {
+    static final java.util.concurrent.BlockingQueue<String> visibleSourceEvents =
+        new java.util.concurrent.LinkedBlockingQueue<>();
+    static final java.util.concurrent.BlockingQueue<String> collectionInventoryEvents =
+        new java.util.concurrent.LinkedBlockingQueue<>();
+    static void log(String label,String message) {
+        if("CONTENT_VISIBLE_SOURCE_PROOF".equals(label))visibleSourceEvents.offer(message);
+        if("CONTENT_TRACE_FAILURE".equals(label)&&message.contains("stage=native_collection_inventory"))collectionInventoryEvents.offer(message);
+    }
+}
+"""
+
 # Compile the real bounded/privacy-filtered logger instead of a diagnostic stub.
 fixtures["cn/cxits/amenhancer/ContentLanguageTrace.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageTrace.java").read_text(encoding="utf-8")
 fixtures["A8/b.java"] = '''package A8;public final class b extends Exception {
@@ -270,6 +285,7 @@ fixtures["cn/cxits/amenhancer/ContentLanguageEditorialWarmTests.java"] = Path("t
 exec(compile(Path("tests/fixtures/content_native_collections.py").read_text(), "native_collection_contracts", "exec"))
 add_native_collection_fixtures(fixtures)
 fixtures["cn/cxits/amenhancer/ContentLanguageNativeCollectionsTests.java"] = Path("tests/ContentLanguageNativeCollectionsTests.java").read_text()
+fixtures["cn/cxits/amenhancer/ContentLanguageVisibleSourceProofTests.java"] = Path("tests/ContentLanguageVisibleSourceProofTests.java").read_text()
 
 files=[]
 for name,content in fixtures.items():
@@ -284,3 +300,4 @@ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageFi
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageReadReuseTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleBatchTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageEditorialWarmTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleSourceProofTests'],check=True)

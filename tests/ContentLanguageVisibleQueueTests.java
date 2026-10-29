@@ -4,6 +4,57 @@ import static cn.cxits.amenhancer.ContentLanguageVisibleQueue.*;
 public final class ContentLanguageVisibleQueueTests {
  static int count;static void check(boolean v,String m){count++;if(!v)throw new AssertionError(m);}
  static ContentLanguageCache.Item item(int id,String source,String title){return new ContentLanguageCache.Item(source,String.valueOf(id),"",false,false,title,"artist","album");}
+ static Admission rendered(ContentLanguageVisibleQueue q,long epoch,ContentLanguageCache.Item item,long now){
+  try{return (Admission)ContentLanguageVisibleQueue.class.getDeclaredMethod("offer",long.class,ContentLanguageCache.Item.class,long.class,boolean.class).invoke(q,epoch,item,now,true);}
+  catch(NoSuchMethodException oldProduction){return q.offer(epoch,item,now);}
+  catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
+ }
+ static void priority(){
+  ContentLanguageVisibleQueue q=new ContentLanguageVisibleQueue();
+  q.offer(10,item(1,"catalog:songs:1","one"),10);q.offer(10,item(2,"catalog:songs:2","two"),20);
+  check(rendered(q,10,item(3,"catalog:songs:3","three"),30)==Admission.ADDED,"rendered row admitted beside prior speculative getters");
+  check(q.snapshot(10,1).get(0).catalogId.equals("3"),"current render batch outranks old main-thread getter backlog");
+  Task current=q.poll(10);check(current.item.catalogId.equals("3"),"current render is serviced before speculative history");
+  check(current.queuedFor(90)==60,"priority retains honest elapsed queue time");
+  check(rendered(q,10,item(3,"catalog:songs:3","three"),40)==Admission.COALESCED,"current in-flight work is not duplicated or cancelled");
+  q.finish(current,50,false);
+  check(rendered(q,10,item(3,"catalog:songs:3","three"),51)==Admission.BACKOFF,"render evidence cannot bypass an official negative/backoff boundary");
+  check(rendered(q,10,item(2,"catalog:songs:2","two"),60).name().equals("PROMOTED"),"pending exact original observation upgrades in place");
+  check(q.size()==2,"promotion does not duplicate resources");
+  q.offer(10,item(2,"catalog:songs:2","two"),65);
+  Task promoted=q.poll(10);check(promoted.item.catalogId.equals("2"),"later generic getter cannot demote a rendered row");
+  check(promoted.queuedFor(100)==80,"promotion never resets original queue timestamp");
+  q.finish(promoted,100,false);
+  check(q.poll(10).item.catalogId.equals("1"),"untouched lower-priority FIFO continues when current work completes");
+
+  ContentLanguageVisibleQueue full=new ContentLanguageVisibleQueue();
+  for(int i=1;i<=LIMIT;i++)full.offer(11,item(i,"catalog:songs:"+i,"original"),i);
+  Task running=full.poll(11);
+  check(rendered(full,11,item(99,"catalog:songs:99","visible"),99).name().equals("REPLACED"),"full getter backlog cannot reject newly rendered resource");
+  check(full.size()==LIMIT-1,"capacity includes the in-flight owner after replacing only a pending getter");
+  List<ContentLanguageCache.Item> pending=full.snapshot(11,LIMIT);
+  check(pending.get(0).catalogId.equals("99"),"replacement is first current candidate for verified batch");
+  check(pending.stream().noneMatch(i->i.catalogId.equals("2")),"only oldest unstarted low-priority observation is displaced");
+  check(full.offer(11,item(100,"catalog:songs:100","later"),100)==Admission.FULL,"generic observations cannot displace rendered work");
+  check(rendered(full,11,running.item,100)==Admission.COALESCED,"full queue never cancels or replaces the in-flight source verification");
+  full.finish(running,100,true);Task visible=full.poll(11);check(visible.item.catalogId.equals("99"),"current task survives unrelated completion");
+  full.finish(visible,101,false);check(full.offer(11,item(2,"catalog:songs:2","original"),102)==Admission.ADDED,"displaced observation is not treated as failed or negatively cached");
+
+  ContentLanguageVisibleQueue protectedQueue=new ContentLanguageVisibleQueue();
+  for(int i=1;i<=LIMIT;i++)rendered(protectedQueue,12,item(i,"catalog:songs:"+i,"raw"),i);
+  check(rendered(protectedQueue,12,item(99,"catalog:songs:99","raw"),99)==Admission.FULL,"bounded queue never evicts another current render");
+  Task old=protectedQueue.poll(12);
+  check(rendered(protectedQueue,13,item(100,"library:100","raw"),100)==Admission.ADDED,"new policy clears old render priority and keeps original source alias");
+  protectedQueue.finish(old,100,false);
+  check(protectedQueue.size()==1&&protectedQueue.poll(13).item.sourceId.equals("library:100"),"late old-policy finish cannot revoke new source work");
+  check(rendered(protectedQueue,12,item(101,"catalog:songs:101","raw"),101)==Admission.STALE,"stale strong evidence cannot cross policy boundary");
+  ContentLanguageVisibleQueue originals=new ContentLanguageVisibleQueue();
+  originals.offer(14,item(5,"library:5","raw"),1);
+  rendered(originals,14,item(5,"library:6","raw"),2);
+  rendered(originals,14,item(5,"library:5","edited"),3);
+  check(originals.size()==3,"priority never merges distinct aliases or original groups");
+  check(originals.poll(14).item.sourceId.equals("library:6"),"current alias ordering remains independent of equal catalog ID");
+ }
  public static void main(String[]args){
   ContentLanguageVisibleQueue q=new ContentLanguageVisibleQueue();ContentLanguageCache.Item first=item(1,"catalog:songs:1","original");
   check(q.offer(1,first,0)==Admission.ADDED,"first visible item admitted");
@@ -39,6 +90,7 @@ public final class ContentLanguageVisibleQueueTests {
   check(delayed.queuedFor(50)==0,"queue timing never becomes negative after a clock discontinuity");
   batch.offer(6,item(4,"catalog:songs:4","original"),600);batch.finish(running,700,false);
   check(batch.size()==1&&snapshot.size()==2,"later policy and stale completions cannot mutate captured batch or new queue");
+  priority();
   System.out.println("Visible resource queue: "+count+" admission/deduplication/epoch/bounds checks; no network or host acceptance implied");
  }
 }

@@ -55,6 +55,10 @@ final class ContentLanguageRuntime {
     private static long loadedEpoch = -1;
     /** Called only by verified main-thread display identities. No disk, Binder or HTTP here. */
     static void observeVisible(String type,String catalog,String sourceId,String[] raw) {
+        observeVisible(type,catalog,sourceId,raw,false);
+    }
+    /** Priority is scheduling evidence only; every resource retains the same source and identity checks. */
+    static void observeVisible(String type,String catalog,String sourceId,String[] raw,boolean rendered) {
         if(!auditedHost || language.isEmpty() || account.isEmpty() || raw==null || raw.length!=3
                 || !ContentLanguageSourcePolicy.resourceId(type,catalog))return;
         for(String value:raw)if(value!=null && value.length()>4096)return;
@@ -67,10 +71,12 @@ final class ContentLanguageRuntime {
         String alias=sourceId==null?"catalog:"+type+":"+catalog:sourceId;
         ContentLanguageCache.Item item=new ContentLanguageCache.Item(alias,catalog,"",false,false,
             raw[0],raw[1],raw[2],type);
-        ContentLanguageVisibleQueue.Admission admission=visibleQueue.offer(policyEpoch,item,android.os.SystemClock.elapsedRealtime());
-        if(admission==ContentLanguageVisibleQueue.Admission.ADDED){
+        ContentLanguageVisibleQueue.Admission admission=visibleQueue.offer(policyEpoch,item,android.os.SystemClock.elapsedRealtime(),rendered);
+        if(admission==ContentLanguageVisibleQueue.Admission.ADDED || admission==ContentLanguageVisibleQueue.Admission.PROMOTED
+                || admission==ContentLanguageVisibleQueue.Admission.REPLACED){
             ContentLanguageTrace.event("CONTENT_VISIBLE_QUEUED","resource",ContentLanguageTrace.ref("resource",type+":"+catalog),
-                "type",type,"source",sourceId==null?"catalog":"library","queued",Integer.toString(visibleQueue.size()));
+                "type",type,"source",sourceId==null?"catalog":"library","queued",Integer.toString(visibleQueue.size()),
+                "stage",rendered?"rendered":"getter","reason",admission.name());
             scheduleVisible();
         }
     }
@@ -93,7 +99,8 @@ final class ContentLanguageRuntime {
         boolean retryable=true;long start=android.os.SystemClock.elapsedRealtime();
         String resource=ContentLanguageTrace.ref("resource",task.item.resourceType+":"+task.item.catalogId);
         ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","queue_wait","resource",resource,
-            "type",task.item.resourceType,"duration_ms",Long.toString(task.queuedFor(start)),"queued",Integer.toString(visibleQueue.size()));
+            "type",task.item.resourceType,"duration_ms",Long.toString(task.queuedFor(start)),"queued",Integer.toString(visibleQueue.size()),
+            "observed",Boolean.toString(task.rendered));
         visibleRunningEpoch=epoch;
         try{
             if(!prepare() || epoch!=policyEpoch || language.isEmpty() || account.isEmpty())return;

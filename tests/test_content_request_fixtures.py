@@ -359,6 +359,21 @@ public final class ContentLanguageRequestHookFixtureTests {
         // Fixtures execute the verified boundary contract; no Apple DEX is loaded here.
         profile.setBoolean(null,true);
         groupCall(unsupported,map("l","tr-TR"));check(!MediaApiRepositoryImpl.received.containsKey(MARKER),"late profile readiness cannot change a previously frozen group selection");
+        MediaApiQueryCmd discover=group(GroupType.EDITORIAL_GROUPING,"music");
+        Map<String,String> discoverOriginal=map("l","en-GB","platform","android");
+        groupCall(discover,discoverOriginal);
+        equal("/v1/editorial/cn/groupings",new URI(zi.y.last.a.toString()).getRawPath(),"actual modern New music grouping reaches selected display region");
+        equal("zh-Hans-CN",language(),"actual modern New music grouping reaches selected official language");
+        check(zi.y.last.a.toString().contains("name=music"),"modern New curated grouping name remains unchanged");
+        equal(map("l","en-GB","platform","android"),discoverOriginal,"modern New caller map remains unchanged");
+        equal("music",discover.groupingId,"modern New command identity remains unchanged");
+        check(u8.k.observedHeaders==MediaApiRepositoryImpl.headers,"modern New original authorization header object retained");
+        equal(map("Authorization","fixture-auth","X-Dsid","fixture-account"),MediaApiRepositoryImpl.headers,"modern New original authorization bytes retained");
+        for(String unknown:Arrays.asList("Music","music-personalized","recommendations","home","new")){
+            groupCall(group(GroupType.EDITORIAL_GROUPING,unknown),discoverOriginal);
+            equal("/v1/editorial/tr/groupings",new URI(zi.y.last.a.toString()).getRawPath(),"unverified grouping stays in original region");
+            check(!MediaApiRepositoryImpl.received.containsKey(MARKER),"unverified grouping does not inherit modern New regional scope");
+        }
         MediaApiQueryCmd radio=group(GroupType.EDITORIAL_GROUPING,"radio");Map<String,String> original=map("l","tr-TR","platform","android","tabs","subscriber");
         groupCall(radio,original);
         equal("/v1/editorial/cn/groupings",new URI(zi.y.last.a.toString()).getRawPath(),"radio separate-map entry reaches chosen display region without reading cache getter");

@@ -262,6 +262,53 @@ public final class ContentLanguageNativeCollectionsTests {
         equal(NativeInventory.filterCreates,NativeInventory.filterReleases,"all partial and no-intersection membership filters release");
         equal(0,NativeInventory.borrowedModelReads,"collection page/result lifetime is protected across full scan");
     }
+    static String collectionFailure(String reason)throws Exception {
+        String event=HostRuntime.collectionInventoryEvents.poll(3,TimeUnit.SECONDS);
+        check(event!=null,"collection boundary must reach bounded critical diagnostics: "+reason);
+        check(event.contains("reason="+reason),"fixed collection failure reason: "+reason);
+        check(event.contains("stage=native_collection_inventory")&&event.contains("limit=100"),"native inventory boundary and requested range recorded");
+        check(event.matches(".* resource=[a-f0-9]{24} .*"),"collection resource is HMAC only");
+        check(event.matches(".* model=[a-f0-9]{24} .*"),"native collection model is HMAC only");
+        check(!event.contains("Album Artist")&&!event.contains("library:500")&&!event.contains("l.album"),"collection failure records no original tags or raw identity");
+        return event;
+    }
+    static void collectionBoundaryDiagnostics()throws Exception {
+        // A host count outside the requested window is still a hard stop. The
+        // fixture intentionally does not assume whether the real cause is native
+        // range handling or revision churn; the device diagnostic must decide it.
+        for(int count:new int[]{101,-2}) {
+            reset();seed(1);individualLinks();ContentLanguageHostSource source=source(1);
+            String start=collectionsStart(source,100);HostRuntime.collectionInventoryEvents.clear();
+            NativeInventory.memberCountOverride=count;
+            // Saturate ordinary detail: this failure must use the independent lane.
+            for(int i=0;i<180;i++)ContentLanguageTrace.event("CONTENT_FIXTURE_INVENTORY_NOISE","count",Integer.toString(i));
+            fails(ContentLanguageHostSource.InventoryChangedException.class,()->source.scan("downloads",start,100),"invalid native member count remains blocked");
+            String event=collectionFailure(count<0?"invalid_member_count":"member_page_limit_exceeded");
+            check(event.contains("count="+count)&&event.contains("offset=0")&&event.contains("current=true"),"member count and fresh-cursor status are distinct");
+            equal(NativeInventory.filterCreates,NativeInventory.filterReleases,"count rejection releases owned filter");
+        }
+        reset();seed(1);individualLinks();ContentLanguageHostSource invalid=source(1);
+        String invalidStart=collectionsStart(invalid,100);HostRuntime.collectionInventoryEvents.clear();
+        NativeInventory.invalidMemberResult=true;
+        fails(ContentLanguageHostSource.InventoryChangedException.class,()->invalid.scan("downloads",invalidStart,100),"invalidated native result never becomes empty membership");
+        check(collectionFailure("member_result_invalidated").contains("count=-1"),"invalidated result count is explicitly unread");
+        equal(NativeInventory.filterCreates,NativeInventory.filterReleases,"invalidated result releases filter");
+
+        reset();seed(101);individualLinks();ContentLanguageHostSource cursor=source(1);
+        String cursorStart=collectionsStart(cursor,100);HostRuntime.collectionInventoryEvents.clear();
+        NativeInventory.onMemberRead=()->NativeInventory.onMemberRead=()->NativeInventory.cloud++;
+        fails(ContentLanguageHostSource.InventoryChangedException.class,()->cursor.scan("downloads",cursorStart,100),"revision change on member continuation remains a hard stop");
+        String event=collectionFailure("member_cursor_revision_changed");
+        check(event.contains("offset=100")&&event.contains("count=1")&&event.contains("current=false"),"later member cursor is distinguished from an oversized first page");
+        equal(NativeInventory.filterCreates,NativeInventory.filterReleases,"cursor mismatch releases both owned filters");
+
+        reset();seed(1);individualLinks();ContentLanguageHostSource global=source(1);
+        String globalStart=collectionsStart(global,100);HostRuntime.collectionInventoryEvents.clear();
+        NativeInventory.onMemberRead=()->NativeInventory.downloads++;
+        fails(ContentLanguageHostSource.InventoryChangedException.class,()->global.scan("downloads",globalStart,100),"first-page global inventory revision change still stops");
+        check(collectionFailure("member_inventory_revision_changed").contains("current=true"),"fresh cursor cannot bypass the full inventory revision");
+        equal(NativeInventory.filterCreates,NativeInventory.filterReleases,"global revision rejection releases owned filter");
+    }
     static void tailRecoveryAndGuards()throws Exception{
         reset();seed(1);individualLinks();ContentLanguageHostSource source=source(1);
         String start=collectionsStart(source,1);Page first=source.scan("downloads",start,1);
@@ -387,7 +434,7 @@ public final class ContentLanguageNativeCollectionsTests {
         equal("Performer",NativeInventory.songs.get(0).artist,"collection scan never replaces song artist with album artist");
     }
     public static void main(String[] args)throws Exception{
-        nativeAlbumModelContract();oldProfileCollectionGuard();profilesAndPersistedAliases();remoteReuseAndRole();preservedAndAmbiguous();downloadedIntersection();tailRecoveryAndGuards();damagedSnapshotFlags();boundedAssociationMemo();cancellationOwnership();cancellationBeforeSubscription();editedCollectionBaseline();
+        collectionBoundaryDiagnostics();nativeAlbumModelContract();oldProfileCollectionGuard();profilesAndPersistedAliases();remoteReuseAndRole();preservedAndAmbiguous();downloadedIntersection();tailRecoveryAndGuards();damagedSnapshotFlags();boundedAssociationMemo();cancellationOwnership();cancellationBeforeSubscription();editedCollectionBaseline();
         System.out.println(checks+" native collection production-adapter assertions passed; real host query ABI and displayed language require device validation");
     }
 }
