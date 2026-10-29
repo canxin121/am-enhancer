@@ -284,7 +284,11 @@ fixtures["cn/cxits/amenhancer/ContentLanguageEditorialWarmTests.java"] = Path("t
 
 exec(compile(Path("tests/fixtures/content_native_collections.py").read_text(), "native_collection_contracts", "exec"))
 add_native_collection_fixtures(fixtures)
+exec(compile(Path("tests/fixtures/content_visible_native_lookup.py").read_text(), "visible_native_lookup_contracts", "exec"))
+add_visible_native_lookup_fixtures(fixtures)
+fixtures["cn/cxits/amenhancer/ContentLanguageVisibleNativeLookupTests.java"] = Path("tests/ContentLanguageVisibleNativeLookupTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageNativeCollectionsTests.java"] = Path("tests/ContentLanguageNativeCollectionsTests.java").read_text()
+fixtures["cn/cxits/amenhancer/ContentLanguageNativeMemberSnapshotTests.java"] = Path("tests/ContentLanguageNativeMemberSnapshotTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleSourceProofTests.java"] = Path("tests/ContentLanguageVisibleSourceProofTests.java").read_text()
 
 files=[]
@@ -295,9 +299,11 @@ names=['ContentLanguagePolicy','ContentLanguageCache','ContentLanguageSourcePoli
 subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),*[str(production/(n+'.java')) for n in names],*files],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageInventoryFixtureTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageHttpFailureTests',str(root/'http-failure-disk')],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageNativeMemberSnapshotTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageNativeCollectionsTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageFieldIntegrationTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageReadReuseTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleBatchTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageEditorialWarmTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleNativeLookupTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleSourceProofTests'],check=True)

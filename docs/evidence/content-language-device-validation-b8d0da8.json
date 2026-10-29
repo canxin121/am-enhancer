@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "recordedUtc": "2026-10-29T17:24:47.565566+00:00",
+  "status": "DEVICE_PARTIAL_WITH_CONFIRMED_FAILURES",
+  "sourceCommit": "b8d0da8959e914c3d970b21112921af06686bc1d",
+  "buildId": "6e30b82412ef3f3b3c0e7df1f14a7d178d23268b6e25c486c6b8a871a8a30c0f",
+  "injectedSourceAndBuildMatched": true,
+  "device": {
+    "model": "realme RMX3125",
+    "android": 11,
+    "api": 30,
+    "abi": "arm64-v8a",
+    "appleMusicVersion": "6.5.3",
+    "appleMusicVersionCode": 1599
+  },
+  "delivery": {
+    "apk": "build/device-live/signed-b8d0da8-20261030/am-enhancer-0.1.0.apk",
+    "sha256": "c4c742419fbdeb8260474128c6b637625d8ac95a49f41b822df05ef3e2ed8fc5",
+    "package": "cn.cxits.amenhancer",
+    "versionName": "0.1.0",
+    "versionCode": 4008,
+    "certificateSha256": "e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5",
+    "v3": true,
+    "zip16KiBAligned": true,
+    "unsignedPayloadUnchanged": true,
+    "protectedEntriesRetained": 30,
+    "userIconEntriesVerified": 17
+  },
+  "actualUi": {
+    "album": "Title and artist are Chinese; the expanded official notes dialog now has Chinese title and body instead of English title with empty body.",
+    "newPage": "With test display region cn, actual page showed Chinese official playlist headings and descriptions; final observed editorial grouping request used cn and zh-Hans-CN while account storefront remained tr.",
+    "radio": "Chinese section heading and official caption observed; not every official program title has a localized equivalent.",
+    "topSongs": "Several later views contain Chinese song and artist names; the user-identified Mama & Papa / Li Ronghao remains a failure.",
+    "search": "Artist and multiple song/album rows Chinese; Lovers / Li Ronghao remains a failure."
+  },
+  "renderException": {
+    "observedIllegalStateExceptionCount": 0,
+    "scope": "deduplicated captured events from this new host process",
+    "absenceIsNotFullUiAcceptance": true
+  },
+  "library": {
+    "state": "INVENTORY_CHANGED",
+    "processed": 0,
+    "failure": "member_page_limit_exceeded",
+    "resourceType": "artists",
+    "offset": 0,
+    "count": 124,
+    "requestedPageLimit": 100,
+    "cursorCurrent": true,
+    "followupProductionFixDeviceTest": "PENDING"
+  },
+  "performance": {
+    "renderedQueueSamples": 9,
+    "renderedQueueMedianMs": 33,
+    "renderedQueueMaxMs": 2183,
+    "renderedQueueSourceRejections": 8,
+    "successfulColdLoadLatency": "NOT_ESTABLISHED",
+    "ordinaryGetterSamples": 28,
+    "ordinaryGetterArithmeticMedianMs": 10533,
+    "ordinaryGetterMaxMs": 31186,
+    "cachedUiSampleDurationMs": 20001,
+    "cachedUiFrames": 79,
+    "cachedUiLongestScanMs": 430,
+    "caveat": "Queue wait is not final rendering time. Most rendered samples were rejected; the UI sampler observed an already-Chinese cached segment."
+  },
+  "acceptance": {
+    "R01": {
+      "status": "FAILED",
+      "note": "Full library scan stopped at the native artist member count contract; processing did not begin."
+    },
+    "R02": {
+      "status": "PARTIAL",
+      "note": "Existing target cache loaded after paused host reload; comprehensive old-library replacement remains unverified."
+    },
+    "R03": {
+      "status": "NOT_RUN",
+      "note": "Existing-download cold offline acceptance not yet executed for this build."
+    },
+    "R04": {
+      "status": "NOT_RUN",
+      "note": "No-target-material offline fallback not exercised."
+    },
+    "R05": {
+      "status": "NOT_RUN",
+      "note": "Original TTML and added target lyrics persistence not device-verified."
+    },
+    "R06": {
+      "status": "FAILED",
+      "note": "Public Mama & Papa / Li Ronghao and Lovers / Li Ronghao remain English; source proof rejects before official field fetching."
+    },
+    "R07": {
+      "status": "FAILED",
+      "note": "124 native artist members were incorrectly treated as violating a 100-row page; complete inventory did not close."
+    },
+    "R08": {
+      "status": "NOT_RUN",
+      "note": "Rapid language switch and late-result device scenario not executed."
+    },
+    "R09": {
+      "status": "PARTIAL",
+      "note": "Paused cold host reload was exercised; resumable full rebuild has not completed."
+    },
+    "R10": {
+      "status": "NOT_RUN",
+      "note": "Cancel and original display restoration not exercised."
+    },
+    "R11": {
+      "status": "NOT_RUN",
+      "note": "No account or library instance change was performed."
+    },
+    "R12": {
+      "status": "NOT_RUN",
+      "note": "Release, explicit/clean and live variants not fully verified on device."
+    },
+    "R13": {
+      "status": "NOT_RUN",
+      "note": "Synthetic preservation checks passed separately; no private imported-label acceptance claimed."
+    },
+    "R14": {
+      "status": "NOT_RUN",
+      "note": "Apple sync and playback object recreation not fully exercised."
+    },
+    "R15": {
+      "status": "NOT_RUN",
+      "note": "Device low-space and eviction conditions not induced."
+    },
+    "R16": {
+      "status": "NOT_RUN",
+      "note": "No songs added, removed or downloaded for testing."
+    },
+    "R17": {
+      "status": "PARTIAL",
+      "note": "Active speaker media volume remained zero and media session paused during UI work; USB hardware and playback cases not run."
+    },
+    "R18": {
+      "status": "PARTIAL",
+      "note": "Artist, album header/notes, Chinese New page and several Top Songs screens verified; Mama & Papa and Lovers remain failures; notification and lockscreen not verified."
+    }
+  },
+  "privacy": "Sanitized result summary only; raw device evidence, host implementation and signing material remain outside Git."
+}

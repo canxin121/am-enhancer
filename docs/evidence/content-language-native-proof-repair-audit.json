@@ -1,0 +1,121 @@
+{
+  "scope": "native collection-member snapshot contract and bounded local traversal",
+  "host": {
+    "versionName": "6.5.3",
+    "versionCode": 1599,
+    "baseApkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733"
+  },
+  "deviceEvidence": {
+    "moduleCommit": "b8d0da8959e914c3d970b21112921af06686bc1d",
+    "stage": "native_collection_inventory",
+    "type": "artists",
+    "reason": "member_page_limit_exceeded",
+    "offset": 0,
+    "count": 124,
+    "limit": 100,
+    "current": true,
+    "outcome": "INVENTORY_CHANGED before fetch"
+  },
+  "dexContracts": [
+    {
+      "owner": "H5.j",
+      "method": "<init>(int)",
+      "verified": "owns an SVQueryRange with initial offset0 and requested count; native query parameters consume its actual range pointer"
+    },
+    {
+      "owner": "com.apple.android.medialibrary.library.a",
+      "method": "z(G5.d,H5.g)",
+      "verified": "adds the typed collection filter and selects the artist-member operation; does not reset the supplied range"
+    },
+    {
+      "owner": "z5.e",
+      "method": "w",
+      "verified": "passes native query params to queryItemsFromArtist/Album and wraps the returned result without a Java continuation or slice"
+    },
+    {
+      "owner": "com.apple.android.medialibrary.results.l",
+      "method": "getItemCount",
+      "verified": "returns the owned native result numOfItems"
+    },
+    {
+      "owner": "com.apple.android.music.playback.queue.LibraryCollectionPlaybackQueueItemProvider",
+      "methods": [
+        "createQueryParams",
+        "performQuery",
+        "handleQueryResults",
+        "getItemCount",
+        "getItemAtIndex"
+      ],
+      "verified": "artist query a.z uses a default complete query; the saved result supplies the full provider item count and every valid indexed item; no follow-up membership page exists in this path"
+    }
+  ],
+  "fix": {
+    "profileGate": "6.5.3 audited H5/u8.E only",
+    "queryOffset": 0,
+    "queryLimit": 100001,
+    "proofLimit": 100000,
+    "localChunk": 100,
+    "keeps": [
+      "typed factory PID and role",
+      "exact catalog and whole source group",
+      "explicit subscription origin",
+      "download-index intersection",
+      "duplicate PID hard stop",
+      "count/released/revision checks before and after every local chunk",
+      "policy/account/interruption guards",
+      "fresh current collection/revision reread before proof publication",
+      "native result released before owned filter",
+      "deferred filter release when asynchronous native operation remains unfinished"
+    ]
+  },
+  "tests": {
+    "status": "OLD_FAILURE_REPRODUCED_NEW_PRODUCTION_PASSED_ON_MAC",
+    "pythonFixtureSyntax": "PASS",
+    "cases": [
+      "124 actual models with native range ignored",
+      "exact100 complete result no JNI continuation",
+      "124 models when native range honored",
+      "imported/custom tail member preservation",
+      "only tail member downloaded",
+      "cross-chunk duplicate PID",
+      "source generation change",
+      "native result invalidation",
+      "count changes in second chunk",
+      "global revision change while old result revision remains constant",
+      "negative/overflow count aborts before model access",
+      "filter/result/borrowed DTO lifecycle"
+    ],
+    "completeMemberAssertions": 1649,
+    "collectionAssertions": 219,
+    "evidence": "build/device-live/member-snapshot-regression-20261030/{old,fixed}.log"
+  },
+  "patches": {
+    "snapshot-fixture-first.patch": "868f8ab60c08f9aded54edea5bc6053c099d0ec46698346d83bbe3305a6163d6",
+    "snapshot-combined.patch": "ce64e1b1d134bea7ff07d4b68114305fca7fafdbfd2df791660a2283c6d6f203",
+    "snapshot-production-and-legacy-tests.patch": "a0f38fea80b1a9bcdff44c5b50eba3c644d6d3926f9b401e9501e4e9a667ed5c"
+  },
+  "limitations": [
+    "No claim of device acceptance for this new code",
+    "No native implementation copied into the patch",
+    "Does not loosen independent song or collection index pagination",
+    "Unverifiable collection proof is not converted into a fabricated complete inventory"
+  ],
+  "nativeAliasRepair": {
+    "scope": "Only a missing native library alias on the audited 6.5.3 profile",
+    "query": "Typed EntityTypeTrack + ID_TYPE_PID through a.d(singleton,null), delegated to native queryEntitiesMetadata",
+    "proof": [
+      "Exactly one native row",
+      "Returned PID, exact catalog and entire original field group match",
+      "Raw native explicit subscription evidence retained",
+      "Imported/custom/unknown-source preservation retained",
+      "Metadata result revision matches full inventory, followed by fresh native revision query",
+      "Single metadata result never enters the complete inventory index",
+      "Asynchronous cancellation and late result ownership retained"
+    ],
+    "testStatus": "OLD_FAILURE_REPRODUCED_NEW_PRODUCTION_PASSED_ON_MAC",
+    "assertions": 62,
+    "evidence": "build/device-live/native-alias-regression-20261030/{old,fixed}.log",
+    "deviceAcceptance": "PENDING_NEW_SIGNED_BUILD",
+    "reportedUiFailure": "User explicitly identified Mama & Papa / Li Ronghao; generic native alias failure is observed but exact metadata-only cause still requires device confirmation"
+  }
+}

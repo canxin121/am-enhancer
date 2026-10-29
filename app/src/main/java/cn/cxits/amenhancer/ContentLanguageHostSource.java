@@ -491,6 +491,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(!"songs".equals(observed.resourceType))return null;
         ensureNativeTrust(accountNamespace());
         ContentLanguageCache.Item proof=visibleNativeProof.get(proofKey(observed.resourceType,observed.sourceId));
+        if(proof==null)proof=readVisibleNativeAlias(observed);
         if(proof==null) {
             visibleSourceRejection(observed,null,"NATIVE_ALIAS_UNAVAILABLE");return null;
         }
@@ -504,6 +505,65 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         return new ContentLanguageCache.Item(observed.sourceId,proof.catalogId,proof.storefront,proof.downloaded,
             proof.preserveOriginal,proof.originalTitle,proof.originalArtist,proof.originalAlbum,proof.resourceType);
     }
+
+    /**
+     * A missing inventory alias is not source authorization. Re-read only the
+     * exact native PID through the host's separately audited metadata query.
+     * Do not publish this single-item proof into the complete inventory index.
+     */
+    private ContentLanguageCache.Item readVisibleNativeAlias(ContentLanguageCache.Item observed) throws Exception {
+        Profile p=requireProfile();
+        if(!"u8.E".equals(p.api) || !"H5".equals(p.query) || !"G5.d".equals(p.collectionFilter)
+                || !observed.sourceId.startsWith("library:"))return null;
+        final long persistent;
+        try {persistent=Long.parseLong(observed.sourceId.substring("library:".length()));}
+        catch(NumberFormatException invalid){return null;}
+        if(persistent==0 || !observed.sourceId.equals("library:"+persistent))return null;
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        Class<?> entityType=type("com.apple.android.medialibrary.library.MediaLibrary$e"),idType=type("G5.d$b");
+        Object filter=type(p.collectionFilter).getDeclaredConstructor(entityType,idType,long.class).newInstance(
+            entityType.getField("EntityTypeTrack").get(null),idType.getField("ID_TYPE_PID").get(null),persistent);
+        Object results=null;boolean deferFilter=false;
+        try {
+            checkCurrent(account,generation,policy);
+            // A8.e.h uses this exact nullable-parameter overload. One PID filter
+            // bounds the request; a missing or non-unique result never authorizes.
+            Object single=call(readyNativeLibrary(),"d",new Class<?>[]{List.class,type(p.query+".g")},
+                Collections.singletonList(filter),null);
+            try {results=awaitLibrary(single,p,policy);}
+            catch(CancellationException|TimeoutException|InterruptedException unfinished){deferFilter=true;throw unfinished;}
+            checkCurrent(account,generation,policy);
+            if(results==null)throw new IOException("Empty native visible metadata response");
+            ContentLanguageCache.Item proof=null;String reason;int count;
+            synchronized(results) {
+                if(Boolean.TRUE.equals(call(results,"g")))throw new InventoryChangedException();
+                count=((Number)call(results,"getItemCount")).intValue();
+                int cloud=((Number)call(results,"l")).intValue(),downloads=((Number)call(results,"k")).intValue();
+                if(count<0)throw new InventoryChangedException();
+                verifyNativeResult(results,count,cloud,downloads);
+                if(count==1) {
+                    proof=nativeMember(results,0);
+                    if(observed.sourceId.equals(proof.sourceId))reason="NATIVE_ALIAS_FOUND";
+                    else {proof=null;reason="NATIVE_PID_MISMATCH";}
+                }else reason=count==0?"NATIVE_ALIAS_MISSING":"NATIVE_ALIAS_AMBIGUOUS";
+                verifyNativeResult(results,count,cloud,downloads);
+            }
+            checkCurrent(account,generation,policy);
+            // A detached query result may still carry its old revision after a
+            // library mutation. Probe the current native revision before use.
+            ensureNativeTrust(account);checkCurrent(account,generation,policy);
+            ContentLanguageTrace.event("CONTENT_VISIBLE_NATIVE_LOOKUP","resource",traceResource(observed),
+                "type",observed.resourceType,"source","native_metadata_pid","reason",reason,
+                "count",Integer.toString(count),"preserved",Boolean.toString(proof==null||proof.preserveOriginal));
+            return proof;
+        } finally {
+            if(results!=null)try{call(results,"release");}catch(Exception ignored){}
+            // The queued native operation owns the filter until it finishes.
+            // After cancellation its existing host finalizer releases that owner.
+            if(!deferFilter)call(filter,"d");
+        }
+    }
+
 
     /** Fixed reasons distinguish the refused boundary without exposing source IDs or labels. */
     private static void visibleSourceRejection(ContentLanguageCache.Item observed,ContentLanguageCache.Item proof,String reason) {
@@ -964,31 +1024,35 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             text(call(song,"getTitle")),supported?text(call(song,"getArtistName")):"",supported?text(call(song,"getCollectionName")):"");
     }
 
-    private InventoryChangedException traceCollectionInventory(InventoryChangedException failure,String reason,
-            CollectionRow row,String catalog,int offset,int count,boolean cursorCurrent) {
+    private static final int COLLECTION_MEMBER_LIMIT=ContentLanguageCollectionProof.Limits.DEFAULT.members;
+    private static final int COLLECTION_MEMBER_QUERY_LIMIT=COLLECTION_MEMBER_LIMIT+1;
+
+    private <E extends Exception> E traceCollectionInventory(E failure,String reason,
+            CollectionRow row,String catalog,int offset,int count,boolean current) {
         // This is the bounded failure lane: ordinary inventory detail can already
         // have exhausted its sampling budget by the failing collection.
         ContentLanguageTrace.failure("native_collection_inventory",failure,"source","native_collection_members",
             "type",row.type,"resource",ContentLanguageTrace.ref("resource",row.type+":"+catalog),
             "model",ContentLanguageTrace.ref("model",row.type+":library:"+row.persistent),
             "reason",reason,"offset",Integer.toString(offset),"count",Integer.toString(count),
-            "limit",Integer.toString(ContentLanguageCache.PAGE_SIZE),"current",Boolean.toString(cursorCurrent));
+            "limit",Integer.toString(COLLECTION_MEMBER_QUERY_LIMIT),"current",Boolean.toString(current));
         return failure;
     }
     private void verifyCollectionResult(Object results,int count,int cloud,int downloads,
-            CollectionRow row,String catalog,ContentLanguageSourcePolicy.Cursor position) throws Exception {
+            CollectionRow row,String catalog,int offset) throws Exception {
         try {verifyNativeResult(results,count,cloud,downloads);}
         catch(InventoryChangedException failure) {
             String reason=!trustRevisionReady?"member_inventory_unavailable"
                 :cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision?"member_inventory_revision_changed"
                 :"member_result_snapshot_changed";
-            throw traceCollectionInventory(failure,reason,row,catalog,position.offset,count,position.matches(cloud,downloads));
+            throw traceCollectionInventory(failure,reason,row,catalog,offset,count,trustRevisionReady&&cloud==nativeCloudRevision&&downloads==nativeDownloadRevision);
         }
     }
 
     /**
-     * The host factory preserves Album/AlbumArtist/Artist role and PID semantics.
-     * The filter remains alive through each asynchronous native operation.
+     * The audited 6.5.3 member API returns a complete native result, not a
+     * continuation page. Request one bounded range with an overflow sentinel;
+     * retain its owned result and filter while copying small local chunks.
      */
     private CollectionAudit auditCollection(CollectionRow supplied,String catalog) throws Exception {
         String key=collectionKey(supplied.type,supplied.persistent);
@@ -1002,40 +1066,49 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         CollectionRow row=supplied;
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
         Profile p=requireProfile();Class<?> filterType=type(p.collectionFilter);
+        if(!"u8.E".equals(p.api)||!"H5".equals(p.query))throw new HostBoundaryUnavailableException();
         ContentLanguageCollectionProof.Context context=new ContentLanguageCollectionProof.Context(account,UUID.randomUUID().toString(),nativeCloudRevision,nativeDownloadRevision);
         ContentLanguageCollectionProof proof=new ContentLanguageCollectionProof(context);
         ContentLanguageCollectionProof.Kind kind=row.type.equals("albums")?ContentLanguageCollectionProof.Kind.ALBUM:ContentLanguageCollectionProof.Kind.ARTIST;
-        Set<Long> members=new HashSet<>();String cursor="";boolean anyDownload=false;
-        do {
-            ContentLanguageSourcePolicy.Cursor position=new ContentLanguageSourcePolicy.Cursor(cursor);
-            Object filter=openCollectionFilter(row),results=null;boolean deferFilter=false;
-            if(filter==null)throw new HostBoundaryUnavailableException();
-            try {
+        Set<Long> members=new HashSet<>();boolean anyDownload=false;
+        if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+        checkCurrent(account,generation,policy);
+        Object filter=openCollectionFilter(row),results=null;boolean deferFilter=false;
+        if(filter==null)throw new HostBoundaryUnavailableException();
+        int count=-1,cloud=0,downloads=0;
+        try {
+            checkCurrent(account,generation,policy);
+            Object query=nativeQuery(p,"songs",false,0,COLLECTION_MEMBER_QUERY_LIMIT);
+            String method=row.type.equals("albums")?p.albumMembersMethod:p.artistMembersMethod;
+            Object single=call(readyNativeLibrary(),method,new Class<?>[]{filterType,type(p.query+".g")},filter,query);
+            try {results=awaitLibrary(single,p,policy);}
+            catch(CancellationException|TimeoutException|InterruptedException unfinished){deferFilter=true;throw unfinished;}
+            checkCurrent(account,generation,policy);
+            if(results==null)throw new IOException("Empty native membership response");
+            synchronized(results) {
+                if(Boolean.TRUE.equals(call(results,"g")))throw traceCollectionInventory(new InventoryChangedException(),
+                    "member_result_invalidated",row,catalog,0,-1,false);
+                count=((Number)call(results,"getItemCount")).intValue();
+                cloud=((Number)call(results,"l")).intValue();downloads=((Number)call(results,"k")).intValue();
+                if(count<0)throw traceCollectionInventory(new InventoryChangedException(),"invalid_member_count",row,catalog,0,count,
+                    trustRevisionReady&&cloud==nativeCloudRevision&&downloads==nativeDownloadRevision);
+                verifyCollectionResult(results,count,cloud,downloads,row,catalog,0);
+                // A full requested range can be truncated. Never authorize it;
+                // the extra sentinel distinguishes exactly-at-cap from overflow.
+                if(count>COLLECTION_MEMBER_LIMIT)throw traceCollectionInventory(new ContentLanguageInventoryIndex.LimitException(),
+                    "member_snapshot_limit_exceeded",row,catalog,0,count,true);
+            }
+            for(int offset=0;offset<count;offset+=ContentLanguageCache.PAGE_SIZE) {
+                if(Thread.currentThread().isInterrupted())throw new InterruptedException();
                 checkCurrent(account,generation,policy);
-                Object query=nativeQuery(p,"songs",false,position.offset,ContentLanguageCache.PAGE_SIZE);
-                String method=row.type.equals("albums")?p.albumMembersMethod:p.artistMembersMethod;
-                Object single=call(readyNativeLibrary(),method,new Class<?>[]{filterType,type(p.query+".g")},filter,query);
-                try {results=awaitLibrary(single,p,policy);}
-                catch(CancellationException|TimeoutException|InterruptedException unfinished){deferFilter=true;throw unfinished;}
-                checkCurrent(account,generation,policy);
-                if(results==null)throw new IOException("Empty native membership response");
-                int count,cloud,downloads;
+                int end=Math.min(count,offset+ContentLanguageCache.PAGE_SIZE);
                 synchronized(results) {
-                    if(Boolean.TRUE.equals(call(results,"g")))throw traceCollectionInventory(new InventoryChangedException(),
-                        "member_result_invalidated",row,catalog,position.offset,-1,false);
-                    count=((Number)call(results,"getItemCount")).intValue();
-                    cloud=((Number)call(results,"l")).intValue();downloads=((Number)call(results,"k")).intValue();
-                    boolean cursorCurrent=position.matches(cloud,downloads);
-                    if(count<0 || count>ContentLanguageCache.PAGE_SIZE || !cursorCurrent)
-                        throw traceCollectionInventory(new InventoryChangedException(),count<0?"invalid_member_count"
-                            :count>ContentLanguageCache.PAGE_SIZE?"member_page_limit_exceeded":"member_cursor_revision_changed",
-                            row,catalog,position.offset,count,cursorCurrent);
-                    verifyCollectionResult(results,count,cloud,downloads,row,catalog,position);
-                    for(int i=0;i<count;i++) {
+                    verifyCollectionResult(results,count,cloud,downloads,row,catalog,offset);
+                    for(int i=offset;i<end;i++) {
                         ContentLanguageCache.Item item=nativeMember(results,i);
                         long member=Long.parseLong(item.sourceId.substring("library:".length()));
-                        if(!members.add(member))throw new InventoryChangedException();
-                        if(members.size()>100000)throw new ContentLanguageInventoryIndex.LimitException();
+                        if(!members.add(member))throw traceCollectionInventory(new InventoryChangedException(),
+                            "member_identity_duplicated",row,catalog,offset,count,true);
                         ContentLanguageCache.Item global=visibleNativeProof.get(proofKey("songs",item.sourceId));
                         boolean trusted=global!=null && global.catalogId.equals(item.catalogId)
                             && ContentLanguageSourcePolicy.baselineMatches(item.originalTitle,item.originalArtist,item.originalAlbum,
@@ -1048,25 +1121,37 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                             protectedMember?ContentLanguageCollectionProof.Origin.UNKNOWN:ContentLanguageCollectionProof.Origin.EXPLICIT_SUBSCRIPTION,
                             protectedMember,downloaded);
                         proof.add(context,ContentLanguageCollectionProof.Scan.LIBRARY,evidence);
-                        // The complete global native download index supplies this
-                        // intersection; the member query always includes all siblings.
                         if(downloaded)proof.add(context,ContentLanguageCollectionProof.Scan.DOWNLOADS,evidence);
                     }
-                    verifyCollectionResult(results,count,cloud,downloads,row,catalog,position);
+                    verifyCollectionResult(results,count,cloud,downloads,row,catalog,offset);
                 }
                 checkCurrent(account,generation,policy);
-                cursor=count<ContentLanguageCache.PAGE_SIZE?"":ContentLanguageSourcePolicy.Cursor.next(position.offset+count,cloud,downloads);
-                ContentLanguageTrace.event("CONTENT_INVENTORY_PAGE","source","native_collection_members","type",row.type,
+                ContentLanguageTrace.event("CONTENT_INVENTORY_PAGE","source","native_collection_members","stage","snapshot_chunk","type",row.type,
                     "resource",ContentLanguageTrace.ref("resource",row.type+":"+catalog),"model",ContentLanguageTrace.ref("model",row.type+":library:"+row.persistent),
-                    "offset",Integer.toString(position.offset),
-                    "count",Integer.toString(count),"total",Integer.toString(members.size()),"complete",Boolean.toString(cursor.isEmpty()));
-            } finally {
-                if(results!=null)try{call(results,"release");}catch(Exception ignored){}
-                // On cancellation the host operation may still retain the filter;
-                // let its own finalizer release it after those references disappear.
-                if(!deferFilter)call(filter,"d");
+                    "offset",Integer.toString(offset),"count",Integer.toString(end-offset),"limit",Integer.toString(ContentLanguageCache.PAGE_SIZE),
+                    "total",Integer.toString(count),"complete",Boolean.toString(end==count));
             }
-        }while(!cursor.isEmpty());
+            checkCurrent(account,generation,policy);
+        } finally {
+            if(results!=null)try{call(results,"release");}catch(Exception ignored){}
+            // On cancellation the host operation may still retain the filter;
+            // let its own finalizer release it after those references disappear.
+            if(!deferFilter)call(filter,"d");
+        }
+        // A snapshot's own revision may remain fixed while the actual library
+        // changes. Re-read this exact collection, including its full raw row and
+        // fresh native revisions, after releasing the previous native result.
+        if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+        checkCurrent(account,generation,policy);
+        Object validation=null;
+        try {
+            validation=openCollectionFilter(row);
+            if(validation==null)throw new HostBoundaryUnavailableException();
+        }
+        catch(InventoryChangedException changed) {
+            throw traceCollectionInventory(changed,"member_final_inventory_changed",row,catalog,count,count,false);
+        } finally {if(validation!=null)call(validation,"d");}
+        checkCurrent(account,generation,policy);
         proof.complete(context,ContentLanguageCollectionProof.Scan.LIBRARY);
         if(!nativeLibraryComplete || !nativeDownloadsComplete)throw new InventoryChangedException();
         proof.complete(context,ContentLanguageCollectionProof.Scan.DOWNLOADS);
