@@ -137,7 +137,8 @@ final class ContentLanguageHostSource implements Source {
         if(entered!=null){fetchEntered=null;entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
         if(fetchOutcome!=Outcome.VERIFIED)return Result.unavailable(i,lang,fetchOutcome);
         return new Result(Outcome.VERIFIED,i.catalogId,i.storefront.isEmpty()?"us":i.storefront,lang,lang,
-            "target-"+i.catalogId+"-"+(i.storefront.isEmpty()?"us":i.storefront),"artist","album","synthetic-runtime",i.resourceType);
+            "target-"+i.catalogId+"-"+(i.storefront.isEmpty()?"us":i.storefront),"artist","album","synthetic-runtime",i.resourceType,
+            i.storefront.isEmpty()?"us":i.storefront,new Extra(Extra.VERSION,false,"",Collections.emptySet(),"PRESERVED_OFFICIAL_CREDIT","PRESERVED_OFFICIAL_CREDIT","NOT_APPLICABLE"));
     }
     static final class AuthorizationRequiredException extends Exception{}static final class InventoryChangedException extends Exception{}
     static final class AccountChangedException extends Exception{}static final class HostNotReadyException extends Exception{}
@@ -264,6 +265,19 @@ public final class ContentLanguageRuntimeFixtureTests {
         ContentLanguageRuntime.observeVisible("songs","880005",null,raw);
         until(()->"target-880005-us".equals(ContentLanguageRuntime.lookupResource("songs","880005","title",ORIGINAL)),"observed resource retries after connectivity returns");barrier();
         ContentLanguageRuntime.invalidateAccount();until(()->"target-880005-us".equals(ContentLanguageRuntime.lookupResource("songs","880005","title",ORIGINAL)),"published visible cache survives memory invalidation and disk reload");barrier();
+        selected("zh-Hans");barrier();seed("zh-Hans","880006","legacy-visible");
+        ContentLanguageRuntime.invalidateAccount();until(()->"legacy-visible".equals(ContentLanguageRuntime.lookupResource("songs","880006","title",ORIGINAL)),"legacy names remain readable");barrier();
+        int legacyFetches=ContentLanguageHostSource.fetches.get();
+        android.net.ConnectivityManager.online=false;
+        ContentLanguageRuntime.observeVisible("songs","880006",null,raw);barrier();
+        equal(legacyFetches,ContentLanguageHostSource.fetches.get(),"offline legacy entry performs no supplemental HTTP");
+        equal("legacy-visible",ContentLanguageRuntime.lookupResource("songs","880006","title",ORIGINAL),"offline legacy name remains active");
+        android.net.ConnectivityManager.online=true;android.os.SystemClock.advance(31_000);
+        ContentLanguageRuntime.observeVisible("songs","880006",null,raw);
+        until(()->ContentLanguageHostSource.fetches.get()==legacyFetches+1,"legacy active cache requests supplemental fields online");barrier();
+        check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get("880006").extra.version==Extra.VERSION),"legacy visible entry upgrades durably");
+        android.os.SystemClock.advance(601_000);ContentLanguageRuntime.observeVisible("songs","880006",null,raw);barrier();
+        equal(legacyFetches+1,ContentLanguageHostSource.fetches.get(),"complete supplemental entry is not fetched again after queue backoff expires");
     }
     static void originalPollsStayQuiet(String phase)throws Exception{
         // Drain any bounded transition/trailing refresh before measuring idle polls.
@@ -405,6 +419,44 @@ public final class ContentLanguageRuntimeFixtureTests {
         selected("zh-Hans");barrier();equal("90101",alias(artist),"language-specific source index reloads from the matching disk namespace");
         selected("");barrier();equal("",alias(artist),"restore-original clears every reverse source projection");
         equal(0,((Map<?,?>)field("activeSources")).size(),"restore-original releases the complete source index");
+    }
+    static void biographyProjection() throws Exception {
+        java.io.File bioRoot=Files.createTempDirectory("am-biography-fixture-").toFile();
+        work(()->{store().close();setField("store",new Store(bioRoot,DEFAULT_LIMIT));setField("source",null);setField("job",null);return null;});
+        ContentLanguageHostSource.signedOut=false;ContentLanguageLyricsHooks.active=false;
+        android.net.ConnectivityManager.online=true;selected("zh-Hans");barrier();
+        Item artist=typedItem("artists","97001","library:9701","Original Artist","");
+        String original="<p>Original &amp; official</p>",target="<p>官方介绍 &amp; 内容</p>";
+        Set<String> proofs=new LinkedHashSet<>(Arrays.asList(digest(original),digest(target)));
+        work(()->{
+            Job seed=store().begin(ContentLanguageHostSource.currentNamespace(),"zh-Hans",revision,"library",false);
+            Extra extra=new Extra(Extra.VERSION,false,target,proofs,"NOT_APPLICABLE","NOT_APPLICABLE","OFFICIAL_RESPONSE");
+            store().activate(seed,artist,new Result(Outcome.SUPPORTED_RESPONSE,artist.catalogId,"us","zh-Hans","",
+                "官方艺人","","","fixture-biography","artists","us",extra),t->true);return null;
+        });
+        ContentLanguageRuntime.invalidateAccount();barrier();
+        equal(target,ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,artist.sourceId,artist.originalTitle,"","",original),"persisted biography requires independent official baseline proof");
+        equal(original,ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,"library:unknown",artist.originalTitle,"","",original),"biography cannot borrow another source alias");
+        equal(original,ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,artist.sourceId,"Edited Artist","","",original),"biography preserves manual name edits");
+        equal("<p>Manual text</p>",ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,artist.sourceId,artist.originalTitle,"","","<p>Manual text</p>"),"name proof alone cannot replace edited biography");
+        equal(target,ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,artist.sourceId,artist.originalTitle,"","",target),"already official target remains stable");
+        equal(original,ContentLanguageRuntime.lookupArtistBiography("97002",artist.sourceId,artist.originalTitle,"","",original),"another artist cannot borrow biography");
+        int fetches=ContentLanguageHostSource.fetches.get();android.net.ConnectivityManager.online=false;
+        work(()->{store().close();setField("store",new Store(bioRoot,DEFAULT_LIMIT));setField("source",null);setField("job",null);return null;});
+        ContentLanguageRuntime.invalidateAccount();barrier();
+        equal(target,ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,artist.sourceId,artist.originalTitle,"","",original),"cold disk reload retains biography markup and independent proofs offline");
+        equal(fetches,ContentLanguageHostSource.fetches.get(),"offline biography display does not fetch");
+        selected("ja-JP");barrier();
+        equal(original,ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,artist.sourceId,artist.originalTitle,"","",original),"different language cannot borrow biography");
+        selected("zh-Hans");barrier();
+        equal(target,ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,artist.sourceId,artist.originalTitle,"","",original),"returning to language restores its own biography cache");
+        String identity=ContentLanguageHostSource.identity;ContentLanguageHostSource.identity="bio-other-account";
+        ContentLanguageRuntime.invalidateAccount();barrier();
+        equal(original,ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,artist.sourceId,artist.originalTitle,"","",original),"different account cannot borrow biography");
+        ContentLanguageHostSource.identity=identity;ContentLanguageRuntime.invalidateAccount();barrier();
+        selected("");barrier();
+        equal(original,ContentLanguageRuntime.lookupArtistBiography(artist.catalogId,artist.sourceId,artist.originalTitle,"","",original),"restore-original withdraws biography projection");
+        android.net.ConnectivityManager.online=true;
     }
     public static void main(String[]args)throws Exception{
         HostRuntime.context=new android.content.Context(Files.createTempDirectory("am-runtime-fixture-").toFile());
@@ -584,6 +636,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         ContentLanguageFailureIsolationTests.runtimeBoundary(ContentLanguageRuntime.class);
         visibleRequests(diskRoot);
         trustedSourceIndex();
+        biographyProjection();
         System.out.println(checks+" actual Runtime/disk assertions passed with synthetic host; no Android, LSPosed, Apple HTTP or actual UI acceptance");
     }
 }

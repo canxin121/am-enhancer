@@ -41,6 +41,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private final String salt;
     private final Map<String,Capability> capabilities = new HashMap<>();
     private final LinkedHashMap<String,CachedNames> nameResponses=new LinkedHashMap<>(16,0.75f,true);
+    private final LinkedHashMap<String,CachedFields> fieldResponses=new LinkedHashMap<>(16,0.75f,true);
+    private int fieldResponseBytes;
     private final LongSupplier monotonicNanos;
     private int nameResponseBytes;
     private final Map<String,NativeTrust> nativeTrust = new HashMap<>();
@@ -92,7 +94,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     void beginInventory() throws IOException {
         ContentLanguageInventoryIndex.Cleanup cleaned=inventoryIndex.discardSuperseded();
         inventoryReclaimed.addAndGet(cleaned.directories);
-        nameResponses.clear();nameResponseBytes=0;resetTrust("");
+        nameResponses.clear();nameResponseBytes=0;fieldResponses.clear();fieldResponseBytes=0;resetTrust("");
         HostRuntime.log("CONTENT_INVENTORY_EVIDENCE_RECYCLED","directories="+cleaned.directories+" files="+cleaned.files
             +" bytes="+cleaned.bytes+" unrecognized_retained="+cleaned.retained+" display_and_lyrics_untouched=true");
     }
@@ -1201,6 +1203,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         }
     }
 
+    @Override public boolean needsRefresh(ContentLanguageCache.Entry entry) {
+        return entry==null || entry.extra.version<ContentLanguageCache.Extra.VERSION || entry.extra.retryable;
+    }
+
     public ContentLanguageCache.Result fetch(ContentLanguageCache.Item item,String language,boolean force) throws Exception {
         long started=System.nanoTime();
         ContentLanguageTrace.event("CONTENT_FETCH_START","resource",traceResource(item),"type",item.resourceType,"language",language,
@@ -1274,8 +1280,30 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 return new ContentLanguageCache.Result(ContentLanguageCache.Outcome.BASELINE_UNVERIFIED,item.catalogId,storefront,language,"","","","",
                     "baseline-incomplete;checked="+original.checked+";total="+capability.supported.size()+";reason="+original.reason,item.resourceType);
             }
+            // Playlists are an already-supported display resource, but their
+            // curator credit is not a song artist/album relationship. Keep their
+            // verified names and mark supplements inapplicable after all owner
+            // identity and whole-original-group checks above have passed.
+            if("playlists".equals(item.resourceType)){
+                ContentLanguageCache.Extra extra=new ContentLanguageCache.Extra(ContentLanguageCache.Extra.VERSION,false,"",
+                    Collections.emptySet(),"NOT_APPLICABLE","NOT_APPLICABLE","NOT_APPLICABLE");
+                checkCurrent(expectedAccount,generation,policy);
+                return new ContentLanguageCache.Result(ContentLanguageCache.Outcome.SUPPORTED_RESPONSE,item.catalogId,storefront,language,"",
+                    selected.title,selected.artist,selected.album,"apple-catalog;l="+negotiated+";display-sf="+displayStorefront+";same-id;field-language=unknown",
+                    item.resourceType,displayStorefront,extra);
+            }
+            Names originalNames=null;
+            // Prefer the source language when unchanged embedded credits match
+            // several locales; target artist canonical names are independent.
+            for(Names value:compared.values())if(matches(item,value)){originalNames=value;break;}
+            if(originalNames==null && matches(item,selected))originalNames=selected;
+            if(originalNames==null)throw new IdentityMismatchException();
+            ContentLanguageFieldResolver.Selection fields=supplementFields(item,originalNames,selected,force,expectedAccount,generation,policy);
+            ContentLanguageCache.Extra extra=new ContentLanguageCache.Extra(ContentLanguageCache.Extra.VERSION,fields.retryable,
+                fields.biography,fields.biographyBaselines,fields.artistState,fields.albumState,fields.biographyState);
+            checkCurrent(expectedAccount,generation,policy);
             return new ContentLanguageCache.Result(ContentLanguageCache.Outcome.SUPPORTED_RESPONSE,item.catalogId,storefront,language,"",
-                selected.title,selected.artist,selected.album,"apple-catalog;l="+negotiated+";display-sf="+displayStorefront+";same-id;field-language=unknown",item.resourceType,displayStorefront);
+                selected.title,fields.artist,fields.album,"apple-catalog;l="+negotiated+";display-sf="+displayStorefront+";same-id;field-language=unknown",item.resourceType,displayStorefront,extra);
         } catch(AuthorizationRequiredException e) { return unavailable(item,language,ContentLanguageCache.Outcome.AUTH_REQUIRED); }
         catch(ContentMissingException e) { return unavailable(item,language,ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE); }
         catch(IdentityMismatchException e) { return unavailable(item,language,ContentLanguageCache.Outcome.UNMATCHED); }
@@ -1327,6 +1355,93 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         return new BaselineComparison(matched,complete,checked,reason);
     }
 
+    private ContentLanguageFieldResolver.Selection supplementFields(ContentLanguageCache.Item item,Names original,Names selected,
+            boolean force,String account,long generation,long policy)throws Exception {
+        try {
+            boolean biography=item.resourceType.equals("artists");
+            ContentLanguageFieldResolver.Resource source=officialFields(original.storefront,original.resourceType,original.catalogId,original.language,
+                biography,force,account,generation,policy);
+            ContentLanguageFieldResolver.Resource target=officialFields(selected.storefront,selected.resourceType,selected.catalogId,selected.language,
+                biography,force,account,generation,policy);
+            // Supplementary documents cannot silently replace the verified owner
+            // or stitch its baseline from different responses.
+            if(!source.names(original.title,original.artist,original.album)||!target.names(selected.title,selected.artist,selected.album))
+                throw new IdentityMismatchException();
+            return ContentLanguageFieldResolver.resolve(source,target,(type,id,isTarget)->{
+                Names origin=isTarget?selected:original;
+                return officialFields(origin.storefront,type,id,origin.language,false,force,account,generation,policy);
+            },(field,failure)->supplementFailure(item,field,failure),()->checkCurrent(account,generation,policy),
+                (field,state,changed)->ContentLanguageTrace.event("CONTENT_FIELD_RESULT","resource",traceResource(item),"field",field,
+                    "state",state,"changed",Boolean.toString(changed),"visual_verified","false"));
+        }catch(Exception failure){
+            supplementFailure(item,"owner",failure);
+            ContentLanguageFieldResolver.Selection preserved=new ContentLanguageFieldResolver.Selection(
+                new ContentLanguageFieldResolver.Resource(selected.resourceType,selected.catalogId,selected.title,selected.artist,selected.album,"",null,null));
+            preserved.retryable=true;
+            if(!item.resourceType.equals("artists"))preserved.artistState="FAILED";
+            if(item.resourceType.equals("songs"))preserved.albumState="FAILED";
+            if(item.resourceType.equals("artists"))preserved.biographyState="FAILED";
+            checkCurrent(account,generation,policy);return preserved;
+        }
+    }
+    private void supplementFailure(ContentLanguageCache.Item item,String field,Exception failure)throws Exception {
+        ContentLanguageTrace.failure("official_field",failure,"resource",traceResource(item),"field",field);
+        if(failure instanceof AuthorizationRequiredException || failure instanceof AccountChangedException
+            || failure instanceof InterruptedException || failure instanceof CancellationException || failure instanceof SecurityException
+            || failure instanceof ContentLanguageCache.SpaceException || failure instanceof ContentLanguageCache.InventoryCheckpointException)
+            throw failure;
+    }
+    private ContentLanguageFieldResolver.Resource officialFields(String storefront,String resourceType,String id,String language,
+            boolean biography,boolean force,String account,long generation,long policy)throws Exception {
+        if(!ContentLanguageFieldResolver.valid(resourceType,id)||!storefront.matches("[a-z]{2}")
+                ||ContentLanguageSourcePolicy.tag(language).isEmpty()||biography&&!resourceType.equals("artists"))throw new IdentityMismatchException();
+        checkCurrent(account,generation,policy);
+        String key=account+"\n"+policy+"\n"+storefront+"\n"+resourceType+"\n"+id+"\n"+language+"\n"+biography;
+        long now=monotonicNanos.getAsLong();CachedFields existing=fieldResponses.get(key);
+        if(!force&&existing!=null&&now-existing.created>=0&&now-existing.created<NAME_CACHE_TTL_NANOS)return existing.resource;
+        String path="/v1/catalog/"+storefront+"/"+resourceType+"/"+id+"?l="+language+(biography?"&extend=artistBio":"");
+        JSONObject response=new JSONObject(readAuthorizedJson(path,2*1024*1024));
+        checkCurrent(account,generation,policy);checkJsonErrors(response);
+        JSONArray data=response.optJSONArray("data");
+        if(data==null||data.length()!=1||!jsonString(response,"next").isEmpty())throw new ContentMissingException();
+        JSONObject entity=data.getJSONObject(0);
+        if(!resourceType.equals(jsonString(entity,"type"))||!id.equals(jsonString(entity,"id")))throw new IdentityMismatchException();
+        JSONObject attrs=entity.optJSONObject("attributes");
+        if(attrs==null||jsonString(attrs,"name").isEmpty())throw new ContentMissingException();
+        ContentLanguageFieldResolver.Resource value=new ContentLanguageFieldResolver.Resource(resourceType,id,
+            jsonString(attrs,"name"),jsonString(attrs,"artistName"),resourceType.equals("songs")?jsonString(attrs,"albumName"):"",
+            biography?jsonString(attrs,"artistBio"):"",officialRelation(entity,"artists"),officialRelation(entity,"albums"));
+        checkCurrent(account,generation,policy);
+        int bytes=2*key.length()+value.bytes();CachedFields old=fieldResponses.remove(key);if(old!=null)fieldResponseBytes-=old.bytes;
+        while(!fieldResponses.isEmpty()&&(fieldResponses.size()>=NAME_CACHE_ENTRIES||fieldResponseBytes+bytes>NAME_CACHE_BYTES)){
+            Iterator<Map.Entry<String,CachedFields>> iterator=fieldResponses.entrySet().iterator();fieldResponseBytes-=iterator.next().getValue().bytes;iterator.remove();
+        }
+        if(bytes<=NAME_CACHE_BYTES){fieldResponses.put(key,new CachedFields(value,monotonicNanos.getAsLong(),bytes));fieldResponseBytes+=bytes;}
+        ContentLanguageTrace.event("CONTENT_FIELD_RESPONSE","resource",ContentLanguageTrace.ref("resource",resourceType+":"+id),
+            "type",resourceType,"language",language,"identity_match","true","server_verified","false");
+        return value;
+    }
+    private static ContentLanguageFieldResolver.Relation officialRelation(JSONObject owner,String expectedType){
+        try{
+            JSONObject relationships=owner.optJSONObject("relationships"),relation=relationships==null?null:relationships.optJSONObject(expectedType);
+            if(relation==null)return ContentLanguageFieldResolver.Relation.MISSING;
+            JSONArray data=relation.optJSONArray("data");
+            if(data==null||data.length()>ContentLanguageFieldResolver.MAX_LINKS)return ContentLanguageFieldResolver.Relation.MISSING;
+            Object next=relation.opt("next");boolean complete=next==null||next instanceof String&&((String)next).isEmpty();
+            JSONObject meta=relation.optJSONObject("meta");
+            if(meta!=null&&meta.has("total")){
+                Object total=meta.opt("total");complete&=total instanceof Number&&((Number)total).doubleValue()==data.length();
+            }
+            List<ContentLanguageFieldResolver.Link> links=new ArrayList<>();
+            for(int n=0;n<data.length();n++){
+                JSONObject entity=data.getJSONObject(n);if(!expectedType.equals(jsonString(entity,"type")))return ContentLanguageFieldResolver.Relation.MISSING;
+                JSONObject attrs=entity.optJSONObject("attributes");
+                links.add(new ContentLanguageFieldResolver.Link(expectedType,jsonString(entity,"id"),jsonString(attrs,"name")));
+            }
+            return new ContentLanguageFieldResolver.Relation(complete,links);
+        }catch(Exception invalid){return ContentLanguageFieldResolver.Relation.MISSING;}
+    }
+
     private Names officialNames(Object client,String storefront,String resourceType,String catalog,String language,boolean raw,
             boolean force,String account,long generation,long policy) throws Exception {
         String key=account+"\n"+policy+"\n"+storefront+"\n"+resourceType+"\n"+catalog+"\n"+language;
@@ -1343,6 +1458,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             "language",language,"cache_hit","false","source",raw?"authorized_raw":"authorized_custom");
         Names result=raw?rawNames(storefront,resourceType,catalog,language)
             :names(client,"/v1/catalog/"+storefront+"/"+resourceType+"/"+catalog,language,resourceType,catalog);
+        result=new Names(result,storefront,resourceType,catalog,language);
         checkCurrent(account,generation,policy);
         int bytes=2*(key.length()+result.title.length()+result.artist.length()+result.album.length());
         CachedNames old=nameResponses.remove(key);if(old!=null)nameResponseBytes-=old.bytes;
@@ -1537,11 +1653,20 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         Capability(String language,Set<String> supported,long policy) { this.defaultLanguage=language; this.supported=Collections.unmodifiableSet(supported);this.policy=policy; }
     }
     private static final class Names {
-        final String title,artist,album;
+        final String title,artist,album,storefront,resourceType,catalogId,language;
         Names(String title,String artist,String album) throws IOException {
             if(title.length()>4096 || artist.length()>4096 || album.length()>4096)throw new IOException("Oversized official metadata");
             this.title=title;this.artist=artist;this.album=album;
+            storefront=resourceType=catalogId=language="";
         }
+        Names(Names value,String storefront,String resourceType,String catalogId,String language){
+            title=value.title;artist=value.artist;album=value.album;
+            this.storefront=storefront;this.resourceType=resourceType;this.catalogId=catalogId;this.language=language;
+        }
+    }
+    private static final class CachedFields {
+        final ContentLanguageFieldResolver.Resource resource;final long created;final int bytes;
+        CachedFields(ContentLanguageFieldResolver.Resource resource,long created,int bytes){this.resource=resource;this.created=created;this.bytes=bytes;}
     }
     private static final class CachedNames {
         final Names names;final long created;final int bytes;

@@ -613,7 +613,13 @@ final class ContentLanguageDisplayHooks {
             if (entityAttributes.invoke(owner) != attributes) return original;
             Key key = identity.get(owner);
             if (key == null || !origin.key.equals(key)) return original;
-            String value = project(key, field, original);
+            String value;
+            if ("biography".equals(field)) {
+                if (!"artists".equals(key.type) || key.baseline == null) return original;
+                if (!key.sourceResolved) ContentLanguageRuntime.observeVisible(key.type, key.catalog, key.source, key.baseline);
+                value = ContentLanguageRuntime.lookupArtistBiography(key.catalog, key.source,
+                    key.baseline[0], key.baseline[1], key.baseline[2], original);
+            } else value = project(key, field, original);
             if (!key.equals(identity.get(owner)) || entityAttributes.invoke(owner) != attributes
                     || !currentRenderOrigin(origin,owner,attributes)) return original;
             if (value != null && !value.equals(original)) {
@@ -681,8 +687,12 @@ final class ContentLanguageDisplayHooks {
     /** Memory-only, whole-group lookup; only the concrete main-thread header
      * adapter may consume it. A missing/rejected catalog returns host originals. */
     static HeaderSnapshot captureHeaderSnapshot(Object owner) {
+        return captureHeaderSnapshot(owner, false);
+    }
+    private static HeaderSnapshot captureHeaderSnapshot(Object owner, boolean scopedRender) {
         if (!ContentLanguageRuntime.isAuditedHost() || Looper.getMainLooper()==null
-                || Looper.myLooper()!=Looper.getMainLooper() || !renderAttributeAccessAllowed()) return null;
+                || (Looper.myLooper()!=Looper.getMainLooper() && !(scopedRender && ContentLanguageRenderHooks.isActive()))
+                || !renderAttributeAccessAllowed()) return null;
         HeaderAccess access=owner==null ? null : headerAccess.get(owner.getClass());
         Identity identity=owner==null ? null : entityIdentities.get(owner.getClass());
         if (access==null || identity==null) return null;
@@ -715,7 +725,11 @@ final class ContentLanguageDisplayHooks {
             && prior.key.catalog.equals(current.key.catalog) && Objects.equals(prior.key.source,current.key.source));
     }
     static boolean isHeaderSnapshotCurrent(HeaderSnapshot snapshot) {
-        if (snapshot==null || !ContentLanguageRuntime.isAuditedHost() || Looper.myLooper()!=Looper.getMainLooper()
+        return isHeaderSnapshotCurrent(snapshot, false);
+    }
+    private static boolean isHeaderSnapshotCurrent(HeaderSnapshot snapshot, boolean scopedRender) {
+        if (snapshot==null || !ContentLanguageRuntime.isAuditedHost()
+                || (Looper.myLooper()!=Looper.getMainLooper() && !(scopedRender && ContentLanguageRenderHooks.isActive()))
                 || snapshot.generation!=ContentLanguageRuntime.projectionGeneration() || !renderAttributeAccessAllowed()) return false;
         HeaderAccess access=headerAccess.get(snapshot.raw.owner.getClass());
         Identity identity=entityIdentities.get(snapshot.raw.owner.getClass());
@@ -729,6 +743,43 @@ final class ContentLanguageDisplayHooks {
         finally { insideLookup.remove(); }
     }
 
+    /** Exact official HTML is handed back to the host's audited description
+     * binding; this class never parses or writes rich-text controls itself. */
+    static final class BiographySnapshot {
+        private final HeaderSnapshot header;
+        private final Method biography;
+        final String original, value;
+        BiographySnapshot(HeaderSnapshot header, Method biography, String original, String value) {
+            this.header=header;this.biography=biography;this.original=original;this.value=value;
+        }
+    }
+    static BiographySnapshot captureBiographySnapshot(Object owner, Method biography) {
+        HeaderSnapshot header=captureHeaderSnapshot(owner, true);
+        if (header==null || !"artists".equals(header.type) || biography==null
+                || !"getArtistBio".equals(biography.getName()) || biography.getReturnType()!=String.class
+                || biography.getParameterTypes().length!=0 || Modifier.isStatic(biography.getModifiers())
+                || !biography.getDeclaringClass().isInstance(header.raw.attributes)) return null;
+        try {
+            String original=withOriginalValues(()->(String)biography.invoke(header.raw.attributes));
+            Key key=header.key;
+            String value=key==null ? original : ContentLanguageRuntime.lookupArtistBiography(key.catalog,key.source,
+                key.baseline[0],key.baseline[1],key.baseline[2],original);
+            if (!Objects.equals(original,withOriginalValues(()->(String)biography.invoke(header.raw.attributes)))
+                    || !isHeaderSnapshotCurrent(header,true)) return null;
+            return new BiographySnapshot(header,biography,original,value);
+        } catch(Throwable failure) { reportFailure("biography_snapshot",failure);return null; }
+    }
+    static boolean sameBiographyOwner(BiographySnapshot prior, BiographySnapshot current) {
+        return prior!=null && current!=null && prior.biography.equals(current.biography)
+            && sameHeaderOwner(prior.header,current.header) && Objects.equals(prior.original,current.original);
+    }
+    static boolean isBiographySnapshotCurrent(BiographySnapshot snapshot) {
+        if (snapshot==null || !isHeaderSnapshotCurrent(snapshot.header,true)) return false;
+        try {
+            return Objects.equals(snapshot.original,withOriginalValues(()->(String)snapshot.biography.invoke(snapshot.header.raw.attributes)))
+                && isHeaderSnapshotCurrent(snapshot.header,true);
+        } catch(Throwable failure) { reportFailure("biography_current",failure);return false; }
+    }
     private static String project(Key key, String field, String original) {
         hits.incrementAndGet();
         if(!key.sourceResolved && key.baseline!=null && (key.source!=null || key.catalogDisplay))

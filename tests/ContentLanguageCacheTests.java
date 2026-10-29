@@ -36,7 +36,37 @@ public final class ContentLanguageCacheTests {
         boolean failed = false; try { r.run(); } catch (IOException | IllegalArgumentException expected) { failed = true; } ok(failed, why);
     }
     private interface Throwing { void run() throws Exception; }
+    private static void supplementalFailures() throws Exception {
+        try(Store store=new Store(temp(),DEFAULT_LIMIT)){
+            Item first=item(700),second=item(701);boolean[] fail={true};int[] calls={0};
+            Job seed=store.begin(A,"zh-Hans",1,"downloads",false);
+            store.activate(seed,first,new Result(Outcome.VERIFIED,first.catalogId,"us","zh-Hans","zh-Hans",
+                "previous-title","previous-official-artist","previous-album","synthetic-legacy"),t->true);
+            Source source=new Source(){
+                public String accountNamespace(){return A;}
+                public Page scan(String scope,String cursor,int limit){return new Page(Arrays.asList(first,second),"",true);}
+                public boolean needsRefresh(Entry entry){return entry.extra.version<Extra.VERSION||entry.extra.retryable;}
+                public Result fetch(Item item,String language,boolean force){
+                    calls[0]++;boolean failed=fail[0]&&item.catalogId.equals(first.catalogId);
+                    Extra extra=new Extra(Extra.VERSION,failed,"",Collections.emptySet(),failed?"FAILED":"LINKED_OFFICIAL_RESPONSE","LINKED_OFFICIAL_RESPONSE","NOT_APPLICABLE");
+                    return new Result(Outcome.VERIFIED,item.catalogId,"us",language,language,"current-title",
+                        failed?"embedded-artist":"current-official-artist","current-official-album","synthetic-fields","songs","us",extra);
+                }
+            };
+            Job job=store.begin(A,"zh-Hans",2,"downloads",false);
+            new Runner(store,source,t->true,e->{}).run(job);
+            ok(calls[0]==2&&job.processed==2,"supplemental field failure continues to later resources");
+            ok(job.failed==1&&job.state.equals("FINISHED_WITH_GAPS")&&job.reason.equals("ITEM_FAILURES"),"partial field failure remains counted and retryable");
+            Entry preserved=store.load(A,"zh-Hans").get(first.catalogId);
+            ok(preserved.artist.equals("previous-official-artist")&&preserved.album.equals("current-official-album"),"legacy verified artist survives its failed refresh while independent album updates");
+            ok(preserved.extra.artistState.equals("FAILED_RETAINED")&&preserved.extra.retryable,"retained field failure is durably explicit");
+            fail[0]=false;store.resetFailures(job);new Runner(store,source,t->true,e->{}).run(job);
+            ok(calls[0]==3&&job.failed==0,"retry selects only the resource with a failed supplemental field");
+            ok(store.load(A,"zh-Hans").get(first.catalogId).artist.equals("current-official-artist"),"successful retry replaces retained field");
+        }
+    }
     public static void main(String[] args) throws Exception {
+        supplementalFailures();
         File dir = temp(); Fixture f = new Fixture(); for (int n = 0; n < 237; n++) f.inventory.add(item(n));
         // Two different library rows for one catalog resource: query once, preserve both source memberships.
         f.inventory.add(new Item("playlist-copy:1", "1", "us", true, false, item(0).originalTitle, item(0).originalArtist, item(0).originalAlbum));

@@ -1,0 +1,129 @@
+{
+  "schema": 1,
+  "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+  "versionName": "6.5.3",
+  "versionCode": 1599,
+  "fields": [
+    {
+      "owner": "Landroidx/databinding/ViewDataBinding;",
+      "field": "d",
+      "descriptor": "Landroid/view/View;",
+      "access": "read"
+    },
+    {
+      "owner": "Lcom/apple/android/music/f;",
+      "field": "x",
+      "descriptor": "Ljava/lang/String;",
+      "access": "read-only frozen model proof"
+    },
+    {
+      "owner": "Lcom/apple/android/music/g;",
+      "field": "x",
+      "descriptor": "Ljava/lang/String;",
+      "access": "read-only frozen model proof"
+    },
+    {
+      "owner": "Ln7/a;",
+      "field": "W",
+      "descriptor": "Ljava/lang/String;",
+      "access": "read binding ownership"
+    },
+    {
+      "owner": "Ln7/c;",
+      "field": "V",
+      "descriptor": "Ljava/lang/String;",
+      "access": "read binding ownership"
+    }
+  ],
+  "hooks": [
+    {
+      "owner": "Lcom/apple/android/music/profiles/ArtistEpoxyController;",
+      "method": "addAboutSection",
+      "descriptor": "()V"
+    },
+    {
+      "owner": "Lcom/airbnb/epoxy/r;",
+      "method": "add",
+      "descriptor": "(Lcom/airbnb/epoxy/w;)V"
+    },
+    {
+      "owner": "Lcom/apple/android/music/f;",
+      "method": "J",
+      "descriptor": "(Landroidx/databinding/ViewDataBinding;)V"
+    },
+    {
+      "owner": "Lcom/apple/android/music/f;",
+      "method": "K",
+      "descriptor": "(Lcom/airbnb/epoxy/w;Landroidx/databinding/ViewDataBinding;)V"
+    },
+    {
+      "owner": "Lcom/apple/android/music/g;",
+      "method": "J",
+      "descriptor": "(Landroidx/databinding/ViewDataBinding;)V"
+    },
+    {
+      "owner": "Lcom/apple/android/music/g;",
+      "method": "K",
+      "descriptor": "(Lcom/airbnb/epoxy/w;Landroidx/databinding/ViewDataBinding;)V"
+    },
+    {
+      "owner": "Ln7/b;",
+      "method": "l",
+      "descriptor": "()V"
+    },
+    {
+      "owner": "Ln7/d;",
+      "method": "l",
+      "descriptor": "()V"
+    }
+  ],
+  "getter": {
+    "owner": "Lcom/apple/android/music/mediaapi/models/internals/Attributes;",
+    "method": "getArtistBio",
+    "descriptor": "()Ljava/lang/String;",
+    "jsonAttribute": "artistBio",
+    "scope": "audited render owner registration only"
+  },
+  "layouts": [
+    {
+      "name": "about_paragraph_horizontal",
+      "model": "com.apple.android.music.f",
+      "binding": "n7.b",
+      "base": "n7.a",
+      "descriptionField": "W"
+    },
+    {
+      "name": "about_paragraph_vertical",
+      "model": "com.apple.android.music.g",
+      "binding": "n7.d",
+      "base": "n7.c",
+      "descriptionField": "V"
+    }
+  ],
+  "descriptionVariable": 100,
+  "writePath": "Concrete binding h0(int,Object) to host child description binding setText; existing host rendering and expand state preserved",
+  "provenanceGuards": [
+    "exact addAboutSection owner and currentData",
+    "same resource type/id/source and complete raw name group",
+    "same Attributes object and raw biography",
+    "immutable frozen model string",
+    "same binding property or its exact last owned write",
+    "fresh account/language/display generations"
+  ],
+  "limits": {
+    "capturedModels": 128,
+    "attachedBindings": 64,
+    "biographyCharacters": 16384,
+    "biographyBaselineDigests": 2
+  },
+  "knownLimits": [
+    "Host addAboutSection creates no description model when getArtistBio returns null. A cached target already available at that read may satisfy the guard; a later target cannot create an absent model through passive attached-binding refresh. Page re-entry or another normal host build is required and still needs device validation.",
+    "An empty but non-null original is distinct from null in the host section-creation guard.",
+    "A host biography outside the validated source/target official digest pair is preserved; names alone cannot authorize another biography.",
+    "No target-language biography means explicit original fallback. An unchanged official response is not proof of target-language prose.",
+    "Actual child rich-text rendering, expanded UI, cross-page reuse, cold start and offline display remain separate physical-device acceptance."
+  ],
+  "hookCount": 8,
+  "scope": "Static audited symbol and binding route facts plus synthetic fixture contracts; no Apple implementation or private data included",
+  "runtimeAcceptancePassed": false
+}

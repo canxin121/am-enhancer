@@ -54,7 +54,8 @@ final class ContentLanguageRuntime {
         for(String value:raw)if(value!=null && value.length()>4096)return;
         if(raw[0]==null || raw[0].isEmpty())return;
         ContentLanguageCache.Entry cached=active.get(ContentLanguageCache.identityKey(type,catalog));
-        if(cached!=null && cached.account.equals(account) && cached.language.equals(language)){
+        if(cached!=null && cached.account.equals(account) && cached.language.equals(language)
+                && cached.extra.version==ContentLanguageCache.Extra.VERSION && !cached.extra.retryable){
             if(sourceId==null || (cached.allowsSource(sourceId)&&cached.originalTitle.equals(raw[0]) && cached.originalArtist.equals(raw[1]==null?"":raw[1]) && cached.originalAlbum.equals(raw[2]==null?"":raw[2])))return;
         }
         String alias=sourceId==null?"catalog:"+type+":"+catalog:sourceId;
@@ -107,7 +108,7 @@ final class ContentLanguageRuntime {
             }
             visibleState=result.outcome.name();retryable=result.outcome==ContentLanguageCache.Outcome.FAILED
                 || result.outcome==ContentLanguageCache.Outcome.WAITING_NETWORK || result.outcome==ContentLanguageCache.Outcome.AUTH_REQUIRED
-                || result.outcome==ContentLanguageCache.Outcome.BASELINE_UNVERIFIED;
+                || result.outcome==ContentLanguageCache.Outcome.BASELINE_UNVERIFIED || result.extra.retryable;
             ContentLanguageTrace.event("CONTENT_VISIBLE_RESULT","resource",resource,"type",item.resourceType,"outcome",result.outcome.name(),
                 "source",task.item.sourceId.startsWith("catalog:")?"catalog":"library","duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-start),"visual_verified","false");
         }catch(Exception failure){
@@ -451,6 +452,35 @@ final class ContentLanguageRuntime {
         traceLookup(identity, "group", changedMask == 0 ? "SAME_OFFICIAL_TEXT" : "PROJECTED", baselineMask, changedMask);
         return translated;
     }
+    /** Biography has its own official baseline; keep markup for the host parser. */
+    static String lookupArtistBiography(String catalogId, String sourceId, String title, String artist, String album, String original) {
+        long epoch = policyEpoch, generation = displayEpoch;
+        if (!auditedHost || catalogId == null || language.isEmpty() || account.isEmpty()) return original;
+        String identity = ContentLanguageCache.identityKey("artists", catalogId);
+        Map<String, ContentLanguageCache.Entry> snapshot = active;
+        ContentLanguageCache.Entry entry = snapshot.get(identity);
+        if (entry == null) { traceLookup(identity, "biography", "CACHE_MISS", -1, 0); return original; }
+        if (!"artists".equals(entry.resourceType) || conflicts.contains(identity)
+                || !account.equals(entry.account) || !language.equals(entry.language)) {
+            traceLookup(identity, "biography", "NAMESPACE_MISMATCH", -1, 0); return original;
+        }
+        if (sourceId != null && !allowsSource(entry, sourceId)) {
+            traceLookup(identity, "biography", "SOURCE_UNAUTHORIZED", -1, 0); return original;
+        }
+        int mask = baselineMask(entry, title, artist, album);
+        if (entry.originalTitle.isEmpty() || mask != 7) {
+            traceLookup(identity, "biography", "BASELINE_MISMATCH", mask, 0); return original;
+        }
+        String value = entry.extra.projectBiography(original);
+        if (epoch != policyEpoch || generation != displayEpoch || snapshot != active || active.get(identity) != entry
+                || !account.equals(entry.account) || !language.equals(entry.language) || !auditedHost) return original;
+        boolean changed = !Objects.equals(value, original);
+        if (changed) projectionHits.incrementAndGet();
+        traceLookup(identity, "biography", changed ? "PROJECTED" : entry.extra.biography.isEmpty()
+            ? "OFFICIAL_TARGET_NOT_PRESENT" : "BIOGRAPHY_BASELINE_OR_TEXT_UNCHANGED", mask, changed ? 1 : 0);
+        return value;
+    }
+
     static String lookupLibrary(String catalogId, String sourceId, String field, String original) {
         return lookupLibraryResource("songs", catalogId, sourceId, field, original);
     }
@@ -694,6 +724,12 @@ final class ContentLanguageRuntime {
                     ContentLanguageTrace.event("CONTENT_SCAN_PAGE", "job_ref", traceJobRef, "scope_revision", traceRevision, "scope", traceScope(scope), "count", Integer.toString(page.items.size()), "complete", Boolean.toString(page.complete), "cursor", ContentLanguageTrace.ref("cursor", page.nextCursor), "duration_ms", Long.toString(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)));
                     return page;
                 } catch (Exception failure) { ContentLanguageTrace.failure("SCAN_PAGE", failure, "job_ref", traceJobRef, "scope_revision", traceRevision, "scope", traceScope(scope)); throw failure; }
+            }
+            public boolean needsRefresh(ContentLanguageCache.Entry entry) {
+                // Offline legacy names remain usable; supplemental work observes
+                // the same real network policy as every other task request.
+                return networkAllowed(running) && (entry==null
+                    || entry.extra.version<ContentLanguageCache.Extra.VERSION || entry.extra.retryable);
             }
             public ContentLanguageCache.Result fetch(ContentLanguageCache.Item item, String tag, boolean force) throws Exception {
                 String resource = ContentLanguageTrace.ref("resource", item.resourceType + ":" + item.catalogId);

@@ -67,6 +67,14 @@ public final class ContentLanguageSourcePolicyTests {
         check(ContentLanguageSourcePolicy.requiresNetworkScan("selected:albums:123",""),"selected catalog inventory requires HTTP");
         String library="https://amp-api.music.apple.com/v1/me/library/songs?limit=100&include=catalog";
         check(library.equals(ContentLanguageSourcePolicy.rawReadUrl(library)),"authorized library read accepted");
+        check(ContentLanguageSourcePolicy.rawReadUrl("/v1/catalog/us/artists/1?l=zh-Hans&extend=artistBio").endsWith("extend=artistBio"),"biography extension restricted to exact artist resources");
+        for(String path:Arrays.asList("/v1/catalog/us/songs/1?extend=artistBio","/v1/catalog/us/albums/1?extend=artistBio",
+            "/v1/me/library/artists/i.one?extend=artistBio","/v1/catalog/us/artists/1?extend=artistBio,other",
+            "/v1/catalog/us/artists/1?extend=artistBio&%65xtend=artistBio","/v1/me/storefront?extend=artistBio",
+            "/v1/catalog/us/artists/1/tracks?extend=artistBio")){
+            invalid=false;try{ContentLanguageSourcePolicy.rawReadUrl(path);}catch(IllegalArgumentException expected){invalid=true;}
+            check(invalid,"biography extension cannot escape its approved resource");
+        }
         check(ContentLanguageSourcePolicy.rawReadUrl("/v1/catalog/jp/songs/123/syllable-lyrics?l%5Blyrics%5D=zh-Hans&l%5Bscript%5D=ja-Jpan&extend=ttmlLocalizations").contains("syllable-lyrics"),"independent lyric query allowlist");
         for(String path:Arrays.asList("http://amp-api.music.apple.com/v1/me/library/songs","https://amp-api.music.apple.com.evil.test/v1/me/library/songs","https://amp-api.music.apple.com:443/v1/me/library/songs","https://u@amp-api.music.apple.com/v1/me/library/songs","/v1/me/library/songs#fragment","/v1/me/library/songs?limit=1000","/v1/me/library/songs?l=ja","/v1/me/library/songs?include=catalog&%69nclude=artists","/v1/me/library/songs?offset=%252F","/v1/me/library/songs/i.x/play","/v1/catalog/us/songs/123/playback","/v1/me/storefront","/v1/catalog/us/songs/%31","/v1/me/library/../songs","/v1/catalog/us/songs/123?token=x")) {
             invalid=false;try{ContentLanguageSourcePolicy.rawReadUrl(path);}catch(IllegalArgumentException expected){invalid=true;}

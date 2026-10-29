@@ -89,6 +89,7 @@ final class ContentLanguageRenderHooks {
         try{installRecycler(loader);}catch(Throwable e){failure("recycler_contract",e);}
         try{installAttributes(loader);}catch(Throwable e){failure("attribute_contract",e);}
         ContentLanguageHeaderDisplayHooks.installVerified653(loader);
+        ContentLanguageBiographyDisplayHooks.installVerified653(loader);
         // These concrete descriptors were checked against actual 6.5.3 DEX.
         controller(loader,"com.apple.android.music.profiles.ArtistEpoxyController",Mode.PASSIVE,ENTITY,"boolean","java.util.Set");
         controller(loader,"com.apple.android.music.collection.mediaapi.controller.AlbumPageController",Mode.PASSIVE,"com.apple.android.music.mediaapi.models.Album","java.util.Set");
@@ -166,19 +167,20 @@ final class ContentLanguageRenderHooks {
                 else if(binding!=null||s.attributes.size()<MAX_ATTRIBUTES)s.attributes.put(key,new AttributeOwner(p.thisObject,proof));
             }
         });
-        for(String[] spec:new String[][]{{"getName","title"},{"getArtistName","artist"},{"getAlbumName","album"}}){
+        for(String[] spec:new String[][]{{"getName","title"},{"getArtistName","artist"},{"getAlbumName","album"},{"getArtistBio","biography"}}){
             Method getter=attrs.getMethod(spec[0]);final String field=spec[1];
             if(getter.getReturnType()!=String.class||Modifier.isStatic(getter.getModifiers()))throw new IllegalStateException("Unsupported attribute getter");
             XposedBridge.hookMethod(getter,new XC_MethodHook(){
                 @Override protected void afterHookedMethod(MethodHookParam p){
-                    if(p.hasThrowable()||!(p.getResult() instanceof String)||!isActive()||!ContentLanguageDisplayHooks.renderAttributeAccessAllowed())return;
+                    if(p.hasThrowable()||(!(p.getResult() instanceof String)&&!("biography".equals(field)&&p.getResult()==null))
+                            ||!isActive()||!ContentLanguageDisplayHooks.renderAttributeAccessAllowed())return;
                     Object valueOwner=scope.get().attributes.get(p.thisObject);if(!(valueOwner instanceof AttributeOwner))return;
                     AttributeOwner binding=(AttributeOwner)valueOwner;
                     String original=(String)p.getResult(),value=ContentLanguageDisplayHooks.projectRenderedAttribute(binding.owner,p.thisObject,binding.proof,field,original);
                     if(isActive()&&value!=null&&!value.equals(original))p.setResult(value);
                 }
             });
-        }installed+=4;
+        }installed+=5;
     }
     private static void installRecycler(ClassLoader loader)throws Exception{
         Class<?> recycler=type(loader,"androidx.recyclerview.widget.RecyclerView");
@@ -224,6 +226,7 @@ final class ContentLanguageRenderHooks {
         try{
             if(!profileReady||!ContentLanguageRuntime.isAuditedHost()||Looper.myLooper()!=Looper.getMainLooper())return;
             ContentLanguageHeaderDisplayHooks.refreshAttached();
+            ContentLanguageBiographyDisplayHooks.refreshAttached();
             List<View> visible=new ArrayList<>();
             synchronized(views){
                 for(int i=views.size()-1;i>=0;i--){View view=views.get(i).get();if(view==null)views.remove(i);

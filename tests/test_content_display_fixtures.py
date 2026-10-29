@@ -211,6 +211,10 @@ final class ContentLanguageRuntime {
         return out;
     }
     // END_RAW_GROUP_FIXTURE
+    static String lookupArtistBiography(String id,String source,String title,String artist,String album,String original) {
+        String[] names=lookupDisplayFields("artists",id,source,title,artist,album);
+        return !java.util.Objects.equals(names[0],title) && "<p>Official original</p>".equals(original) ? "<p>官方介绍</p>" : original;
+    }
     // Adapter-only stub. Real source-index/persistence/race checks run in Runtime fixtures.
     static String resolveLibraryCatalog(String type,String source,String title,String artist,String album) {
         aliasReads++;
@@ -458,6 +462,9 @@ public final class ContentLanguageDisplayFixtureTests {
             Object artistProof=ContentLanguageDisplayHooks.captureRenderedIdentity(artist,artist.attributes);int observed=ContentLanguageRuntime.visibleObservations;
             equal("target-artists-101:title",ContentLanguageDisplayHooks.projectRenderedAttribute(artist,artist.attributes,artistProof,"title",artist.title),"renderer can consume a uniquely authorized missing-catalog artist alias");
             equal(observed,ContentLanguageRuntime.visibleObservations,"trusted alias renderer path never schedules acquisition");
+            equal("<p>官方介绍</p>",ContentLanguageDisplayHooks.projectRenderedAttribute(artist,artist.attributes,artistProof,"biography","<p>Official original</p>"),"artist biography uses owned attributes and preserves markup");
+            equal("Manual bio",ContentLanguageDisplayHooks.projectRenderedAttribute(artist,artist.attributes,artistProof,"biography","Manual bio"),"name proof does not authorize arbitrary biography");
+            equal("<p>Official original</p>",ContentLanguageDisplayHooks.projectRenderedAttribute(album,album.attributes,proof,"biography","<p>Official original</p>"),"album cannot borrow artist biography projection");
             ContentLanguageRuntime.aliasAvailable=false;
             equal(artist.title,ContentLanguageDisplayHooks.projectRenderedAttribute(artist,artist.attributes,artistProof,"title",artist.title),"alias revocation invalidates renderer proof within the same display generation");
             ContentLanguageRuntime.aliasAvailable=true;

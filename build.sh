@@ -42,6 +42,8 @@ python3 tests/test_content_provider_capture.py
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageCache.java tests/ContentLanguageCacheTests.java tests/ContentLanguagePipelineTests.java
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageCacheTests
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguagePipelineTests
+javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageFieldResolver.java tests/ContentLanguageFieldResolverTests.java
+java -cp build/test-java cn.cxits.amenhancer.ContentLanguageFieldResolverTests
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsCache.java tests/ContentLanguageFailureIsolationTests.java
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageFailureIsolationTests
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageVisibleQueue.java tests/ContentLanguageVisibleQueueTests.java
@@ -61,6 +63,7 @@ python3 tests/test_content_request_fixtures.py
 python3 tests/test_content_display_fixtures.py
 python3 tests/test_content_render_fixtures.py
 python3 tests/test_content_header_fixtures.py
+python3 tests/test_content_biography_fixtures.py
 python3 tests/test_content_metadata_fixtures.py
 python3 tests/test_content_inventory_fixtures.py
 python3 tests/test_content_lyrics_fixtures.py

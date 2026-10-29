@@ -223,6 +223,7 @@ final class ContentLanguageSourcePolicy {
             allowed|=key.equals("include") && value.equals("catalog") && library;
             allowed|=key.equals("l") && !library && !tag(value).isEmpty();
             allowed|=lyrics && key.equals("extend") && value.equals("ttmlLocalizations");
+            allowed|=catalog && parts.length==5 && parts[3].equals("artists") && key.equals("extend") && value.equals("artistBio");
             allowed|=lyrics && (key.equals("l[lyrics]") || key.equals("l[script]")) && value.matches("[A-Za-z0-9,-]{1,200}");
             if(!allowed || storefront)throw new IllegalArgumentException("Read query refused");
         }
