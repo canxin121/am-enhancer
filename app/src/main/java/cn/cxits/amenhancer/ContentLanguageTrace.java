@@ -6,6 +6,7 @@ import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -14,12 +15,23 @@ final class ContentLanguageTrace {
     private static final Object lock = new Object();
     private static final long WINDOW = TimeUnit.SECONDS.toNanos(5);
     private static final int EVENT_LIMIT = 32, GLOBAL_LIMIT = 160, MAX_EVENTS = 96;
+    private static final String FAILURE_EVENT = "CONTENT_TRACE_FAILURE";
+    private static final int CRITICAL_LIMIT = 16, CRITICAL_QUEUE_LIMIT = 16;
+    // Failures retain their own wall-time budget even when a new policy/job
+    // reopens ordinary detail sampling. Neither lane promises lossless delivery.
+    private static final Counter criticalCounter = new Counter();
+    private static long criticalWindowStart = System.nanoTime();
     private static final byte[] key = new byte[32];
     private static final String session;
     private static final Map<String,Counter> counters = new LinkedHashMap<>();
     private static final Map<String,String> references = new LinkedHashMap<>(128,0.75f,true);
     private static final ArrayBlockingQueue<Record> output = new ArrayBlockingQueue<>(256);
+    private static final ArrayBlockingQueue<Record> criticalOutput = new ArrayBlockingQueue<>(CRITICAL_QUEUE_LIMIT);
+    // This single coalesced slot contains cumulative loss counts, never frames.
+    private static final AtomicReference<Record> criticalSummary = new AtomicReference<>();
+    private static final Semaphore available = new Semaphore(0);
     private static final AtomicLong delivered = new AtomicLong(), sinkFailures = new AtomicLong(), queueDropped = new AtomicLong(), pendingQueueDrops = new AtomicLong();
+    private static final AtomicLong criticalDelivered = new AtomicLong(), criticalSinkFailures = new AtomicLong(), criticalQueueDropped = new AtomicLong();
     private static final class Record { final String event, detail; Record(String event,String detail){this.event=event;this.detail=detail;} }
     private static final Set<String> tokens = set("stage","reason","state","action","scope","source","outcome","type","field","profile","method","cause","root_cause","owner","selection");
     private static final Set<String> numbers = set("revision","epoch","display_epoch","scope_revision","account_generation","duration_ms","count","total","loaded","conflicts","scanned","processed","verified","responses","gaps","bytes","quota","attempt","phase","page","offset","limit","http_status","l_count","query_count","changed_mask","baseline_mask","status_code","native_selections","translation_count","script_count","pronunciation_count");
@@ -42,14 +54,20 @@ final class ContentLanguageTrace {
     static void event(String name,String... fields){
         try{
             if(name==null||!name.matches("CONTENT_[A-Z0-9_]{1,48}"))return;
-            String detail;
+            String detail;boolean critical=FAILURE_EVENT.equals(name);
             synchronized(lock){
                 startTimer();long now=System.nanoTime();if(now-windowStart>=WINDOW)resetWindow(now);
-                Counter c=counters.get(name);
-                if(c==null){if(counters.size()>=MAX_EVENTS){suppressed++;return;}c=new Counter();counters.put(name,c);}
+                Counter c;
+                if(critical){
+                    if(now-criticalWindowStart>=WINDOW){criticalWindowStart=now;criticalCounter.window=0;}
+                    c=criticalCounter;
+                }else{
+                    c=counters.get(name);
+                    if(c==null){if(counters.size()>=MAX_EVENTS){suppressed++;return;}c=new Counter();counters.put(name,c);}
+                }
                 c.seen++;seen++;
-                if(c.window>=EVENT_LIMIT||windowEmitted>=GLOBAL_LIMIT){c.suppressed++;c.pending++;suppressed++;return;}
-                c.window++;c.emitted++;emitted++;windowEmitted++;
+                if(critical?c.window>=CRITICAL_LIMIT:c.window>=EVENT_LIMIT||windowEmitted>=GLOBAL_LIMIT){c.suppressed++;c.pending++;suppressed++;return;}
+                c.window++;c.emitted++;emitted++;if(!critical)windowEmitted++;
                 StringBuilder text=new StringBuilder(prefix());
                 for(int i=0;fields!=null&&i+1<fields.length&&i<48;i+=2){
                     String value=field(fields[i],fields[i+1]);
@@ -127,9 +145,13 @@ final class ContentLanguageTrace {
         return "unknown";
     }
     static String currentJobRef(){synchronized(lock){return job;}}
-    static String snapshot(){synchronized(lock){return prefix()+" seen="+seen+" accepted="+emitted+" delivered="+delivered.get()+" suppressed="+suppressed+" queue_dropped="+queueDropped.get()+" sink_failures="+sinkFailures.get()+" event_types="+counters.size();}}
+    static String snapshot(){synchronized(lock){return prefix()+" seen="+seen+" accepted="+emitted+" delivered="+delivered.get()+" suppressed="+suppressed+" queue_dropped="+queueDropped.get()+" sink_failures="+sinkFailures.get()+criticalCounts()+" queued="+output.size()+" critical_queued="+criticalOutput.size()+" event_types="+(counters.size()+(criticalCounter.seen==0?0:1));}}
+    /** Caller holds lock; these counters span policies/jobs for this process. */
+    private static String criticalCounts(){return " critical_seen="+criticalCounter.seen+" critical_accepted="+criticalCounter.emitted
+        +" critical_delivered="+criticalDelivered.get()+" critical_suppressed="+criticalCounter.suppressed
+        +" critical_queue_dropped="+criticalQueueDropped.get()+" critical_sink_failures="+criticalSinkFailures.get();}
     static void flush(){
-        ArrayList<String> summaries=new ArrayList<>();
+        ArrayList<String> summaries=new ArrayList<>();Record criticalLoss=null;
         synchronized(lock){
             StringBuilder drops=new StringBuilder();
             for(Map.Entry<String,Counter> e:counters.entrySet()){
@@ -141,20 +163,46 @@ final class ContentLanguageTrace {
             if(drops.length()!=0)summaries.add(prefix()+" suppressed_by_event="+drops);
             long lost=pendingQueueDrops.getAndSet(0);
             if(lost>0)summaries.add(prefix()+" queue_dropped="+lost+" sink_failures="+sinkFailures.get());
+            if(criticalCounter.suppressed!=0||criticalQueueDropped.get()!=0||criticalSinkFailures.get()!=0)
+                criticalLoss=new Record("CONTENT_TRACE_SUPPRESSED",prefix()+" counters=process_total"+criticalCounts());
+            criticalCounter.pending=0;
         }
         for(String detail:summaries)publish("CONTENT_TRACE_SUPPRESSED",detail);
+        // Repeated flushes replace this one bounded slot with newer cumulative
+        // counts. A full ordinary queue cannot consume the failure reserve or
+        // erase loss reporting. Sink/process failure may still lose records.
+        if(criticalLoss!=null&&criticalSummary.getAndSet(criticalLoss)==null)available.release();
     }
     private static void publish(String event,String detail){
-        if(!output.offer(new Record(event,detail))){queueDropped.incrementAndGet();pendingQueueDrops.incrementAndGet();}
+        boolean critical=FAILURE_EVENT.equals(event);
+        if((critical?criticalOutput:output).offer(new Record(event,detail)))available.release();
+        else{queueDropped.incrementAndGet();pendingQueueDrops.incrementAndGet();if(critical)criticalQueueDropped.incrementAndGet();}
     }
     private static void startTimer(){
         if(timerStarted)return;timerStarted=true;
         Thread writer=new Thread(()->{
-            long lastSummary=System.nanoTime();
+            long lastSummary=System.nanoTime();int urgentBurst=0;boolean ordinaryDue=false;
             while(true){
                 try{
-                    Record record=output.poll(10,TimeUnit.SECONDS);
-                    if(record!=null)try{HostRuntime.log(record.event,record.detail);delivered.incrementAndGet();}catch(Exception ignored){sinkFailures.incrementAndGet();}
+                    if(available.tryAcquire(10,TimeUnit.SECONDS)){
+                        Record record=null;
+                        // Prioritize failure frames while making bounded room for
+                        // their loss summary and ordinary diagnostics after a burst.
+                        if(urgentBurst>=4){
+                            record=criticalSummary.getAndSet(null);ordinaryDue=record!=null;
+                            if(record==null)record=output.poll();urgentBurst=0;
+                        }
+                        if(record==null&&ordinaryDue){record=output.poll();ordinaryDue=false;}
+                        if(record==null){
+                            record=criticalOutput.poll();
+                            if(record!=null)urgentBurst++;
+                            else{record=criticalSummary.getAndSet(null);if(record==null)record=output.poll();urgentBurst=0;}
+                        }
+                        if(record!=null)try{
+                            HostRuntime.log(record.event,record.detail);delivered.incrementAndGet();
+                            if(FAILURE_EVENT.equals(record.event))criticalDelivered.incrementAndGet();
+                        }catch(Exception ignored){sinkFailures.incrementAndGet();if(FAILURE_EVENT.equals(record.event))criticalSinkFailures.incrementAndGet();}
+                    }
                     long now=System.nanoTime();if(now-lastSummary>=TimeUnit.SECONDS.toNanos(10)){lastSummary=now;flush();}
                 }catch(InterruptedException stopped){Thread.currentThread().interrupt();return;}
                 catch(Exception ignored){sinkFailures.incrementAndGet();}

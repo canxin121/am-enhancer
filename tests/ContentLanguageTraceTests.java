@@ -22,7 +22,13 @@ public final class ContentLanguageTraceTests {
         ContentLanguageTrace.job("fixture-marker-"+name,1);ContentLanguageTrace.event(name,"stage","BARRIER");await(name);
     }
     public static void main(String[] args)throws Exception{
-        if(args.length!=0){System.out.println(ContentLanguageTrace.ref("resource","songs:fixture-catalog-101"));return;}
+        if(args.length!=0){
+            if(args[0].equals("ref")){System.out.println(ContentLanguageTrace.ref("resource","songs:fixture-catalog-101"));return;}
+            if(args[0].equals("critical-budget"))criticalBudget();
+            else if(args[0].equals("critical-queue"))criticalQueue();
+            else throw new AssertionError("Unknown isolated trace test");
+            System.out.println("CRITICAL_TRACE_CHECKS="+checks);return;
+        }
         String raw="PRIVATE_RESOURCE_5685129",secret="PRIVATE_COOKIE_TOKEN_895128",title="PRIVATE_TITLE_369013";
         String ref=ContentLanguageTrace.ref("resource",raw);
         check(ref.matches("[a-f0-9]{24}"),"opaque resource ref has bounded form");
@@ -88,7 +94,92 @@ public final class ContentLanguageTraceTests {
         check(HostRuntime.text().contains("queue_dropped="),"queue loss is observable");
         for(String thread:HostRuntime.threads())check(thread.equals("AMEnhancer-language-trace"),"only trace writer calls the real sink");
         check(ContentLanguageTrace.currentJobRef().matches("[a-f0-9]{24}"),"capturable job reference is already hashed");
+        isolated("critical-budget");isolated("critical-queue");
         System.out.println("Content-language trace: "+checks+" assertions passed; production logger, synthetic sink, no host validation");
+    }
+    private static void awaitText(String text)throws Exception{
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while(!HostRuntime.text().contains(text)&&System.nanoTime()<deadline)Thread.sleep(2);
+        check(HostRuntime.text().contains(text),"asynchronous sink receives detail "+text);
+    }
+    private static void awaitDrain()throws Exception{
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while((number(ContentLanguageTrace.snapshot(),"queued")!=0||number(ContentLanguageTrace.snapshot(),"critical_queued")!=0)
+                &&System.nanoTime()<deadline)Thread.sleep(2);
+        check(number(ContentLanguageTrace.snapshot(),"queued")==0&&number(ContentLanguageTrace.snapshot(),"critical_queued")==0,
+            "both bounded lanes drain after the sink recovers");
+    }
+    private static void isolated(String name)throws Exception{
+        Process child=new ProcessBuilder(System.getProperty("java.home")+File.separator+"bin"+File.separator+"java","-cp",
+            System.getProperty("java.class.path"),ContentLanguageTraceTests.class.getName(),name).redirectErrorStream(true).start();
+        boolean finished=child.waitFor(25,TimeUnit.SECONDS);
+        if(!finished)child.destroyForcibly();
+        check(finished,"isolated critical diagnostics test terminates: "+name);
+        BufferedReader input=new BufferedReader(new InputStreamReader(child.getInputStream(),"UTF-8"));StringBuilder output=new StringBuilder();String line;
+        while((line=input.readLine())!=null)output.append(line).append('\n');
+        check(child.exitValue()==0,"isolated critical diagnostics test passes: "+name+" "+output);
+        Matcher reported=Pattern.compile("CRITICAL_TRACE_CHECKS=([0-9]+)").matcher(output);
+        check(reported.find(),"isolated critical test reports its executed assertions");checks+=Integer.parseInt(reported.group(1));
+    }
+    private static void criticalBudget()throws Exception{
+        ContentLanguageTrace.job("critical-budget",1);
+        for(int type=0;type<6;type++)for(int i=0;i<40;i++)ContentLanguageTrace.event("CONTENT_NORMAL_BUDGET_"+type,"count",Integer.toString(i));
+        long accepted=number(ContentLanguageTrace.snapshot(),"accepted");
+        ContentLanguageTrace.event("CONTENT_NORMAL_BUDGET_EXHAUSTED","stage","MUST_BE_SUPPRESSED");
+        check(number(ContentLanguageTrace.snapshot(),"accepted")==accepted,"ordinary global budget is exhausted before the failure");
+        ContentLanguageTrace.failure("CRITICAL_BUDGET",new IllegalStateException("PRIVATE_BUDGET_DETAIL"));
+        awaitText("stage=CRITICAL_BUDGET");
+        check(HostRuntime.text().contains("at=cn.cxits.amenhancer.ContentLanguageTraceTests.criticalBudget:"),"failure stack survives the exhausted ordinary budget");
+        check(!HostRuntime.text().contains("PRIVATE_BUDGET_DETAIL"),"critical frame does not reveal throwable text");
+        for(int i=0;i<100;i++){
+            ContentLanguageTrace.job("critical-flood-"+i,i+2);
+            ContentLanguageTrace.policy(i+2,i+2,i+2,"zh-Hans");
+            ContentLanguageTrace.failure("CRITICAL_FLOOD",new IllegalStateException("PRIVATE_FLOOD_DETAIL"));
+        }
+        String snapshot=ContentLanguageTrace.snapshot();
+        check(number(snapshot,"critical_seen")==101,"critical seen counter includes suppressed attempts");
+        check(number(snapshot,"critical_accepted")==16,"failure flood has its own sixteen-frame time budget");
+        check(number(snapshot,"critical_suppressed")==85,"job and policy changes cannot reopen the failure time budget");
+        ContentLanguageTrace.flush();awaitDrain();marker("CONTENT_CRITICAL_BUDGET_DONE");awaitText("critical_suppressed=85");
+        check(HostRuntime.count("CONTENT_TRACE_FAILURE ")==16,"only the bounded accepted frames reach the sink");
+        for(String thread:HostRuntime.threads())check(thread.equals("AMEnhancer-language-trace"),"critical frames and summaries are written only by the asynchronous sink worker");
+    }
+    private static void criticalQueue()throws Exception{
+        HostRuntime.entered=new CountDownLatch(1);HostRuntime.block=new CountDownLatch(1);
+        ContentLanguageTrace.event("CONTENT_CRITICAL_SINK_BLOCK","stage","WRITER_ONLY");
+        check(HostRuntime.entered.await(5,TimeUnit.SECONDS),"critical test holds only the sink worker");
+        for(int i=0;i<400;i++){
+            if(i%20==0)ContentLanguageTrace.job("critical-backlog-"+i,i);
+            ContentLanguageTrace.event("CONTENT_NORMAL_BACKLOG","count",Integer.toString(i));
+        }
+        check(number(ContentLanguageTrace.snapshot(),"queue_dropped")>0,"ordinary queue is full before critical frames arrive");
+        ContentLanguageTrace.failure("CRITICAL_QUEUE_FIRST",new IllegalStateException("PRIVATE_QUEUE_DETAIL"));
+        for(int i=0;i<39;i++)ContentLanguageTrace.failure("CRITICAL_QUEUE_FLOOD",new IllegalStateException("PRIVATE_QUEUE_DETAIL"));
+        check(HostRuntime.size()==0,"critical producers return while the sink is still blocked");
+        check(number(ContentLanguageTrace.snapshot(),"critical_accepted")==16,"first blocked-window failure flood is bounded");
+        check(number(ContentLanguageTrace.snapshot(),"critical_queued")==16,"critical frames have reserved bounded capacity beside the full normal queue");
+        // Cross one real production window while holding the sink. This exercises
+        // actual queue overflow instead of a test-only reset of the limiter.
+        Thread.sleep(5100);
+        for(int i=0;i<100;i++)ContentLanguageTrace.failure("CRITICAL_QUEUE_SECOND_WINDOW",new IllegalStateException("PRIVATE_QUEUE_DETAIL"));
+        String snapshot=ContentLanguageTrace.snapshot();
+        check(number(snapshot,"critical_accepted")==32,"a later real window permits only another bounded batch");
+        check(number(snapshot,"critical_queue_dropped")==16,"critical queue overflow is counted instead of growing or blocking");
+        check(number(snapshot,"critical_queued")==16,"critical queue stays bounded through repeated failure floods");
+        ContentLanguageTrace.flush();
+        HostRuntime.block.countDown();HostRuntime.block=null;
+        awaitText("stage=CRITICAL_QUEUE_FIRST");awaitText("critical_queue_dropped=16");awaitDrain();marker("CONTENT_CRITICAL_QUEUE_DONE");
+        List<String> rows=HostRuntime.lines();int firstFailure=-1,firstBacklog=-1;
+        for(int i=0;i<rows.size();i++){
+            if(firstFailure<0&&rows.get(i).startsWith("CONTENT_TRACE_FAILURE "))firstFailure=i;
+            if(firstBacklog<0&&(rows.get(i).startsWith("CONTENT_NORMAL_BACKLOG ")||rows.get(i).startsWith("CONTENT_JOB_CONTEXT ")))firstBacklog=i;
+        }
+        check(firstFailure>0&&firstBacklog>firstFailure,"reserved failure frame reaches the sink ahead of the queued ordinary backlog");
+        check(HostRuntime.text().contains("at=cn.cxits.amenhancer.ContentLanguageTraceTests.criticalQueue:"),"backpressure preserves an accepted failure stack");
+        check(HostRuntime.count("CONTENT_TRACE_FAILURE ")==16,"only accepted non-dropped critical frames are delivered");
+        check(number(ContentLanguageTrace.snapshot(),"critical_suppressed")==108,"all over-budget failure attempts remain observable");
+        check(!HostRuntime.text().contains("PRIVATE_QUEUE_DETAIL"),"priority diagnostics retain privacy under backpressure");
+        for(String thread:HostRuntime.threads())check(thread.equals("AMEnhancer-language-trace"),"queue-pressure recovery never writes from callback threads");
     }
 }
 final class HostRuntime {

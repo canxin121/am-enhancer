@@ -79,6 +79,14 @@ public class XposedBridge{public static final Map<Method,XC_MethodHook> hooks=ne
 public static Object hookMethod(Member m,XC_MethodHook hook){if(hooks.put((Method)m,hook)!=null)throw new AssertionError("duplicate hook");return hook;}
 public static Object invokeOriginalMethod(Member m,Object owner,Object[] args)throws Throwable{Member previous=original.get();original.set(m);try{return ((Method)m).invoke(owner,args);}catch(InvocationTargetException e){throw e.getCause();}finally{if(previous==null)original.remove();else original.set(previous);}}
 public static Object invoke(Method m,Object owner,Object...args)throws Exception{XC_MethodHook h=hooks.get(m);XC_MethodHook.MethodHookParam p=new XC_MethodHook.MethodHookParam();p.thisObject=owner;p.args=args;
+// The host player owns its current PlaybackItem independently of whether a module
+// short-circuits loadLyrics. Model that lifetime before running the callback.
+// A temporary new Song() otherwise has only the module's intentional weak owner.
+if(owner instanceof com.apple.android.music.player.viewmodel.PlayerLyricsViewModel){
+ com.apple.android.music.player.viewmodel.PlayerLyricsViewModel vm=(com.apple.android.music.player.viewmodel.PlayerLyricsViewModel)owner;
+ if(m.getName().equals("loadLyrics")&&args.length==1)vm.fixtureCurrentPlaybackItem=(com.apple.android.music.model.PlaybackItem)args[0];
+ else if(m.getName().equals("onCleared"))vm.fixtureCurrentPlaybackItem=null;
+}
 try{if(h!=null)h.beforeHookedMethod(p);if(!p.early)try{p.result=invokeOriginalMethod(m,owner,p.args);}catch(Throwable e){p.failure=e;}if(h!=null)h.afterHookedMethod(p);if(p.failure!=null)throw p.failure;return p.result;}
 catch(Exception e){throw e;}catch(Error e){throw e;}catch(Throwable e){throw new RuntimeException(e);}}
 }
@@ -111,6 +119,7 @@ public long getPersistentId(){return persistent;}public long getQueueId(){return
 package com.apple.android.music.player.viewmodel;
 import com.apple.android.music.model.PlaybackItem;import com.apple.android.music.ttml.javanative.model.SongInfo.SongInfoPtr;
 public class PlayerLyricsViewModel{
+public volatile PlaybackItem fixtureCurrentPlaybackItem;
 public static class Live extends androidx.lifecycle.MutableLiveData{public Live(Object v){super(v);}}
 public final Live lyrics=new Live(null),translationAvailable=new Live(false),pronunciationAvailable=new Live(false),translationSelected=new Live(true),pronunciationSelected=new Live(true);
 public int originalLoads,mapped;public void loadLyrics(PlaybackItem p){try{java.lang.reflect.Method m=PlayerLyricsViewModel.class.getDeclaredMethod("loadLyrics",PlaybackItem.class);if(!de.robv.android.xposed.XposedBridge.isOriginal(m)){de.robv.android.xposed.XposedBridge.invoke(m,this,p);return;}}catch(Exception e){throw new RuntimeException(e);}originalLoads++;}
@@ -208,7 +217,8 @@ module = Path("app/src/main/java/cn/cxits/amenhancer")
 production = [module / (name + ".java") for name in (
     "ContentLanguagePolicy", "ContentLanguageCache", "ContentLanguageLyricsPolicy", "ContentLanguageLyricsCache",
     "ContentLanguageLyricsNative", "ContentLanguageLyricsHooks", "ContentLanguageLyricsStaticHooks")]
-sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java")]
+sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
 subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
 subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsTests", str(root / "disk")], check=True)
+subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsOwnershipTests", str(root / "ownership-disk")], check=True)
