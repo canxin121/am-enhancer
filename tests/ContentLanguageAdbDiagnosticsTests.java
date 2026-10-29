@@ -20,6 +20,9 @@ public final class ContentLanguageAdbDiagnosticsTests {
   check(ContentLanguageAdbDiagnostics.cleanDetail("resource=123456789 path=/v1/catalog/us/songs/123456789","CONTENT_X").equals("resource=redacted path=redacted"),"raw resource identity rejected");
   check(ContentLanguageAdbDiagnostics.cleanDetail("module=0.1.0 process=com.apple.android.music","SESSION_START").equals("module=0.1.0 process=com.apple.android.music"),"public version and host process readable");
   check(ContentLanguageAdbDiagnostics.cleanDetail("stage=FIRST stage=SECOND","CONTENT_X").equals("stage=FIRST"),"ambiguous duplicate field not merged");
+  check(ContentLanguageAdbDiagnostics.cleanDetail("cause_class=A8.b root_cause_class=p.Outer$Inner","CONTENT_TRACE_FAILURE").equals("cause_class=A8.b root_cause_class=p.Outer$Inner"),"bounded original JVM class names retained");
+  check(ContentLanguageAdbDiagnostics.cleanDetail("cause_class=bad/name root_cause_class=BearerFixture","CONTENT_TRACE_FAILURE").equals("cause_class=redacted root_cause_class=redacted"),"invalid and credential-shaped names rejected");
+  check(ContentLanguageAdbDiagnostics.cleanDetail("cause_class="+String.join(".",Collections.nCopies(17,"p")),"CONTENT_TRACE_FAILURE").equals("cause_class=redacted"),"class segment bound");
   ContentLanguageAdbDiagnostics.Window window=new ContentLanguageAdbDiagnostics.Window();
   for(int i=0;i<10000;i++)window.add("record-"+i);
   check(window.rows.size()==ContentLanguageAdbDiagnostics.MAX_RECORDS,"bounded history line count");

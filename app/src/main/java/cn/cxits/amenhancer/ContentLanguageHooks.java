@@ -14,6 +14,7 @@ final class ContentLanguageHooks {
         ContentLanguageRuntime.onConfig(state);
     }
     static void install(ClassLoader loader){
+        ContentLanguageTrace.bindInjectedBuild(BuildStamp.ID,BuildStamp.COMMIT);
         try{ContentLanguageRequestHooks.install(loader);}catch(Throwable error){report("CONTENT_REQUEST_HOOK_UNAVAILABLE",error);}
         try{ContentLanguageLyricsHooks.install(loader);}catch(Throwable error){report("CONTENT_LYRICS_HOOK_UNAVAILABLE",error);}
         try{ContentLanguageRuntime.install(loader);}catch(Throwable error){report("CONTENT_DISPLAY_HOOK_UNAVAILABLE",error);}

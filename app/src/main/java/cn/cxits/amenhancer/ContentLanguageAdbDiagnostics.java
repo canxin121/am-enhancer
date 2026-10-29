@@ -15,6 +15,16 @@ final class ContentLanguageAdbDiagnostics {
     private static final Set<String> IDENTITY=set("CONFIG_REFRESH_FAILED HOOK_LOADED HOST_EVENTS_DROPPED RUNTIME_BOUND RUNTIME_MISMATCH RUNTIME_RELOAD_REQUIRED SESSION_START");
     private static final Set<String> BUILDS=set("build commit installed");
 
+    private static boolean className(String value){
+        if(value.length()>160||!value.matches("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*){0,15}"))return false;
+        String lower=value.toLowerCase(Locale.ROOT);
+        for(String part:lower.split("\\.")){
+            if(part.startsWith("ghp_")||part.startsWith("gho_")||part.startsWith("ghu_")||part.startsWith("ghs_")
+                    ||part.startsWith("ghr_")||part.startsWith("github_pat_")||part.startsWith("eyj")
+                    ||part.startsWith("bearer")||part.startsWith("akia")||part.startsWith("asia"))return false;
+        }
+        return true;
+    }
     static boolean allowedCaller(int caller,int owner){return caller==0||caller==2000||caller==owner;}
     static boolean allowedEvent(String event){return event!=null&&(event.matches("CONTENT_[A-Z0-9_]{1,48}")||IDENTITY.contains(event));}
     static String cleanDetail(String raw,String event){
@@ -29,6 +39,7 @@ final class ContentLanguageAdbDiagnostics {
             else if(NUMBERS.contains(key))try{Long.parseLong(value);valid=value.matches("-?[0-9]{1,20}");}catch(NumberFormatException ignored){}
             else if(FLAGS.contains(key))valid=value.equals("true")||value.equals("false");
             else if(LANGUAGES.contains(key))valid=value.length()<=400&&value.matches("[A-Za-z]{2,12}(?:-[A-Za-z0-9]{1,8}){0,5}(?:,[A-Za-z]{2,12}(?:-[A-Za-z0-9]{1,8}){0,5}){0,7}");
+            else if(key.equals("cause_class")||key.equals("root_cause_class"))valid=className(value);
             else if(TOKENS.contains(key))valid=value.matches("[A-Za-z0-9_.-]{1,96}");
             else if(key.equals("session"))valid=value.matches("[a-f0-9]{16,64}");
             else if(key.equals("at"))valid=value.length()<=600&&value.matches("[A-Za-z0-9_.$:<>-]+");

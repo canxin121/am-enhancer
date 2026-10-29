@@ -7,6 +7,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -41,6 +42,14 @@ final class ContentLanguageTrace {
     private static long revision=-1,epoch,displayEpoch,windowStart=System.nanoTime(),seen,emitted,suppressed;
     private static int windowEmitted;
     private static String selectedLanguage="original",job="none";
+    private static String injectedBuild="unknown",injectedCommit="unknown";
+    private static final Pattern credentialShape=Pattern.compile(
+        "(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}|"
+        +"eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+|"
+        +"sk-(?:proj-)?[A-Za-z0-9_-]{16,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{12,}|"
+        +"xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{25,}|"
+        +"(?:AKIA|ASIA)[A-Z0-9]{16}|MII[A-Za-z0-9+/=]{40,}|"
+        +"-{3,}BEGIN|(?:^|[^A-Za-z])Bearer(?:$|[._:-]))",Pattern.CASE_INSENSITIVE);
     private static boolean timerStarted;
     static {
         SecureRandom random=new SecureRandom();random.nextBytes(key);
@@ -49,6 +58,15 @@ final class ContentLanguageTrace {
     private ContentLanguageTrace() {}
     private static Set<String> set(String... values){return Collections.unmodifiableSet(new HashSet<>(Arrays.asList(values)));}
     private static final class Counter {long seen,emitted,suppressed,pending;int window;}
+
+    /** Called once by this injected DEX's install boundary, never from installed assets/provider state. */
+    static void bindInjectedBuild(String build,String commit){
+        synchronized(lock){
+            if(!injectedBuild.equals("unknown"))return;
+            if(build==null||commit==null||!build.matches("[a-f0-9]{64}")||!commit.matches("[a-f0-9]{40}"))return;
+            injectedBuild=build;injectedCommit=commit;
+        }
+    }
 
     /** Unknown fields are discarded. Invalid values become fixed markers. */
     static void event(String name,String... fields){
@@ -85,7 +103,8 @@ final class ContentLanguageTrace {
         try {
         Throwable root=error;
         for(int i=0;i<5&&root!=null&&root.getCause()!=null&&root.getCause()!=root;i++)root=root.getCause();
-        ArrayList<String> values=new ArrayList<>(Arrays.asList("stage",stage,"cause",error==null?"Unknown":error.getClass().getSimpleName(),"root_cause",root==null?"Unknown":root.getClass().getSimpleName()));
+        ArrayList<String> values=new ArrayList<>(Arrays.asList("stage",stage,"cause",error==null?"Unknown":error.getClass().getSimpleName(),"root_cause",root==null?"Unknown":root.getClass().getSimpleName(),
+            "cause_class",error==null?"unknown":error.getClass().getName(),"root_cause_class",root==null?"unknown":root.getClass().getName()));
         if(root!=null){
             StringBuilder at=new StringBuilder();StackTraceElement[] frames=root.getStackTrace();
             for(int i=0;i<Math.min(frames.length,4);i++){if(i!=0)at.append('>');at.append(frames[i].getClassName()).append('.').append(frames[i].getMethodName()).append(':').append(frames[i].getLineNumber());}
@@ -211,10 +230,13 @@ final class ContentLanguageTrace {
         writer.setDaemon(true);writer.start();
     }
     private static void resetWindow(long now){windowStart=now;windowEmitted=0;for(Counter c:counters.values())c.window=0;}
-    private static String prefix(){return "session="+session+" revision="+revision+" policy_epoch="+epoch+" display_epoch="+displayEpoch+" job="+job+" selected_language="+selectedLanguage;}
+    private static String prefix(){return "session="+session+" build="+injectedBuild+" commit="+injectedCommit+" revision="+revision+" policy_epoch="+epoch+" display_epoch="+displayEpoch+" job="+job+" selected_language="+selectedLanguage;}
     private static String field(String name,String value){
         if(name==null)return null;String text=value==null?"":value;
         if(text.length()>600)return "redacted";
+        if(name.equals("cause_class")||name.equals("root_cause_class"))
+            return text.length()<=160&&text.matches("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*){0,15}")
+                &&!credentialShape.matcher(text).find()?text:"redacted";
         if(numbers.contains(name))return text.matches("-?[0-9]{1,20}")?text:"invalid";
         if(flags.contains(name))return text.equals("true")||text.equals("false")?text:"invalid";
         if(tokens.contains(name))return text.matches("[A-Za-z0-9_.-]{1,96}")?text:"redacted";

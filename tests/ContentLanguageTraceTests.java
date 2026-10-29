@@ -8,6 +8,9 @@ import java.util.regex.*;
 /** Uses the production trace implementation; no Android, Apple, LSPosed or network. */
 public final class ContentLanguageTraceTests {
     private static int checks;
+    private static final String FIXTURE_BUILD=String.join("",Collections.nCopies(64,"a"));
+    private static final String FIXTURE_COMMIT=String.join("",Collections.nCopies(40,"b"));
+    private static final class NestedFailure extends RuntimeException {NestedFailure(String message){super(message);}}
     private static void check(boolean value,String message){checks++;if(!value)throw new AssertionError(message);}
     private static void await(String event)throws Exception{
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
@@ -29,6 +32,13 @@ public final class ContentLanguageTraceTests {
             else throw new AssertionError("Unknown isolated trace test");
             System.out.println("CRITICAL_TRACE_CHECKS="+checks);return;
         }
+        check(ContentLanguageTrace.snapshot().contains(" build=unknown commit=unknown "),"unbound trace cannot claim an injected build");
+        ContentLanguageTrace.bindInjectedBuild("invalid",FIXTURE_COMMIT);
+        ContentLanguageTrace.bindInjectedBuild(FIXTURE_BUILD,"invalid");
+        check(ContentLanguageTrace.snapshot().contains(" build=unknown commit=unknown "),"partial or malformed build binding stays unknown");
+        ContentLanguageTrace.bindInjectedBuild(FIXTURE_BUILD,FIXTURE_COMMIT);
+        ContentLanguageTrace.bindInjectedBuild(String.join("",Collections.nCopies(64,"c")),String.join("",Collections.nCopies(40,"d")));
+        check(ContentLanguageTrace.snapshot().contains(" build="+FIXTURE_BUILD+" commit="+FIXTURE_COMMIT+" "),"first valid injected build binding is immutable");
         String raw="PRIVATE_RESOURCE_5685129",secret="PRIVATE_COOKIE_TOKEN_895128",title="PRIVATE_TITLE_369013";
         String ref=ContentLanguageTrace.ref("resource",raw);
         check(ref.matches("[a-f0-9]{24}"),"opaque resource ref has bounded form");
@@ -52,13 +62,33 @@ public final class ContentLanguageTraceTests {
         ContentLanguageTrace.policy(7,8,9,"zh-Hans");
         ContentLanguageTrace.event("CONTENT_TRACE_PRIVACY","resource",ref,"path",ContentLanguageTrace.path(url),"language","zh-Hans","title",title,"cookie",secret,"account",secret,"lyrics",title,"request",raw,"stage","https://private/"+secret,"count",secret,"actual_language","");
         ContentLanguageTrace.failure("FIXTURE_FAILURE",new RuntimeException(secret,new IllegalArgumentException("https://private/"+secret)));
+        ContentLanguageTrace.failure("FIXTURE_NESTED",new NestedFailure(secret));
+        ContentLanguageTrace.event("CONTENT_STAMP_OVERRIDE","build",String.join("",Collections.nCopies(64,"f")),"commit",String.join("",Collections.nCopies(40,"e")));
         marker("CONTENT_PRIVACY_DONE");
         String logs=HostRuntime.text();
         check(!logs.contains(raw)&&!logs.contains(secret)&&!logs.contains(title),"IDs, titles, credentials and throwable messages never reach sink");
         check(logs.contains("actual_language=unknown"),"missing response-language evidence remains unknown");
         check(logs.contains("root_cause=IllegalArgumentException"),"cause class retained without its message");
+        check(logs.contains("cause_class=java.lang.RuntimeException")&&logs.contains("root_cause_class=java.lang.IllegalArgumentException"),"full exception owner and root types survive without message");
+        check(logs.contains("cause_class=cn.cxits.amenhancer.ContentLanguageTraceTests$NestedFailure"),"nested class keeps its bounded JVM owner name");
+        for(String line:HostRuntime.lines()){
+            check(line.contains(" build="+FIXTURE_BUILD+" commit="+FIXTURE_COMMIT+" "),"each event is attributed to the explicit injected DEX binding");
+            check(line.indexOf(" build=")==line.lastIndexOf(" build=")&&line.indexOf(" commit=")==line.lastIndexOf(" commit="),"event fields cannot replace the injected build prefix");
+        }
         check(logs.contains("/v1/catalog/{storefront}/songs/{resource}/syllable-lyrics"),"approved route template survives");
         check(logs.contains("stage=redacted")&&logs.contains("request=redacted")&&logs.contains("count=invalid"),"invalid typed values are explicit redactions");
+
+        String[] invalidClasses={"[Ljava.lang.Exception;","java/lang/Exception","java.lang.Exception:message","class with spaces",
+            String.join(".",Collections.nCopies(17,"x")),String.join("",Collections.nCopies(161,"x")),
+            "p.ghp_"+String.join("",Collections.nCopies(24,"a")),"p.github_pat_"+String.join("",Collections.nCopies(32,"a")),
+            "eyJheader.payload.signature","p.AKIAABCDEFGHIJKLMNOP"};
+        for(int i=0;i<invalidClasses.length;i++)ContentLanguageTrace.event("CONTENT_CLASS_REDACTION","count",Integer.toString(i),"cause_class",invalidClasses[i],"root_cause_class",invalidClasses[i]);
+        ContentLanguageTrace.event("CONTENT_CLASS_VALID","cause_class","A8.b","root_cause_class","example.Outer$1");
+        marker("CONTENT_CLASS_DONE");
+        check(HostRuntime.count("CONTENT_CLASS_REDACTION ")==invalidClasses.length,"all rejected-class cases were actually emitted");
+        for(String line:HostRuntime.lines())if(line.startsWith("CONTENT_CLASS_REDACTION "))
+            check(line.contains("cause_class=redacted")&&line.contains("root_cause_class=redacted"),"class fields reject descriptors, messages, overlong/deep values and credential forms");
+        check(HostRuntime.text().contains("cause_class=A8.b root_cause_class=example.Outer$1"),"short obfuscated and anonymous nested class names remain diagnosable");
 
         String giant=String.join("",Collections.nCopies(30000,"x"));
         ContentLanguageTrace.event("CONTENT_TRACE_BOUNDED","stage",giant,"language",giant,"path",giant,"at",giant);
