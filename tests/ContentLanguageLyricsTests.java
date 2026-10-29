@@ -287,6 +287,30 @@ public final class ContentLanguageLyricsTests {
         check(fragment.i0.d&&fragment.i0.e,"fragment adapter rebound for selected material");equal(View.VISIBLE,fragment.g0.j0.visibility,"native translation control availability restored");
         check(fragment.a.a0&&fragment.a.b0,"host menu receives true parser availability");check(fragment.i0.a.notifications>0,"adapter gets explicit rebind request");
         check(Boolean.TRUE.equals(XposedBridge.invoke(PlayerLyricsViewFragment.class.getMethod("G2",SongInfo.SongInfoPtr.class),fragment,ptr)),"display predicate uses verified selected material");
+        // A private timeline failure occurs after LiveData has accepted ownership.
+        PlayerLyricsViewModel timelineFailureVm=new PlayerLyricsViewModel();Song timelineFailureItem=new Song();
+        timelineFailureVm.fixtureMapFailure=new IllegalStateException("synthetic timeline failure");
+        XposedBridge.invoke(load,timelineFailureVm,timelineFailureItem);drainUntil(()->timelineFailureVm.originalLoads>0);
+        SongInfo.SongInfoPtr retainedTimeline=(SongInfo.SongInfoPtr)((kotlin.Pair<?,?>)timelineFailureVm.lyrics.value).getFirst();
+        check(!retainedTimeline.dead,"timeline exception cannot free the pointer already delivered to the host");
+        equal(0,timelineFailureVm.mapped,"failed timeline is not reported as bound");
+        equal("IllegalStateException",ContentLanguageLyricsHooks.status().getString("failure",""),"private invocation records the actual unwrapped failure");
+        XposedBridge.invoke(PlayerLyricsViewModel.class.getMethod("onCleared"),timelineFailureVm);
+
+        PlayerLyricsViewModel observerFailureVm=new PlayerLyricsViewModel();Song observerFailureItem=new Song();
+        observerFailureVm.lyrics.listener=value->{throw new IllegalStateException("synthetic observer failure");};
+        XposedBridge.invoke(load,observerFailureVm,observerFailureItem);drainUntil(()->observerFailureVm.originalLoads>0);
+        SongInfo.SongInfoPtr retainedObserver=(SongInfo.SongInfoPtr)((kotlin.Pair<?,?>)observerFailureVm.lyrics.value).getFirst();
+        check(!retainedObserver.dead,"observer exception after setValue retains host pointer ownership");
+        equal(0,observerFailureVm.mapped,"failed observer publication cannot claim timeline completion");
+        XposedBridge.invoke(PlayerLyricsViewModel.class.getMethod("onCleared"),observerFailureVm);
+
+        Method invokeTimeline=ContentLanguageLyricsHooks.class.getDeclaredMethod("invokeTimeline",Object.class,Object.class);invokeTimeline.setAccessible(true);
+        PlayerLyricsViewModel fatalVm=new PlayerLyricsViewModel();StackOverflowError fatal=new StackOverflowError("synthetic fatal");
+        fatalVm.fixtureMapError=fatal;
+        try{invokeTimeline.invoke(null,fatalVm,ptr);throw new AssertionError("fatal timeline failure swallowed");}
+        catch(InvocationTargetException expected){check(expected.getCause()==fatal,"fatal timeline failure escapes without fallback conversion");}
+        fails(InvocationTargetException.class,()->invokeTimeline.invoke(null,new Object(),ptr),"timeline invocation refuses an unrelated owner");
         com.apple.android.music.lyrics.StaticLyricsFragment staticPage=new com.apple.android.music.lyrics.StaticLyricsFragment(vm,song);staticPage.other=new PlayerLyricsViewModel();
         Method staticUpdate=com.apple.android.music.lyrics.StaticLyricsFragment.class.getDeclaredMethod("w1",com.apple.android.music.lyrics.StaticLyricsFragment.class,SongInfo.SongInfoPtr.class);
         Method staticBind=com.apple.android.music.lyrics.a.class.getDeclaredMethod("p",androidx.recyclerview.widget.RecyclerView.D.class,int.class);
@@ -305,7 +329,8 @@ public final class ContentLanguageLyricsTests {
         equal(0,com.apple.android.music.utils.AppSharedPreferences.writes,"read projections never write Apple preferences");
         com.apple.android.music.utils.AppSharedPreferences.setLyricsTranslationSelected(false);Handler.drain();
         check(!textAdapter.e.toString().contains("translated first"),"host hide control refreshes untimed body");
-        Method setValue=androidx.lifecycle.MutableLiveData.class.getMethod("setValue",Object.class),buildMap=PlayerLyricsViewModel.class.getMethod("buildTimeRangeToLyricsMap",SongInfo.SongInfoPtr.class);
+        Method setValue=androidx.lifecycle.MutableLiveData.class.getMethod("setValue",Object.class),buildMap=PlayerLyricsViewModel.class.getDeclaredMethod("buildTimeRangeToLyricsMap",SongInfo.SongInfoPtr.class);
+        check(java.lang.reflect.Modifier.isPrivate(buildMap.getModifiers()),"timeline fixture retains audited private ABI");buildMap.setAccessible(true);
         SongInfo.SongInfoNative lateSong=new SongInfo.SongInfoNative(RAW);lateSong.setAdamId(123);lateSong.setQueueId(7);SongInfo.SongInfoPtr late=new SongInfo.SongInfoPtr(lateSong);
         Object accepted=vm.lyrics.value;int acceptedMap=vm.mapped;
         XposedBridge.invoke(setValue,vm.lyrics,new kotlin.Pair<>(late,null));equal(accepted,vm.lyrics.value,"late same-song host result cannot replace rebuilt document");

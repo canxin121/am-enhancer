@@ -36,7 +36,7 @@ final class ContentLanguageLyricsHooks {
     private static final List<Owner> owners=new ArrayList<>();
     private static final List<Projection> pointers=new ArrayList<>();
     private static final ThreadLocal<Publication> publishing=new ThreadLocal<>();
-    private static volatile Method loadMethod;
+    private static volatile Method loadMethod,timelineMethod;
     private static boolean installed;
     private ContentLanguageLyricsHooks(){}
     static boolean enabled(){return selection.active();}
@@ -94,6 +94,12 @@ final class ContentLanguageLyricsHooks {
             Class<?> ptr=Class.forName(ContentLanguageLyricsNative.POINTER,false,classLoader);
             Method load=vm.getDeclaredMethod("loadLyrics",item);loadMethod=load;
             vm.getDeclaredMethod("getLyricsResult");Method buildMap=vm.getDeclaredMethod("buildTimeRangeToLyricsMap",ptr);
+            if(buildMap.getDeclaringClass()!=vm || Modifier.isStatic(buildMap.getModifiers()) || buildMap.getReturnType()!=void.class
+                    || buildMap.getParameterTypes().length!=1 || buildMap.getParameterTypes()[0]!=ptr)
+                throw new NoSuchMethodException("Lyric timeline ABI");
+            // DEX marks this exact host member PRIVATE FINAL in both audited versions.
+            // Do not widen the generic native reflection helper or unrelated members.
+            buildMap.setAccessible(true);timelineMethod=buildMap;
             XposedBridge.hookMethod(load,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){beforeLoad(p,load);}});
             Method resultValue=Class.forName("androidx.lifecycle.MutableLiveData",false,classLoader).getDeclaredMethod("setValue",Object.class);
             XposedBridge.hookMethod(resultValue,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){guardResult(p);}});
@@ -111,7 +117,7 @@ final class ContentLanguageLyricsHooks {
             XposedBridge.hookMethod(showPronunciation,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam p){projectVisible(p,false);}});
             ContentLanguageLyricsStaticHooks.install(classLoader);
             HostRuntime.log("CONTENT_LYRICS_HOOK_INSTALLED","native_parser=true per_fragment=true runtime_hits_required=true");
-        }catch(Throwable e){fatal(e);nativeApi=null;state="UNSUPPORTED_LYRICS_ABI";lastFailure=e.getClass().getSimpleName();HostRuntime.log("CONTENT_LYRICS_HOOK_UNAVAILABLE",lastFailure);}
+        }catch(Throwable e){fatal(e);nativeApi=null;timelineMethod=null;state="UNSUPPORTED_LYRICS_ABI";lastFailure=e.getClass().getSimpleName();HostRuntime.log("CONTENT_LYRICS_HOOK_UNAVAILABLE",lastFailure);}
     }
     static Bundle status(){
         Bundle b=new Bundle();b.putString("state",state);b.putString("failure",lastFailure);b.putBoolean("enabled",enabled());
@@ -364,10 +370,25 @@ final class ContentLanguageLyricsHooks {
             check(guard);
             if(ContentLanguageLyricsNative.call(live,"getValue")!=pair)return;
             phase="LYRICS_PUBLISH_TIMELINE";
-            ContentLanguageLyricsNative.call(vm,"buildTimeRangeToLyricsMap",new Class<?>[]{pointer.getClass()},pointer);
+            invokeTimeline(vm,pointer);
             loadTrace("TIMELINE_BIND",owner,"BOUND");
         }catch(Exception failure){recordFailure(phase,failure);fallback(owner,guard,original);}
         finally{if(!transferred)synchronized(ContentLanguageLyricsHooks.class){pointers.removeIf(p->p.pointer.get()==parsed.pointer);}}
+    }
+    private static void invokeTimeline(Object vm,Object pointer)throws Exception {
+        Method method=timelineMethod;
+        if(method==null || vm==null || pointer==null || !method.getDeclaringClass().isInstance(vm)
+                || method.getReturnType()!=void.class || Modifier.isStatic(method.getModifiers())
+                || method.getParameterTypes().length!=1 || !method.getParameterTypes()[0].isInstance(pointer))
+            throw new IllegalStateException("Lyric timeline member unavailable");
+        try{method.invoke(vm,pointer);}
+        catch(InvocationTargetException wrapped){
+            Throwable cause=wrapped.getCause();fatal(cause);
+            if(cause instanceof LinkageError)throw new IllegalStateException("Lyric timeline implementation unavailable",cause);
+            if(cause instanceof Error)throw (Error)cause;
+            if(cause instanceof Exception)throw (Exception)cause;
+            throw wrapped;
+        }
     }
     private static void fallback(Owner owner,ContentLanguageLyricsCache.Guard guard,Method original){
         new Handler(Looper.getMainLooper()).post(()->{

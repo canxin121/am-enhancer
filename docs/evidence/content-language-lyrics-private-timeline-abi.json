@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "topic": "private lyric timeline publication member",
+  "evidenceKind": "DEX Methods metadata and offline production-callback regression",
+  "hostClass": "com.apple.android.music.player.viewmodel.PlayerLyricsViewModel",
+  "method": "buildTimeRangeToLyricsMap",
+  "descriptor": "(Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)V",
+  "versions": [
+    {
+      "version": "6.5.2",
+      "apkSha256": "a05a36a5678015fd49d8c73aed2087e7a2f8f3232376733a2cf2f82623895736",
+      "dex": "classes2.dex",
+      "accessFlags": "0x0012",
+      "access": [
+        "PRIVATE",
+        "FINAL"
+      ],
+      "verification": "Independent root-agent dexdump Methods inspection"
+    },
+    {
+      "version": "6.5.3",
+      "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+      "dex": "classes2.dex",
+      "accessFlags": "0x0012",
+      "access": [
+        "PRIVATE",
+        "FINAL"
+      ],
+      "codeItemOffset": "0x52187c",
+      "instructionOffset": "0x52188c",
+      "instructionCodeUnits": 80,
+      "verification": "Local actual-device base APK dexdump Methods inspection",
+      "instructionBytesSha256": "8ca303834a95405da5c4d5b600a5a7657af87b2b36a1eb6ef172b046f514cb29"
+    }
+  ],
+  "relatedFacts": [
+    {
+      "method": "getLyricsResult",
+      "descriptor": "()Landroidx/lifecycle/G;",
+      "accessFlags": "0x0011",
+      "returnsField": "mLyricsResult:Landroidx/lifecycle/MutableLiveData;"
+    },
+    {
+      "method": "loadLyrics",
+      "descriptor": "(Lcom/apple/android/music/model/PlaybackItem;)V",
+      "accessFlags": "0x0011"
+    },
+    {
+      "method": "access$buildTimeRangeToLyricsMap",
+      "descriptor": "(Lcom/apple/android/music/player/viewmodel/PlayerLyricsViewModel;Lcom/apple/android/music/ttml/javanative/model/SongInfo$SongInfoPtr;)V",
+      "purpose": "Host coroutine delegates to the private timeline member"
+    },
+    {
+      "consumer": "PlayerLyricsViewFragment$14.onChanged(kotlin.Pair)",
+      "first": "SongInfo$SongInfoPtr",
+      "second": "java.lang.Exception; null is accepted",
+      "source": "6.5.3 classes2.dex method metadata/instructions"
+    }
+  ],
+  "implementationBoundary": "Only the exact declared timeline Method is made accessible and cached; the generic native call helper remains public-method-only.",
+  "regression": {
+    "negativeRuns": 2,
+    "negative": "Public-only lookup with the private fixture reports NoSuchMethodException at LYRICS_PUBLISH_TIMELINE; timeline remains unbound and fallback runs.",
+    "positiveAssertions": 258,
+    "controlledOverlapRuns": 1,
+    "ownershipAssertions": 11,
+    "syntheticOnly": true
+  },
+  "limitations": [
+    "JADX-rendered public visibility is not proof of the actual DEX access flags.",
+    "This evidence identifies an offline reproducible mismatch; it does not attribute the earlier device event without its full cause/stage.",
+    "No Apple implementation, lyric text, account values, APK or runtime user log is included."
+  ],
+  "realHostFixValidated": false
+}
