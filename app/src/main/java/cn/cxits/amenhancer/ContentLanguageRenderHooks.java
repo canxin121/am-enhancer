@@ -42,7 +42,7 @@ final class ContentLanguageRenderHooks {
     private static int installed;
     private static boolean attempted, profileResolved;
     private static volatile boolean profileReady;
-    private enum Mode { REQUEST, PASSIVE, REBIND }
+    private enum Mode { REQUEST, PASSIVE, REBIND, PAGED }
     private static final class Scope {
         int depth=1;
         final long generation=ContentLanguageRuntime.projectionGeneration();
@@ -101,6 +101,7 @@ final class ContentLanguageRenderHooks {
             "com.apple.android.music.mediaapi.models.internals.SearchResultsResponse$SearchSectionResultResponse","com.apple.android.music.common.D0");
         controller(loader,"com.apple.android.music.search2.RecentlySearchedEpoxyController",Mode.REQUEST);
         controller(loader,"com.apple.android.music.search2.SearchLandingEpoxyController",Mode.REBIND,"java.util.ArrayList","java.util.Map");
+        pagedController(loader,"com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController");
         // Actual DEX names are I(c), not JADX's merged/renamed h(c).
         binder(loader,"y9.f","I","y9.c");binder(loader,"y9.l","I","y9.c");
         ContentLanguageTrace.event("CONTENT_RENDER_CONTRACT","stage","installed","count",Integer.toString(installed),"visual_verified","false");
@@ -128,6 +129,26 @@ final class ContentLanguageRenderHooks {
             }
             hookScope(build,new Profile(owner.getSimpleName(),mode,adapter,refresh,pending));installed++;
         }catch(Throwable e){failure("controller_contract",e);}
+    }
+    /** Top Songs uses an independently cached per-item factory. The host's
+     * public forced-build API invalidates that cache on its own handler; an
+     * ordinary requestModelBuild would keep the frozen subtitle unchanged. */
+    private static void pagedController(ClassLoader loader,String name){
+        try{
+            Class<?> owner=type(loader,name),base=type(loader,"com.airbnb.epoxy.paging.PagedListEpoxyController");
+            if(!base.isAssignableFrom(owner))throw new IllegalStateException("Unexpected paged controller ancestry");
+            Method build=owner.getDeclaredMethod("buildItemModel",int.class,type(loader,ENTITY));
+            if(!build.getReturnType().getName().equals("com.airbnb.epoxy.w")||Modifier.isStatic(build.getModifiers())
+                    ||Modifier.isAbstract(build.getModifiers()))throw new IllegalStateException("Unsupported paged item contract");
+            Method adapter=owner.getMethod("getAdapter"),pending=owner.getMethod("hasPendingModelBuild");
+            Method refresh=owner.getMethod("requestForcedModelBuild");
+            if(!adapter.getReturnType().getName().equals("com.airbnb.epoxy.s")||Modifier.isStatic(adapter.getModifiers())
+                    ||pending.getReturnType()!=boolean.class||Modifier.isStatic(pending.getModifiers())
+                    ||refresh.getDeclaringClass()!=base||refresh.getReturnType()!=void.class
+                    ||!Modifier.isFinal(refresh.getModifiers())||Modifier.isStatic(refresh.getModifiers()))
+                throw new IllegalStateException("Unsupported paged cache refresh contract");
+            build.setAccessible(true);hookScope(build,new Profile(owner.getSimpleName(),Mode.PAGED,adapter,refresh,pending));installed++;
+        }catch(Throwable e){failure("paged_controller_contract",e);}
     }
     private static void binder(ClassLoader loader,String owner,String name,String holder){
         try{

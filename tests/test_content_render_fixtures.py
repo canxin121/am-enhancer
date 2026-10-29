@@ -61,6 +61,35 @@ final class ContentLanguageDisplayHooks {
 'com/apple/android/music/search/fragments/viewpager/SearchResultsEpoxyController.java':r'''package com.apple.android.music.search.fragments.viewpager;import com.apple.android.music.mediaapi.models.internals.SearchResultsResponse.SearchSectionResultResponse;import com.apple.android.music.common.D0;public class SearchResultsEpoxyController extends com.airbnb.epoxy.Typed2EpoxyController{public int appended;public void buildModels(SearchSectionResultResponse response,D0 state){appended++;}}''',
 'com/apple/android/music/search2/SearchLandingEpoxyController.java':r'''package com.apple.android.music.search2;import java.util.*;public class SearchLandingEpoxyController extends com.airbnb.epoxy.Typed2EpoxyController{public void buildModels(ArrayList<?> a,Map<?,?> m){}}''',
 'y9/c.java':r'''package y9;public class c{public String text;}''',
+'com/airbnb/epoxy/w.java':r'''package com.airbnb.epoxy;public class w<T>{public final String identity,credit;public w(String id,String credit){identity=id;this.credit=credit;}@Override public int hashCode(){return java.util.Objects.hash(identity,credit);}}''',
+'com/airbnb/epoxy/paging/PagedListEpoxyController.java':r'''
+package com.airbnb.epoxy.paging;
+import java.util.*;import android.os.*;import com.airbnb.epoxy.w;import com.apple.android.music.mediaapi.models.MediaEntity;
+public abstract class PagedListEpoxyController<T> extends com.airbnb.epoxy.r {
+private final List<T> items=new ArrayList<>();private final List<w<?>> cache=new ArrayList<>();
+public final List<w<?>> rows=new ArrayList<>();public int pageAppends,forcedRequests,hostReplacements;
+public abstract w<?> buildItemModel(int position,T item);
+public void appendPage(List<T> values){pageAppends++;items.addAll(values);for(T ignored:values)cache.add(null);requestModelBuild();}
+public void replaceFirst(T value){hostReplacements++;items.set(0,value);cache.set(0,null);requestModelBuild();}
+@Override public void requestModelBuild(){requests++;pending=true;new Handler(Looper.getMainLooper()).postDelayed(()->{try{buildModels();}finally{pending=false;}},0);}
+public final void requestForcedModelBuild(){forcedRequests++;new Handler(Looper.getMainLooper()).postDelayed(()->Collections.fill(cache,null),0);requestModelBuild();}
+public final void buildModels(){rows.clear();for(int i=0;i<items.size();i++){
+ if(cache.get(i)==null)cache.set(i,(w<?>)fixture.Render.call(this,"buildItemModel",new Class<?>[]{int.class,MediaEntity.class},i,items.get(i)));
+ rows.add(cache.get(i));}adapter.count=rows.size();}
+}
+''',
+'com/apple/android/music/room/epoxy/PaginatedPathRoomEpoxyController.java':r'''
+package com.apple.android.music.room.epoxy;
+import com.apple.android.music.mediaapi.models.MediaEntity;import com.airbnb.epoxy.w;
+public final class PaginatedPathRoomEpoxyController extends com.airbnb.epoxy.paging.PagedListEpoxyController<MediaEntity>{
+public Runnable during;
+@Override public w<?> buildItemModel(int position,MediaEntity item){
+ if(item==null)return new w<Object>("placeholder","");if(during!=null)during.run();
+ Object attrs=fixture.Render.attrs(item);String credit=(String)fixture.Render.call(attrs,"getArtistName",new Class<?>[0]);
+ return new w<Object>(item.id,credit+" • 2024年");
+}
+}
+''',
 'cn/cxits/amenhancer/ContentLanguageRenderFixtureTests.java':r'''
 package cn.cxits.amenhancer;
 import android.os.*;import java.util.*;import java.lang.reflect.*;import java.util.concurrent.atomic.*;
@@ -75,6 +104,45 @@ public final class ContentLanguageRenderFixtureTests {
  static RecyclerView attach(com.airbnb.epoxy.r c)throws Exception{RecyclerView v=new RecyclerView();XposedBridge.invoke(RecyclerView.class.getMethod("setAdapter",RecyclerView.f.class),v,c.getAdapter());return v;}
  static void refresh(){ContentLanguageRenderHooks.requestRefresh();Handler.drain();}
  static void onWorker(Runnable task)throws Exception{AtomicReference<Throwable> fail=new AtomicReference<>();Thread t=new Thread(()->{try{task.run();check(!ContentLanguageRenderHooks.isScoped(),"worker scope released");}catch(Throwable e){fail.set(e);}});t.start();t.join();if(fail.get()!=null)throw new AssertionError("worker",fail.get());}
+ static void paged()throws Exception{
+  com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController cold=new com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController();
+  MediaEntity known=new MediaEntity();
+  onWorker(()->{cold.appendPage(Arrays.asList(known));Handler.drain();});
+  equal("目标艺人 • 2024年",cold.rows.get(0).credit,"paged Top Songs factory projects artist independently within the actual item scope");
+  equal("raw artist",known.attributes.raw[1],"paged projection does not mutate host attributes");
+  com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController page=new com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController();
+  MediaEntity late=new MediaEntity();late.id="late-resource";late.target=late.attributes.raw.clone();
+  onWorker(()->{page.appendPage(Arrays.asList(late));Handler.drain();});RecyclerView visible=attach(page);
+  com.airbnb.epoxy.w<?> frozen=page.rows.get(0);int frozenHash=frozen.hashCode();
+  equal("raw artist • 2024年",frozen.credit,"page created before target cache keeps original credit");
+  late.target=new String[]{"目标曲名","迟到艺人","目标专辑"};page.requestModelBuild();Handler.drain();
+  check(page.rows.get(0)==frozen,"ordinary paged rebuild reuses frozen Epoxy model");
+  equal("raw artist • 2024年",page.rows.get(0).credit,"ordinary request is insufficient for late language fields");
+  refresh();equal(1,page.forcedRequests,"visible cached page uses host public forced-build API once");
+  equal("迟到艺人 • 2024年",page.rows.get(0).credit,"late official artist reaches currently visible paged model");
+  equal("raw artist • 2024年",frozen.credit,"previous Epoxy model remains immutable");equal(frozenHash,frozen.hashCode(),"previous model hash remains unchanged");
+  equal(1,page.pageAppends,"refresh does not replay pagination or source append");equal(1,page.rows.size(),"refresh preserves page membership");
+  equal(0,page.getAdapter().illegalCalls,"paged refresh never notifies adapter directly");
+  MediaEntity later=new MediaEntity();later.id="later-page-resource";later.target=new String[]{"后续歌曲","后续艺人","后续专辑"};
+  onWorker(()->{page.appendPage(Arrays.asList(later));Handler.drain();});
+  equal(2,page.rows.size(),"host next page appended once");equal("后续艺人 • 2024年",page.rows.get(1).credit,"later paginated item factory has the same scoped field handling");
+  int forced=page.forcedRequests;page.pending=true;refresh();equal(forced,page.forcedRequests,"pending paged differ is not cleared or cancelled");equal(0,Handler.size(),"paged pending refresh has bounded retries");page.pending=false;
+  MediaEntity replacement=new MediaEntity();replacement.id="replacement-resource";replacement.target=new String[]{"替换歌曲","替换艺人","替换专辑"};
+  page.replaceFirst(replacement);refresh();equal("replacement-resource",page.rows.get(0).identity,"new host item survives cache refresh");
+  equal("替换艺人 • 2024年",page.rows.get(0).credit,"refresh rebuilds current host item instead of captured old page data");equal(1,page.hostReplacements,"module does not resubmit host data");
+  equal(2,page.pageAppends,"pending and replacement handling never append duplicate pages");
+  forced=page.forcedRequests;visible.shown=false;refresh();equal(forced,page.forcedRequests,"hidden paged page is not refreshed");visible.shown=true;
+  visible.attached=false;refresh();equal(forced,page.forcedRequests,"detached paged page is not refreshed");visible.attached=true;
+  visible.setAdapter(new RecyclerView.Adapter());refresh();equal(forced,page.forcedRequests,"reused recycler cannot refresh its former paged controller");visible.setAdapter(page.getAdapter());
+  ContentLanguageDisplayHooks.raw.set(true);Object raw=fixture.Render.call(page,"buildItemModel",new Class<?>[]{int.class,MediaEntity.class},0,replacement);ContentLanguageDisplayHooks.raw.remove();
+  equal("raw artist • 2024年",((com.airbnb.epoxy.w<?>)raw).credit,"raw conversion guard still wins in paged item scope");
+  page.during=()->ContentLanguageRuntime.generation++;Object stale=fixture.Render.call(page,"buildItemModel",new Class<?>[]{int.class,MediaEntity.class},0,replacement);page.during=null;
+  equal("raw artist • 2024年",((com.airbnb.epoxy.w<?>)stale).credit,"language change during item factory rejects late projection");
+  page.during=()->{throw new IllegalStateException("paged fixture");};try{fixture.Render.call(page,"buildItemModel",new Class<?>[]{int.class,MediaEntity.class},0,replacement);throw new AssertionError("expected factory error");}catch(IllegalStateException expected){checks++;}page.during=null;
+  check(!ContentLanguageRenderHooks.isScoped(),"throwing paged factory releases its render scope");
+  replacement.eligible=false;Object custom=fixture.Render.call(page,"buildItemModel",new Class<?>[]{int.class,MediaEntity.class},0,replacement);replacement.eligible=true;
+  equal("raw artist • 2024年",((com.airbnb.epoxy.w<?>)custom).credit,"unverified imported or edited item remains original");visible.shown=false;
+ }
  static void versionGate(String[] args)throws Exception{
   String version=args[0];boolean deferred=args.length>1;
   android.content.Context context=new android.content.Context(version);
@@ -153,6 +221,7 @@ public final class ContentLanguageRenderFixtureTests {
   equal(1,search.dataCalls,"guard retries never replay the search page");
   y9.l other=new y9.l();other.entity=e;fixture.Render.call(other,"I",new Class<?>[]{y9.c.class},holder);equal(TARGET,holder.text,"second audited row binder");
   ContentLanguageRuntime.audited=false;artist.setData(e,Boolean.FALSE,selected);equal(RAW,artist.rendered,"unaudited host no projection");before=artist.builds;refresh();equal(before,artist.builds,"unaudited host no refresh");ContentLanguageRuntime.audited=true;
+  paged();
   for(int i=0;i<100;i++){ArtistEpoxyController temp=new ArtistEpoxyController();temp.setData(e,Boolean.FALSE,selected);attach(temp);}Field cs=ContentLanguageRenderHooks.class.getDeclaredField("controllers");cs.setAccessible(true);Field vs=ContentLanguageRenderHooks.class.getDeclaredField("views");vs.setAccessible(true);check(((List<?>)cs.get(null)).size()<=48,"controllers bounded");check(((List<?>)vs.get(null)).size()<=64,"recycler observers bounded");
   equal(0,ContentLanguageTrace.errors.size(),"no silent synthetic contract or refresh failures");equal(RAW,fixture.Render.draw(e),"outside render still raw after all refreshes");
   System.out.println("Content render production fixtures: "+checks+" assertions; synthetic renderer/lifecycle only; real UI acceptance NOT established");

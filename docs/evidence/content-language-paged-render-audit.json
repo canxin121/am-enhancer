@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "hostVersion": "6.5.3",
+  "hostVersionCode": 1599,
+  "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+  "scope": "Actual DEX descriptors and instruction facts; synthetic regression is separate from device acceptance.",
+  "entry": {
+    "owner": "Lcom/apple/android/music/room/epoxy/PaginatedPathRoomEpoxyController;",
+    "name": "buildItemModel",
+    "descriptor": "(ILcom/apple/android/music/mediaapi/models/MediaEntity;)Lcom/airbnb/epoxy/w;",
+    "accessFlags": 1,
+    "accessNames": [
+      "PUBLIC"
+    ],
+    "auditMethodSha256": "acd399bae9172b803231a0cdc569f07cb94f2d2ecb04b26a8cb2ab281ba688b9",
+    "invokesOwnedRowBuilder": "Lt9/m;.invoke:(Ljava/lang/Object;)Ljava/lang/Object;"
+  },
+  "refresh": {
+    "owner": "Lcom/airbnb/epoxy/paging/PagedListEpoxyController;",
+    "name": "requestForcedModelBuild",
+    "descriptor": "()V",
+    "accessFlags": 17,
+    "accessNames": [
+      "PUBLIC",
+      "FINAL"
+    ],
+    "auditMethodSha256": "387c5f3738dcefdb25f752700742c49a7169f975f954bddf93a64ee316c00294",
+    "enqueueOrderVerified": true,
+    "enqueueOrder": [
+      "post cache invalidation runnable to the model cache handler",
+      "invoke the host controller requestModelBuild API"
+    ],
+    "synchronousCompletionClaimed": false
+  },
+  "cacheInvalidation": {
+    "owner": "Li5/a;",
+    "name": "run",
+    "descriptor": "()V",
+    "auditMethodSha256": "7074c2c2c71caf0e97e9dedd93a633da23cd6ef18c2769cf2130ca298464d375",
+    "locksOwningCache": true,
+    "clearsCachedModelSlotsToNull": true,
+    "modifiesInputList": false,
+    "modifiesExistingModelFields": false
+  },
+  "ordinaryBuild": {
+    "owner": "Lcom/airbnb/epoxy/paging/PagedListEpoxyController;",
+    "name": "buildModels",
+    "descriptor": "()V",
+    "accessFlags": 17,
+    "auditMethodSha256": "5cd624afdbe01fc9c43754a5b00c0e6566d96edd38ac07b18c94059f8d051348",
+    "cacheHandlerBranchReusesNonNullModels": true,
+    "cacheHandlerBranchBuildsNullSlots": true,
+    "normalPagingLoadAroundRemainsHostOwned": true
+  },
+  "moduleBehavior": {
+    "hostReleaseGate": "6.5.3",
+    "scope": "Concrete paginated item factory",
+    "refreshApi": "requestForcedModelBuild",
+    "currentVisibleAdapterRequired": true,
+    "pendingModelBuildDeferred": true,
+    "deferredRetryLimit": 3,
+    "requestsCoalesced": true,
+    "rawValueAndIdentityGuardsRetained": true,
+    "privateModelCacheAccess": false,
+    "hostModelOrHashMutation": false,
+    "adapterDirectNotification": false,
+    "paginationInputReplayed": false,
+    "hostDataResubmitted": false,
+    "nonPaginatedPathRoomChanged": false
+  },
+  "regression": {
+    "oldImplementationFailed": true,
+    "oldFailure": "paged Top Songs factory projects artist independently within the actual item scope",
+    "fixedRenderAssertions": 99,
+    "fixedReleaseGateAssertions": 27,
+    "ordinaryRequestReusesFrozenModel": true,
+    "lateOfficialFieldRequiresForcedBuild": true,
+    "preservesOldModelAndHash": true,
+    "coversLaterPageAndNoDuplicateAppend": true,
+    "executionReportedBy": "primary agent on Mac",
+    "fixtureScope": "Synthetic renderer, immutable model cache, and lifecycle contracts"
+  },
+  "deviceRetest": "PENDING_NEW_SIGNED_APK",
+  "exclusions": [
+    "No Apple method bodies or raw bytecode included",
+    "No user resource identifiers or private labels included",
+    "No claim that asynchronous API return proves visible text refreshed"
+  ]
+}
