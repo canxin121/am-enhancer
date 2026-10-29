@@ -39,3 +39,27 @@ adb -s "$SERIAL" logcat -v threadtime -s 'AMEnhancer:I' '*:S'
 ```
 
 The capture manifest sourceCommit describes the collector checkout; actual injected identity must be taken from each event's `build` and `commit` fields. Do not conflate them.
+
+## 2026-10-29 follow-on: signed album, performance and regional-feed build
+
+The earlier signing block above is historical. The current authorized original signing facility successfully produced and returned the new module. No APK signing key was exported and no replacement APK certificate was created.
+
+Production commit: `e162466f73b74c06b0a7a6b757cbe492de2eb566`. The later `925d399e45f84af08d8e850cd78db97b60f1b1fb` changes only the Python ADB collector and its tests; it does not change Android production payload. The branch remains private and both commits were pushed to the original branch.
+
+All three isolated build exits were 0. The signed Mac artifact is:
+
+```text
+/Volumes/Rc20/Projects/am_enhance_project/build/device-live/signed-e162466-20261029/am-enhancer-0.1.0.apk
+SHA-256: 90c3787be3182e7aa20cb469dc5e0166349cdfbe3807b3b149efe340a5510421
+BuildStamp: 4734637feeae49e5f3d27a75745903cec69c25d06a84687f1acae9ae6e86754e
+```
+
+Independent Mac checks confirmed `cn.cxits.amenhancer`, fixed `0.1.0` / `4008`, original certificate `e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5`, v3 verification and 16 KiB alignment. All 32 unsigned/signed entry payloads were identical; all 30 protected base entries were unchanged. The 17 icon checks passed on the signed APK. The one-shot transfer listener and its temporary credentials were cleaned up.
+
+The actual phone was reverified as RMX3125, Android 11 / API 30 / arm64-v8a, Apple Music 6.5.3 (1599), with the audited base APK SHA unchanged. At the preinstall check its media state was PLAYING (3), active speaker volume 0, host PID 32372. No playing-host termination was performed. This signed e162466 build is **not installed or verified injected** yet; it awaits the user's nonplaying-host condition.
+
+The installed module hash still matches the previously installed 399a528 build. Its prior successful live capture contains 13,065 events with the exact `d66a644e97fda057700b4f3e6ae2ea8629f670b0e8ef31ad50c4ff644fa282ce` BuildStamp and 13,064 with the 399a528 source commit. That build displayed the public artist name 李荣浩, official Chinese biography, and Chinese Top Songs names/credits on multiple views, with significant queue delay. These observations are not e162466 acceptance.
+
+The latest old-host Provider attempt returned `Could not find provider: cn.cxits.amenhancer.config` despite an installed/enabled package and a registered/published provider. Tag-filtered logcat remained readable and contained CONFIG_REFRESH_FAILED events. No framework or app configuration was reset to work around it; cause and normal reconnect behavior remain to be checked after the paused update.
+
+Production changes and synthetic tests are described in `CONTENT_LANGUAGE_ALBUM_PERFORMANCE_AND_REGIONS.zh-CN.md` and the linked sanitized audits. The signed delivery receipt, observed host state, diagnostic failure and all 18 new-build statuses are in `evidence/content-language-device-validation-e162466.json`. Every R01-R18 new-build device item is currently **NOT_RUN_HOST_PLAYING**. New Hook installation/hits, actual page text, latency improvement, complete rebuild, independent lyric output, and existing-download cold/offline reads have not been claimed.

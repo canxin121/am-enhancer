@@ -1,0 +1,248 @@
+{
+  "schemaVersion": 2,
+  "recordedUtc": "2026-10-29T16:04:00Z",
+  "stage": "SIGNED_VALIDATED_AWAITING_PAUSED_HOST",
+  "productionCommit": "e162466f73b74c06b0a7a6b757cbe492de2eb566",
+  "collectorCommit": "925d399e45f84af08d8e850cd78db97b60f1b1fb",
+  "build": {
+    "directory": "build/device-live/isolated-e162466f73b7",
+    "moduleExit": 0,
+    "instrumentationBuildExit": 0,
+    "capsuleExit": 0,
+    "buildStamp": "4734637feeae49e5f3d27a75745903cec69c25d06a84687f1acae9ae6e86754e",
+    "instrumentationRuntimeExecuted": false
+  },
+  "delivery": {
+    "path": "/Volumes/Rc20/Projects/am_enhance_project/build/device-live/signed-e162466-20261029/am-enhancer-0.1.0.apk",
+    "sha256": "90c3787be3182e7aa20cb469dc5e0166349cdfbe3807b3b149efe340a5510421",
+    "bytes": 5138955,
+    "package": "cn.cxits.amenhancer",
+    "versionName": "0.1.0",
+    "versionCode": 4008,
+    "certificateSha256": "e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5",
+    "v3Verified": true,
+    "zip16KiBAligned": true,
+    "signedUnsignedEntryPayloadsEqual": 32,
+    "protectedBaseEntriesEqual": 30,
+    "iconChecks": 17,
+    "originalPrivateKeyExported": false,
+    "newApkCertificateGenerated": false,
+    "ephemeralTransferCredentialsRemoved": true,
+    "transferListenerStopped": true
+  },
+  "device": {
+    "model": "realme RMX3125",
+    "android": "11",
+    "api": 30,
+    "abi": "arm64-v8a",
+    "appleMusicVersion": "6.5.3",
+    "appleMusicVersionCode": 1599,
+    "appleMusicBaseApkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+    "activeRoute": "speaker",
+    "activeMediaVolume": 0,
+    "playbackState": 3,
+    "hostPid": 32372,
+    "hostReloadedForNewBuild": false,
+    "newApkInstalled": false,
+    "installationGate": "Wait for nonplaying host under the user's instruction; no play, switch, resume or playing-host termination was issued.",
+    "installedModuleSha256": "90abcb0680931a36ab1430ff2d409d48ff88c5fc4c5d2d1cac6176f4acf5e2b6"
+  },
+  "actualInjection": {
+    "lastVerifiedCommit": "399a52815f520ee2c012521a4249cc1cbd83cf5c",
+    "lastVerifiedBuildStamp": "d66a644e97fda057700b4f3e6ae2ea8629f670b0e8ef31ad50c4ff644fa282ce",
+    "priorCapture": "build/device-live/live-399a528-20261029",
+    "eventsWithExactBuild": 13065,
+    "eventsWithExactCommit": 13064,
+    "newBuildInjectionVerified": false,
+    "newBuildHookInstallationCount": null,
+    "newBuildHookHits": null,
+    "newBuildRenderExceptionResult": "NOT_RUN"
+  },
+  "latestDiagnostics": {
+    "provider": "PROVIDER_PROTOCOL_UNAVAILABLE",
+    "observedProviderError": "Could not find provider: cn.cxits.amenhancer.config",
+    "packageInstalledEnabled": true,
+    "providerRegisteredAndPublished": true,
+    "providerProcessPid": 5109,
+    "moduleOrFrameworkConfigurationChangedToWorkAroundFailure": false,
+    "latestTagCaptureState": "COMPLETE",
+    "latestTagEvents": {
+      "CONFIG_REFRESH_FAILED": 2
+    },
+    "cause": "UNRESOLVED_IN_CURRENT_OLD_HOST",
+    "privateEvidence": "build/device-live/preinstall-e162466-20261029"
+  },
+  "syntheticRegression": {
+    "visibleBatch": 200,
+    "rawReadReuse": 12,
+    "fieldResolver": 75,
+    "productionFieldAdapter": 23,
+    "albumHeader": 61,
+    "display": 179,
+    "albumEditorialBindingAndDialog": 66,
+    "albumEditorialResolverAndCache": 46,
+    "forcedAliasPipeline": 92,
+    "diskCache": 87,
+    "runtime": 237,
+    "runtimeFailureIsolation": 31,
+    "editorialCapabilitySource": 29,
+    "requestAndScope": 110,
+    "assemblerAndClient": 262,
+    "preferences": 27,
+    "captureTests": 55,
+    "providerCaptureTests": 8,
+    "doesNotConstituteDeviceAcceptance": true
+  },
+  "priorDeviceObservations": {
+    "build": "399a52815f520ee2c012521a4249cc1cbd83cf5c",
+    "publicArtistHeader": "李荣浩",
+    "artistBiography": "Official Chinese biography displayed; no full body in this record.",
+    "topSongs": "Observed Chinese song and artist names on first and three later views; user independently confirmed correctness but reported slow updates.",
+    "remainingObserved": "Album header/artist/editorial and some independent artist fields still required this new production build.",
+    "inheritedAsNewBuildPass": false
+  },
+  "fullRebuild": {
+    "newBuildStatus": "NOT_RUN",
+    "counts": null,
+    "actualContinuationAfterFailure": null
+  },
+  "offlineColdStart": {
+    "newBuildStatus": "NOT_RUN",
+    "networkChanged": false,
+    "originalDownloadsRemoved": false
+  },
+  "acceptance": [
+    {
+      "id": "R01",
+      "scenario": "旧资料库、未下载、此前未打开的内容",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R02",
+      "scenario": "已存在旧语言曲库缓存",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R03",
+      "scenario": "既有下载重建后冷启动断网读取",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R04",
+      "scenario": "未获取目标语言时的离线等待或回退",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R05",
+      "scenario": "原有离线歌词与新增目标素材独立保存",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R06",
+      "scenario": "官方缺失时逐字段回退",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R07",
+      "scenario": "多页库存及不在当前视图的下载项",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R08",
+      "scenario": "快速语言切换与迟到结果隔离",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R09",
+      "scenario": "暂停、进程重启、任务恢复",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R10",
+      "scenario": "取消及恢复原始显示",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R11",
+      "scenario": "跨账号及本地库实例隔离",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R12",
+      "scenario": "发行版与多结果身份匹配",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R13",
+      "scenario": "导入内容与手工标签保留",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R14",
+      "scenario": "Apple 同步及播放对象重建后的投影",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R15",
+      "scenario": "空间不足和缓存淘汰",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R16",
+      "scenario": "新增、下载、重复列表与增量处理",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R17",
+      "scenario": "USB 路由、所有权、revision 与播放保护",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    },
+    {
+      "id": "R18",
+      "scenario": "搜索、分组、通知、锁屏与页面复用",
+      "status": "NOT_RUN_HOST_PLAYING",
+      "newBuildUiEvidence": false
+    }
+  ],
+  "remaining": [
+    "Install the verified signed module once the host is not playing.",
+    "Confirm the exact new injected BuildStamp and recheck provider availability.",
+    "Measure first and later Top Songs page queue/request/UI latency.",
+    "Verify album names, independent artist fields, collapsed and expanded official editorial.",
+    "Select an explicit editorial display region and verify official returned content and actual Radio/New pages.",
+    "Run complete library, old-cache and existing-download rebuilds, inspect per-item continuation and checkpoints.",
+    "Complete existing-download and independent lyric cold/offline checks with network state restored.",
+    "Record every R01-R18 result without inheriting older-build observations."
+  ],
+  "repository": {
+    "branch": "fix/content-language-device-validation",
+    "privacyLastVerified": "private",
+    "remoteBranchPushedThrough": "925d399e45f84af08d8e850cd78db97b60f1b1fb",
+    "publicReleasePublished": false,
+    "privateLogsOrAppleImplementationCommitted": false
+  },
+  "limitations": [
+    "No current-page automatic regional feed refresh or persistent offline regional feed cache is claimed.",
+    "Old Radio2 direct and unverified FROM_PATH grouping dispatch remain outside the new regional adapter.",
+    "Restored editorial dialogs lacking live owner proof retain their original content.",
+    "Local library search/sort/group indexes remain the host's original indexes.",
+    "R11 account changes, R15 exhausted storage, R17 USB hardware and playback-dependent scenes have not been executed on this build."
+  ]
+}
