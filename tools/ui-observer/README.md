@@ -84,3 +84,7 @@ prove official localization, or identify which field was newly translated.
 stableMs measures unchanged visible-field hashes and bounds. A stable screen
 does not prove all network requests have completed; combine it with the same
 host BuildStamp's HTTP/visible-task counters and separate safe text verification.
+
+The sample header also reports `scrollForwardListCount` and `scrollBackwardListCount`, read from the allowed list nodes' native accessibility actions. These counters describe the observed scrolling boundary only; they do not enumerate unseen catalog items or perform a scroll.
+
+Each observed row includes `nativeRowIndex` when Android supplies collection-item metadata, or `-1` when unavailable. This exposes no resource identity and can support a within-run scroll-anchor check independently of translated text hashes.

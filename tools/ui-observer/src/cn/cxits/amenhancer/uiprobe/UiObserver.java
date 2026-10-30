@@ -92,7 +92,7 @@ public final class UiObserver extends Instrumentation {
     }
 
     private static final class Frame {
-        int visited, lists, progress, rowsWithCjk, fieldCount, chars, cjk;
+        int visited, lists, progress, rowsWithCjk, fieldCount, chars, cjk, forwardLists, backwardLists;
         boolean partial;
         final List<JSONObject> rows=new ArrayList<>();
         final StringBuilder fingerprint=new StringBuilder();
@@ -125,6 +125,7 @@ public final class UiObserver extends Instrumentation {
         JSONObject header=new JSONObject().put("event","sample").put("run",run).put("sample",number)
             .put("sampleElapsedMs",at).put("sampleEndElapsedMs",end).put("readDurationMs",end-at)
             .put("state",state).put("listCount",frame.lists).put("rowCount",frame.rows.size())
+            .put("scrollForwardListCount",frame.forwardLists).put("scrollBackwardListCount",frame.backwardLists)
             .put("cjkRowCount",frame.rowsWithCjk).put("fieldCount",frame.fieldCount)
             .put("charCount",frame.chars).put("cjkCount",frame.cjk).put("progressBarCount",frame.progress)
             .put("fingerprint",fingerprint).put("stableMs",Math.max(0,end-stableSince))
@@ -153,6 +154,9 @@ public final class UiObserver extends Instrumentation {
         int list=listIds.indexOf(id);
         if(list>=0) {
             frame.lists++;
+            int actions=node.getActions();
+            if((actions&AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)!=0) frame.forwardLists++;
+            if((actions&AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)!=0) frame.backwardLists++;
             for(int i=0;i<node.getChildCount();i++) {
                 AccessibilityNodeInfo child=node.getChild(i);
                 if(child==null) continue;
@@ -165,7 +169,9 @@ public final class UiObserver extends Instrumentation {
                     frame.progress+=row.progress;
                     if(row.fieldCount==0) continue;
                     String fingerprint=text.hash("row",list+":"+bounds.toShortString()+":"+row.fingerprint);
+                    AccessibilityNodeInfo.CollectionItemInfo itemInfo=child.getCollectionItemInfo();
                     JSONObject result=new JSONObject().put("list",list).put("bounds",rect(bounds))
+                        .put("nativeRowIndex",itemInfo==null?-1:itemInfo.getRowIndex())
                         .put("charCount",row.chars).put("cjkCount",row.cjk).put("fieldCount",row.fieldCount)
                         .put("progressBarCount",row.progress).put("partial",row.partial)
                         .put("fingerprint",fingerprint).put("fields",row.fields);
