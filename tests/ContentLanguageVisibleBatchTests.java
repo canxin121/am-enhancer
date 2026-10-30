@@ -90,7 +90,7 @@ public final class ContentLanguageVisibleBatchTests {
         java.io.File inventory=java.nio.file.Files.createTempDirectory("synthetic-visible-batch-reset-").resolve("inventory").toFile();
         source=new ContentLanguageHostSource(ContentLanguageVisibleBatchTests.class.getClassLoader(),"synthetic-batch-salt",inventory);
         prefetch(source,items(),()->true);source.beginInventory();prefetch(source,items(),()->true);fetchRows(source);
-        check(Server.requests==6,"explicit inventory evidence reset also withdraws prefetch cooldown so cleared material can be batched again");
+        check(Server.requests==6,"explicit inventory evidence reset also withdraws prefetch cooldown so cleared material can be batched again: expected=6 actual="+Server.requests+" typed="+Server.typedRequests);
         Item edited=new Item("catalog:songs:1001","1001","us",false,false,"Personal label","Artist","Album");
         check(source.fetch(edited,"zh-Hans",false).outcome==Outcome.CUSTOM_PRESERVED,"prefetch cannot authorize edited original labels");
         raw("/v1/catalog/cn/songs/1001?l=zh-Hans-CN",response(new JSONArray().put(song("1001",true).put("attributes",

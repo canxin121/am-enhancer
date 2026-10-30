@@ -24,7 +24,7 @@ final class ContentLanguageRuntime {
     private static final LinkedHashMap<String,ReadinessWake> readinessWakes=new LinkedHashMap<>();
     private static ScheduledFuture<?> readinessTimer;
     private static long readinessTimerAt=-1,readinessSerial;
-    private static final VisibleLane[] visibleLanes={new VisibleLane(0),new VisibleLane(1)};
+    private static final VisibleLane[] visibleLanes=createVisibleLanes();
     private static final AtomicBoolean visibleScheduled=new AtomicBoolean();
     private static final AtomicLong visibleFetches=new AtomicLong(),visibleActivations=new AtomicLong(),visibleFailures=new AtomicLong();
     // An existing host configuration poll wakes current owners after reconnect.
@@ -84,10 +84,16 @@ final class ContentLanguageRuntime {
         // Only this lane's single worker reads these two references.
         ContentLanguageHostSource parent,reader;
         VisibleLane(int index){
-            this.index=index;worker=Executors.newSingleThreadExecutor(r->{
+            this.index=index;ThreadPoolExecutor executor=new ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(1),r->{
                 Thread t=new Thread(r,"AMEnhancer-content-visible-"+index);t.setDaemon(true);return t;
             });
+            executor.allowCoreThreadTimeOut(true);worker=executor;
         }
+    }
+    private static VisibleLane[] createVisibleLanes(){
+        VisibleLane[] lanes=new VisibleLane[ContentLanguageConcurrency.VISIBLE_RESOURCES];
+        for(int i=0;i<lanes.length;i++)lanes[i]=new VisibleLane(i);
+        return lanes;
     }
     private static final class VisibleContext {
         final long epoch,revision,preparation;
@@ -345,7 +351,7 @@ final class ContentLanguageRuntime {
         synchronized(visibleGate){
             for(VisibleLane lane:visibleLanes){
                 VisibleWork other=lane.running;
-                if(other!=null&&other!=work&&other.context.epoch==work.context.epoch&&other.current())batch.add(other.task.item);
+                if(batch.size()<8&&other!=null&&other!=work&&other.context.epoch==work.context.epoch&&other.current())batch.add(other.task.item);
             }
             batch.addAll(visibleQueue.snapshot(work.context.epoch,8-batch.size()));
         }
@@ -406,6 +412,11 @@ final class ContentLanguageRuntime {
                 ContentLanguageTrace.event("CONTENT_VISIBLE_ALIAS","source",resource,"resource",resolved,
                     "type",item.resourceType,"stage","source_verified","identity_match","true","visual_verified","false");
                 resource=resolved;
+            }
+            // Only the real source proof above grants this new alias. A matching
+            // persisted language result must not be fetched again for each page.
+            if(reuseVisibleResult(work,visible,item,current)){
+                visibleState="CACHE_READY";retryable=false;return;
             }
             List<ContentLanguageCache.Item> batch=visibleBatch(work,item);
             stageStarted=android.os.SystemClock.elapsedRealtime();
@@ -486,6 +497,36 @@ final class ContentLanguageRuntime {
     private static ContentLanguageCache.Result cachedResult(ContentLanguageCache.Entry entry){
         return new ContentLanguageCache.Result(entry.outcome,entry.catalogId,entry.storefront,entry.language,entry.actualLanguage,
             entry.title,entry.artist,entry.album,entry.provenance,entry.resourceType,entry.displayStorefront,entry.extra);
+    }
+    private static boolean reuseVisibleResult(VisibleWork work,ContentLanguageCache.Job job,ContentLanguageCache.Item item,
+            ContentLanguageCache.Guard guard)throws Exception {
+        ContentLanguageCache.Entry cached;
+        synchronized(ContentLanguageRuntime.class){
+            cached=active.get(item.identityKey());
+            if(!representativeEntry(cached,item,work.context,false)
+                    ||cached.extra.version!=ContentLanguageCache.Extra.VERSION||cached.extra.retryable)return false;
+        }
+        ContentLanguageCache.Result result;
+        boolean published=false;
+        synchronized(work.context.store){
+            if(!guard.current(job.ticket))return false;
+            // Another completed request may have updated the same resource
+            // while this alias waited for the writer. Adopt the current record,
+            // never republish an older captured result over that newer entry.
+            synchronized(ContentLanguageRuntime.class){
+                cached=active.get(item.identityKey());
+                if(!representativeEntry(cached,item,work.context,false)
+                        ||cached.extra.version!=ContentLanguageCache.Extra.VERSION||cached.extra.retryable)return false;
+            }
+            result=cachedResult(cached);ContentLanguageCache.validate(job.ticket,item,result);
+            ContentLanguageCache.Entry merged=work.context.store.activate(job,item,result,guard);
+            if(merged!=null&&guard.current(job.ticket))published=activateVisibleEntry(merged,guard,job.ticket);
+        }
+        if(published){
+            refreshViews();ContentLanguageTrace.event("CONTENT_VISIBLE_RESULT","resource",visibleResource(item),"type",item.resourceType,
+                "source","verified_cached_alias","outcome",result.outcome.name(),"cache_hit","true","visual_verified","false");
+        }
+        return published;
     }
     private static boolean transientResult(ContentLanguageCache.Result result){
         return result.outcome==ContentLanguageCache.Outcome.FAILED||result.outcome==ContentLanguageCache.Outcome.WAITING_NETWORK

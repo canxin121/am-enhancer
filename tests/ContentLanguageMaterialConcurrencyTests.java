@@ -97,12 +97,23 @@ public final class ContentLanguageMaterialConcurrencyTests {
     }
     private static void networkBeforeRelated()throws Exception {
         ContentLanguageHostSource source=fresh();AtomicBoolean allowed=new AtomicBoolean(true);
+        // Hold target dispatch, not the whole fetch. Under concurrent names the
+        // target can legitimately start before the source response; this case
+        // specifically proves that work still queued at withdrawal never starts.
+        Field pool=ContentLanguageHostSource.class.getDeclaredField("documentIo");pool.setAccessible(true);
+        ThreadPoolExecutor executor=(ThreadPoolExecutor)pool.get(null);
+        CountDownLatch occupied=new CountDownLatch(executor.getCorePoolSize()),release=new CountDownLatch(1);
+        List<Future<?>> blockers=new ArrayList<>();
+        for(int i=0;i<executor.getCorePoolSize();i++)blockers.add(executor.submit(()->{
+            occupied.countDown();try{release.await(5,TimeUnit.SECONDS);}catch(InterruptedException failure){throw new AssertionError(failure);}
+        }));
+        check(occupied.await(3,TimeUnit.SECONDS),"hold independent target readers before permission withdrawal");
         Server.onTyped=key->allowed.set(false);
         boolean cancelled=false;
         try{guardedFetch(source,allowed::get);}catch(CancellationException expected){cancelled=true;}
-        finally{Server.onTyped=null;}
+        finally{Server.onTyped=null;release.countDown();for(Future<?> blocker:blockers)blocker.get(3,TimeUnit.SECONDS);}
         check(cancelled,"network permission loss during owner names remains a controlled cancellation");
-        check(Server.typedRequests==1,"network loss after original names prevents the next target owner request");
+        check(Server.typedRequests==1,"network loss after original names prevents the queued target owner request");
         noLateFields(source);settle();
     }
     private static void warmExecutorBatch()throws Exception {

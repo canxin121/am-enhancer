@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "dateUtc": "2026-10-30T08:20:49.015640+00:00",
+  "baselineCommit": "24b2d2c868f1bdeb8885e7210aacb0e4d03d8b67",
+  "baselineRemotePrivateBranchVerified": true,
+  "state": "PRODUCTION_REGRESSIONS_PASSED_NOT_DEVICE_ACCEPTED",
+  "limits": {
+    "visibleResourceTasks": 16,
+    "foregroundOutstandingTransportLeases": 32,
+    "documentThreads": 16,
+    "relatedDocumentThreads": 16,
+    "documentQueue": 64,
+    "relatedQueue": 64,
+    "visibleResourceQueueIncludingRunning": 32,
+    "sharedInflightReads": 256
+  },
+  "regressions": {
+    "sourceInventorySuiteExit": 0,
+    "runtimeSuiteExit": 0,
+    "runtimeDiskAssertions": 431,
+    "failureIsolationAssertions": 31,
+    "highConcurrencyRuntimeAssertions": 39,
+    "highConcurrencyPersistentCacheAssertions": 41,
+    "independentNameDocumentAssertions": 4,
+    "independentFieldDocumentAssertions": 4,
+    "actualContinuationTransportAssertions": 6,
+    "immediateSharedMaterialAssertions": 5,
+    "completionTimestampTtlAssertions": 8,
+    "repeatedRuns": 26,
+    "repeatedRunsPassed": 26
+  },
+  "oldProductionFailures": [
+    "sixteen visible tasks did not overlap",
+    "origin and target name/field reads were serialized",
+    "thirty-two held foreground requests could not enter",
+    "proved library alias fetched already-cached song names again"
+  ],
+  "integrationFixes": [
+    "immutable capability seed prevents redundant capability read after inventory-only reset",
+    "completed field documents are immediately shareable before a slow sibling completes",
+    "owner-local promotion preserves actual document completion timestamp"
+  ],
+  "safety": [
+    "full original-group and official relation verification retained",
+    "old account/language/preparation results cannot publish",
+    "inflight transport leases release only on real host completion",
+    "store alias merge and memory publication remain ordered",
+    "no global Locale, playback, route, native or bridge changes"
+  ],
+  "sourceHashes": {
+    "ContentLanguageConcurrency.java": "dfea954f25b0072475f21c197b55bded84be1ce7705ba91ec74f1f9e0483801f",
+    "ContentLanguageHostSource.java": "2cff7577bb291bd7eaf749603c99c3316c7786b58f84c55130d836fdb1997817",
+    "ContentLanguageRuntime.java": "eb783976cf190a644889fd69c7f41a4adb999f9791b2b2d813c744457b3bb8d4"
+  },
+  "privateLocalEvidence": {
+    "final-inventory-v1.log": {
+      "sha256": "cc0919a5e6603ab9ff0d76875fa2fb65551527d1b2995dc8196d4b110ecb3a82",
+      "path": "build/device-live/network-concurrency-review-20261030/final-inventory-v1.log"
+    },
+    "final-runtime-v2.log": {
+      "sha256": "df68d68747c3a695f0a7e9538cc0565c9b0f50fe73e511e53e938fe8bb6cea4f",
+      "path": "build/device-live/network-concurrency-review-20261030/final-runtime-v2.log"
+    },
+    "stress-receipt.json": {
+      "sha256": "7b8fcef31a3faae495b44db423eca930491d5e54db00464069da204ad624445c",
+      "path": "build/device-live/network-concurrency-review-20261030/stress-receipt.json"
+    },
+    "batch-diagnostic-old.log": {
+      "sha256": "00f16e86b924788bbb1482faf1df1168abb9f8e161a4e76c7507aa92e18a6c4d",
+      "path": "build/device-live/network-concurrency-review-20261030/batch-diagnostic-old.log"
+    },
+    "inventory-capability-fixed.log": {
+      "sha256": "e2ee4e12d48765a22ee4fc5ad1db9cbef5536244dbc1eb83055b487c13051678",
+      "path": "build/device-live/network-concurrency-review-20261030/inventory-capability-fixed.log"
+    }
+  },
+  "actualNetworkLatencyMeasured": false,
+  "signedNewApk": false,
+  "newBuildInstalled": false,
+  "newHostInjectionVerified": false,
+  "deviceBeforeChanges": {
+    "moduleSourceCommit": "24b2d2c868f1bdeb8885e7210aacb0e4d03d8b67",
+    "installedCertificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "requiredOriginalCertificateSha256": "e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5",
+    "mediaVolume": 0,
+    "playbackState": "PAUSED"
+  },
+  "R01_R18": {
+    "R01": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R02": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R03": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R04": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R05": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R06": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R07": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R08": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R09": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R10": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R11": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R12": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R13": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R14": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R15": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R16": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R17": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT",
+    "R18": "NOT_RUN_NEW_BUILD_SIGNER_CONFLICT"
+  }
+}

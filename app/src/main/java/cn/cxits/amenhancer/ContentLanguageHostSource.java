@@ -51,19 +51,24 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private final ThreadLocal<RawReadReuse> rawReadReuse=new ThreadLocal<>();
     private static final int MATERIAL_BATCH_LIMIT=4;
     private static final Semaphore materialTransports=new Semaphore(2,true);
-    private static final Semaphore visibleMaterialTransports=new Semaphore(2,true);
-    private static final Semaphore visibleTransports=new Semaphore(2,true);
-    private static final ThreadPoolExecutor materialIo=newMaterialExecutor(1,"AMEnhancer-content-read");
-    private static final ThreadPoolExecutor visibleMaterialIo=newMaterialExecutor(2,"AMEnhancer-content-visible-read");
+    private static final Semaphore visibleTransports=new Semaphore(ContentLanguageConcurrency.VISIBLE_TRANSPORTS,true);
+    private static final AtomicInteger foregroundLeasePeak=new AtomicInteger();
+    // One real foreground budget, not a multiplicative per-resource limit.
+    private static final Semaphore visibleMaterialTransports=visibleTransports;
+    private static final Semaphore backgroundDocumentTransports=new Semaphore(ContentLanguageConcurrency.BACKGROUND_DOCUMENT_THREADS,true);
+    private static final ThreadPoolExecutor materialIo=newReadExecutor(2,MATERIAL_BATCH_LIMIT,"AMEnhancer-content-read");
+    private static final ThreadPoolExecutor visibleMaterialIo=newReadExecutor(ContentLanguageConcurrency.RELATED_THREADS,ContentLanguageConcurrency.RELATED_QUEUE,"AMEnhancer-content-visible-read");
+    private static final ThreadPoolExecutor documentIo=newReadExecutor(ContentLanguageConcurrency.BACKGROUND_DOCUMENT_THREADS,16,"AMEnhancer-content-document");
+    private static final ThreadPoolExecutor visibleDocumentIo=newReadExecutor(ContentLanguageConcurrency.DOCUMENT_THREADS,ContentLanguageConcurrency.DOCUMENT_QUEUE,"AMEnhancer-content-visible-document");
     private final ThreadLocal<MaterialRead> materialRead=new ThreadLocal<>();
     private final ThreadLocal<java.util.function.BooleanSupplier> materialAllowed=new ThreadLocal<>();
     private final ThreadLocal<Long> materialPreparation=new ThreadLocal<>();
     private final ThreadLocal<MemoScope> materialScope=new ThreadLocal<>();
-    private static ThreadPoolExecutor newMaterialExecutor(int owners,String name) {
+    private static ThreadPoolExecutor newReadExecutor(int threads,int capacity,String name) {
         // A Future may be done while its retained worker is still returning.
         // Admit each owner's frozen batch in that handover window. Visible
         // materials have their own bounded pool so bulk HTTP cannot occupy it.
-        ThreadPoolExecutor executor=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(MATERIAL_BATCH_LIMIT*owners),r->{
+        ThreadPoolExecutor executor=new ThreadPoolExecutor(threads,threads,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(capacity),r->{
             Thread thread=new Thread(r,name);thread.setDaemon(true);return thread;
         },new ThreadPoolExecutor.AbortPolicy());
         executor.allowCoreThreadTimeOut(true);return executor;
@@ -101,15 +106,81 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 permit.check();if(System.nanoTime()>=deadline)throw new TimeoutException("Official material read capacity timed out");
             }
             leased.set(true);
+            if(transports==visibleTransports){
+                int active=ContentLanguageConcurrency.VISIBLE_TRANSPORTS-visibleTransports.availablePermits(),previous;
+                do{previous=foregroundLeasePeak.get();if(active<=previous)break;}
+                while(!foregroundLeasePeak.compareAndSet(previous,active));
+                if(active>previous)ContentLanguageTrace.event("CONTENT_NETWORK_CONCURRENCY","stage","peak",
+                    "source","foreground_transport","count",Integer.toString(active),
+                    "limit",Integer.toString(ContentLanguageConcurrency.VISIBLE_TRANSPORTS),"visual_verified","false");
+            }
             try{permit.check();}catch(Exception failure){completed();throw failure;}
             reads++;permit.issued.incrementAndGet();if(countRequest)requests.incrementAndGet();
         }
         void completed(){if(leased.compareAndSet(true,false))transports.release();}
     }
     private static final class MaterialResult {
-        final ContentLanguageFieldResolver.Resource value;final Exception failure;final int reads;
-        MaterialResult(ContentLanguageFieldResolver.Resource value,Exception failure,int reads){this.value=value;this.failure=failure;this.reads=reads;}
+        final ContentLanguageFieldResolver.Resource value;final Exception failure;final int reads;final CachedFields cached;
+        MaterialResult(ContentLanguageFieldResolver.Resource value,Exception failure,int reads){this.value=value;this.failure=failure;this.reads=reads;cached=null;}
+        MaterialResult(CachedFields cached,int reads){this.value=cached.resource;this.failure=null;this.reads=reads;this.cached=cached;}
         ContentLanguageFieldResolver.Resource get()throws Exception{if(failure!=null)throw failure;return value;}
+    }
+    private interface DocumentRead<T> { T read(ContentLanguageHostSource source)throws Exception; }
+    private static final class DocumentReply<T> {
+        final T value;final Map<String,String> raw;final Map<String,Capability> capabilities;final int reads,hits;
+        DocumentReply(T value,RawReadReuse reuse,Map<String,Capability> capabilities){this.value=value;raw=new LinkedHashMap<>(reuse.responses);
+            this.capabilities=new HashMap<>(capabilities);reads=reuse.reads;hits=reuse.hits;}
+    }
+    /** Independent official documents use an isolated source, never this owner's
+     * mutable maps. Authority is frozen before dispatch. No native query or disk
+     * operation is passed here; returned raw reuse lives only for this fetch. */
+    private final class DocumentTask<T> implements AutoCloseable {
+        final MaterialPermit permit;final Future<DocumentReply<T>> future;final ThreadPoolExecutor executor;
+        final long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
+        DocumentTask(String account,long generation,long policy,DocumentRead<T> read)throws Exception {
+            permit=new MaterialPermit(account,generation,policy);executor=visibleReader?visibleDocumentIo:documentIo;
+            MemoScope scope=new MemoScope(permit.client,permit.profile,permit.generation,permit.policy,permit.capability,permit.preparation);
+            RawReadReuse parent=rawReadReuse.get();Map<String,String> seed=parent==null?Collections.emptyMap():new LinkedHashMap<>(parent.responses);
+            // The owner may retain valid capabilities across an inventory-only
+            // reset while the shared document memo is empty. Copy immutable
+            // entries before dispatch; each read still checks its scope and TTL.
+            Map<String,Capability> capabilitySeed=new HashMap<>(capabilities);
+            try {future=executor.submit(()->{
+                ContentLanguageHostSource isolated=new ContentLanguageHostSource(loader,salt,null,monotonicNanos,shared,visibleReader);
+                isolated.capabilities.putAll(capabilitySeed);
+                RawReadReuse reuse=new RawReadReuse(permit.force);for(Map.Entry<String,String> entry:seed.entrySet())reuse.put(entry.getKey(),entry.getValue());
+                isolated.rawReadReuse.set(reuse);isolated.materialPreparation.set(permit.preparation);isolated.materialScope.set(scope);
+                isolated.materialAllowed.set(()->permit.open.get()&&permit.allowed.getAsBoolean());
+                isolated.materialRead.set(new MaterialRead(permit,visibleReader?visibleTransports:backgroundDocumentTransports,false));
+                try {permit.check();T result=read.read(isolated);permit.check();scope.check();return new DocumentReply<>(result,reuse,isolated.capabilities);}
+                finally {isolated.materialRead.remove();isolated.materialAllowed.remove();isolated.materialScope.remove();isolated.materialPreparation.remove();isolated.rawReadReuse.remove();reuse.responses.clear();}
+            });}catch(RejectedExecutionException saturated){permit.open.set(false);throw new IOException("Official document capacity unavailable",saturated);}
+        }
+        T get()throws Exception {
+            while(true){
+                permit.check();if(!future.isDone()&&System.nanoTime()>=deadline)throw new TimeoutException("Official document timed out");
+                try {
+                    DocumentReply<T> reply=future.get(100,TimeUnit.MILLISECONDS);permit.check();
+                    // Keep successfully read immutable capability documents on
+                    // this owner too. An inventory-only reset historically keeps
+                    // capabilities; isolating a target read must not lose them.
+                    for(Map.Entry<String,Capability> entry:reply.capabilities.entrySet()){
+                        entry.getValue().scope.check();Capability old=capabilities.get(entry.getKey());
+                        if(old==null||!old.scope.current()||old.created<=entry.getValue().created){
+                            if(capabilities.size()>=8&&!capabilities.containsKey(entry.getKey()))capabilities.clear();
+                            capabilities.put(entry.getKey(),entry.getValue());
+                        }
+                    }
+                    RawReadReuse parent=rawReadReuse.get();if(parent!=null){
+                        for(Map.Entry<String,String> entry:reply.raw.entrySet())parent.put(entry.getKey(),entry.getValue());
+                        parent.reads+=reply.reads;parent.hits+=reply.hits;
+                    }
+                    return reply.value;
+                }catch(TimeoutException waiting){if(System.nanoTime()>=deadline)throw waiting;}
+                catch(ExecutionException failure){throw cleanFailure(failure.getCause());}
+            }
+        }
+        @Override public void close(){permit.open.set(false);if(!future.isDone())future.cancel(false);executor.purge();}
     }
     private static final class RawReadReuse {
         private static final int LIMIT=16,MAX_BYTES=1024*1024;
@@ -227,7 +298,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         synchronized(shared.lock){
             @SuppressWarnings("unchecked") ReadFlight<T> existing=(ReadFlight<T>)shared.flights.get(key);
             if(existing!=null){flight=existing;owner=false;}
-            else {if(shared.flights.size()>=32)throw new IOException("Shared read capacity unavailable");flight=new ReadFlight<>();shared.flights.put(key,flight);owner=true;}
+            else {if(shared.flights.size()>=ContentLanguageConcurrency.SHARED_READS)throw new IOException("Shared read capacity unavailable");flight=new ReadFlight<>();shared.flights.put(key,flight);owner=true;}
         }
         if(owner){
             try{flight.value=read.call();checkCurrent(account,generation,policy);
@@ -326,7 +397,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     /** Pure construction. Each returned source belongs to one fixed worker;
      * only immutable evidence/materials and guarded in-flight reads are shared. */
     ContentLanguageHostSource forkVisibleReader(int lane) {
-        if(lane<0||lane>=2)throw new IllegalArgumentException("Invalid visible reader lane");
+        if(lane<0||lane>=ContentLanguageConcurrency.VISIBLE_RESOURCES)throw new IllegalArgumentException("Invalid visible reader lane");
         return new ContentLanguageHostSource(loader,salt,inventoryRoot==null?null:new File(inventoryRoot,"visible-"+lane),monotonicNanos,shared,true);
     }
     private long readPreparation(){
@@ -444,6 +515,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         result.putLong("baselineProbes",baselineProbes.get());result.putLong("nameResponseCacheHits",nameCacheHits.get());
         result.putLong("baselineIncomplete",baselineIncomplete.get());result.putString("baselineState",baselineState);
         result.putInt("baselineChecked",baselineChecked);result.putInt("baselineTotal",baselineTotal);
+        result.putInt("visibleResourceLimit",ContentLanguageConcurrency.VISIBLE_RESOURCES);
+        result.putInt("foregroundTransportLimit",ContentLanguageConcurrency.VISIBLE_TRANSPORTS);
+        result.putInt("foregroundTransportLeases",ContentLanguageConcurrency.VISIBLE_TRANSPORTS-visibleTransports.availablePermits());
+        result.putInt("foregroundTransportPeak",foregroundLeasePeak.get());
         result.putLong("inventoryReclaimedDirectories",inventoryReclaimed.get());return result;
     }
 
@@ -2017,9 +2092,13 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             }
             if(selected.isEmpty()||!allowed.getAsBoolean())return;
             checkCurrent(account,generation,policy);
-            prefetchSongLanguage(ids,storefront,original.defaultLanguage,account,generation,policy,allowed,originals);
-            if(!displayStorefront.equals(storefront)||!selected.equals(original.defaultLanguage))
-                prefetchSongLanguage(ids,displayStorefront,selected,account,generation,policy,allowed,null);
+            final String targetStorefront=displayStorefront,targetLanguage=selected;
+            boolean same=displayStorefront.equals(storefront)&&selected.equals(original.defaultLanguage);
+            try(DocumentTask<Void> target=same?null:new DocumentTask<>(account,generation,policy,reader->{
+                    reader.prefetchSongLanguage(ids,targetStorefront,targetLanguage,account,generation,policy,allowed,null);return null;})){
+                prefetchSongLanguage(ids,storefront,original.defaultLanguage,account,generation,policy,allowed,originals);
+                if(target!=null)target.get();
+            }
         }catch(Exception failure){visibleBatchFailure(failure);}
     }
     private static boolean visibleCatalogSong(ContentLanguageCache.Item item){
@@ -2210,33 +2289,24 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 "requested_language",language,"negotiated_language",negotiated.isEmpty()?"unknown":negotiated,"permitted",Boolean.toString(!negotiated.isEmpty()),"count",Integer.toString(capability.supported.size()));
             checkCurrent(expectedAccount,generation,policy);
             Map<String,Names> compared=new LinkedHashMap<>();Names baseline=null,selected=null;
-            try {baseline=officialNames(client,storefront,item.resourceType,item.catalogId,capability.defaultLanguage,
-                false,force,expectedAccount,generation,policy);}
-            catch(ContentMissingException absent){ /* Another supported language may still provide the same resource. */ }
-            compared.put(capability.defaultLanguage,baseline);
-            checkCurrent(expectedAccount,generation,policy);
-            if(!negotiated.isEmpty()) {
-                if(negotiated.equals(capability.defaultLanguage))selected=baseline;
-                else try {selected=officialNames(client,storefront,item.resourceType,item.catalogId,negotiated,
-                    false,force,expectedAccount,generation,policy);}catch(ContentMissingException absent){}
-                compared.put(negotiated,selected);
+            final String targetTag=negotiated;
+            // Source and target documents are independent reads. A target in an
+            // alternate display storefront can be obtained while source proof is
+            // still loading; it is never published before the whole proof passes.
+            try(DocumentTask<Names> target=targetTag.equals(capability.defaultLanguage)?null:
+                    new DocumentTask<>(expectedAccount,generation,policy,reader->reader.selectTargetNames(client,item,language,
+                        storefront,targetTag,force,expectedAccount,generation,policy))){
+                try {baseline=officialNames(client,storefront,item.resourceType,item.catalogId,capability.defaultLanguage,
+                    false,force,expectedAccount,generation,policy);}
+                catch(ContentMissingException absent){ /* Other complete official locales may still prove the source. */ }
+                compared.put(capability.defaultLanguage,baseline);checkCurrent(expectedAccount,generation,policy);
+                selected=target==null?baseline:target.get();
             }
-            if(selected==null) {
-                for(String candidate:ContentLanguageSourcePolicy.readStorefrontCandidates(language,storefront)) {
-                    if(candidate.equals(storefront))continue;
-                    checkCurrent(expectedAccount,generation,policy);
-                    try {
-                        Capability foreign=capability(client,candidate,expectedAccount,force,policy);
-                        String supported=ContentLanguageSourcePolicy.negotiate(language,foreign.supported);
-                        ContentLanguageTrace.event("CONTENT_CAPABILITY","stage","negotiate","source","alternate_display_storefront","resource",traceResource(item),
-                            "requested_language",language,"negotiated_language",supported.isEmpty()?"unknown":supported,"permitted",Boolean.toString(!supported.isEmpty()),"count",Integer.toString(foreign.supported.size()));
-                        if(supported.isEmpty())continue;
-                        Names value=officialNames(client,candidate,item.resourceType,item.catalogId,supported,
-                            true,force,expectedAccount,generation,policy);
-                        checkCurrent(expectedAccount,generation,policy);
-                        selected=value;negotiated=supported;displayStorefront=candidate;break;
-                    } catch(ContentMissingException|CapabilityUnavailableException absent) { /* Try the next explicit read candidate. */ }
-                }
+            if(selected==null&&targetTag.equals(capability.defaultLanguage))
+                selected=selectTargetNames(client,item,language,storefront,"",force,expectedAccount,generation,policy);
+            if(selected!=null){
+                negotiated=selected.language;displayStorefront=selected.storefront;
+                if(storefront.equals(displayStorefront))compared.put(negotiated,selected);
             }
             if(selected==null)return unavailable(item,language,ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE);
             checkCurrent(expectedAccount,generation,policy);
@@ -2285,6 +2355,26 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         // An endpoint/parse failure is not proof the whole device is offline.
         // Runtime checks actual connectivity before each subsequent item.
         catch(IOException e) { ContentLanguageTrace.failure("metadata_io",e,"resource",traceResource(item),"language",language);return unavailable(item,language,ContentLanguageCache.Outcome.FAILED); }
+    }
+
+    private Names selectTargetNames(Object client,ContentLanguageCache.Item item,String language,String storefront,String negotiated,
+            boolean force,String account,long generation,long policy)throws Exception {
+        if(!negotiated.isEmpty())try {
+            return officialNames(client,storefront,item.resourceType,item.catalogId,negotiated,false,force,account,generation,policy);
+        }catch(ContentMissingException absent){ /* Preserve deterministic fallback ordering. */ }
+        for(String candidate:ContentLanguageSourcePolicy.readStorefrontCandidates(language,storefront)){
+            if(candidate.equals(storefront))continue;checkCurrent(account,generation,policy);
+            try{
+                Capability foreign=capability(client,candidate,account,force,policy);
+                String tag=ContentLanguageSourcePolicy.negotiate(language,foreign.supported);
+                ContentLanguageTrace.event("CONTENT_CAPABILITY","stage","negotiate","source","alternate_display_storefront","resource",traceResource(item),
+                    "requested_language",language,"negotiated_language",tag.isEmpty()?"unknown":tag,"permitted",Boolean.toString(!tag.isEmpty()),"count",Integer.toString(foreign.supported.size()));
+                if(tag.isEmpty())continue;
+                Names selected=officialNames(client,candidate,item.resourceType,item.catalogId,tag,true,force,account,generation,policy);
+                checkCurrent(account,generation,policy);return selected;
+            }catch(ContentMissingException|CapabilityUnavailableException absent){ /* Try the next explicit official read candidate. */ }
+        }
+        return null;
     }
 
     private BaselineComparison officialBaseline(Object client,ContentLanguageCache.Item item,String storefront,Capability capability,
@@ -2336,10 +2426,14 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             boolean force,String account,long generation,long policy)throws Exception {
         try {
             boolean biography=item.resourceType.equals("artists");
-            ContentLanguageFieldResolver.Resource source=officialFields(original.storefront,original.resourceType,original.catalogId,original.language,
-                biography,force,account,generation,policy);
-            ContentLanguageFieldResolver.Resource target=officialFields(selected.storefront,selected.resourceType,selected.catalogId,selected.language,
-                biography,force,account,generation,policy);
+            ContentLanguageFieldResolver.Resource source,target;
+            boolean sameDocument=original.storefront.equals(selected.storefront)&&original.language.equals(selected.language)
+                &&original.resourceType.equals(selected.resourceType)&&original.catalogId.equals(selected.catalogId);
+            try(DocumentTask<ContentLanguageFieldResolver.Resource> targetRead=sameDocument?null:new DocumentTask<>(account,generation,policy,
+                    reader->reader.officialFields(selected.storefront,selected.resourceType,selected.catalogId,selected.language,biography,force,account,generation,policy))){
+                source=officialFields(original.storefront,original.resourceType,original.catalogId,original.language,biography,force,account,generation,policy);
+                target=targetRead==null?source:targetRead.get();
+            }
             // Supplementary documents cannot silently replace the verified owner
             // or stitch its baseline from different responses.
             if(!source.names(original.title,original.artist,original.album)||!target.names(selected.title,selected.artist,selected.album))
@@ -2400,8 +2494,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                         MaterialRead read=new MaterialRead(permit);materialRead.set(read);
                         try {
                             permit.check();
-                            ContentLanguageFieldResolver.Resource value=readOfficialFields(origin.storefront,need.type,need.id,origin.language,false,account,generation,policy);
-                            permit.check();return new MaterialResult(value,null,read.reads);
+                            CachedFields value=sharedFieldDocument(origin.storefront,need.type,need.id,origin.language,false,force,account,generation,policy,scope);
+                            permit.check();return new MaterialResult(value,read.reads);
                         }catch(Exception failure){
                             if(materialFatal(failure)){permit.terminal.compareAndSet(null,failure);permit.open.set(false);}
                             return new MaterialResult(null,failure,read.reads);
@@ -2425,7 +2519,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             }
             permit.check();
             for(Map.Entry<String,MaterialResult> entry:results.entrySet())if(needed.containsKey(entry.getKey())&&entry.getValue().value!=null){
-                permit.check();cacheFields(entry.getKey(),entry.getValue().value,scope);
+                permit.check();rememberFields(entry.getKey(),entry.getValue().cached);
             }
             permit.check();return results;
         }finally {
@@ -2453,12 +2547,38 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         String key=fieldKey(account,policy,storefront,resourceType,id,language,biography);
         long now=monotonicNanos.getAsLong();CachedFields existing=cachedFields(key,force);
         if(!force&&existing!=null&&now-existing.created>=0&&now-existing.created<NAME_CACHE_TTL_NANOS)return existing.resource;
-        ContentLanguageFieldResolver.Resource value=readOfficialFields(storefront,resourceType,id,language,biography,account,generation,policy);
-        cacheFields(key,value,scope);
-        return value;
+        CachedFields value=sharedFieldDocument(storefront,resourceType,id,language,biography,force,account,generation,policy,scope);
+        rememberFields(key,value);
+        return value.resource;
     }
     private static String fieldKey(String account,long policy,String storefront,String type,String id,String language,boolean biography) {
         return account+"\n"+policy+"\n"+storefront+"\n"+type+"\n"+id+"\n"+language+"\n"+biography;
+    }
+    /** Publish each fully validated immutable document as soon as it completes.
+     * Related workers never touch this source's owner-confined maps. A slow album
+     * must not delay reuse of its already completed artist by another song. */
+    private CachedFields sharedFieldDocument(String storefront,String type,String id,String language,boolean biography,
+            boolean force,String account,long generation,long policy,MemoScope scope)throws Exception {
+        String key=fieldKey(account,policy,storefront,type,id,language,biography);
+        ReadKey flight=new ReadKey(account,generation,policy,scope.preparation,"fields\n"+key,force,visibleReader);
+        return joinRead(flight,account,generation,policy,()->{
+            scope.check();MaterialRead read=materialRead.get();if(read!=null)read.permit.check();
+            Object previous=force?null:shared.memo("fields\n"+key);long now=monotonicNanos.getAsLong();
+            if(previous instanceof CachedFields){CachedFields cached=(CachedFields)previous;
+                if(now-cached.created>=0&&now-cached.created<NAME_CACHE_TTL_NANOS)return cached;
+            }
+            ContentLanguageFieldResolver.Resource value=readOfficialFields(storefront,type,id,language,biography,account,generation,policy);
+            checkCurrent(account,generation,policy);scope.check();if(read!=null)read.permit.check();
+            CachedFields cached=new CachedFields(value,monotonicNanos.getAsLong(),2*key.length()+value.bytes(),scope);
+            publishFields(key,cached);return cached;
+        });
+    }
+    private void publishFields(String key,CachedFields cached){
+        synchronized(shared.lock){
+            cached.scope.check();Object previous=shared.memo("fields\n"+key);
+            if(previous instanceof CachedFields&&((CachedFields)previous).created>cached.created)return;
+            if(cached.bytes<=NAME_CACHE_BYTES)shared.memo("fields\n"+key,cached,cached.bytes,cached.scope);
+        }
     }
     /** Pure validated material return; this method never consults or writes a response/native/persistent cache. */
     private ContentLanguageFieldResolver.Resource readOfficialFields(String storefront,String resourceType,String id,String language,
@@ -2483,13 +2603,20 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
     /** Owner worker only, including results returned by the bounded material readers. */
     private void cacheFields(String key,ContentLanguageFieldResolver.Resource value,MemoScope scope) {
-        scope.check();
-        int bytes=2*key.length()+value.bytes();CachedFields old=fieldResponses.remove(key);if(old!=null)fieldResponseBytes-=old.bytes;
+        CachedFields cached=new CachedFields(value,monotonicNanos.getAsLong(),2*key.length()+value.bytes(),scope);
+        publishFields(key,cached);rememberFields(key,cached);
+    }
+    /** Owner-thread promotion preserves actual completion time, not batch finish
+     * time; waiting for a sibling must never silently extend a document's TTL. */
+    private void rememberFields(String key,CachedFields cached){
+        if(cached==null)return;cached.scope.check();int bytes=cached.bytes;
+        CachedFields current=fieldResponses.get(key);
+        if(current!=null&&current.scope.current()&&current.created>=cached.created)return;
+        CachedFields old=fieldResponses.remove(key);if(old!=null)fieldResponseBytes-=old.bytes;
         while(!fieldResponses.isEmpty()&&(fieldResponses.size()>=NAME_CACHE_ENTRIES||fieldResponseBytes+bytes>NAME_CACHE_BYTES)){
             Iterator<Map.Entry<String,CachedFields>> iterator=fieldResponses.entrySet().iterator();fieldResponseBytes-=iterator.next().getValue().bytes;iterator.remove();
         }
-        if(bytes<=NAME_CACHE_BYTES){CachedFields cached=new CachedFields(value,monotonicNanos.getAsLong(),bytes,scope);fieldResponses.put(key,cached);fieldResponseBytes+=bytes;
-            shared.memo("fields\n"+key,cached,bytes,scope);}
+        if(bytes<=NAME_CACHE_BYTES){fieldResponses.put(key,cached);fieldResponseBytes+=bytes;}
     }
     private CachedFields cachedFields(String key,boolean force){
         if(force)return null;CachedFields cached=fieldResponses.get(key);Object sharedValue=shared.memo("fields\n"+key);

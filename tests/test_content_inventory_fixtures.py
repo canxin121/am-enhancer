@@ -294,6 +294,7 @@ fixtures["cn/cxits/amenhancer/ContentLanguageNativeMemberSnapshotTests.java"] = 
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleSourceProofTests.java"] = Path("tests/ContentLanguageVisibleSourceProofTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleLibraryResolutionTests.java"] = Path("tests/ContentLanguageVisibleLibraryResolutionTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleReaderTests.java"] = Path("tests/ContentLanguageVisibleReaderTests.java").read_text()
+fixtures["cn/cxits/amenhancer/ContentLanguageConcurrentDocumentTests.java"] = Path("tests/ContentLanguageConcurrentDocumentTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageVisiblePlaylistTests.java"] = Path("tests/ContentLanguageVisiblePlaylistTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageMaterialConcurrencyTests.java"] = Path("tests/ContentLanguageMaterialConcurrencyTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleLibraryBatchTests.java"] = Path("tests/ContentLanguageVisibleLibraryBatchTests.java").read_text()
@@ -306,7 +307,7 @@ files=[]
 for name,content in fixtures.items():
  path=src/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content,encoding='utf-8');files.append(str(path))
 production=Path('app/src/main/java/cn/cxits/amenhancer')
-names=['ContentLanguagePolicy','ContentLanguageCache','ContentLanguageSourcePolicy','ContentLanguageInventoryIndex','ContentLanguageInventorySnapshot','ContentLanguageCollectionProof','ContentLanguageFieldResolver','ContentLanguageHostSource']
+names=['ContentLanguagePolicy','ContentLanguageCache','ContentLanguageSourcePolicy','ContentLanguageInventoryIndex','ContentLanguageInventorySnapshot','ContentLanguageCollectionProof','ContentLanguageFieldResolver','ContentLanguageHostSource','ContentLanguageConcurrency']
 subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),*[str(production/(n+'.java')) for n in names],*files],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageInventoryFixtureTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageHttpFailureTests',str(root/'http-failure-disk')],check=True)
@@ -320,6 +321,8 @@ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVi
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleSourceProofTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleLibraryResolutionTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleReaderTests'],check=True)
+for mode in ['names','fields','transport','shared','ttl']:
+ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageConcurrentDocumentTests',mode],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisiblePlaylistTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageMaterialConcurrencyTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleLibraryBatchTests'],check=True)

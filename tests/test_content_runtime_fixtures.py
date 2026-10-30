@@ -137,7 +137,7 @@ final class ContentLanguageHostSource implements Source {
     static volatile List<Item> inventory=Collections.emptyList();
     ContentLanguageHostSource(ClassLoader loader,String salt,java.io.File inventoryRoot){visibleLane=-1;constructors.incrementAndGet();if(constructorFailures>0){constructorFailures--;throw new IllegalStateException("synthetic constructor failure");}}
     private ContentLanguageHostSource(int lane){visibleLane=lane;readerForks.incrementAndGet();}
-    ContentLanguageHostSource forkVisibleReader(int lane){if(lane<0||lane>1)throw new AssertionError("unbounded visible reader");return new ContentLanguageHostSource(lane);}
+    ContentLanguageHostSource forkVisibleReader(int lane){if(lane<0||lane>=ContentLanguageConcurrency.VISIBLE_RESOURCES)throw new AssertionError("unbounded visible reader");return new ContentLanguageHostSource(lane);}
     static final class FetchGate{final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);volatile java.util.function.BooleanSupplier guard;}
     static final Map<String,FetchGate> heldFetches=new ConcurrentHashMap<>();
     static final Map<String,Outcome> perItemOutcomes=new ConcurrentHashMap<>();
@@ -473,7 +473,7 @@ public final class ContentLanguageRuntimeFixtureTests {
             equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs","893002","title",ORIGINAL),"blocked source cannot publish a partial result");
             renderedVisible("893004",raw);
             check(within(()->"target-893004-us".equals(ContentLanguageRuntime.lookupResource("songs","893004","title",ORIGINAL)),3000),"free lane serves another current row while the first lane remains slow");
-            check(ContentLanguageHostSource.visiblePeak.get()<=2,"visible reader concurrency remains bounded at two");
+            check(ContentLanguageHostSource.visiblePeak.get()<=ContentLanguageConcurrency.VISIBLE_RESOURCES,"visible reader concurrency remains within the explicit source-owner budget");
             selected("ja-JP");check(!slow.guard.getAsBoolean(),"selection change revokes every old visible task permit immediately");
         }finally{slow.release.countDown();fast.release.countDown();ContentLanguageHostSource.heldFetches.clear();}
         barrier();
@@ -481,7 +481,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs","893002","title",ORIGINAL),"late old-epoch result never contaminates current display");
         selected("zh-Hans");barrier();int cached=ContentLanguageHostSource.fetches.get();
         renderedVisible("893003",raw);barrier();equal(cached,ContentLanguageHostSource.fetches.get(),"completed visible entry is reused from the persistent cache after selection returns");
-        check(ContentLanguageHostSource.readerForks.get()<=forks+2,"fixed source readers are reused across tasks and language changes");
+        check(ContentLanguageHostSource.readerForks.get()<=forks+ContentLanguageConcurrency.VISIBLE_RESOURCES,"fixed source readers are reused across tasks and language changes");
         ContentLanguageHostSource.FetchGate unprepared=new ContentLanguageHostSource.FetchGate();ContentLanguageHostSource.heldFetches.put("893006",unprepared);
         try{
             renderedVisible("893006",raw);check(unprepared.entered.await(3,TimeUnit.SECONDS),"visible read reaches controlled boundary before preparation withdrawal");
@@ -520,7 +520,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         try{
             check(entered.await(10,TimeUnit.SECONDS),"worker reaches first source verification");
             check(within(()->ContentLanguageHostSource.fetchOrder.contains("889999"),1000),"current rendered row enters an available source lane");
-            check(ContentLanguageHostSource.fetchOrder.indexOf("889999")<2,"current rendered row starts in the first bounded pair before the old getter backlog");
+            check(ContentLanguageHostSource.fetchOrder.indexOf("889999")<ContentLanguageConcurrency.VISIBLE_RESOURCES,"current rendered row starts in the first bounded dispatch before the old getter backlog");
         }finally{release.countDown();}
         until(()->ContentLanguageHostSource.fetchOrder.size()==17,"lower-priority resources continue after the current row");barrier();
         equal("target-889999-us",ContentLanguageRuntime.lookupResource("songs","889999","title",ORIGINAL),"priority still commits through durable verified display activation");
@@ -1489,6 +1489,8 @@ fixtures["cn/cxits/amenhancer/ContentLanguageLyricsCache.java"] = Path("app/src/
 fixtures["cn/cxits/amenhancer/ContentLanguageFailureIsolationTests.java"] = Path("tests/ContentLanguageFailureIsolationTests.java").read_text(encoding="utf-8")
 fixtures["cn/cxits/amenhancer/ContentLanguageAutomaticLyricsRuntimeTests.java"] = Path("tests/ContentLanguageAutomaticLyricsRuntimeTests.java").read_text(encoding="utf-8")
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleQueue.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageVisibleQueue.java").read_text(encoding="utf-8")
+fixtures["cn/cxits/amenhancer/ContentLanguageConcurrency.java"] = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageConcurrency.java").read_text(encoding="utf-8")
+fixtures["cn/cxits/amenhancer/ContentLanguageHighConcurrencyRuntimeTests.java"] = Path("tests/ContentLanguageHighConcurrencyRuntimeTests.java").read_text(encoding="utf-8")
 
 files = []
 for name, content in fixtures.items():
@@ -1498,3 +1500,5 @@ for name, content in fixtures.items():
     files.append(str(path))
 subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes), args.policy, args.cache, args.runtime, *files], check=True)
 subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageRuntimeFixtureTests"], check=True)
+for mode in ["parallel", "cache"]:
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageHighConcurrencyRuntimeTests", mode], check=True)

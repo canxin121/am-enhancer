@@ -59,7 +59,7 @@ public final class ContentLanguageVisibleReaderTests {
         check(NativeInventory.reads==0&&Server.requests==0&&!root.exists(),"fork is pure construction without native, HTTP or directory I/O");
         check(first.accountNamespace().equals(parent.accountNamespace())&&second.accountNamespace().equals(parent.accountNamespace()),"lanes retain the parent account namespace salt");
         check(!field(first,"inventoryRoot").equals(field(second,"inventoryRoot")),"lane inventory paths cannot alias");
-        for(int bad:new int[]{-1,2})try{parent.forkVisibleReader(bad);throw new AssertionError("bad lane accepted");}catch(IllegalArgumentException expected){checks++;}
+        for(int bad:new int[]{-1,ContentLanguageConcurrency.VISIBLE_RESOURCES})try{parent.forkVisibleReader(bad);throw new AssertionError("bad lane accepted");}catch(IllegalArgumentException expected){checks++;}
         CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
         NativeInventory.onRead=()->{entered.countDown();try{if(!release.await(3,TimeUnit.SECONDS))throw new AssertionError("cold proof not released");}catch(InterruptedException e){throw new AssertionError(e);}};
         Task<Item> a=new Task<>(()->first.verifiedVisibleItem(observedAlbum("library:500")),"synthetic-visible-0");
@@ -161,7 +161,7 @@ public final class ContentLanguageVisibleReaderTests {
         else check(body.equals(a.get()),"owner receives its own exact final response");
         check(body.equals(b.get()),"current follower receives a guarded exact response");
         Field slots=ContentLanguageHostSource.class.getDeclaredField("visibleTransports");slots.setAccessible(true);
-        check(((Semaphore)slots.get(null)).availablePermits()==2,"visible transport leases return only after actual completion");
+        check(((Semaphore)slots.get(null)).availablePermits()==ContentLanguageConcurrency.VISIBLE_TRANSPORTS,"visible transport leases return only after actual completion");
     }
     private static String permittedRead(ContentLanguageHostSource source,String path,java.util.function.BooleanSupplier allowed)throws Exception{
         Method method=ContentLanguageHostSource.class.getDeclaredMethod("withReadPermission",java.util.function.BooleanSupplier.class,Callable.class);method.setAccessible(true);
@@ -184,7 +184,7 @@ public final class ContentLanguageVisibleReaderTests {
             owner.failed(CancellationException.class);
             check(body.equals(peer.get())&&calls.get()==2,"owner cancellation gives a still-current peer one independent successful attempt");
             Field slots=ContentLanguageHostSource.class.getDeclaredField("visibleTransports");slots.setAccessible(true);
-            check(((Semaphore)slots.get(null)).availablePermits()==1,"cancelled owner retains its real transport while the valid peer completes");
+            check(((Semaphore)slots.get(null)).availablePermits()==ContentLanguageConcurrency.VISIBLE_TRANSPORTS-1,"cancelled owner retains its real transport while the valid peer completes");
         }finally{if(complete.get()!=null)complete.get().run();Server.onRawInvoke=null;}
     }
     private static void sameReaderMemoBoundaries()throws Exception{
@@ -357,7 +357,7 @@ public final class ContentLanguageVisibleReaderTests {
         ContentLanguageHostSource parent=fresh(0,null),first=parent.forkVisibleReader(0),second=parent.forkVisibleReader(1);
         ContentLanguageInventoryFixtureTests.capability("us","en-US","en-US","zh-Hans");
         Item left=songMaterials("901","11","21"),right=songMaterials("902","12","22");
-        CountDownLatch admitted=new CountDownLatch(2),release=new CountDownLatch(1);AtomicInteger calls=new AtomicInteger(),active=new AtomicInteger(),maximum=new AtomicInteger();
+        CountDownLatch admitted=new CountDownLatch(8),release=new CountDownLatch(1);AtomicInteger calls=new AtomicInteger(),active=new AtomicInteger(),maximum=new AtomicInteger();
         Server.onRaw=url->{if(!url.contains("/artists/")&&!url.contains("/albums/"))return;
             calls.incrementAndGet();int current=active.incrementAndGet();maximum.accumulateAndGet(current,Math::max);admitted.countDown();
             try{if(!release.await(3,TimeUnit.SECONDS))throw new AssertionError("material owners not released");}
@@ -365,17 +365,16 @@ public final class ContentLanguageVisibleReaderTests {
         Task<Result> a=new Task<>(()->first.fetch(left,"zh-Hans",false),"synthetic-visible-0");
         Task<Result> b=new Task<>(()->second.fetch(right,"zh-Hans",false),"synthetic-visible-1");
         try{
-            check(admitted.await(2,TimeUnit.SECONDS),"bounded related readers make progress while both source owners are active");
+            check(admitted.await(2,TimeUnit.SECONDS),"all eight independent related documents enter before any response is released");
             Field workers=ContentLanguageHostSource.class.getDeclaredField("visibleMaterialIo");workers.setAccessible(true);ThreadPoolExecutor executor=(ThreadPoolExecutor)workers.get(null);
-            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
-            while(executor.getQueue().size()<6&&System.nanoTime()<deadline)Thread.sleep(2);
-            check(executor.getQueue().size()>=6&&executor.getQueue().size()<=8,"both full frozen batches are admitted before either live transport completes");
+            check(executor.getActiveCount()>=8&&executor.getMaximumPoolSize()==ContentLanguageConcurrency.RELATED_THREADS,
+                "both frozen batches execute concurrently within the shared bounded material pool");
         }
         finally{release.countDown();}
         Result ra=a.get(),rb=b.get();Server.onRaw=null;
         check(ra.hasDisplay()&&rb.hasDisplay()&&!ra.extra.retryable&&!rb.extra.retryable,"two complete material batches do not turn bounded capacity into new retry failures");
         check(ra.artist.equals("中文艺人 11")&&rb.artist.equals("中文艺人 12")&&ra.album.equals("中文专辑 21")&&rb.album.equals("中文专辑 22"),"independent related release identities are retained across concurrent owners");
-        check(calls.get()==8&&maximum.get()==2,"all eight required documents complete with at most two related transports");
+        check(calls.get()==8&&maximum.get()==8,"eight required documents overlap without duplicate reads");
     }
     private static void stalledBackgroundMaterials()throws Exception{
         ContentLanguageHostSource parent=fresh(0,null),visible=parent.forkVisibleReader(0);
