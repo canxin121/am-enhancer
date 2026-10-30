@@ -95,6 +95,7 @@ final class ContentLanguageRenderHooks {
             }
         }catch(Throwable e){failure("profile_version",e);return;}
         profileReady=true;
+        ContentLanguageDisplayHooks.installRepresentative653(loader);
         try{installRecycler(loader);}catch(Throwable e){failure("recycler_contract",e);}
         try{installAttributes(loader);}catch(Throwable e){failure("attribute_contract",e);}
         ContentLanguageHeaderDisplayHooks.installVerified653(loader);

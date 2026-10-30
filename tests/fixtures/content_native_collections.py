@@ -29,8 +29,12 @@ public class %sCollectionItem implements CollectionItemView {
  public String getId(){alive();return catalog;}public String getCloudId(){alive();return cloud;}public String getTitle(){alive();return title;}
  public String getArtistName(){alive();return artist;}public boolean isDownloaded(){alive();return downloaded;}
  public int getAlbumMediaType(){alive();return mediaType;}
+ %s
 }
-""" % (kind,number,kind)
+""" % (kind,number,kind,"""public String nonRepresentativeTitle="";public long representative;public int libraryCount=-1;
+ public String getNonRepresentativeAlbumTitle(){alive();return nonRepresentativeTitle;}
+ public long getRepresentativeItemPersistentID(){alive();return representative;}
+ public int getItemCount(){alive();return libraryCount;}""" if kind=="Album" else "")
     fixtures["com/apple/android/music/model/Album.java"] = """
 package com.apple.android.music.model;
 public final class Album extends AlbumCollectionItem {
@@ -84,7 +88,7 @@ public final class NativeInventory {
   public int l(){return cloudVersion;}public int k(){return downloadVersion;}
   public Object getItemAtIndex(int n){
    if(released)throw new AssertionError("released result used");if(filter!=null){if(filter.released())throw new AssertionError("member filter released during result use");if(onMemberItem!=null)onMemberItem.accept(n);}Object value=items.get(n);
-   if(value instanceof AlbumCollectionItem){AlbumCollectionItem v=(AlbumCollectionItem)value;Album copy=new Album(v.persistent,v.catalog,v.cloud,v.title,v.artist,v.downloaded);copy.contentType=v.contentType;copy.mediaType=v.mediaType;copy.owner=this;return copy;}
+   if(value instanceof AlbumCollectionItem){AlbumCollectionItem v=(AlbumCollectionItem)value;Album copy=new Album(v.persistent,v.catalog,v.cloud,v.title,v.artist,v.downloaded);copy.contentType=v.contentType;copy.mediaType=v.mediaType;copy.nonRepresentativeTitle=v.nonRepresentativeTitle;copy.representative=v.representative;copy.libraryCount=v.libraryCount;copy.owner=this;return copy;}
    if(value instanceof ArtistCollectionItem){ArtistCollectionItem v=(ArtistCollectionItem)value;ArtistCollectionItem copy=new ArtistCollectionItem(v.persistent,v.catalog,v.cloud,v.title,v.artist,v.downloaded);copy.contentType=v.contentType;copy.mediaType=v.mediaType;copy.owner=this;return copy;}
    return value;
   }

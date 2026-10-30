@@ -51,14 +51,60 @@ final class ContentLanguageDisplayHooks {
     private static final Map<Class<?>, Identity> entityIdentities = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<Class<?>, HeaderAccess> headerAccess = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<Class<?>, HeaderAccess> visibleAccess = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<Class<?>, RepresentativeAccess> representativeAccess = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<Class<?>, Method> observedTypes = new HashMap<>();
     private static final Set<Member> originalGuards = new HashSet<>();
     private static final List<ModelOrigin> modelOrigins = new ArrayList<>();
     private static final String BEFORE_KEY = "cn.cxits.amenhancer.content.before";
     private static int installed;
     private static boolean attempted;
+    private static boolean representativeAttempted;
 
     private ContentLanguageDisplayHooks() {}
+
+    /** Called only after the independent 6.5.3 render-profile gate. The native
+     * converter can display a sole member's title on an album card. This hint
+     * identifies that current shape; it grants no song or album source proof. */
+    static synchronized void installRepresentative653(ClassLoader loader) {
+        if(representativeAttempted)return;representativeAttempted=true;
+        try {
+            Class<?> nativeAlbum=Class.forName(MODEL+"AlbumCollectionItem",false,loader);
+            Class<?> nativeConcrete=Class.forName(MODEL+"Album",false,loader);
+            if(!nativeAlbum.isAssignableFrom(nativeConcrete))throw new IllegalStateException("Unexpected native album ancestry");
+            RepresentativeAccess nativeAccess=new RepresentativeAccess(null,null,
+                getter(nativeAlbum,"getItemCount",int.class),getter(nativeAlbum,"getRepresentativeItemPersistentID",long.class));
+            String prefix="com.apple.android.music.mediaapi.models.";
+            Class<?> entity=Class.forName(prefix+"MediaEntity",false,loader);
+            Class<?> album=Class.forName(prefix+"LibraryAlbum",false,loader);
+            Class<?> library=Class.forName(prefix+"internals.LibraryAttributes",false,loader);
+            Class<?> attributes=Class.forName(prefix+"internals.AlbumLibraryAttributes",false,loader);
+            if(!entity.isAssignableFrom(album)||!library.isAssignableFrom(attributes))throw new IllegalStateException("Unexpected library album ancestry");
+            RepresentativeAccess entityAccess=new RepresentativeAccess(getter(entity,"getLibraryAttributes",library),attributes,
+                getter(attributes,"getLibraryItemCount",int.class),getter(attributes,"getRepresentativeItemPersistentId",long.class));
+            // Publish only a complete audited member set. A missing optional
+            // contract leaves ordinary album identities and projections intact.
+            representativeAccess.put(nativeAlbum,nativeAccess);
+            representativeAccess.put(nativeConcrete,nativeAccess);
+            representativeAccess.put(album,entityAccess);
+        } catch(Throwable failure){reportFailure("representative_album_contract",failure);}
+    }
+    private static final class RepresentativeAccess {
+        final Method attributes,count,persistent;
+        final Class<?> attributesClass;
+        RepresentativeAccess(Method attributes,Class<?> attributesClass,Method count,Method persistent){
+            this.attributes=attributes;this.attributesClass=attributesClass;this.count=count;this.persistent=persistent;
+        }
+        long read(Object owner)throws Exception {
+            Object value=attributes==null?owner:attributes.invoke(owner);
+            if(value==null||(attributesClass!=null&&value.getClass()!=attributesClass)
+                    ||((Integer)count.invoke(value)).intValue()!=1)return 0;
+            return ((Long)persistent.invoke(value)).longValue();
+        }
+    }
+    private static long representativePersistentId(Object owner)throws Exception {
+        RepresentativeAccess access=owner==null?null:representativeAccess.get(owner.getClass());
+        return access==null?0:access.read(owner);
+    }
 
     static synchronized void install(ClassLoader loader) {
         if (attempted) return;
@@ -191,7 +237,8 @@ final class ContentLanguageDisplayHooks {
                 if (source == null && Boolean.TRUE.equals(inLibrary.invoke(owner))) return null;
                 String[] raw = readLabels(owner, rawLabels);
                 if (catalog.isEmpty()) return missingCatalogKey(resourceType, source, raw, owner);
-                return new Key(resourceType, catalog, source, raw, -1, source == null);
+                return new Key(resourceType, catalog, source, raw, -1, source == null, false,
+                    resourceType.equals("albums")?representativePersistentId(owner):0);
             };
             if (title.getDeclaringClass() == base) contentIdentities.put(model, identity);
             else hook(title, "title", identity, true);
@@ -305,7 +352,8 @@ final class ContentLanguageDisplayHooks {
                             && !collectionCatalog.available())) return null;
                     return missingCatalogKey(resourceType, alias, raw, owner);
                 }
-                return new Key(resourceType, catalog, alias, raw, -1, alias == null);
+                return new Key(resourceType, catalog, alias, raw, -1, alias == null, false,
+                    resourceType.equals("albums")?representativePersistentId(owner):0);
             };
             identities.put(model, identity);
             visibleAccess.put(model, new HeaderAccess(resourceType, id, type, pid, cloud, attributes, title, artistName,
@@ -502,7 +550,7 @@ final class ContentLanguageDisplayHooks {
         final String type, catalog, source;
         final boolean catalogDisplay, sourceResolved;
         final String[] baseline;
-        final long generation;
+        final long generation, representativePersistentId;
         Key(String catalog, String source) { this("songs", catalog, source); }
         Key(String type, String catalog, String source) { this(type, catalog, source, null, -1); }
         Key(String type, String catalog, String source, String[] baseline, long generation) {
@@ -512,34 +560,46 @@ final class ContentLanguageDisplayHooks {
             this(type, catalog, source, baseline, generation, catalogDisplay, false);
         }
         Key(String type, String catalog, String source, String[] baseline, long generation, boolean catalogDisplay, boolean sourceResolved) {
+            this(type,catalog,source,baseline,generation,catalogDisplay,sourceResolved,0);
+        }
+        Key(String type, String catalog, String source, String[] baseline, long generation, boolean catalogDisplay, boolean sourceResolved,
+                long representativePersistentId) {
             this.catalogDisplay=catalogDisplay && source==null;
             this.sourceResolved=sourceResolved;
             this.type = type; this.catalog = catalog; this.source = source; this.baseline = baseline; this.generation = generation;
+            this.representativePersistentId=representativePersistentId;
         }
         @Override public boolean equals(Object other) {
             if (!(other instanceof Key)) return false;
             Key key = (Key) other;
             return type.equals(key.type) && catalog.equals(key.catalog) && Objects.equals(source, key.source)
                 && generation == key.generation && catalogDisplay == key.catalogDisplay && sourceResolved == key.sourceResolved
+                && representativePersistentId == key.representativePersistentId
                 && Arrays.equals(baseline, key.baseline);
         }
-        @Override public int hashCode() { return Objects.hash(type, catalog, source); }
+        @Override public int hashCode() { return Objects.hash(type, catalog, source, representativePersistentId); }
     }
 
     /** A cold alias only queues a worker read; observing it grants no source authority. */
     private static Key missingCatalogKey(String type, String source, String[] raw, Object owner) {
         if (source == null || raw == null || raw.length != 3 || raw[0] == null || raw[0].isEmpty()) return null;
         long generation = ContentLanguageRuntime.projectionGeneration();
-        String catalog = ContentLanguageRuntime.resolveLibraryCatalog(type, source, raw[0], raw[1], raw[2]);
+        long representative="albums".equals(type)?readRepresentative(owner):0;
+        String catalog = ContentLanguageRuntime.resolveLibraryCatalog(type, source, raw[0], raw[1], raw[2],representative);
         if (generation != ContentLanguageRuntime.projectionGeneration()) return null;
         if (catalog.isEmpty()) {
             // Remember the native display object before resolution succeeds, so
             // later cache activation can invalidate its current DataBinding read.
             if (owner != null && observedTypes.containsKey(owner.getClass())) remember(owner);
-            ContentLanguageRuntime.observeVisibleLibrary(type, source, raw, ContentLanguageRenderHooks.isActive());
+            ContentLanguageRuntime.observeVisibleLibrary(type, source, raw, ContentLanguageRenderHooks.isActive(),representative);
             return null;
         }
-        return new Key(type, catalog, source, raw, generation, false, true);
+        return new Key(type, catalog, source, raw, generation, false, true,representative);
+    }
+
+    private static long readRepresentative(Object owner) {
+        try{return representativePersistentId(owner);}
+        catch(Throwable failure){reportFailure("representative_album_read",failure);return 0;}
     }
 
     private interface Identity { Key get(Object owner) throws Exception; }
@@ -753,19 +813,22 @@ final class ContentLanguageDisplayHooks {
             if (name==null) return null;
             String artistName=type.equals("artists")||type.equals("playlists") ? "" : (String)artist.invoke(attrs);
             return new HeaderRaw(owner,attrs,type,declared,ownId,cloudId,local,
-                new String[]{name,artistName,album==null?"":(String)album.invoke(attrs)});
+                new String[]{name,artistName,album==null?"":(String)album.invoke(attrs)},
+                type.equals("albums")?representativePersistentId(owner):0);
         }
     }
     private static final class HeaderRaw {
         final Object owner, attributes;
         final String type, declaredType, id, cloud;
-        final long persistent;
+        final long persistent, representativePersistentId;
         final String[] labels;
-        HeaderRaw(Object owner,Object attrs,String type,String declared,String id,String cloud,long pid,String[] labels) {
+        HeaderRaw(Object owner,Object attrs,String type,String declared,String id,String cloud,long pid,String[] labels,long representative) {
             this.owner=owner;attributes=attrs;this.type=type;declaredType=declared;this.id=id;this.cloud=cloud;persistent=pid;this.labels=labels;
+            representativePersistentId=representative;
         }
         boolean same(HeaderRaw b) {
             return b!=null && owner==b.owner && attributes==b.attributes && persistent==b.persistent
+                && representativePersistentId==b.representativePersistentId
                 && type.equals(b.type) && declaredType.equals(b.declaredType) && Objects.equals(id,b.id)
                 && Objects.equals(cloud,b.cloud) && Arrays.equals(labels,b.labels);
         }
@@ -811,11 +874,11 @@ final class ContentLanguageDisplayHooks {
             Key key=identity.get(owner);
             String[] display=raw.labels;
             if(key!=null) {
-                if(!raw.type.equals(key.type)||!Arrays.equals(raw.labels,key.baseline)
+                if(!raw.type.equals(key.type)||!Arrays.equals(raw.labels,key.baseline)||raw.representativePersistentId!=key.representativePersistentId
                         ||(key.generation>=0&&key.generation!=generation))return null;
-                if(!key.sourceResolved)ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline,true);
+                if(!key.sourceResolved)ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline,true,key.representativePersistentId);
                 display=ContentLanguageRuntime.lookupDisplayFields(key.type,key.catalog,key.source,
-                    raw.labels[0],raw.labels[1],raw.labels[2]);
+                    raw.labels[0],raw.labels[1],raw.labels[2],key.representativePersistentId);
             }
             if(display==null||display.length!=3||!raw.same(access.read(owner))
                     ||!Objects.equals(key,identity.get(owner))||generation!=ContentLanguageRuntime.projectionGeneration()
@@ -844,7 +907,7 @@ final class ContentLanguageDisplayHooks {
             // Recheck the current memory projection before publishing old text.
             String[] display=snapshot.key==null?snapshot.raw.labels:ContentLanguageRuntime.lookupDisplayFields(
                 snapshot.key.type,snapshot.key.catalog,snapshot.key.source,
-                snapshot.raw.labels[0],snapshot.raw.labels[1],snapshot.raw.labels[2]);
+                snapshot.raw.labels[0],snapshot.raw.labels[1],snapshot.raw.labels[2],snapshot.key.representativePersistentId);
             return Arrays.equals(display,new String[]{snapshot.title,snapshot.artist,snapshot.album})
                 &&snapshot.raw.same(access.read(snapshot.raw.owner))
                 &&Objects.equals(snapshot.key,identity.get(snapshot.raw.owner))
@@ -875,10 +938,11 @@ final class ContentLanguageDisplayHooks {
             Key key=identity.get(owner);
             String[] display=raw.labels;
             if (key!=null) {
-                if (!raw.type.equals(key.type) || !Arrays.equals(raw.labels,key.baseline)) return null;
-                if (!key.sourceResolved) ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline,true);
+                if (!raw.type.equals(key.type) || !Arrays.equals(raw.labels,key.baseline)
+                        || raw.representativePersistentId!=key.representativePersistentId) return null;
+                if (!key.sourceResolved) ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline,true,key.representativePersistentId);
                 display=ContentLanguageRuntime.lookupDisplayFields(key.type,key.catalog,key.source,
-                    raw.labels[0],raw.labels[1],raw.labels[2]);
+                    raw.labels[0],raw.labels[1],raw.labels[2],key.representativePersistentId);
                 hits.incrementAndGet();
             }
             if (display==null || display.length!=3 || !raw.same(access.read(owner))
@@ -911,7 +975,7 @@ final class ContentLanguageDisplayHooks {
                     ||!Objects.equals(snapshot.key,identity.get(snapshot.raw.owner)))return false;
             String[] display=snapshot.key==null?snapshot.raw.labels:ContentLanguageRuntime.lookupDisplayFields(
                 snapshot.key.type,snapshot.key.catalog,snapshot.key.source,
-                snapshot.raw.labels[0],snapshot.raw.labels[1],snapshot.raw.labels[2]);
+                snapshot.raw.labels[0],snapshot.raw.labels[1],snapshot.raw.labels[2],snapshot.key.representativePersistentId);
             return display!=null&&display.length==3&&Objects.equals(display[0],snapshot.title)&&Objects.equals(display[1],snapshot.artist)
                 &&snapshot.raw.same(access.read(snapshot.raw.owner))&&Objects.equals(snapshot.key,identity.get(snapshot.raw.owner))
                 &&snapshot.generation==ContentLanguageRuntime.projectionGeneration()&&ContentLanguageRuntime.isAuditedHost();
@@ -1001,7 +1065,7 @@ final class ContentLanguageDisplayHooks {
     private static String project(Key key, String field, String original) {
         hits.incrementAndGet();
         if(!key.sourceResolved && key.baseline!=null && (key.source!=null || key.catalogDisplay))
-            ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline,ContentLanguageRenderHooks.isActive());
+            ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline,ContentLanguageRenderHooks.isActive(),key.representativePersistentId);
         if(key.catalogDisplay && key.baseline!=null){
             int index=field.equals("title")?0:field.equals("artist")?1:field.equals("album")?2:-1;
             if(index<0 || !Objects.equals(original,key.baseline[index]))return original;
@@ -1017,7 +1081,7 @@ final class ContentLanguageDisplayHooks {
             }
             if (key.generation >= 0 && key.generation != ContentLanguageRuntime.projectionGeneration()) {traceGuard("stale_model_provenance",key,null,field);return original;}
             String[] values = ContentLanguageRuntime.lookupDisplayFields(key.type, key.catalog, key.source,
-                key.baseline[0], key.baseline[1], key.baseline[2]);
+                key.baseline[0], key.baseline[1], key.baseline[2],key.representativePersistentId);
             ContentLanguageTrace.event("CONTENT_DISPLAY_LOOKUP","stage","full_group","resource",traceResource(key),"type",key.type,
                 "field",field,"changed_mask",Integer.toString(changedMask(key.baseline,values)),"source","persistent_snapshot_lookup");
             return values[index];

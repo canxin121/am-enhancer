@@ -97,6 +97,8 @@ public class BaseContentItem implements CollectionItemView {
     public String catalog = "101", artist = "original-101:artist";
     public int contentType;
     public boolean inLibrary;
+    public int itemCount;
+    public int getItemCount() { return itemCount; }
     public String getId() { return catalog; }
     public String getArtistName() { return artist; }
     public int getContentType() { return contentType; }
@@ -182,6 +184,8 @@ package cn.cxits.amenhancer;
 final class ContentLanguageRuntime {
     static int visibleObservations, renderedObservations, aliasReads;
     static int libraryObservations, renderedLibraryObservations;
+    static long lastRepresentativeObservation,lastRepresentativeLookup;
+    static boolean representativeAvailable;
     static String lastLibraryType, lastLibrarySource; static String[] lastLibraryRaw;
     static void observeVisibleLibrary(String type,String source,String[] raw,boolean rendered) {
         if(raw==null||raw.length!=3||source==null)throw new AssertionError("missing library observation");
@@ -192,6 +196,12 @@ final class ContentLanguageRuntime {
     static long displayGeneration;
     static void observeVisible(String type,String id,String source,String[] raw){visibleObservations++;if(raw==null||raw.length!=3)throw new AssertionError("missing raw observation");}
     static void observeVisible(String type,String id,String source,String[] raw,boolean rendered){observeVisible(type,id,source,raw);if(rendered)renderedObservations++;}
+    static void observeVisible(String type,String id,String source,String[] raw,boolean rendered,long representative){
+        lastRepresentativeObservation=representative;observeVisible(type,id,source,raw,rendered);
+    }
+    static void observeVisibleLibrary(String type,String source,String[] raw,boolean rendered,long representative){
+        lastRepresentativeObservation=representative;observeVisibleLibrary(type,source,raw,rendered);
+    }
     static boolean selected = true;
     static boolean accountKnown = true;
     static int currentPolicy = 1, cachedPolicy = 1;
@@ -221,6 +231,18 @@ final class ContentLanguageRuntime {
         return out;
     }
     // END_RAW_GROUP_FIXTURE
+    // Only the adapter hint is mocked here. Real two-resource source/cache
+    // authorization and canonical-first behavior are tested in Runtime.
+    static String[] lookupDisplayFields(String type,String id,String source,String title,String artist,String album,long representative) {
+        lastRepresentativeLookup=representative;
+        String[] normal=lookupDisplayFields(type,id,source,title,artist,album);
+        if(!java.util.Arrays.equals(normal,new String[]{title,artist,album}))return normal;
+        if(representativeAvailable&&selected&&accountKnown&&currentPolicy==cachedPolicy&&representative==501L
+                &&type.equals("albums")&&id.equals("101")&&"library:601".equals(source)
+                &&title.equals("representative-track")&&artist.equals("original-101:artist")&&album.isEmpty())
+            return new String[]{"target-representative-song:title","target-albums-101:artist",""};
+        return normal;
+    }
     static String lookupArtistBiography(String id,String source,String title,String artist,String album,String original) {
         String[] names=lookupDisplayFields("artists",id,source,title,artist,album);
         return !java.util.Objects.equals(names[0],title) && "<p>Official original</p>".equals(original) ? "<p>官方介绍</p>" : original;
@@ -238,6 +260,13 @@ final class ContentLanguageRuntime {
             || !(type.equals("artists")?"":"original-101:artist").equals(artist)
             || !(type.equals("songs")?"original-101:album":"").equals(album))return "";
         return "101";
+    }
+    static String resolveLibraryCatalog(String type,String source,String title,String artist,String album,long representative) {
+        String normal=resolveLibraryCatalog(type,source,title,artist,album);
+        if(!normal.isEmpty())return normal;
+        return aliasAvailable&&!aliasAmbiguous&&representativeAvailable&&selected&&accountKnown&&currentPolicy==cachedPolicy
+            &&type.equals("albums")&&"library:601".equals(source)&&representative==501L
+            &&title.equals("representative-track")&&artist.equals("original-101:artist")&&album.isEmpty()?"101":"";
     }
     static String lookup(String id, String field, String original) {
         return selected && (id.equals("101") || id.equals("202")) ? "target-" + id + ":" + field : original;
@@ -738,8 +767,78 @@ public final class ContentLanguageDisplayFixtureTests {
         }
     }
 
+    static void representativeAlbumEvidence() throws Exception {
+        // Audited converters choose a representative title only in the native
+        // recent-results branch; ordinary album-results use the canonical name.
+        // Count/PID are a candidate hint, never permission to overwrite a
+        // canonical group (including a single-member album header).
+        ContentLanguageRuntime.representativeAvailable=true;
+        AlbumCollectionItem nativeRow=new AlbumCollectionItem();nativeRow.persistent=601;
+        nativeRow.itemCount=1;nativeRow.representative=501;nativeRow.title="representative-track";
+        equal(nativeRow.title,read(nativeRow,"getTitle"),"representative acquisition is absent before audited 6.5.3 contract installation");
+        equal(0L,ContentLanguageRuntime.lastRepresentativeObservation,"uninstalled profile cannot infer representative mode from ordinary fields");
+        ContentLanguageDisplayHooks.installRepresentative653(ContentLanguageDisplayFixtureTests.class.getClassLoader());
+        equal("target-representative-song:title",read(nativeRow,"getTitle"),"native album card forwards its sole member hint for verified song title projection");
+        equal(501L,ContentLanguageRuntime.lastRepresentativeObservation,"worker receives the current native representative PID");
+        equal("target-albums-101:artist",read(nativeRow,"getArtistName"),"album card artist stays in the album namespace");
+        nativeRow.itemCount=2;
+        equal(nativeRow.title,read(nativeRow,"getTitle"),"multi-member album cannot consume a sole-member bridge");
+        equal(0L,ContentLanguageRuntime.lastRepresentativeLookup,"non-single album clears the current hint");
+        nativeRow.itemCount=1;nativeRow.representative=502;
+        equal(nativeRow.title,read(nativeRow,"getTitle"),"different representative PID cannot inherit a cached bridge");
+        nativeRow.representative=501;nativeRow.title="original-101:title";
+        equal("target-albums-101:title",read(nativeRow,"getTitle"),"canonical single-member native album remains an album projection");
+
+        LibraryAlbum row=new LibraryAlbum();row.id="i.album";row.title="representative-track";
+        AlbumLibraryAttributes attrs=new AlbumLibraryAttributes();attrs.persistentId=601;attrs.storeId="101";
+        attrs.itemCount=1;attrs.representative=501;row.libraryAttributes=attrs;
+        equal("target-representative-song:title",read(row,"getTitle"),"LibraryAlbum preserves representative demand without writing its raw name");
+        equal("representative-track",row.title,"representative projection never changes a host field");
+        ContentLanguageDisplayHooks.VisibleSnapshot first=ContentLanguageDisplayHooks.captureVisibleSnapshot(row);
+        equal("target-representative-song:title",first.title,"visible snapshot consumes the exact same hinted lookup as Compose getters");
+        equal("target-albums-101:artist",first.artist,"visible snapshot uses album artist rather than recording artist");
+        ContentLanguageDisplayHooks.HeaderSnapshot header=ContentLanguageDisplayHooks.captureHeaderSnapshot(row);
+        equal(true,ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(header),"hinted snapshot is current before representative changes");
+        attrs.representative=502;
+        equal(false,ContentLanguageDisplayHooks.isVisibleSnapshotCurrent(first),"same labels with a changed representative invalidate a visible snapshot");
+        equal(false,ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(header),"same labels with a changed representative invalidate a header snapshot");
+        equal(false,ContentLanguageDisplayHooks.sameVisibleOwner(first,ContentLanguageDisplayHooks.captureVisibleSnapshot(row)),"replacement representative cannot inherit earlier bound text ownership");
+        attrs.representative=501;attrs.itemCount=2;
+        equal(false,ContentLanguageDisplayHooks.isVisibleSnapshotCurrent(first),"same labels with changed member count invalidate a visible snapshot");
+        attrs.itemCount=1;
+        final int[] titleReads={0};
+        row.onTitleRead=()->{if(++titleReads[0]==2){row.onTitleRead=null;attrs.representative=502;}};
+        equal(row.title,read(row,"getTitle"),"representative changing during the original getter cannot consume an older bridge");
+        attrs.representative=501;row.title="original-101:title";
+        equal("target-albums-101:title",ContentLanguageDisplayHooks.captureHeaderSnapshot(row).title,"normal canonical album header does not become a song title");
+
+        row.title="representative-track";attrs.storeId="";ContentLanguageRuntime.aliasAvailable=false;
+        try {
+            ContentLanguageDisplayHooks.VisibleSnapshot cold=ContentLanguageDisplayHooks.captureVisibleSnapshot(row);
+            equal(false,cold.hasCatalog,"missing album catalog remains unproven during representative acquisition");
+            equal(501L,ContentLanguageRuntime.lastRepresentativeObservation,"missing-catalog demand retains its current representative hint");
+            ContentLanguageRuntime.aliasAvailable=true;
+            equal("target-representative-song:title",ContentLanguageDisplayHooks.captureVisibleSnapshot(row).title,"verified representative reverse lookup reaches the same album display bridge");
+        } finally {ContentLanguageRuntime.aliasAvailable=true;ContentLanguageRuntime.representativeAvailable=false;}
+    }
+
     public static void main(String[] args) throws Exception {
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
+        if(args.length!=0&&args[0].equals("representative-abi")) {
+            ClassLoader missing=new ClassLoader(ContentLanguageDisplayFixtureTests.class.getClassLoader()) {
+                @Override protected Class<?> loadClass(String name,boolean resolve)throws ClassNotFoundException {
+                    if(name.equals("com.apple.android.music.mediaapi.models.internals.AlbumLibraryAttributes"))throw new ClassNotFoundException("synthetic missing representative contract");
+                    return super.loadClass(name,resolve);
+                }
+            };
+            ContentLanguageDisplayHooks.installRepresentative653(missing);
+            AlbumCollectionItem row=new AlbumCollectionItem();row.persistent=601;row.itemCount=1;row.representative=501;
+            equal("target-albums-101:title",read(row,"getTitle"),"missing optional representative ABI retains canonical projection");
+            equal(0L,ContentLanguageRuntime.lastRepresentativeObservation,"failed contract publishes no partial native hint registration");
+            row.title="representative-track";ContentLanguageRuntime.representativeAvailable=true;
+            equal(row.title,read(row,"getTitle"),"missing representative ABI remains fail closed");
+            System.out.println(checks+" missing representative ABI assertions passed");return;
+        }
         int installed = XposedBridge.hooks.size();
         equal(true, installed > 12, "typed models and raw conversion boundaries installed");
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
@@ -904,6 +1003,7 @@ public final class ContentLanguageDisplayFixtureTests {
         renderedAdmissionEvidence();
         automaticLibraryEvidence();
         libraryOriginalAdmissionEvidence();
+        representativeAlbumEvidence();
         int requested = ContentLanguageDisplayHooks.refresh();
         equal(true, requested > 0 && song.notifications > 0, "observed DataBinding models notified on main");
         equal(song.title, converted.title, "refresh never mutates host conversion output");
@@ -927,6 +1027,8 @@ public class %sCollectionItem extends BaseContentItem {
 }
 """ % (kind, kind, number)
     fixtures["com/apple/android/music/model/" + kind + ".java"] = "package com.apple.android.music.model; public class %s extends %sCollectionItem { }" % (kind, kind)
+fixtures["com/apple/android/music/model/AlbumCollectionItem.java"] = fixtures["com/apple/android/music/model/AlbumCollectionItem.java"].replace(
+    "public String cloud, subtitle;", "public String cloud, subtitle; public long representative; public long getRepresentativeItemPersistentID(){return representative;}")
 fixtures["com/apple/android/music/mediaapi/models/internals/PlayParams.java"] = """
 package com.apple.android.music.mediaapi.models.internals;
 public class PlayParams { public String catalogId; public String getCatalogId() { return catalogId; } }
@@ -950,7 +1052,12 @@ public class LibraryAttributes { public long persistentId; public long getPersis
 """
 fixtures["com/apple/android/music/mediaapi/models/internals/AlbumLibraryAttributes.java"] = """
 package com.apple.android.music.mediaapi.models.internals;
-public final class AlbumLibraryAttributes extends LibraryAttributes { public String storeId=""; public String getStoreId() { return storeId; } }
+public final class AlbumLibraryAttributes extends LibraryAttributes {
+    public String storeId=""; public int itemCount; public long representative;
+    public String getStoreId() { return storeId; }
+    public int getLibraryItemCount() { return itemCount; }
+    public long getRepresentativeItemPersistentId() { return representative; }
+}
 """
 fixtures["com/apple/android/music/mediaapi/models/internals/PlaylistLibraryAttributes.java"] = """
 package com.apple.android.music.mediaapi.models.internals;
@@ -1064,3 +1171,4 @@ for name, content in fixtures.items():
     files.append(str(path))
 subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes), str(Path(args.implementation)), *files], check=True)
 subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageDisplayFixtureTests"], check=True)
+subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageDisplayFixtureTests", "representative-abi"], check=True)

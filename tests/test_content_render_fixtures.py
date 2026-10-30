@@ -34,6 +34,7 @@ fixtures={
 package cn.cxits.amenhancer;
 import com.apple.android.music.mediaapi.models.MediaEntity;import java.util.Arrays;
 final class ContentLanguageDisplayHooks {
+ static int representativeInstalls;static void installRepresentative653(ClassLoader loader){representativeInstalls++;}
  static final ThreadLocal<Boolean> raw=new ThreadLocal<>();static Runnable duringProject;static int captures;
  static boolean renderAttributeAccessAllowed(){return !Boolean.TRUE.equals(raw.get());}
  static final class Proof{final MediaEntity owner;final Object attrs;final String id;final String[] labels;final long generation;
@@ -173,6 +174,7 @@ public final class ContentLanguageRenderFixtureTests {
   else equal(deferred?1:0,XposedBridge.hooks.size(),"other release cannot install 6.5.3 render or obfuscated binder contracts");
   equal(1,android.content.pm.PackageManager.reads,"host version resolved once outside getters");
   equal("6.5.3".equals(version)?1:0,ContentLanguageHeaderDisplayHooks.installs,"specific header bindings share verified release gate");
+  equal("6.5.3".equals(version)?1:0,ContentLanguageDisplayHooks.representativeInstalls,"representative library labels share the exact verified release gate");
   ArtistEpoxyController artist=new ArtistEpoxyController();MediaEntity e=new MediaEntity();artist.setData(e,Boolean.FALSE,new HashSet<>());
   equal("6.5.3".equals(version)?TARGET:RAW,artist.rendered,"profile controls actual scoped attribute projection");
   equal(1,android.content.pm.PackageManager.reads,"display reads do not call PackageManager");

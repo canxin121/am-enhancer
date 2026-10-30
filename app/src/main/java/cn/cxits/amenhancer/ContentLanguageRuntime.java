@@ -60,6 +60,10 @@ final class ContentLanguageRuntime {
     // Guarded by the Runtime monitor. Built from already-authorized persistent
     // entries, never from an observed display object. Getter lookup is constant-time.
     private static Map<String, Map<String, ContentLanguageCache.Entry>> activeSources = new HashMap<>();
+    private static final int REPRESENTATIVE_LIMIT=64;
+    // Temporary display evidence only. The album and song retain independent
+    // typed cache records with their complete, unchanged source baselines.
+    private static final LinkedHashMap<RepresentativeKey,RepresentativeDisplay> representatives=new LinkedHashMap<>(16,0.75f,true);
     // Job pause/cancel advances policyEpoch but does not revoke committed displays.
     private static long activeSourceGeneration = -1;
     private static volatile ContentLanguageCache.Store store;
@@ -102,6 +106,62 @@ final class ContentLanguageRuntime {
         VisibleWork(VisibleLane lane,VisibleContext context,ContentLanguageVisibleQueue.Task task){this.lane=lane;this.context=context;this.task=task;}
         boolean current(){return open.get()&&lane.running==this&&context.current();}
     }
+    private static final class RepresentativeKey {
+        final String source,title,artist,album;final long member;
+        RepresentativeKey(String source,String title,String artist,String album,long member){
+            this.source=source;this.title=title==null?"":title;this.artist=artist==null?"":artist;this.album=album==null?"":album;this.member=member;
+        }
+        @Override public int hashCode(){return Objects.hash(source,title,artist,album,member);}
+        @Override public boolean equals(Object other){
+            if(!(other instanceof RepresentativeKey))return false;RepresentativeKey key=(RepresentativeKey)other;
+            return member==key.member&&Objects.equals(source,key.source)&&title.equals(key.title)&&artist.equals(key.artist)&&album.equals(key.album);
+        }
+    }
+    private static final class RepresentativeDisplay {
+        final VisibleContext context;final ContentLanguageHostSource.RepresentativeProof proof;final ContentLanguageVisibleQueue.Task task;
+        RepresentativeDisplay(VisibleWork work,ContentLanguageHostSource.RepresentativeProof proof){this.context=work.context;this.proof=proof;this.task=work.task;}
+    }
+    private static RepresentativeKey representativeKey(ContentLanguageCache.Item item,long member){
+        return new RepresentativeKey(item.sourceId,item.originalTitle,item.originalArtist,item.originalAlbum,member);
+    }
+    /** Caller holds Runtime monitor. This is entirely memory-owned evidence. */
+    private static boolean representativeEntry(ContentLanguageCache.Entry entry,ContentLanguageCache.Item item,VisibleContext context,boolean sourceRequired){
+        if(entry==null||item.preserveOriginal||!context.current()||conflicts.contains(item.identityKey())
+                ||!context.account.equals(entry.account)||!context.language.equals(entry.language)||!entry.acceptsItem(item)
+                ||(!item.storefront.isEmpty()&&!item.storefront.equals(entry.storefront))||entry.title.isEmpty()
+                ||(entry.outcome!=ContentLanguageCache.Outcome.VERIFIED&&entry.outcome!=ContentLanguageCache.Outcome.SUPPORTED_RESPONSE))return false;
+        if(!sourceRequired)return true;
+        Map<String,ContentLanguageCache.Entry> candidates=activeSources.get(sourceKey(item.resourceType,item.sourceId));
+        return entry.allowsSource(item.sourceId)&&candidates!=null&&candidates.size()==1&&candidates.get(entry.identityKey())==entry;
+    }
+    /** Only an exact count-one representative observation can use this map.
+     * Losing either source retires it; later reauthorization needs a new proof. */
+    private static RepresentativeDisplay representativeDisplay(RepresentativeKey key,String catalog){
+        RepresentativeDisplay display=representatives.get(key);if(display==null)return null;
+        ContentLanguageHostSource.RepresentativeProof proof=display.proof;
+        ContentLanguageCache.Entry collection=active.get(proof.collection.identityKey()),song=active.get(proof.song.identityKey());
+        if(!display.context.current()||!proof.current()||!representativeEntry(collection,proof.collection,display.context,true)
+                ||!representativeEntry(song,proof.song,display.context,true)){
+            representatives.remove(key);visibleQueue.retire(display.task);return null;
+        }
+        if(catalog!=null&&!catalog.isEmpty()&&!catalog.equals(proof.collection.catalogId))return null;
+        return display;
+    }
+    private static String[] representativeValues(String type,String catalog,String sourceId,String title,String artist,String album,long member){
+        if(!"albums".equals(type)||member==0||!librarySource(sourceId))return null;
+        synchronized(ContentLanguageRuntime.class){
+            RepresentativeDisplay display=representativeDisplay(new RepresentativeKey(sourceId,title,artist,album,member),catalog);
+            if(display==null)return null;
+            ContentLanguageHostSource.RepresentativeProof proof=display.proof;
+            ContentLanguageCache.Entry collection=active.get(proof.collection.identityKey()),song=active.get(proof.song.identityKey());
+            String[] values={song.field("title",title),collection.field("artist",artist),album};
+            return display.context.current()&&proof.current()?values:null;
+        }
+    }
+    private static void retireInvalidRepresentative(String type,String sourceId,String title,String artist,String album,long member){
+        if(!"albums".equals(type)||member==0||!librarySource(sourceId))return;
+        synchronized(ContentLanguageRuntime.class){representativeDisplay(new RepresentativeKey(sourceId,title,artist,album,member),null);}
+    }
     private static boolean visiblePermitCurrent(long epoch){
         for(VisibleLane lane:visibleLanes){VisibleWork work=lane.running;if(work!=null&&work.context.epoch==epoch&&work.current())return true;}
         return false;
@@ -130,16 +190,23 @@ final class ContentLanguageRuntime {
 
     /** UI observation only: missing catalog IDs enter the same bounded memory queue. */
     static void observeVisibleLibrary(String type,String sourceId,String[] raw,boolean rendered) {
+        observeVisibleLibrary(type,sourceId,raw,rendered,0);
+    }
+    static void observeVisibleLibrary(String type,String sourceId,String[] raw,boolean rendered,long representativeId) {
         if(!auditedHost||language.isEmpty()||account.isEmpty()||raw==null||raw.length!=3
                 ||!ContentLanguageSourcePolicy.visibleLibraryAlias(type,sourceId))return;
         for(String value:raw)if(value!=null&&value.length()>4096)return;
         if(raw[0]==null||raw[0].isEmpty())return;
-        String cached=resolveLibraryCatalog(type,sourceId,raw[0],raw[1],raw[2]);
-        if(!cached.isEmpty()){observeVisible(type,cached,sourceId,raw,rendered);return;}
-        enqueueVisible(new ContentLanguageCache.Item(sourceId,"","",false,false,raw[0],raw[1],raw[2],type),rendered);
+        long member="albums".equals(type)?representativeId:0;
+        String cached=resolveLibraryCatalog(type,sourceId,raw[0],raw[1],raw[2],member);
+        if(!cached.isEmpty()){observeVisible(type,cached,sourceId,raw,rendered,member);return;}
+        enqueueVisible(new ContentLanguageCache.Item(sourceId,"","",false,false,raw[0],raw[1],raw[2],type),rendered,member);
     }
     /** Priority is scheduling evidence only; every resource retains the same source and identity checks. */
     static void observeVisible(String type,String catalog,String sourceId,String[] raw,boolean rendered) {
+        observeVisible(type,catalog,sourceId,raw,rendered,0);
+    }
+    static void observeVisible(String type,String catalog,String sourceId,String[] raw,boolean rendered,long representativeId) {
         if(!auditedHost || language.isEmpty() || account.isEmpty() || raw==null || raw.length!=3
                 || !ContentLanguageSourcePolicy.resourceId(type,catalog))return;
         for(String value:raw)if(value!=null && value.length()>4096)return;
@@ -149,17 +216,22 @@ final class ContentLanguageRuntime {
                 && cached.extra.version==ContentLanguageCache.Extra.VERSION && !cached.extra.retryable){
             if((sourceId==null || allowsSource(cached,sourceId))&&cached.originalTitle.equals(raw[0]) && cached.originalArtist.equals(raw[1]==null?"":raw[1]) && cached.originalAlbum.equals(raw[2]==null?"":raw[2]))return;
         }
+        long member="albums".equals(type)?representativeId:0;
+        if(representativeValues(type,catalog,sourceId,raw[0],raw[1],raw[2],member)!=null)return;
         String alias=sourceId==null?"catalog:"+type+":"+catalog:sourceId;
         ContentLanguageCache.Item item=new ContentLanguageCache.Item(alias,catalog,"",false,false,
             raw[0],raw[1],raw[2],type);
-        enqueueVisible(item,rendered);
+        enqueueVisible(item,rendered,member);
     }
     private static String visibleResource(ContentLanguageCache.Item item) {
         return item.catalogId.isEmpty()?ContentLanguageTrace.ref("source",item.resourceType+":"+item.sourceId)
             :ContentLanguageTrace.ref("resource",item.resourceType+":"+item.catalogId);
     }
     private static void enqueueVisible(ContentLanguageCache.Item item,boolean rendered) {
-        ContentLanguageVisibleQueue.Admission admission=visibleQueue.offer(policyEpoch,item,android.os.SystemClock.elapsedRealtime(),rendered);
+        enqueueVisible(item,rendered,0);
+    }
+    private static void enqueueVisible(ContentLanguageCache.Item item,boolean rendered,long representativeId) {
+        ContentLanguageVisibleQueue.Admission admission=visibleQueue.offer(policyEpoch,item,android.os.SystemClock.elapsedRealtime(),rendered,representativeId);
         if(admission==ContentLanguageVisibleQueue.Admission.ADDED || admission==ContentLanguageVisibleQueue.Admission.PROMOTED
                 || admission==ContentLanguageVisibleQueue.Admission.REPLACED){
             ContentLanguageTrace.event("CONTENT_VISIBLE_QUEUED","resource",visibleResource(item),
@@ -216,7 +288,8 @@ final class ContentLanguageRuntime {
             "observed",Boolean.toString(task.rendered),"reason","VISIBLE_LANE_"+work.lane.index);
         try{
             if(!work.current())return;
-            if(visibleCached(task.item,context)){
+            if(visibleCached(task.item,context)||representativeValues(task.item.resourceType,task.item.catalogId,task.item.sourceId,
+                    task.item.originalTitle,task.item.originalArtist,task.item.originalAlbum,task.representativeId)!=null){
                 visibleState="CACHE_READY";retryable=false;refreshViews();
                 ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","cache_ready","resource",resource,
                     "type",task.item.resourceType,"duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-start));return;
@@ -239,6 +312,16 @@ final class ContentLanguageRuntime {
                 ?reader.resolveVisibleLibraryItem(task.item,()->current.current(ticket)&&networkAllowed(visible))
                 :reader.verifiedVisibleItem(task.item,()->current.current(ticket)&&networkAllowed(visible)));
             if(!current.current(ticket))return;
+            if(item==null&&"albums".equals(task.item.resourceType)&&task.representativeId!=0){
+                ContentLanguageHostSource.RepresentativeProof proof=ContentLanguageDisplayHooks.withOriginalValues(()->
+                    reader.resolveVisibleCollectionRepresentative(task.item,task.representativeId,1,()->current.current(ticket)&&networkAllowed(visible)));
+                if(!current.current(ticket))return;
+                if(validRepresentativeProof(work,proof)){
+                    ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","source_verify","resource",resource,
+                        "type","albums","duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-stageStarted));
+                    retryable=drainRepresentative(work,reader,visible,proof,start);return;
+                }
+            }
             if(item==null){visibleState="SOURCE_PROOF_UNAVAILABLE";retryable=false;
                 ContentLanguageTrace.event("CONTENT_VISIBLE_RESULT","resource",resource,"reason",visibleState,"outcome","UNMATCHED");return;}
             ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","source_verify","resource",resource,
@@ -295,7 +378,112 @@ final class ContentLanguageRuntime {
             catch(RuntimeException unavailable){ContentLanguageTrace.failure("VISIBLE_NETWORK_STATE",unavailable);}
             synchronized(visibleGate){if(work.lane.running==work)work.lane.running=null;}
             scheduleVisible(false);
+            if(task.retired&&epoch==policyEpoch)refreshViews();
         }
+    }
+    private static boolean sameObserved(ContentLanguageCache.Item a,ContentLanguageCache.Item b){
+        return a!=null&&b!=null&&a.resourceType.equals(b.resourceType)&&a.catalogId.equals(b.catalogId)&&a.sourceId.equals(b.sourceId)
+            &&a.originalTitle.equals(b.originalTitle)&&a.originalArtist.equals(b.originalArtist)&&a.originalAlbum.equals(b.originalAlbum);
+    }
+    private static boolean validRepresentativeProof(VisibleWork work,ContentLanguageHostSource.RepresentativeProof proof){
+        if(proof==null||proof.collection==null||proof.song==null||!sameObserved(work.task.item,proof.observed)
+                ||!work.current()||!proof.current()||proof.libraryCount!=1||proof.representativeId==0
+                ||proof.representativeId!=work.task.representativeId)return false;
+        ContentLanguageCache.Item observed=proof.observed,collection=proof.collection,song=proof.song;
+        return "albums".equals(observed.resourceType)&&"albums".equals(collection.resourceType)&&"songs".equals(song.resourceType)
+            &&!observed.preserveOriginal&&!collection.preserveOriginal&&!song.preserveOriginal
+            &&ContentLanguageSourcePolicy.visibleLibraryAlias("albums",observed.sourceId)&&observed.sourceId.equals(collection.sourceId)
+            &&ContentLanguageSourcePolicy.resourceId("albums",collection.catalogId)&&ContentLanguageSourcePolicy.resourceId("songs",song.catalogId)
+            &&(observed.catalogId.isEmpty()||observed.catalogId.equals(collection.catalogId))
+            &&song.sourceId.equals("library:"+proof.representativeId)&&!observed.originalTitle.isEmpty()
+            &&!collection.originalTitle.isEmpty()&&!observed.originalTitle.equals(collection.originalTitle)
+            &&observed.originalTitle.equals(song.originalTitle)&&observed.originalArtist.equals(collection.originalArtist)
+            &&observed.originalAlbum.isEmpty()&&collection.originalAlbum.isEmpty();
+    }
+    private static ContentLanguageCache.Result cachedResult(ContentLanguageCache.Entry entry){
+        return new ContentLanguageCache.Result(entry.outcome,entry.catalogId,entry.storefront,entry.language,entry.actualLanguage,
+            entry.title,entry.artist,entry.album,entry.provenance,entry.resourceType,entry.displayStorefront,entry.extra);
+    }
+    private static boolean transientResult(ContentLanguageCache.Result result){
+        return result.outcome==ContentLanguageCache.Outcome.FAILED||result.outcome==ContentLanguageCache.Outcome.WAITING_NETWORK
+            ||result.outcome==ContentLanguageCache.Outcome.AUTH_REQUIRED||result.outcome==ContentLanguageCache.Outcome.BASELINE_UNVERIFIED||result.extra.retryable;
+    }
+    /** Source proof grants the alias; metadata still comes only from this
+     * resource's independently validated complete baseline entry or fetch. */
+    private static boolean prepareRepresentativePart(VisibleWork work,ContentLanguageHostSource reader,ContentLanguageCache.Job visible,
+            ContentLanguageHostSource.RepresentativeProof proof,ContentLanguageCache.Item item)throws Exception{
+        ContentLanguageCache.Guard guard=t->work.current()&&proof.current();
+        if(!guard.current(visible.ticket))return true;
+        ContentLanguageCache.Entry cached;
+        synchronized(ContentLanguageRuntime.class){
+            cached=active.get(item.identityKey());
+            if(!representativeEntry(cached,item,work.context,false))cached=null;
+            else if(representativeEntry(cached,item,work.context,true))return false;
+        }
+        ContentLanguageCache.Result result;
+        if(cached!=null){
+            result=cachedResult(cached);ContentLanguageCache.validate(visible.ticket,item,result);
+        }else{
+            if(!networkAllowed(visible))return true;
+            visibleFetches.incrementAndGet();long started=android.os.SystemClock.elapsedRealtime();
+            result=ContentLanguageDisplayHooks.withOriginalValues(()->reader.fetch(item,visible.ticket.language,false,
+                ()->guard.current(visible.ticket)&&networkAllowed(visible)));
+            if(result==null)throw new IOException("Missing representative resource result");
+            ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","fetch","resource",visibleResource(item),
+                "type",item.resourceType,"duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-started));
+        }
+        if(!guard.current(visible.ticket))return true;
+        if(result.hasDisplay()){
+            boolean notify=false;
+            synchronized(work.context.store){
+                ContentLanguageCache.Entry entry=work.context.store.activate(visible,item,result,guard);
+                if(entry!=null&&guard.current(visible.ticket)){
+                    if(activateVisibleEntry(entry,guard,visible.ticket))visibleActivations.incrementAndGet();notify=true;
+                }
+            }
+            if(notify)refreshViews();
+        }
+        return cached==null&&transientResult(result);
+    }
+    /** No composite disk entry is ever created. Successful parts remain
+     * useful independently if the other resource is unavailable or fails. */
+    private static boolean drainRepresentative(VisibleWork work,ContentLanguageHostSource reader,ContentLanguageCache.Job visible,
+            ContentLanguageHostSource.RepresentativeProof proof,long started)throws Exception{
+        boolean retryable=false;
+        for(ContentLanguageCache.Item part:new ContentLanguageCache.Item[]{proof.collection,proof.song}){
+            if(!work.current()||!proof.current())return true;
+            try{retryable|=prepareRepresentativePart(work,reader,visible,proof,part);}
+            catch(Exception failure){
+                if(!work.current()||!proof.current())return true;
+                retryable=true;visibleFailures.incrementAndGet();
+                ContentLanguageTrace.failure("REPRESENTATIVE_RESOURCE",failure,"resource",visibleResource(part),"type",part.resourceType);
+            }
+        }
+        boolean published=false;ContentLanguageCache.Outcome outcome=ContentLanguageCache.Outcome.FAILED;
+        synchronized(ContentLanguageRuntime.class){
+            ContentLanguageCache.Entry collection=active.get(proof.collection.identityKey()),song=active.get(proof.song.identityKey());
+            if(validRepresentativeProof(work,proof)&&representativeEntry(collection,proof.collection,work.context,true)
+                    &&representativeEntry(song,proof.song,work.context,true)){
+                RepresentativeKey key=representativeKey(proof.observed,proof.representativeId);
+                RepresentativeDisplay previous=representatives.put(key,new RepresentativeDisplay(work,proof));
+                if(previous!=null&&previous.task!=work.task)visibleQueue.retire(previous.task);
+                while(representatives.size()>REPRESENTATIVE_LIMIT){
+                    RepresentativeKey oldest=representatives.keySet().iterator().next();
+                    visibleQueue.retire(representatives.remove(oldest).task);
+                }
+                published=true;
+                outcome=collection.outcome==ContentLanguageCache.Outcome.VERIFIED&&song.outcome==ContentLanguageCache.Outcome.VERIFIED
+                    ?ContentLanguageCache.Outcome.VERIFIED:ContentLanguageCache.Outcome.SUPPORTED_RESPONSE;
+            }
+        }
+        visibleState=published?"REPRESENTATIVE_READY":"REPRESENTATIVE_PARTIAL";
+        if(published){
+            ContentLanguageTrace.event("CONTENT_REPRESENTATIVE_DISPLAY","stage","published","type","albums",
+                "resource",visibleResource(proof.collection),"baseline_mask","6","visual_verified","false");refreshViews();
+        }
+        ContentLanguageTrace.event("CONTENT_VISIBLE_RESULT","resource",visibleResource(work.task.item),"type","albums",
+            "outcome",outcome.name(),"reason",visibleState,"duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-started),"visual_verified","false");
+        return retryable;
     }
     private static boolean activateVisibleEntry(ContentLanguageCache.Entry entry,ContentLanguageCache.Guard guard,ContentLanguageCache.Ticket ticket){
         synchronized(ContentLanguageRuntime.class){
@@ -489,6 +677,8 @@ final class ContentLanguageRuntime {
     /** Caller holds the Runtime monitor. No I/O or host reflection occurs here. */
     private static void clearSnapshot() {
         preparationGeneration++;
+        for(RepresentativeDisplay display:representatives.values())visibleQueue.retire(display.task);
+        representatives.clear();
         active = new ConcurrentHashMap<>(); activeSources = new HashMap<>(); activeSourceGeneration = -1; conflicts = new HashSet<>();
         loadedEpoch = -1; loadedAccount = ""; loadedLanguage = "";
     }
@@ -742,11 +932,15 @@ final class ContentLanguageRuntime {
      * A source is unique across the entire active typed namespace, not merely
      * the subset whose labels happen to match. No alias is added by this read. */
     static synchronized String resolveLibraryCatalog(String type, String sourceId, String title, String artist, String album) {
+        return resolveLibraryCatalog(type,sourceId,title,artist,album,0);
+    }
+    static synchronized String resolveLibraryCatalog(String type,String sourceId,String title,String artist,String album,long representativeId) {
         if (!("songs".equals(type) || "albums".equals(type) || "artists".equals(type) || "playlists".equals(type))
                 || !librarySource(sourceId)) return aliasResult(type, null, "INVALID_SOURCE", 0, -1);
         if (!auditedHost || language.isEmpty() || account.isEmpty() || loadedEpoch < 0 || activeSourceGeneration != displayEpoch
                 || !account.equals(loadedAccount) || !language.equals(loadedLanguage))
             return aliasResult(type, null, "NAMESPACE_UNAVAILABLE", 0, -1);
+        retireInvalidRepresentative(type,sourceId,title,artist,album,representativeId);
         Map<String, ContentLanguageCache.Entry> candidates = activeSources.get(sourceKey(type, sourceId));
         if (candidates == null || candidates.isEmpty()) return aliasResult(type, null, "SOURCE_NOT_CACHED", 0, -1);
         if (candidates.size() != 1) return aliasResult(type, null, "SOURCE_AMBIGUOUS", candidates.size(), -1);
@@ -756,6 +950,10 @@ final class ContentLanguageRuntime {
                 || !account.equals(entry.account) || !language.equals(entry.language) || !entry.allowsSource(sourceId))
             return aliasResult(type, entry, "SOURCE_UNAUTHORIZED", 1, -1);
         int mask = baselineMask(entry, title, artist, album);
+        if(mask==6&&"albums".equals(type)&&representativeId!=0){
+            RepresentativeDisplay display=representativeDisplay(new RepresentativeKey(sourceId,title,artist,album,representativeId),entry.catalogId);
+            if(display!=null)return aliasResult(type,entry,"VERIFIED_REPRESENTATIVE",1,mask);
+        }
         if (entry.originalTitle.isEmpty() || mask != 7) return aliasResult(type, entry, "BASELINE_MISMATCH", 1, mask);
         return aliasResult(type, entry, "UNIQUE_AUTHORIZED_SOURCE", 1, mask);
     }
@@ -763,7 +961,7 @@ final class ContentLanguageRuntime {
         ContentLanguageTrace.event("CONTENT_DISPLAY_ALIAS", "type", type, "reason", reason, "count", Integer.toString(count),
             "resource", ContentLanguageTrace.ref("resource", entry == null ? null : entry.resourceType + ":" + entry.catalogId),
             "baseline_mask", Integer.toString(mask), "visual_verified", "false");
-        return "UNIQUE_AUTHORIZED_SOURCE".equals(reason) ? entry.catalogId : "";
+        return "UNIQUE_AUTHORIZED_SOURCE".equals(reason)||"VERIFIED_REPRESENTATIVE".equals(reason) ? entry.catalogId : "";
     }
     private static int baselineMask(ContentLanguageCache.Entry entry, String title, String artist, String album) {
         return (Objects.equals(entry.originalTitle, title == null ? "" : title) ? 1 : 0)
@@ -780,14 +978,26 @@ final class ContentLanguageRuntime {
         return project(ContentLanguageCache.identityKey(type, catalogId), sourceId, field, original, true);
     }
     static String[] lookupDisplayFields(String type, String catalogId, String sourceId, String title, String artist, String album) {
+        return lookupDisplayFields(type,catalogId,sourceId,title,artist,album,0);
+    }
+    static String[] lookupDisplayFields(String type,String catalogId,String sourceId,String title,String artist,String album,long representativeId) {
         String[] original = {title, artist, album}; long epoch = policyEpoch;
         if (catalogId == null || language.isEmpty() || account.isEmpty()) { traceLookup(catalogId == null ? null : type + ":" + catalogId, "group", "POLICY_OR_ACCOUNT_UNAVAILABLE", -1, 0); return original; }
+        retireInvalidRepresentative(type,sourceId,title,artist,album,representativeId);
         String identity = ContentLanguageCache.identityKey(type, catalogId);
         ContentLanguageCache.Entry e = active.get(identity);
         if (e == null) { traceLookup(identity, "group", "CACHE_MISS", -1, 0); return original; }
         if (!account.equals(e.account) || !language.equals(e.language)) { traceLookup(identity, "group", "NAMESPACE_MISMATCH", -1, 0); return original; }
         if (sourceId != null && !allowsSource(e, sourceId)) { traceLookup(identity, "group", "SOURCE_UNAUTHORIZED", -1, 0); return original; }
         int baselineMask = baselineMask(e, title, artist, album);
+        if(baselineMask==6){
+            String[] represented=representativeValues(type,catalogId,sourceId,title,artist,album,representativeId);
+            if(represented!=null&&epoch==policyEpoch){
+                int changed=(!Objects.equals(title,represented[0])?1:0)|(!Objects.equals(artist,represented[1])?2:0);
+                if(changed!=0)projectionHits.incrementAndGet();
+                traceLookup(identity,"group","REPRESENTATIVE_PROJECTED",baselineMask,changed);return represented;
+            }
+        }
         if (e.originalTitle.isEmpty() || baselineMask != 7) { traceLookup(identity, "group", "BASELINE_MISMATCH", baselineMask, 0); return original; }
         String[] translated = {e.field("title", title), e.field("artist", artist), e.field("album", album)};
         if (epoch != policyEpoch) { traceLookup(identity, "group", "POLICY_CHANGED", baselineMask, 0); return original; }

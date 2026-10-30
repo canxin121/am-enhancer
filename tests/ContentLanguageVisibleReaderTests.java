@@ -229,6 +229,101 @@ public final class ContentLanguageVisibleReaderTests {
         finally{ContentLanguageRuntime.current=true;}
         check(ContentLanguageRequestHooks.ordinaryPublications==0&&ContentLanguageRequestHooks.editorialPublications==0,"optional capability cancellation cannot hide a revoked global source permit");
     }
+    private static com.apple.android.music.model.AlbumCollectionItem representativeAlbum(){
+        nativeAlbum();com.apple.android.music.model.AlbumCollectionItem album=NativeInventory.albums.get(0);
+        album.nonRepresentativeTitle=album.title;album.libraryCount=1;album.representative=11;
+        NativeInventory.songs.get(0).artist="Recording Artist";return album;
+    }
+    private static Item represented(String source,String title,String artist){return new Item(source,"9001","",false,false,title,artist,"","albums");}
+    private static Item represented(){return represented("library:500","Song","Album Artist");}
+    private static ContentLanguageHostSource.RepresentativeProof representative(ContentLanguageHostSource source)throws Exception{
+        return source.resolveVisibleCollectionRepresentative(represented(),11,1,()->true);
+    }
+    private static void representativeDocuments(){
+        ContentLanguageInventoryFixtureTests.capability("us","en-US","en-US","zh-Hans");
+        for(String language:new String[]{"en-US","zh-Hans"}){
+            String albumTitle=language.equals("en-US")?"Album":"中文专辑",albumArtist=language.equals("en-US")?"Album Artist":"中文专辑艺人";
+            String songTitle=language.equals("en-US")?"Song":"中文歌曲",songArtist=language.equals("en-US")?"Recording Artist":"中文录音艺人";
+            Server.typed.put("albums/9001:"+language,new Response(new Response.Entity("albums","9001",albumTitle,albumArtist,"")));
+            Server.typed.put("songs/101:"+language,new Response(new Response.Entity("songs","101",songTitle,songArtist,albumTitle)));
+            raw("/v1/catalog/us/albums/9001?l="+language,response(entity("albums","9001",albumTitle,albumArtist,"")));
+            raw("/v1/catalog/us/songs/101?l="+language,response(entity("songs","101",songTitle,songArtist,albumTitle)));
+        }
+    }
+    private static void representativeProofs()throws Exception{
+        ContentLanguageHostSource parent=fresh(1,null),source=parent.forkVisibleReader(0);representativeAlbum();
+        check(source.verifiedVisibleItem(represented())==null,"ordinary album guard still refuses a representative song title");
+        AtomicBoolean taskOpen=new AtomicBoolean(true);
+        ContentLanguageHostSource.RepresentativeProof proof=source.resolveVisibleCollectionRepresentative(represented(),11,1,taskOpen::get);
+        check(proof!=null&&proof.current()&&proof.representativeId==11&&proof.libraryCount==1,"audited single native member proves the representative relationship");
+        check(proof.collection.sourceId.equals("library:500")&&proof.collection.catalogId.equals("9001")&&proof.collection.resourceType.equals("albums"),"album source and catalog identity remain their own typed identity");
+        check(proof.collection.originalTitle.equals("Album")&&proof.collection.originalArtist.equals("Album Artist")&&proof.collection.originalAlbum.isEmpty(),"canonical album retains its complete native original group");
+        check(proof.song.sourceId.equals("library:11")&&proof.song.catalogId.equals("101")&&proof.song.resourceType.equals("songs"),"representative uses the exact member's independent source and catalog identity");
+        check(proof.song.originalTitle.equals("Song")&&proof.song.originalArtist.equals("Recording Artist")&&proof.song.originalAlbum.equals("Album"),"song full group comes from native membership, never from the album artist or empty UI album field");
+        check(proof.song.downloaded&&proof.collection.downloaded&&!proof.song.preserveOriginal&&!proof.collection.preserveOriginal,"qualified download intersection remains attached to each true source");
+        check(Server.requests==1&&Server.typedRequests==0&&NativeInventory.memberReads==1,"membership proof performs one official association and one complete member audit, without searching catalog names");
+        taskOpen.set(false);check(proof.current(),"finishing a task does not revoke the pure memory representative proof");
+        ContentLanguageHostSource.RepresentativeProof cloud=source.resolveVisibleCollectionRepresentative(represented("cloud:l.album","Song","Album Artist"),11,1,()->true);
+        check(cloud!=null&&cloud.collection.sourceId.equals("cloud:l.album")&&cloud.song.sourceId.equals("library:11"),"cloud album authority never becomes a song source alias");
+        check(Server.requests==1&&NativeInventory.memberReads==1,"warm proof reuses association and complete membership while rechecking the current exact native DTO");
+        representativeDocuments();Result album=source.fetch(proof.collection,"zh-Hans",false),song=source.fetch(proof.song,"zh-Hans",false);
+        check(album.hasDisplay()&&song.hasDisplay()&&album.title.equals("中文专辑")&&song.title.equals("中文歌曲"),"two complete official groups validate independently and keep distinct target titles");
+        check(source.resolveVisibleCollectionRepresentative(observedAlbum("library:500"),11,1,()->true)==null,"a canonical title match retains the ordinary album path even with a representative hint");
+        for(Item wrong:new Item[]{represented("library:501","Song","Album Artist"),represented("cloud:l.unknown","Song","Album Artist"),
+                represented("library:500","Edited Song","Album Artist"),represented("library:500","Song","Edited Artist"),
+                new Item("library:500","9999","",false,false,"Song","Album Artist","","albums"),
+                new Item("library:500","9001","",false,false,"Song","Album Artist","Unproved album","albums")})
+            check(source.resolveVisibleCollectionRepresentative(wrong,11,1,()->true)==null,"representative hint cannot authorize a wrong alias, edition or any edited UI field");
+        check(source.resolveVisibleCollectionRepresentative(represented(),12,1,()->true)==null&&source.resolveVisibleCollectionRepresentative(represented(),11,2,()->true)==null,"current display representative PID and count are mandatory gates");
+        check(NativeInventory.borrowedModelReads==0&&NativeInventory.filterCreates==NativeInventory.filterReleases,"representative scalar evidence never outlives a borrowed model or leaks a validation filter");
+
+        // A cached audit must still detect native count/PID changes even if the
+        // synthetic host fails to advance its revision counters.
+        NativeInventory.albums.get(0).libraryCount=2;
+        try{representative(source);throw new AssertionError("changed native row accepted");}catch(ContentLanguageHostSource.InventoryChangedException expected){checks++;}
+        check(!proof.current()&&!cloud.current(),"a detected exact native row change retires both stored representative proofs");
+
+        for(String boundary:new String[]{"count","representative","canonical","members","wrong_member","imported","artist"}){
+            ContentLanguageHostSource candidate=fresh(1,null);com.apple.android.music.model.AlbumCollectionItem model=representativeAlbum();
+            if(boundary.equals("count"))model.libraryCount=2;
+            else if(boundary.equals("representative"))model.representative=12;
+            else if(boundary.equals("canonical"))model.nonRepresentativeTitle="Other canonical title";
+            else if(boundary.equals("members")){Song extra=new Song(12,"102","Other","Recording Artist","Album","i.other",false);NativeInventory.songs.add(extra);NativeInventory.albumMembers.put(500L,Arrays.asList(NativeInventory.songs.get(0),extra));}
+            else if(boundary.equals("wrong_member")){Song other=new Song(12,"102","Song","Recording Artist","Album","i.other",false);NativeInventory.songs.add(other);NativeInventory.albumMembers.put(500L,Collections.singletonList(other));}
+            else if(boundary.equals("imported"))NativeInventory.songs.get(0).uploaded=true;
+            else model.artist="Edited Album Artist";
+            check(representative(candidate)==null,"native "+boundary+" cannot become representative source authority");
+        }
+        parent=fresh(1,null);com.apple.android.music.model.AlbumCollectionItem edited=representativeAlbum();edited.title=edited.nonRepresentativeTitle="Custom Album";
+        representativeDocuments();ContentLanguageHostSource.RepresentativeProof custom=representative(parent);
+        check(custom!=null&&custom.collection.originalTitle.equals("Custom Album"),"source proof carries an edited canonical name unchanged for the independent official baseline gate");
+        check(parent.fetch(custom.collection,"zh-Hans",false).outcome==Outcome.CUSTOM_PRESERVED,"representative membership cannot bypass a custom canonical album group");
+        parent=fresh(0,null);representativeAlbum();check(representative(parent)==null&&NativeInventory.reads==0&&Server.requests==0,"unaudited 6.5.2 representative path performs no native or HTTP work");
+    }
+    private static void representativeRevocation()throws Exception{
+        for(String boundary:new String[]{"policy","preparation","capability","account","native","reset"}){
+            ContentLanguageHostSource parent=fresh(1,boundary.equals("reset")?Files.createTempDirectory("representative-reset-").toFile():null),source=parent.forkVisibleReader(0);representativeAlbum();
+            ContentLanguageHostSource.RepresentativeProof proof=representative(source);check(proof!=null&&proof.current(),"current proof prepared before "+boundary+" revocation");
+            if(boundary.equals("policy"))ContentLanguageRuntime.generation++;
+            else if(boundary.equals("preparation"))ContentLanguageRuntime.preparation++;
+            else if(boundary.equals("capability"))ContentLanguageRequestHooks.invalidateCapabilities();
+            else if(boundary.equals("account")){Field generation=ContentLanguageHostSource.class.getDeclaredField("accountGeneration");generation.setAccessible(true);((AtomicLong)generation.get(null)).incrementAndGet();}
+            else if(boundary.equals("native")){
+                NativeInventory.cloud++;
+                try{parent.forkVisibleReader(1).verifiedVisibleItem(observedAlbum("library:500"));throw new AssertionError("native revision changed");}
+                catch(ContentLanguageHostSource.InventoryChangedException expected){checks++;}
+            }else parent.beginInventory();
+            int reads=NativeInventory.reads,http=Server.requests;
+            check(!proof.current()&&NativeInventory.reads==reads&&Server.requests==http,"proof retires after "+boundary+" with a pure-memory current check");
+        }
+        for(boolean account:new boolean[]{false,true}){
+            ContentLanguageHostSource source=fresh(1,null);representativeAlbum();
+            NativeInventory.onMemberRead=()->{if(account)com.apple.android.music.storeapi.model.Account.dsid++;else ContentLanguageRuntime.generation++;};
+            try{representative(source);throw new AssertionError("late representative authority accepted");}
+            catch(ContentLanguageHostSource.AccountChangedException expected){check(account,"account changed remains an account failure");}
+            catch(CancellationException expected){check(!account,"late policy remains cancellation");}
+        }
+    }
     private static JSONObject link(String type,String id,String name){return new JSONObject().put("data",array(entity(type,id,name,"","")));}
     private static void stalledBackgroundRead()throws Exception{
         ContentLanguageHostSource parent=fresh(0,null),visible=parent.forkVisibleReader(0);
@@ -305,7 +400,7 @@ public final class ContentLanguageVisibleReaderTests {
     }
     public static void main(String[]args)throws Exception{
         factoryAndEvidence();revokedNativeOwner();cancelledNativeWait();parsedMemoAndOverlap();boundedMaterialOwners();stalledBackgroundRead();stalledBackgroundMaterials();
-        cancelledFlightOwner();sameReaderMemoBoundaries();memoPublishRace();warmCancellationIsolation();
+        cancelledFlightOwner();sameReaderMemoBoundaries();memoPublishRace();warmCancellationIsolation();representativeProofs();representativeRevocation();
         for(String boundary:new String[]{"same","language","policy","account","capability","preparation"})rawFlight(boundary);
         System.out.println("Content visible reader lanes: "+checks+" production source assertions; synthetic I/O only; no device timing acceptance");
     }

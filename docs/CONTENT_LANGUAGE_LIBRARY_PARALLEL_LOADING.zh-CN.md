@@ -31,11 +31,27 @@ Store 的持久合并与短内存发布共享提交顺序，同时覆盖可见�
 
 可见性入口同时检查 attached、isShown、窗口可见和全局可见矩形，保留在导航中的离屏页面不再占用前台优先级。Compose 的 LocalView 是页面根，这项判定不声称能精确判断每张预组合卡片的像素位置。原生 LibraryPlaylist 的真实 `playlists` 类型也纳入已审计的 Compose scope，来源授权仍由 DisplayHooks 完整核验。
 
+## 单首资料库专辑的代表歌曲标题
+
+真机上的第二个独立问题是 `COLLECTION_ORIGINAL_GROUP_MISMATCH`：最近添加卡片使用代表歌曲标题，底层专辑查询使用完整专辑标题。四个真实可见样本的旧队列等待为 32、102、504、551 ms，之后立即来源拒绝；它们并不是一直等网络。已有缓存的资源也会因同一原组不一致而无法投影。
+
+已对安装版本的真实 DEX（Apple 6.5.3 APK SHA-256 `94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733`）核对：`w5.a.b(SVEntitySRef, boolean)` 读取 native property 801 作为 nonRepresentativeAlbumTitle；当该值为空，或启用代表模式且 library itemCount（property 204）为 1，改用 property 802 作为显示标题。album PID、代表曲 PID 分别来自 property 2、1。随后 MediaAPI Album / LibraryAlbum 的转换原样复制标题，没有去除 Single 或 EP 后缀的字符串规则。本地只有一首歌的多曲专辑同样可能进入这个分支。
+
+因此不能把代表歌曲标题当作专辑的原始标题，也不能简单裁剪后缀或只凭同 catalog ID 放宽缓存校验。正常专辑完整原始组匹配始终优先；仅标题不相等、其余原始字段相等（mask 6）时才进入代表歌曲回退。修复采用精确的原生专辑与唯一代表歌曲证明，歌曲和专辑继续使用各自的完整原始组与中文缓存。界面以当前 count / representative PID 门控临时映射，组合歌曲标题与专辑艺人；普通专辑页面继续使用完整专辑名。该映射不改变持久缓存格式，并随账号、语言、策略、准备状态、显示模型和代表成员变化失效。
+
+两份名字缓存各自通过完整原组、namespace、来源 alias 校验后即可组合显示；旧补充字段版本或简介等字段可重试，不阻塞已有可用名字。来源证明新增 alias 时使用既有 Store 合并，免去 HTTP 重取；确实缺失或原组不符的一份才独立获取。代表 PID 同时进入 pending、running 与退避 key，避免同文本换成员仍被旧否定缓存压住。映射读取仅访问内存，每次重新核对两份 Entry 及证明有效性；不在 UI getter 发网络或 Binder 请求。
+
+并行版本 `1f7812a` 已通过完整隔离构建并实际覆盖安装，注入 BuildStamp 为 `2fa1f47ff2df3c433950b5eccc5622466c2f0ff5f2754f4c6e55fd8381c5e95a`。真实前台两条通道的首批排队为 37 ms、1 ms；这仅证明开始调度，不能称为中文首屏完成时间。专辑搜索已显示“走走 - Single / 李荣浩”，而最近添加当时仍显示“Wander / Li Ronghao”，该对照确认代表标题映射仍需要后续修复。覆盖安装后的服务连接已通过宿主设置恢复，原中文设置与 Vector 作用域保留。
+
 ## 验证
 
-集成阶段已通过真实生产依赖的 Runtime / disk 385 项及 failure-isolation 31 项回归，资料库 Compose 90 项及两个独立门禁各 7 项，独立 VisibleQueue 1094 项。旧 Runtime 明确无法在受控后台预热阻塞期间提交前台结果；旧 Queue 不符合当前页面替换旧 pending 的规则。
+前一轮并行集成通过了真实生产依赖的 Runtime / disk 385 项及 failure-isolation 31 项回归，资料库 Compose 90 项及两个独立门禁各 7 项，独立 VisibleQueue 1094 项。旧 Runtime 明确无法在受控后台预热阻塞期间提交前台结果；旧 Queue 不符合当前页面替换旧 pending 的规则。
 
-正式 Source inventory 门禁在 Mac 上完整通过，包括新增 VisibleReader 121 项、EditorialWarm 29 项、材料并发 102 项、原始读取复用 12 项、可见 catalog batch 200 项、资料库 batch 98 项，以及其余既有来源、native、HTTP 归一化和字段门禁。首次集成暴露的 optional warm capability 撤销回归已修复，原有测试预期未被放宽。
+正式 Source inventory 门禁在 Mac 上完整通过，包括 VisibleReader 169 项（代表来源本次新增 48 项）、EditorialWarm 29 项、材料并发 102 项、原始读取复用 12 项、可见 catalog batch 200 项、资料库 batch 98 项，以及其余既有来源、native、HTTP 归一化和字段门禁。首次集成暴露的 optional warm capability 撤销回归已修复，原有测试预期未被放宽。
+
+代表卡片界面入口的 Mac 正式验证已通过：Display 306 项与缺失可选 ABI 3 项，Header 109 项，Render 111 项与版本/延迟安装分支 9、9、9、11、10 项。
+
+本轮代表卡片修复增加 27 项 Runtime 与 9 项 Queue 回归：Runtime / disk 共 412 项、failure-isolation 31 项，独立 Queue 1103 项。覆盖已有名字缓存零 HTTP、缺一份仅补一份、两份资源独立失败保存、代表 PID 隔离、native/source/preparation 撤销，以及旧语言迟到结果不能落盘。
 
 最终隔离构建、签名 APK 和实际可见页面的结果，以本次独立 receipt 和设备验收记录为准。合成 callback、成功编译、日志中取得素材均不等同于真机文字已更新。
 

@@ -6,8 +6,9 @@ final class ContentLanguageVisibleQueue {
     static final long RETRY_MS=30_000L, NEGATIVE_MS=600_000L;
     enum Admission { ADDED, PROMOTED, REPLACED, COALESCED, BACKOFF, FULL, STALE }
     static final class Task {
-        final long epoch,enqueuedAtMs,priority; final String key; final ContentLanguageCache.Item item; final boolean rendered;
-        Task(long epoch,String key,ContentLanguageCache.Item item,long now,boolean rendered,long priority){this.epoch=epoch;this.key=key;this.item=item;this.enqueuedAtMs=now;this.rendered=rendered;this.priority=priority;}
+        final long epoch,enqueuedAtMs,priority,representativeId; final String key; final ContentLanguageCache.Item item; final boolean rendered;
+        volatile boolean retired;
+        Task(long epoch,String key,ContentLanguageCache.Item item,long now,boolean rendered,long priority,long representativeId){this.epoch=epoch;this.key=key;this.item=item;this.enqueuedAtMs=now;this.rendered=rendered;this.priority=priority;this.representativeId=representativeId;}
         long queuedFor(long now){return Math.max(0,now-enqueuedAtMs);}
     }
     private long epoch=-1;
@@ -15,8 +16,8 @@ final class ContentLanguageVisibleQueue {
     private final LinkedHashMap<String,Task> pending=new LinkedHashMap<>();
     private final Set<String> running=new HashSet<>();
     private static final class Recent {
-        final long until;final boolean retryable;
-        Recent(long until,boolean retryable){this.until=until;this.retryable=retryable;}
+        final long until,taskSequence;final boolean retryable;
+        Recent(long until,boolean retryable,long taskSequence){this.until=until;this.retryable=retryable;this.taskSequence=taskSequence;}
     }
     private final LinkedHashMap<String,Recent> recent=new LinkedHashMap<>(16,0.75f,true);
     synchronized void advance(long generation){
@@ -27,10 +28,15 @@ final class ContentLanguageVisibleQueue {
     }
     /** Audited render scopes outrank speculative/main-thread model reads. */
     synchronized Admission offer(long generation,ContentLanguageCache.Item item,long now,boolean rendered){
+        return offer(generation,item,now,rendered,0);
+    }
+    /** A native collection's representative member is part of its observed
+     * display identity, never a field on its persistent catalog cache item. */
+    synchronized Admission offer(long generation,ContentLanguageCache.Item item,long now,boolean rendered,long representativeId){
         if(generation<epoch)return Admission.STALE;
         advance(generation);
         String key=item.resourceType+":"+item.catalogId+"\n"+item.sourceId+"\n"
-            +Arrays.hashCode(new String[]{item.originalTitle,item.originalArtist,item.originalAlbum});
+            +Arrays.hashCode(new String[]{item.originalTitle,item.originalArtist,item.originalAlbum})+"\n"+representativeId;
         if(running.contains(key))return Admission.COALESCED;
         Task previous=pending.get(key);
         if(previous!=null){
@@ -38,7 +44,7 @@ final class ContentLanguageVisibleQueue {
                 // An actual new binding observation is scheduling evidence. It
                 // may make a previously seen row current again without creating
                 // another request or changing its exact source/baseline.
-                pending.put(key,new Task(epoch,key,previous.item,previous.enqueuedAtMs,true,++sequence));
+                pending.put(key,new Task(epoch,key,previous.item,previous.enqueuedAtMs,true,++sequence,previous.representativeId));
                 return previous.rendered?Admission.COALESCED:Admission.PROMOTED;
             }
             return Admission.COALESCED;
@@ -58,7 +64,7 @@ final class ContentLanguageVisibleQueue {
                 pending.remove(oldest.key);replaced=true;
             }
         }
-        pending.put(key,new Task(epoch,key,item,now,rendered,++sequence));return replaced?Admission.REPLACED:Admission.ADDED;
+        pending.put(key,new Task(epoch,key,item,now,rendered,++sequence,representativeId));return replaced?Admission.REPLACED:Admission.ADDED;
     }
     synchronized Task poll(long generation){
         advance(generation);
@@ -70,8 +76,16 @@ final class ContentLanguageVisibleQueue {
     }
     synchronized void finish(Task task,long now,boolean retryable){
         if(task.epoch!=epoch)return;running.remove(task.key);
-        recent.put(task.key,new Recent(now+(retryable?RETRY_MS:NEGATIVE_MS),retryable));
+        if(task.retired)return;
+        recent.put(task.key,new Recent(now+(retryable?RETRY_MS:NEGATIVE_MS),retryable,task.priority));
         while(recent.size()>RECENT_LIMIT)recent.remove(recent.keySet().iterator().next());
+    }
+    /** Retire only a previously published temporary positive proof. Genuine
+     * negative results for other tasks keep their normal retry boundaries. */
+    synchronized void retire(Task task){
+        task.retired=true;
+        Recent completed=recent.get(task.key);
+        if(task.epoch==epoch&&completed!=null&&completed.taskSequence==task.priority)recent.remove(task.key);
     }
     /** A reconnect permits fresh observations; it never replays hidden rows or negative proofs. */
     synchronized int retryAfterNetwork(long generation){

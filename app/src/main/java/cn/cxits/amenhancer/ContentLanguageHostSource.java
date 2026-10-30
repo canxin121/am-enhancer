@@ -141,6 +141,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         final LinkedHashMap<String,Object> proofs=new LinkedHashMap<>(16,0.75f,true);
         final LinkedHashMap<String,Long> batches=new LinkedHashMap<>(16,0.75f,true);
         int memoBytes;
+        long nativeEvidenceGeneration;
         String proofScope="";
         NativeSeed nativeSeed;
         Object memo(String key){synchronized(lock){MemoValue value=memo.get(key);return value==null||!value.current()?null:value.value;}}
@@ -153,7 +154,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(bytes<=NAME_CACHE_BYTES*2){memo.put(key,new MemoValue(value,bytes,scope));memoBytes+=bytes;}
         }}
         void clearMaterials(){synchronized(lock){memo.clear();memoBytes=0;batches.clear();}}
-        void clearEvidence(){synchronized(lock){nativeSeed=null;proofs.clear();proofScope="";}}
+        void clearEvidence(){synchronized(lock){nativeEvidenceGeneration++;nativeSeed=null;proofs.clear();proofScope="";}}
         Object proof(String scope,String key){synchronized(lock){return proofScope.equals(scope)?proofs.get(key):null;}}
         void proof(String scope,String key,Object value){synchronized(lock){
             if(!proofScope.equals(scope)){proofs.clear();proofScope=scope;}
@@ -740,6 +741,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision) {resetTrust(account);throw new InventoryChangedException();}
         }catch(InventoryChangedException changed){
             synchronized(shared.lock){
+                shared.nativeEvidenceGeneration++;
                 if(shared.nativeSeed!=null&&shared.nativeSeed.matches(account,generation,policy))shared.nativeSeed=null;
                 shared.proofs.clear();shared.proofScope="";
             }
@@ -769,6 +771,76 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private ContentLanguageCache.Item resolveVisibleLibraryItemInternal(ContentLanguageCache.Item observed) throws Exception {
         if(!observed.catalogId.isEmpty()||!ContentLanguageSourcePolicy.visibleLibraryAlias(observed.resourceType,observed.sourceId))return null;
         return verifiedVisibleLibrary(observed,true);
+    }
+
+    /** Native membership proof only. The consumer must independently validate
+     * both complete original groups through the ordinary official fetch/cache
+     * paths before projecting the song title and the album artist. */
+    static final class RepresentativeProof {
+        final ContentLanguageCache.Item observed,collection,song;
+        final long representativeId;
+        final int libraryCount;
+        private final SharedReads shared;
+        private final MemoScope authority;
+        private final long nativeEvidenceGeneration;
+        RepresentativeProof(ContentLanguageCache.Item observed,ContentLanguageCache.Item collection,ContentLanguageCache.Item song,
+                long representativeId,SharedReads shared,MemoScope authority,long nativeEvidenceGeneration) {
+            this.observed=observed;this.collection=collection;this.song=song;this.representativeId=representativeId;libraryCount=1;
+            this.shared=shared;this.authority=authority;this.nativeEvidenceGeneration=nativeEvidenceGeneration;
+        }
+        /** Memory-only: task completion does not revoke this frozen evidence,
+         * but a detected native change or source namespace change does. */
+        boolean current(){
+            if(!authority.current())return false;
+            synchronized(shared.lock){return nativeEvidenceGeneration==shared.nativeEvidenceGeneration&&authority.current();}
+        }
+    }
+    RepresentativeProof resolveVisibleCollectionRepresentative(ContentLanguageCache.Item observed,long expectedRepresentativeId,
+            int expectedLibraryCount,java.util.function.BooleanSupplier allowed)throws Exception {
+        return withReadPermission(allowed,()->resolveVisibleCollectionRepresentativeInternal(observed,expectedRepresentativeId,expectedLibraryCount));
+    }
+    private RepresentativeProof resolveVisibleCollectionRepresentativeInternal(ContentLanguageCache.Item observed,long expectedRepresentativeId,
+            int expectedLibraryCount)throws Exception {
+        if(observed==null||!"albums".equals(observed.resourceType)||observed.preserveOriginal||expectedLibraryCount!=1||expectedRepresentativeId==0
+                ||!observed.originalAlbum.isEmpty()||!ContentLanguageSourcePolicy.visibleLibraryAlias("albums",observed.sourceId)
+                ||!"u8.E".equals(requireProfile().api))return null;
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        MemoScope authority=new MemoScope(readPreparation());long evidenceGeneration;
+        synchronized(shared.lock){evidenceGeneration=shared.nativeEvidenceGeneration;}
+        CollectionIndex index=ensureCollectionIndex("albums");CollectionRow row=null;
+        if(observed.sourceId.startsWith("library:")){
+            try{row=index.byPersistent.get(Long.parseLong(observed.sourceId.substring("library:".length())));}
+            catch(NumberFormatException invalid){return null;}
+        }else if(observed.sourceId.startsWith("cloud:"))row=index.byCloud.get(observed.sourceId.substring("cloud:".length()));
+        if(row==null||!row.supported||row.malformed||!row.representativeContract||row.libraryCount!=1
+                ||row.representativeId!=expectedRepresentativeId||row.nonRepresentativeTitle.isEmpty()
+                // The audited album inventory uses converter(false). Never
+                // reinterpret a representative-mode native row as canonical.
+                ||!row.title.equals(row.nonRepresentativeTitle))return null;
+        // The UI hint omits the converter's boolean. Keep normal canonical
+        // groups authoritative; only an exact title-only mismatch is eligible.
+        if(observed.originalTitle.isEmpty()||observed.originalTitle.equals(row.title)||!observed.originalArtist.equals(row.artist))return null;
+        CollectionAssociation link=readAssociation(row);String catalog=collectionCatalog(row,link);
+        if(!ContentLanguageSourcePolicy.resourceId("albums",catalog)
+                ||!observed.catalogId.isEmpty()&&!observed.catalogId.equals(catalog))return null;
+        if(observed.sourceId.startsWith("cloud:")&&(link==null||!link.matches(row,catalog)))return null;
+        CollectionAudit audit=auditCollection(row,catalog);checkCurrent(account,generation,policy);
+        ContentLanguageCache.Item song=audit.singleMember;
+        if(!audit.qualified||audit.members!=1||song==null||song.preserveOriginal||!"songs".equals(song.resourceType)
+                ||!song.sourceId.equals("library:"+expectedRepresentativeId)||!ContentLanguageSourcePolicy.catalogId(song.catalogId)
+                ||!observed.originalTitle.equals(song.originalTitle))return null;
+        // Even a warm membership memo must recheck the current exact native
+        // DTO's count, representative PID and canonical original group.
+        Object validation=null;
+        try{validation=openCollectionFilter(row);if(validation==null)throw new HostBoundaryUnavailableException();}
+        finally{if(validation!=null)call(validation,"d");}
+        ContentLanguageCache.Item collection=row.item(observed.sourceId,catalog,false,audit.downloaded);
+        RepresentativeProof proof=new RepresentativeProof(observed,collection,song,expectedRepresentativeId,shared,authority,evidenceGeneration);
+        checkCurrent(account,generation,policy);if(!proof.current())throw new CancellationException();
+        ContentLanguageTrace.event("CONTENT_VISIBLE_REPRESENTATIVE_PROOF","resource",traceResource(collection),"type","albums",
+            "source",observed.sourceId.startsWith("cloud:")?"cloud_library":"native_library","reason","SINGLE_NATIVE_MEMBER_VERIFIED",
+            "model",ContentLanguageTrace.ref("resource","songs:"+song.catalogId),"count","1","identity_match","true","baseline_mask","6","visual_verified","false");
+        return proof;
     }
 
     private ContentLanguageCache.Item verifiedVisibleLibrary(ContentLanguageCache.Item observed,boolean missingCatalog) throws Exception {
@@ -1201,22 +1273,26 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static String collectionKey(String type,long id){return type+"\n"+id;}
 
     private static final class CollectionRow {
-        final String type,catalog,cloud,title,artist;
-        final long persistent;
-        final int offset,contentType,albumMediaType;
-        final boolean malformed,supported,downloaded;
+        final String type,catalog,cloud,title,artist,nonRepresentativeTitle;
+        final long persistent,representativeId;
+        final int offset,contentType,albumMediaType,libraryCount;
+        final boolean malformed,supported,downloaded,representativeContract;
         CollectionRow(String type,long persistent,int offset,String catalog,String cloud,String title,String artist,
-                int contentType,int albumMediaType,boolean malformed,boolean supported,boolean downloaded) {
+                int contentType,int albumMediaType,boolean malformed,boolean supported,boolean downloaded,
+                String nonRepresentativeTitle,long representativeId,int libraryCount,boolean representativeContract) {
             this.type=type;this.persistent=persistent;this.offset=offset;this.catalog=catalog;this.cloud=cloud;
             this.title=title;this.artist=artist;this.contentType=contentType;this.albumMediaType=albumMediaType;
             this.malformed=malformed;this.supported=supported;this.downloaded=downloaded;
+            this.nonRepresentativeTitle=nonRepresentativeTitle;this.representativeId=representativeId;this.libraryCount=libraryCount;this.representativeContract=representativeContract;
         }
         CollectionRow detached(){return this;}
         boolean same(CollectionRow other) {
             return other!=null && persistent==other.persistent && type.equals(other.type) && catalog.equals(other.catalog)
                 && cloud.equals(other.cloud) && title.equals(other.title) && artist.equals(other.artist)
                 && contentType==other.contentType && albumMediaType==other.albumMediaType
-                && malformed==other.malformed && supported==other.supported && downloaded==other.downloaded;
+                && malformed==other.malformed && supported==other.supported && downloaded==other.downloaded
+                && representativeContract==other.representativeContract&&representativeId==other.representativeId
+                &&libraryCount==other.libraryCount&&nonRepresentativeTitle.equals(other.nonRepresentativeTitle);
         }
         ContentLanguageCache.Item item(String alias,String resolved,boolean preserve,boolean pin) {
             return new ContentLanguageCache.Item(alias,resolved,"",pin,preserve,title,artist,"",type);
@@ -1235,7 +1311,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         void add(CollectionRow row) throws Exception {
             if(sealed)throw new IllegalStateException("Immutable collection index");
             if(byPersistent.containsKey(row.persistent))throw new InventoryChangedException();
-            bytes+=256L+2L*(row.catalog.length()+row.cloud.length()+row.title.length()+row.artist.length());
+            bytes+=288L+2L*(row.catalog.length()+row.cloud.length()+row.title.length()+row.artist.length()+row.nonRepresentativeTitle.length());
             if(byPersistent.size()>=100000 || bytes>32L*1024*1024)throw new ContentLanguageInventoryIndex.LimitException();
             CollectionRow saved=row.detached();byPersistent.put(saved.persistent,saved);
             if(!saved.cloud.isEmpty() && !ambiguousCloud.contains(saved.cloud)) {
@@ -1255,8 +1331,12 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
     private static final class CollectionAudit {
         final CollectionRow row; final String catalog; final boolean qualified,downloaded; final int members;
+        final ContentLanguageCache.Item singleMember;
         CollectionAudit(CollectionRow row,String catalog,boolean qualified,boolean downloaded,int members) {
-            this.row=row.detached();this.catalog=catalog;this.qualified=qualified;this.downloaded=downloaded;this.members=members;
+            this(row,catalog,qualified,downloaded,members,null);
+        }
+        CollectionAudit(CollectionRow row,String catalog,boolean qualified,boolean downloaded,int members,ContentLanguageCache.Item singleMember) {
+            this.row=row.detached();this.catalog=catalog;this.qualified=qualified;this.downloaded=downloaded;this.members=members;this.singleMember=singleMember;
         }
         ContentLanguageCache.Item nativeItem(){return row.item("library:"+row.persistent,catalog,!qualified,downloaded);}
     }
@@ -1321,8 +1401,21 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(catalog.length()>128)catalog="";if(cloud.length()>192)cloud="";
         if(title.length()>4096)title="";if(artist.length()>4096)artist="";
         int media=album?((Number)call(model,"getAlbumMediaType")).intValue():0;
+        String nonRepresentative="";long representative=0;int itemCount=-1;boolean representativeContract=false;
+        if(album&&supported&&"u8.E".equals(requireProfile().api)) {
+            try {
+                Method nonRepresentativeGetter=model.getClass().getMethod("getNonRepresentativeAlbumTitle"),
+                    representativeGetter=model.getClass().getMethod("getRepresentativeItemPersistentID"),countGetter=model.getClass().getMethod("getItemCount");
+                if(nonRepresentativeGetter.getReturnType()==String.class&&representativeGetter.getReturnType()==long.class&&countGetter.getReturnType()==int.class
+                        &&!Modifier.isStatic(nonRepresentativeGetter.getModifiers())&&!Modifier.isStatic(representativeGetter.getModifiers())&&!Modifier.isStatic(countGetter.getModifiers())) {
+                    nonRepresentative=text(nonRepresentativeGetter.invoke(model));representative=(Long)representativeGetter.invoke(model);itemCount=(Integer)countGetter.invoke(model);
+                    representativeContract=nonRepresentative.length()<=4096&&nonRepresentative.indexOf('\0')<0&&itemCount>=0;
+                    if(!representativeContract){nonRepresentative="";representative=0;itemCount=-1;}
+                }
+            }catch(ReflectiveOperationException unavailable){/* The optional representative ABI cannot weaken ordinary album proof. */}
+        }
         return new CollectionRow(resource,persistent,offset,catalog,cloud,title,artist,contentType,media,malformed,supported,
-            Boolean.TRUE.equals(call(model,"isDownloaded")));
+            Boolean.TRUE.equals(call(model,"isDownloaded")),nonRepresentative,representative,itemCount,representativeContract);
     }
 
     /** Resource-specific native parameters with the shared bounded range contract. */
@@ -1399,7 +1492,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 verifyNativeResult(results,count,cloud,downloads);
             }
             checkCurrent(account,generation,policy);delivered=true;return filter;
-        } finally {
+        } catch(InventoryChangedException changed){shared.clearEvidence();throw changed;}
+        finally {
             if(results!=null)try{call(results,"release");}catch(Exception ignored){}
             if(!delivered && filter!=null)call(filter,"d");
         }
@@ -1456,7 +1550,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(!supplied.supported)return auditCollectionUnshared(supplied,catalog);
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
         String raw=ContentLanguageCache.digest(supplied.type+"\n"+supplied.persistent+"\n"+supplied.catalog+"\n"+supplied.cloud+"\n"+supplied.title+"\n"+supplied.artist
-            +"\n"+supplied.contentType+"\n"+supplied.albumMediaType+"\n"+supplied.malformed+"\n"+supplied.supported+"\n"+supplied.downloaded+"\n"+catalog);
+            +"\n"+supplied.contentType+"\n"+supplied.albumMediaType+"\n"+supplied.malformed+"\n"+supplied.supported+"\n"+supplied.downloaded+"\n"+catalog
+            +"\n"+supplied.representativeContract+"\n"+supplied.representativeId+"\n"+supplied.libraryCount+"\n"+supplied.nonRepresentativeTitle);
         CollectionAudit value=sharedProof(proofScope(account,generation,policy),"audit\n"+raw,account,generation,policy,false,()->auditCollectionUnshared(supplied,catalog));
         if(!value.row.same(supplied)||!value.catalog.equals(catalog))throw new IdentityMismatchException();
         checkCurrent(account,generation,policy);
@@ -1479,7 +1574,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         ContentLanguageCollectionProof.Context context=new ContentLanguageCollectionProof.Context(account,UUID.randomUUID().toString(),nativeCloudRevision,nativeDownloadRevision);
         ContentLanguageCollectionProof proof=new ContentLanguageCollectionProof(context);
         ContentLanguageCollectionProof.Kind kind=row.type.equals("albums")?ContentLanguageCollectionProof.Kind.ALBUM:ContentLanguageCollectionProof.Kind.ARTIST;
-        Set<Long> members=new HashSet<>();boolean anyDownload=false;
+        Set<Long> members=new HashSet<>();boolean anyDownload=false;ContentLanguageCache.Item singleMember=null;
         if(Thread.currentThread().isInterrupted())throw new InterruptedException();
         checkCurrent(account,generation,policy);
         Object filter=openCollectionFilter(row),results=null;boolean deferFilter=false;
@@ -1526,6 +1621,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                         // Only the exhausted local download query authorizes offline
                         // membership; collection flags and unfiltered Song flags do not.
                         boolean downloaded=global!=null && nativeDownloadedMembers.contains(member);anyDownload|=downloaded;
+                        if(count==1&&!protectedMember)singleMember=new ContentLanguageCache.Item(item.sourceId,item.catalogId,item.storefront,
+                            downloaded,false,item.originalTitle,item.originalArtist,item.originalAlbum,"songs");
                         ContentLanguageCollectionProof.Member evidence=new ContentLanguageCollectionProof.Member(kind,member,row.persistent,catalog,
                             protectedMember?ContentLanguageCollectionProof.Origin.UNKNOWN:ContentLanguageCollectionProof.Origin.EXPLICIT_SUBSCRIPTION,
                             protectedMember,downloaded);
@@ -1567,7 +1664,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         ContentLanguageCollectionProof.Proof result=proof.lookup(context,kind,row.persistent);
         checkCurrent(account,generation,policy);
         CollectionAudit audit=new CollectionAudit(row,catalog,!row.malformed && ContentLanguageSourcePolicy.resourceId(row.type,catalog)
-            && result!=null && result.qualified,anyDownload,members.size());
+            && result!=null && result.qualified,anyDownload,members.size(),singleMember);
         if(collectionAudits.size()>=100000 && !collectionAudits.containsKey(key))throw new ContentLanguageInventoryIndex.LimitException();
         collectionAudits.put(key,audit);
         ContentLanguageTrace.event("CONTENT_INVENTORY_VALIDATION","source","native_collection_members","type",row.type,

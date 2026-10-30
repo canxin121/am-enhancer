@@ -132,6 +132,27 @@ final class ContentLanguageHostSource implements Source {
     ContentLanguageHostSource forkVisibleReader(int lane){if(lane<0||lane>1)throw new AssertionError("unbounded visible reader");return new ContentLanguageHostSource(lane);}
     static final class FetchGate{final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);volatile java.util.function.BooleanSupplier guard;}
     static final Map<String,FetchGate> heldFetches=new ConcurrentHashMap<>();
+    static final Map<String,Outcome> perItemOutcomes=new ConcurrentHashMap<>();
+    static final Set<String> throwingItems=ConcurrentHashMap.newKeySet();
+    static final AtomicLong representativeGeneration=new AtomicLong();
+    static final AtomicInteger representativeReads=new AtomicInteger();
+    static final Map<String,RepresentativeProof> representativeProofs=new ConcurrentHashMap<>();
+    static final class RepresentativeProof {
+        final Item observed,collection,song;final long representativeId;final int libraryCount;
+        final long generation=representativeGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration(),preparation=ContentLanguageRuntime.sourcePreparationGeneration();
+        final String account=currentNamespace();
+        RepresentativeProof(Item observed,Item collection,Item song,long member,int count){this.observed=observed;this.collection=collection;this.song=song;representativeId=member;libraryCount=count;}
+        boolean current(){return generation==representativeGeneration.get()&&policy==ContentLanguageRuntime.sourceGeneration()
+            &&preparation==ContentLanguageRuntime.sourcePreparationGeneration()&&account.equals(currentNamespace());}
+    }
+    RepresentativeProof resolveVisibleCollectionRepresentative(Item observed,long member,int count,java.util.function.BooleanSupplier allowed){
+        if(!allowed.getAsBoolean())throw new CancellationException();representativeReads.incrementAndGet();
+        RepresentativeProof seed=representativeProofs.get(observed.sourceId);
+        if(seed==null||member!=seed.representativeId||count!=seed.libraryCount)return null;
+        if(!seed.observed.originalTitle.equals(observed.originalTitle)||!seed.observed.originalArtist.equals(observed.originalArtist)
+                ||!seed.observed.originalAlbum.equals(observed.originalAlbum))return null;
+        return new RepresentativeProof(observed,seed.collection,seed.song,seed.representativeId,seed.libraryCount);
+    }
     static void install(ClassLoader loader){}
     void beginInventory(){}
     public void validateInventory(String scope,String cursor){}
@@ -215,7 +236,9 @@ final class ContentLanguageHostSource implements Source {
         synchronized(ContentLanguageHostSource.class){entered=fetchEntered;release=fetchRelease;fetchEntered=null;}
         if(entered!=null){entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
         FetchGate held=heldFetches.get(i.catalogId);if(held!=null){held.entered.countDown();if(!held.release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
-        if(fetchOutcome!=Outcome.VERIFIED)return Result.unavailable(i,lang,fetchOutcome);
+        if(throwingItems.contains(i.identityKey()))throw new java.io.IOException("synthetic independent resource failure");
+        Outcome selectedOutcome=perItemOutcomes.getOrDefault(i.identityKey(),fetchOutcome);
+        if(selectedOutcome!=Outcome.VERIFIED)return Result.unavailable(i,lang,selectedOutcome);
         return new Result(Outcome.VERIFIED,i.catalogId,i.storefront.isEmpty()?"us":i.storefront,lang,lang,
             "target-"+i.catalogId+"-"+(i.storefront.isEmpty()?"us":i.storefront),"artist","album","synthetic-runtime",i.resourceType,
             i.storefront.isEmpty()?"us":i.storefront,new Extra(Extra.VERSION,false,"",Collections.emptySet(),"PRESERVED_OFFICIAL_CREDIT","PRESERVED_OFFICIAL_CREDIT","NOT_APPLICABLE"));
@@ -903,6 +926,106 @@ public final class ContentLanguageRuntimeFixtureTests {
             store().revokeSource(ticket,item.sourceId,known,t->true,revoked->activateAliasEntry(revoked,ticket));return null;
         });
     }
+    static ContentLanguageHostSource.RepresentativeProof representative(int id){
+        long member=id+1000;String rawTitle="Song-"+id,rawArtist="Album artist-"+id;
+        Item collection=new Item("library:"+(id+2000),Integer.toString(id),"us",false,false,"Album-"+id,rawArtist,"","albums");
+        Item song=new Item("library:"+member,Integer.toString(id),"us",false,false,rawTitle,"Song guest-"+id,collection.originalTitle,"songs");
+        Item observed=new Item(collection.sourceId,collection.catalogId,"",false,false,rawTitle,rawArtist,"","albums");
+        ContentLanguageHostSource.RepresentativeProof proof=new ContentLanguageHostSource.RepresentativeProof(observed,collection,song,member,1);
+        ContentLanguageHostSource.representativeProofs.put(observed.sourceId,proof);return proof;
+    }
+    static void representativeSeed(Item item,String title,String artist,Extra extra)throws Exception{
+        work(()->{
+            Ticket ticket=new Ticket(ContentLanguageHostSource.currentNamespace(),"zh-Hans",revision,"representative-fixture-"+UUID.randomUUID());
+            Entry entry=store().activate(new Job(ticket,"visible",false),item,new Result(Outcome.VERIFIED,item.catalogId,"us","zh-Hans","zh-Hans",
+                title,artist,"", "representative-fixture",item.resourceType,"us",extra),t->true);
+            activateAliasEntry(entry,ticket);return null;
+        });
+    }
+    static String[] represented(Item observed,long member){
+        try{return (String[])ContentLanguageRuntime.class.getDeclaredMethod("lookupDisplayFields",String.class,String.class,String.class,String.class,String.class,String.class,long.class)
+            .invoke(null,observed.resourceType,observed.catalogId,observed.sourceId,observed.originalTitle,observed.originalArtist,observed.originalAlbum,member);}
+        catch(NoSuchMethodException oldProduction){return ContentLanguageRuntime.lookupDisplayFields(observed.resourceType,observed.catalogId,observed.sourceId,observed.originalTitle,observed.originalArtist,observed.originalAlbum);}
+        catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
+    }
+    static void observeRepresentative(Item item,long member)throws Exception{
+        String[] raw={item.originalTitle,item.originalArtist,item.originalAlbum};
+        try{ContentLanguageRuntime.class.getDeclaredMethod("observeVisible",String.class,String.class,String.class,String[].class,boolean.class,long.class)
+            .invoke(null,item.resourceType,item.catalogId,item.sourceId,raw,true,member);}
+        catch(NoSuchMethodException oldProduction){ContentLanguageRuntime.observeVisible(item.resourceType,item.catalogId,item.sourceId,raw,true);}
+    }
+    static void representativeDisplays()throws Exception{
+        java.io.File root=Files.createTempDirectory("am-representative-runtime-").toFile();
+        work(()->{store().close();setField("store",new Store(root,DEFAULT_LIMIT));setField("source",null);setField("job",null);return null;});
+        ContentLanguageHostSource.inventory=Collections.emptyList();ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;
+        ContentLanguageHostSource.signedOut=false;ContentLanguageLyricsHooks.active=false;android.net.ConnectivityManager.online=true;
+        selected("zh-Hans");barrier();
+        Extra incomplete=new Extra(Extra.VERSION,true,"",Collections.emptySet(),"FAILED","NOT_APPLICABLE","NOT_APPLICABLE");
+        ContentLanguageHostSource.RepresentativeProof proof=representative(897000);Item observed=proof.observed;
+        representativeSeed(proof.collection,"专辑标题 - Single","专辑艺人",Extra.NONE);
+        Item songCatalog=new Item("catalog:songs:"+proof.song.catalogId,proof.song.catalogId,"us",false,false,
+            proof.song.originalTitle,proof.song.originalArtist,proof.song.originalAlbum,"songs");
+        representativeSeed(songCatalog,"代表歌曲","歌曲嘉宾",incomplete);
+        List<String> raw=Arrays.asList(observed.originalTitle,observed.originalArtist,observed.originalAlbum);
+        int fetched=ContentLanguageHostSource.fetches.get(),batches=ContentLanguageHostSource.observedBatchCalls.get();
+        observeRepresentative(observed,proof.representativeId);
+        until(()->"代表歌曲".equals(represented(observed,proof.representativeId)[0]),"exact native representative proof composes two already cached name groups");barrier();
+        equal(Arrays.asList("代表歌曲","专辑艺人",""),Arrays.asList(represented(observed,proof.representativeId)),"representative card uses song title and album artist, leaving its absent album field unchanged");
+        equal(fetched,ContentLanguageHostSource.fetches.get(),"valid names do not wait for old or retryable supplemental fields and require zero HTTP fetches");
+        equal(batches,ContentLanguageHostSource.observedBatchCalls.get(),"warm representative publication does not launch a prefetch batch");
+        check(work(()->{Entry song=store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(proof.song.identityKey());return song.allowsSource(proof.song.sourceId);}),"newly proved native song alias joins its existing independent typed cache without HTTP");
+        equal(raw,Arrays.asList(represented(observed,0)),"ordinary album lookup cannot borrow representative display evidence");
+        equal(raw,Arrays.asList(represented(observed,proof.representativeId+1)),"same labels with a different representative PID cannot borrow old evidence");
+        equal("专辑标题 - Single",represented(proof.collection,proof.representativeId)[0],"canonical full album group remains authoritative even with a count-one hint");
+        equal("歌曲嘉宾",ContentLanguageRuntime.lookupDisplayFields("songs",proof.song.catalogId,proof.song.sourceId,
+            proof.song.originalTitle,proof.song.originalArtist,proof.song.originalAlbum)[1],"song cache retains its own independent artist rather than the album credit");
+        check(work(()->{Entry album=store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(proof.collection.identityKey());return album.originalTitle.equals(proof.collection.originalTitle)&&album.title.equals("专辑标题 - Single");}),"representative mapping never rewrites the canonical album baseline or disk title");
+        String resolved=(String)ContentLanguageRuntime.class.getDeclaredMethod("resolveLibraryCatalog",String.class,String.class,String.class,String.class,String.class,long.class)
+            .invoke(null,"albums",observed.sourceId,observed.originalTitle,observed.originalArtist,"",proof.representativeId);
+        equal(proof.collection.catalogId,resolved,"missing catalog resolution can consume only the same proved representative group and PID");
+        equal("",ContentLanguageRuntime.resolveLibraryCatalog("albums",observed.sourceId,observed.originalTitle,observed.originalArtist,""),"canonical missing-catalog lookup keeps its complete baseline requirement");
+        int reads=ContentLanguageHostSource.representativeReads.get();observeRepresentative(observed,proof.representativeId);barrier();
+        equal(reads,ContentLanguageHostSource.representativeReads.get(),"warm current representative mapping avoids repeated native proof work");
+        ContentLanguageHostSource.representativeGeneration.incrementAndGet();
+        equal(raw,Arrays.asList(represented(observed,proof.representativeId)),"same-policy native evidence withdrawal immediately retires the temporary display");
+        observeRepresentative(observed,proof.representativeId);until(()->"代表歌曲".equals(represented(observed,proof.representativeId)[0]),"retired positive mapping can reprove immediately without the negative-result delay");barrier();
+        equal(fetched,ContentLanguageHostSource.fetches.get(),"native proof renewal still reuses both typed metadata records without HTTP");
+        revokeAlias(proof.song);
+        equal(raw,Arrays.asList(represented(observed,proof.representativeId)),"revoking either required source withdraws the entire representative group");
+        representativeSeed(proof.song,"代表歌曲","歌曲嘉宾",incomplete);
+        equal(raw,Arrays.asList(represented(observed,proof.representativeId)),"reinstating an entry alone cannot resurrect a retired representative proof");
+        observeRepresentative(observed,proof.representativeId);until(()->"代表歌曲".equals(represented(observed,proof.representativeId)[0]),"source reauthorization requires a new current representative proof");barrier();
+
+        ContentLanguageHostSource.RepresentativeProof partial=representative(897010);
+        ContentLanguageHostSource.throwingItems.add(partial.collection.identityKey());int partialBefore=ContentLanguageHostSource.fetches.get();
+        observeRepresentative(partial.observed,partial.representativeId);barrier();
+        equal(partialBefore+2,ContentLanguageHostSource.fetches.get(),"one resource throwing does not prevent the independently proved second resource from completing");
+        check(work(()->{Map<String,Entry> disk=store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans");return disk.containsKey(partial.song.identityKey())&&!disk.containsKey(partial.collection.identityKey());}),"successful song persists independently while a failed album cannot publish a composite");
+        equal(partial.observed.originalTitle,represented(partial.observed,partial.representativeId)[0],"one available resource cannot authorize half a representative display group");
+        ContentLanguageHostSource.throwingItems.clear();android.os.SystemClock.advance(31000);observeRepresentative(partial.observed,partial.representativeId);
+        until(()->("target-"+partial.song.catalogId+"-us").equals(represented(partial.observed,partial.representativeId)[0]),"retry fills the one missing resource then publishes the representative display");barrier();
+        equal(partialBefore+3,ContentLanguageHostSource.fetches.get(),"retry fetches only the missing album and reuses the completed song");
+
+        ContentLanguageHostSource.RepresentativeProof stale=representative(897020);
+        representativeSeed(stale.collection,"可用专辑","可用艺人",Extra.NONE);
+        ContentLanguageHostSource.FetchGate held=new ContentLanguageHostSource.FetchGate();ContentLanguageHostSource.heldFetches.put(stale.song.catalogId,held);
+        try{
+            observeRepresentative(stale.observed,stale.representativeId);check(held.entered.await(3,TimeUnit.SECONDS),"representative missing-song read reaches its independent guarded fetch");
+            selected("ja-JP");check(!held.guard.getAsBoolean(),"language change revokes the representative part read immediately");
+        }finally{held.release.countDown();ContentLanguageHostSource.heldFetches.clear();}
+        barrier();check(!work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey(stale.song.identityKey())),"late representative result cannot persist in its obsolete language scope");
+        equal(observed.originalTitle,represented(observed,proof.representativeId)[0],"language switch removes previously published representative mappings");
+        selected("zh-Hans");barrier();
+        equal(raw,Arrays.asList(represented(observed,proof.representativeId)),"returning to a cached language does not deserialize a temporary representative mapping");
+        long epoch=ContentLanguageRuntime.sourceGeneration();observeRepresentative(observed,proof.representativeId);barrier();
+        ContentLanguageHostSource.signedOut=true;repeatSelection("zh-Hans");until(()->"AUTH_REQUIRED".equals(state()),"same-policy preparation failure withdraws representative context");barrier();
+        equal(epoch,ContentLanguageRuntime.sourceGeneration(),"representative preparation retirement is exercised without a policy-epoch change");
+        ContentLanguageHostSource.signedOut=false;repeatSelection("zh-Hans");barrier();
+        int recovery=ContentLanguageHostSource.fetches.get();observeRepresentative(observed,proof.representativeId);
+        until(()->"代表歌曲".equals(represented(observed,proof.representativeId)[0]),"same-policy prepared recovery releases the retired positive task instead of waiting ten minutes");barrier();
+        equal(recovery,ContentLanguageHostSource.fetches.get(),"prepared recovery is a source reproof over the already cached names");
+        ContentLanguageHostSource.representativeProofs.clear();ContentLanguageHostSource.perItemOutcomes.clear();ContentLanguageHostSource.throwingItems.clear();
+    }
     static final class NoScanActive extends ConcurrentHashMap<String,ContentLanguageCache.Entry> {
         NoScanActive(Map<String,ContentLanguageCache.Entry> source){super(source);}
         @Override public Collection<ContentLanguageCache.Entry> values(){throw new AssertionError("getter scanned all active values");}
@@ -1244,6 +1367,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         ContentLanguageFailureIsolationTests.runtimeBoundary(ContentLanguageRuntime.class);
         visibleRequests(diskRoot);
         visibleMaintenanceRetry();
+        representativeDisplays();
         trustedSourceIndex();
         biographyProjection();
         editorialProjection();

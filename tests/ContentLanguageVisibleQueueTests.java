@@ -85,6 +85,23 @@ public final class ContentLanguageVisibleQueueTests {
   q.finish(running,5,true);q.poll(22);
   check(retryNetwork(q,21)==0&&retryNetwork(q,22)==0,"policy switch drops stale retry permission");
  }
+ static void representativeIdentity(){
+  ContentLanguageVisibleQueue q=new ContentLanguageVisibleQueue();
+  ContentLanguageCache.Item card=new ContentLanguageCache.Item("library:100","500","",false,false,"same title","same artist","","albums");
+  check(q.offer(30,card,0,true,101)==Admission.ADDED,"representative hint is admitted as memory-only display identity");
+  Task first=q.poll(30);check(first.representativeId==101,"in-flight task freezes its exact representative member");
+  check(q.offer(30,card,1,true,202)==Admission.ADDED,"same raw group with a different member never joins old running work");
+  q.finish(first,2,false);
+  check(q.offer(30,card,3,true,101)==Admission.BACKOFF,"unchanged member retains its own completed cooldown");
+  check(q.offer(30,card,3,true,303)==Admission.ADDED,"new member cannot inherit an old representative's recent result");
+  q.retire(first);check(q.offer(30,card,4,true,101)==Admission.ADDED,"retiring a published positive proof permits immediate current reobservation");
+  Task later=q.poll(30);q.finish(later,5,false);q.retire(first);
+  check(q.offer(30,card,6,true,101)==Admission.BACKOFF,"retiring an old positive task cannot erase a later same-key negative result");
+  ContentLanguageVisibleQueue early=new ContentLanguageVisibleQueue();early.offer(31,card,0,true,101);Task racing=early.poll(31);
+  early.retire(racing);early.finish(racing,1,false);
+  check(early.offer(31,card,2,true,101)==Admission.ADDED,"retirement before task finish cannot recreate a ten-minute positive cooldown");
+  check(early.offer(31,card,3,true)==Admission.ADDED,"legacy zero hint stays independent and preserves ordinary observation semantics");
+ }
  public static void main(String[]args){
   ContentLanguageVisibleQueue q=new ContentLanguageVisibleQueue();ContentLanguageCache.Item first=item(1,"catalog:songs:1","original");
   check(q.offer(1,first,0)==Admission.ADDED,"first visible item admitted");
@@ -120,7 +137,7 @@ public final class ContentLanguageVisibleQueueTests {
   check(delayed.queuedFor(50)==0,"queue timing never becomes negative after a clock discontinuity");
   batch.offer(6,item(4,"catalog:songs:4","original"),600);batch.finish(running,700,false);
   check(batch.size()==1&&snapshot.size()==2,"later policy and stale completions cannot mutate captured batch or new queue");
-  priority();reconnect();
+  priority();reconnect();representativeIdentity();
   System.out.println("Visible resource queue: "+count+" admission/deduplication/epoch/bounds checks; no network or host acceptance implied");
  }
 }
