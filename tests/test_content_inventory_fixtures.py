@@ -8,7 +8,6 @@ root=Path('build/content-inventory-fixtures');src=root/'src';classes=root/'class
 parsed=ast.parse(Path('tests/test_content_request_fixtures.py').read_text())
 base=next(ast.literal_eval(n.value) for n in parsed.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='fixtures' for t in n.targets))
 fixtures={k:base[k] for k in ['android/os/Bundle.java','de/robv/android/xposed/XC_MethodHook.java','cn/cxits/amenhancer/HostRuntime.java']}
-fixtures['android/os/Bundle.java']=fixtures['android/os/Bundle.java'].replace('public final class Bundle {','public final class Bundle { public void putInt(String key,int value){values.put(key,value);}')
 fixtures.update({
 'de/robv/android/xposed/XposedBridge.java':'''package de.robv.android.xposed;public class XposedBridge{public static void hookMethod(java.lang.reflect.Member m,XC_MethodHook h){}public static void hookAllConstructors(Class<?> c,XC_MethodHook h){}}''',
 'cn/cxits/amenhancer/ContentLanguageRuntime.java':'''package cn.cxits.amenhancer;final class ContentLanguageRuntime {static volatile boolean current=true;static volatile long generation=1,preparation=1;static long sourcePreparationGeneration(){return preparation;}static long sourceGeneration(){return generation;}static boolean sourceGenerationCurrent(long g){return current&&g==generation;}static String libraryIncarnation(){return "fixture-library";}static void invalidateAccount(){generation++;}static void invalidateLibrary(){generation++;}}''',

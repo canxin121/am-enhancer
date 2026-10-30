@@ -39,6 +39,8 @@ java -cp build/test-java cn.cxits.amenhancer.ContentLanguagePolicyTests
 bash tools/test_content_language_trace.sh
 python3 tests/test_content_capture.py
 python3 tests/test_content_provider_capture.py
+python3 tests/test_content_performance_capture.py
+python3 tests/test_content_performance_runtime.py
 javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cxits/amenhancer/ContentLanguageCache.java tests/ContentLanguageCacheTests.java tests/ContentLanguagePipelineTests.java
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageCacheTests
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguagePipelineTests
@@ -62,6 +64,8 @@ javac --release 8 -cp build/test-java -d build/test-java app/src/main/java/cn/cx
 java -cp build/test-java cn.cxits.amenhancer.ContentLanguageMetadataProvenanceTests
 # Production hook/coordinator code exercised against synthetic host contracts; no device is started.
 python3 tests/test_content_request_fixtures.py
+python3 tests/test_content_http_concurrency_fixtures.py
+python3 tests/test_content_editorial_recovery_fixtures.py
 python3 tests/test_content_preferences_fixtures.py
 python3 tests/test_content_display_fixtures.py
 python3 tests/test_content_render_fixtures.py
