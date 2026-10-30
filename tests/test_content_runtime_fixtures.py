@@ -109,6 +109,14 @@ final class ContentLanguageDisplayHooks{
     static <T>T withOriginalValues(Callable<T> read)throws Exception{return read.call();}
 }
 ''',
+"cn/cxits/amenhancer/ContentLanguageRenderHooks.java": r'''
+package cn.cxits.amenhancer;
+final class ContentLanguageRenderHooks{
+    static final java.util.concurrent.atomic.AtomicInteger refreshes=new java.util.concurrent.atomic.AtomicInteger();
+    static volatile Runnable onRefresh;
+    static void requestRefresh(){refreshes.incrementAndGet();Runnable current=onRefresh;if(current!=null)current.run();}
+}
+''',
 "cn/cxits/amenhancer/ContentLanguageHostSource.java": r'''
 package cn.cxits.amenhancer;
 import java.util.*;
@@ -134,6 +142,12 @@ final class ContentLanguageHostSource implements Source {
     static final Map<String,FetchGate> heldFetches=new ConcurrentHashMap<>();
     static final Map<String,Outcome> perItemOutcomes=new ConcurrentHashMap<>();
     static final Set<String> throwingItems=ConcurrentHashMap.newKeySet();
+    static final Map<String,AtomicInteger> sourceNotReady=new ConcurrentHashMap<>();
+    static final AtomicInteger readinessChecks=new AtomicInteger();
+    static void checkSourceReady(Item item)throws HostNotReadyException{
+        AtomicInteger remaining=sourceNotReady.get(item.identityKey());if(remaining==null)return;
+        readinessChecks.incrementAndGet();if(remaining.getAndUpdate(n->Math.max(0,n-1))>0)throw new HostNotReadyException();
+    }
     static final AtomicLong representativeGeneration=new AtomicLong();
     static final AtomicInteger representativeReads=new AtomicInteger();
     static final Map<String,RepresentativeProof> representativeProofs=new ConcurrentHashMap<>();
@@ -169,8 +183,9 @@ final class ContentLanguageHostSource implements Source {
         return new Page(items.subList(start,end),end==items.size()?"":Integer.toString(end),end==items.size());
     }
     Item verifiedVisibleItem(Item item){return item.sourceId.startsWith("catalog:") ? item : null;}
-    Item verifiedVisibleItem(Item item,java.util.function.BooleanSupplier allowed){
+    Item verifiedVisibleItem(Item item,java.util.function.BooleanSupplier allowed)throws Exception{
         if(!allowed.getAsBoolean())throw new CancellationException();
+        checkSourceReady(item);
         Item verified=verifiedVisibleItem(item);if(!allowed.getAsBoolean())throw new CancellationException();return verified;
     }
     static final AtomicInteger lyricBaselineCalls=new AtomicInteger();
@@ -198,6 +213,7 @@ final class ContentLanguageHostSource implements Source {
     }
     Item resolveVisibleLibraryItem(Item item,java.util.function.BooleanSupplier allowed)throws Exception{
         if(!allowed.getAsBoolean())throw new CancellationException();
+        checkSourceReady(item);
         Item resolved=resolveVisibleLibraryItem(item);if(!allowed.getAsBoolean())throw new CancellationException();return resolved;
     }
     static final AtomicInteger warmCalls=new AtomicInteger(),warmPublished=new AtomicInteger();
@@ -1026,6 +1042,93 @@ public final class ContentLanguageRuntimeFixtureTests {
         equal(recovery,ContentLanguageHostSource.fetches.get(),"prepared recovery is a source reproof over the already cached names");
         ContentLanguageHostSource.representativeProofs.clear();ContentLanguageHostSource.perItemOutcomes.clear();ContentLanguageHostSource.throwingItems.clear();
     }
+    static void hostReadiness()throws Exception{
+        java.io.File root=Files.createTempDirectory("am-host-readiness-runtime-").toFile();
+        work(()->{store().close();setField("store",new Store(root,DEFAULT_LIMIT));setField("source",null);setField("job",null);return null;});
+        ContentLanguageHostSource.signedOut=false;ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;
+        ContentLanguageHostSource.inventory=Collections.emptyList();ContentLanguageLyricsHooks.active=false;
+        android.net.ConnectivityManager.online=true;selected("zh-Hans");barrier();
+        java.util.concurrent.atomic.AtomicReference<ContentLanguageHostSource.RepresentativeProof> shown=new java.util.concurrent.atomic.AtomicReference<>();
+        ContentLanguageRenderHooks.onRefresh=()->{
+            ContentLanguageHostSource.RepresentativeProof current=shown.get();if(current==null)return;
+            try{observeRepresentative(current.observed,current.representativeId);}catch(Exception failure){throw new AssertionError(failure);}
+        };
+        try{
+            ContentLanguageHostSource.RepresentativeProof proof=representative(898000);
+            representativeSeed(proof.collection,"冷启专辑","冷启艺人",Extra.NONE);
+            representativeSeed(proof.song,"冷启歌曲","歌曲艺人",Extra.NONE);
+            ContentLanguageHostSource.sourceNotReady.put(proof.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
+            int reads=ContentLanguageHostSource.readinessChecks.get(),fetched=ContentLanguageHostSource.fetches.get(),refreshes=ContentLanguageRenderHooks.refreshes.get();
+            CountDownLatch backgroundEntered=new CountDownLatch(1),backgroundRelease=new CountDownLatch(1);
+            Future<?> background=worker().submit(()->{backgroundEntered.countDown();try{if(!backgroundRelease.await(5,TimeUnit.SECONDS))throw new AssertionError("readiness background gate timed out");}catch(InterruptedException failure){throw new AssertionError(failure);}});
+            check(backgroundEntered.await(2,TimeUnit.SECONDS),"background owner is occupied before the cold visible source attempt");
+            try{
+                Item observed=proof.observed;
+                ContentLanguageRuntime.observeVisible("albums",observed.catalogId,observed.sourceId,
+                    new String[]{observed.originalTitle,observed.originalArtist,""},false,proof.representativeId);
+                until(()->ContentLanguageHostSource.readinessChecks.get()==reads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"speculative cold getter finishes its exact host-not-ready attempt");
+                equal("WAITING_HOST",ContentLanguageRuntime.status().getString("visibleState",""),"native readiness is classified separately from ordinary failure");
+                shown.set(proof);observeRepresentative(observed,proof.representativeId);
+                equal(reads+1,ContentLanguageHostSource.readinessChecks.get(),"later rendered binding respects the short in-progress cooldown");
+                check(within(()->"冷启歌曲".equals(represented(observed,proof.representativeId)[0]),2500),"750ms current-owner wake recovers warm names without waiting for thirty seconds or the blocked background worker");
+                equal(reads+2,ContentLanguageHostSource.readinessChecks.get(),"exactly one fresh visible observation retries the now-ready host");
+                equal(refreshes+1,ContentLanguageRenderHooks.refreshes.get(),"speculative failure still wakes a row that becomes rendered during backoff");
+                equal(fetched,ContentLanguageHostSource.fetches.get(),"readiness recovery reuses both validated name caches with zero HTTP fetches");
+                equal("冷启艺人",represented(observed,proof.representativeId)[1],"ready representative card retains its independently validated album artist");
+            }finally{backgroundRelease.countDown();background.get(3,TimeUnit.SECONDS);}
+            barrier();shown.set(null);
+
+            ContentLanguageHostSource.RepresentativeProof hidden=representative(898010);
+            representativeSeed(hidden.collection,"离页专辑","离页艺人",Extra.NONE);representativeSeed(hidden.song,"离页歌曲","歌曲艺人",Extra.NONE);
+            ContentLanguageHostSource.sourceNotReady.put(hidden.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
+            int hiddenReads=ContentLanguageHostSource.readinessChecks.get(),hiddenRefreshes=ContentLanguageRenderHooks.refreshes.get();
+            shown.set(hidden);observeRepresentative(hidden.observed,hidden.representativeId);
+            until(()->ContentLanguageHostSource.readinessChecks.get()==hiddenReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"second page reaches its readiness wait");
+            shown.set(null);
+            check(within(()->ContentLanguageRenderHooks.refreshes.get()>hiddenRefreshes,1500),"elapsed readiness posts one current-owner notification even if its original page left");
+            visibleCoordinator().submit(()->{}).get(2,TimeUnit.SECONDS);
+            equal(hiddenReads+1,ContentLanguageHostSource.readinessChecks.get(),"hidden page is never re-observed or replayed by the timer");
+            equal(0,ContentLanguageRuntime.status().getInt("visibleQueued",-1),"readiness notification does not enqueue captured hidden items");
+            equal(hidden.observed.originalTitle,represented(hidden.observed,hidden.representativeId)[0],"hidden item cannot gain a new representative proof without current observation");
+            shown.set(hidden);observeRepresentative(hidden.observed,hidden.representativeId);
+            until(()->"离页歌曲".equals(represented(hidden.observed,hidden.representativeId)[0]),"a later genuine page return can observe again");barrier();shown.set(null);
+
+            String[] raw={ORIGINAL,"original-artist","original-album"};String failedId="898030";
+            Item failed=new Item("catalog:songs:"+failedId,failedId,"",false,false,raw[0],raw[1],raw[2],"songs");
+            ContentLanguageHostSource.throwingItems.add(failed.identityKey());int failures=ContentLanguageHostSource.fetches.get();
+            renderedVisible(failedId,raw);until(()->ContentLanguageHostSource.fetches.get()==failures+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"ordinary network-style failure completes");
+            int ordinaryRefreshes=ContentLanguageRenderHooks.refreshes.get();
+            visibleCoordinator().schedule(()->{},900,TimeUnit.MILLISECONDS).get(2,TimeUnit.SECONDS);
+            equal(ordinaryRefreshes,ContentLanguageRenderHooks.refreshes.get(),"IOException never receives a host-readiness timer");
+            renderedVisible(failedId,raw);barrier();equal(failures+1,ContentLanguageHostSource.fetches.get(),"ordinary failed resource remains in its thirty-second cooldown");
+            ContentLanguageHostSource.throwingItems.clear();android.os.SystemClock.advance(31000);renderedVisible(failedId,raw);
+            until(()->("target-"+failedId+"-us").equals(ContentLanguageRuntime.lookupResource("songs",failedId,"title",ORIGINAL)),"normal failure still resumes through its existing thirty-second semantics");barrier();
+
+            ContentLanguageHostSource.RepresentativeProof obsolete=representative(898020);
+            ContentLanguageHostSource.sourceNotReady.put(obsolete.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
+            int oldReads=ContentLanguageHostSource.readinessChecks.get();observeRepresentative(obsolete.observed,obsolete.representativeId);
+            until(()->ContentLanguageHostSource.readinessChecks.get()==oldReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"obsolete-language readiness record completes");
+            int oldRefreshes=ContentLanguageRenderHooks.refreshes.get();selected("ja-JP");barrier();
+            visibleCoordinator().schedule(()->{},900,TimeUnit.MILLISECONDS).get(2,TimeUnit.SECONDS);
+            equal(oldRefreshes,ContentLanguageRenderHooks.refreshes.get(),"policy change cancels the old readiness notification");
+            equal(oldReads+1,ContentLanguageHostSource.readinessChecks.get(),"old-language task cannot be replayed after its deadline");
+
+            selected("zh-Hans");barrier();ContentLanguageHostSource.RepresentativeProof withdrawn=representative(898040);
+            ContentLanguageHostSource.sourceNotReady.put(withdrawn.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
+            int preparedReads=ContentLanguageHostSource.readinessChecks.get();observeRepresentative(withdrawn.observed,withdrawn.representativeId);
+            until(()->ContentLanguageHostSource.readinessChecks.get()==preparedReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"prepared-context readiness record completes");
+            long epoch=ContentLanguageRuntime.sourceGeneration();int preparedRefreshes=ContentLanguageRenderHooks.refreshes.get();
+            ContentLanguageHostSource.signedOut=true;repeatSelection("zh-Hans");until(()->"AUTH_REQUIRED".equals(state()),"same-policy preparation is withdrawn");barrier();
+            visibleCoordinator().schedule(()->{},900,TimeUnit.MILLISECONDS).get(2,TimeUnit.SECONDS);
+            equal(epoch,ContentLanguageRuntime.sourceGeneration(),"preparation retirement is tested independently of epoch changes");
+            equal(preparedRefreshes,ContentLanguageRenderHooks.refreshes.get(),"same-epoch withdrawal cancels its readiness notification");
+            equal(preparedReads+1,ContentLanguageHostSource.readinessChecks.get(),"withdrawn context never retries a captured source");
+        }finally{
+            shown.set(null);ContentLanguageRenderHooks.onRefresh=null;ContentLanguageHostSource.sourceNotReady.clear();
+            ContentLanguageHostSource.representativeProofs.clear();ContentLanguageHostSource.throwingItems.clear();
+            ContentLanguageHostSource.signedOut=false;repeatSelection("zh-Hans");barrier();
+        }
+    }
     static final class NoScanActive extends ConcurrentHashMap<String,ContentLanguageCache.Entry> {
         NoScanActive(Map<String,ContentLanguageCache.Entry> source){super(source);}
         @Override public Collection<ContentLanguageCache.Entry> values(){throw new AssertionError("getter scanned all active values");}
@@ -1368,6 +1471,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         visibleRequests(diskRoot);
         visibleMaintenanceRetry();
         representativeDisplays();
+        hostReadiness();
         trustedSourceIndex();
         biographyProjection();
         editorialProjection();

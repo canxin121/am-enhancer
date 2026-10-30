@@ -4,6 +4,8 @@ import java.util.*;
 final class ContentLanguageVisibleQueue {
     static final int LIMIT=32, RECENT_LIMIT=512;
     static final long RETRY_MS=30_000L, NEGATIVE_MS=600_000L;
+    static final long HOST_RETRY_MS=750L;
+    static final int HOST_RETRY_LIMIT=8;
     enum Admission { ADDED, PROMOTED, REPLACED, COALESCED, BACKOFF, FULL, STALE }
     static final class Task {
         final long epoch,enqueuedAtMs,priority,representativeId; final String key; final ContentLanguageCache.Item item; final boolean rendered;
@@ -17,7 +19,16 @@ final class ContentLanguageVisibleQueue {
     private final Set<String> running=new HashSet<>();
     private static final class Recent {
         final long until,taskSequence;final boolean retryable;
-        Recent(long until,boolean retryable,long taskSequence){this.until=until;this.retryable=retryable;this.taskSequence=taskSequence;}
+        final Readiness readiness;
+        Recent(long until,boolean retryable,long taskSequence){this(until,retryable,taskSequence,null);}
+        Recent(long until,boolean retryable,long taskSequence,Readiness readiness){this.until=until;this.retryable=retryable;this.taskSequence=taskSequence;this.readiness=readiness;}
+    }
+    /** Identity of one completed not-ready attempt, never permission to replay
+     * its Item. Retaining the notified record preserves its bounded retry budget. */
+    static final class Readiness {
+        final Task task;final long until,preparation;final int attempt;
+        private boolean notified;
+        Readiness(Task task,long until,long preparation,int attempt){this.task=task;this.until=until;this.preparation=preparation;this.attempt=attempt;}
     }
     private final LinkedHashMap<String,Recent> recent=new LinkedHashMap<>(16,0.75f,true);
     synchronized void advance(long generation){
@@ -78,6 +89,39 @@ final class ContentLanguageVisibleQueue {
         if(task.epoch!=epoch)return;running.remove(task.key);
         if(task.retired)return;
         recent.put(task.key,new Recent(now+(retryable?RETRY_MS:NEGATIVE_MS),retryable,task.priority));
+        trimRecent();
+    }
+    /** Only the exact HostNotReady exception uses this independent cadence.
+     * A new completed attempt inherits budget only within its preparation. */
+    synchronized Readiness finishHostNotReady(Task task,long now,long preparation){
+        if(task.epoch!=epoch)return null;running.remove(task.key);
+        if(task.retired)return null;
+        Recent prior=recent.get(task.key);
+        int attempt=prior!=null&&prior.readiness!=null&&prior.readiness.preparation==preparation
+            ?Math.min(HOST_RETRY_LIMIT+1,prior.readiness.attempt+1):1;
+        Readiness value=new Readiness(task,now+(attempt<=HOST_RETRY_LIMIT?HOST_RETRY_MS:RETRY_MS),preparation,attempt);
+        recent.put(task.key,new Recent(value.until,true,task.priority,value));trimRecent();return value;
+    }
+    /** A withdrawn task completes without adding an obsolete cooldown. */
+    synchronized void abandon(Task task){if(task.epoch==epoch)running.remove(task.key);}
+    synchronized boolean readinessCurrent(Readiness value){
+        Recent completed=recent.get(value.task.key);
+        return value.task.epoch==epoch&&!value.task.retired&&!value.notified&&completed!=null&&completed.readiness==value
+            &&!pending.containsKey(value.task.key)&&!running.contains(value.task.key);
+    }
+    synchronized boolean releaseReadiness(Readiness value,long now){
+        if(now<value.until||!readinessCurrent(value))return false;
+        value.notified=true;return true;
+    }
+    synchronized void discardReadiness(Readiness value){
+        Recent completed=recent.get(value.task.key);
+        if(value.task.epoch==epoch&&completed!=null&&completed.readiness==value)recent.remove(value.task.key);
+    }
+    synchronized void clearReadiness(){
+        Iterator<Recent> values=recent.values().iterator();
+        while(values.hasNext())if(values.next().readiness!=null)values.remove();
+    }
+    private void trimRecent(){
         while(recent.size()>RECENT_LIMIT)recent.remove(recent.keySet().iterator().next());
     }
     /** Retire only a previously published temporary positive proof. Genuine
@@ -91,7 +135,10 @@ final class ContentLanguageVisibleQueue {
     synchronized int retryAfterNetwork(long generation){
         if(generation!=epoch)return 0;
         int released=0;Iterator<Recent> values=recent.values().iterator();
-        while(values.hasNext())if(values.next().retryable){values.remove();released++;}
+        while(values.hasNext()){
+            Recent value=values.next();
+            if(value.retryable&&value.readiness==null){values.remove();released++;}
+        }
         return released;
     }
     /** Release only elapsed transient failures. Current visible owners must
@@ -101,7 +148,7 @@ final class ContentLanguageVisibleQueue {
         int released=0;Iterator<Recent> values=recent.values().iterator();
         while(values.hasNext()){
             Recent value=values.next();
-            if(value.retryable&&now>=value.until){values.remove();released++;}
+            if(value.retryable&&value.readiness==null&&now>=value.until){values.remove();released++;}
         }
         return released;
     }

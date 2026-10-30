@@ -102,6 +102,38 @@ public final class ContentLanguageVisibleQueueTests {
   check(early.offer(31,card,2,true,101)==Admission.ADDED,"retirement before task finish cannot recreate a ten-minute positive cooldown");
   check(early.offer(31,card,3,true)==Admission.ADDED,"legacy zero hint stays independent and preserves ordinary observation semantics");
  }
+ static void hostReadiness(){
+  ContentLanguageVisibleQueue q=new ContentLanguageVisibleQueue();ContentLanguageCache.Item card=item(801,"library:801","raw");
+  q.offer(40,card,100,false);Task task=q.poll(40);long now=100;
+  for(int attempt=1;attempt<=HOST_RETRY_LIMIT+1;attempt++){
+   Readiness retry=q.finishHostNotReady(task,now,7);long delay=attempt<=HOST_RETRY_LIMIT?HOST_RETRY_MS:RETRY_MS;
+   check(retry.attempt==attempt&&retry.until==now+delay,"same demand has exactly eight short host-readiness retries then ordinary thirty-second backoff");
+   check(q.offer(40,card,retry.until-1,true)==Admission.BACKOFF,"becoming rendered cannot bypass even the short readiness delay");
+   check(!q.releaseReadiness(retry,retry.until-1),"not-ready completion cannot notify early");
+   check(q.retryAfterNetwork(40)==0&&q.retryReady(40,retry.until)==0,"ordinary maintenance cannot clear readiness budget or accelerate its cadence");
+   check(q.releaseReadiness(retry,retry.until)&&!q.releaseReadiness(retry,retry.until),"each exact completed attempt wakes current owners at most once");
+   check(q.size()==0,"host-readiness expiry never replays the previously observed item");
+   now=retry.until;check(q.offer(40,card,now,true)==Admission.ADDED,"a fresh current observation alone starts the next readiness attempt");task=q.poll(40);
+  }
+  q.finish(task,now,true);
+  check(q.offer(40,card,now+RETRY_MS-1,true)==Admission.BACKOFF,"ordinary failure after readiness retains its full thirty-second cooldown");
+  now+=RETRY_MS;q.offer(40,card,now,true);task=q.poll(40);
+  Readiness restarted=q.finishHostNotReady(task,now,7);check(restarted.attempt==1,"an ordinary completed result ends the old readiness sequence");
+  now=restarted.until;q.offer(40,card,now,true);task=q.poll(40);
+  check(!q.readinessCurrent(restarted),"a newly running current observation retires the old timer identity");
+  Readiness replacement=q.finishHostNotReady(task,now,7);
+  check(replacement.attempt==2,"starting work before its timer fires still preserves the existing readiness budget");
+  q.discardReadiness(restarted);
+  check(!q.releaseReadiness(restarted,now+RETRY_MS)&&q.offer(40,card,now,true)==Admission.BACKOFF,"a stale same-key callback cannot remove or release a later completed attempt");
+  ContentLanguageCache.Item negative=item(802,"library:802","raw"),failed=item(803,"library:803","raw");
+  q.offer(40,negative,now);q.finish(q.poll(40),now,false);q.offer(40,failed,now);q.finish(q.poll(40),now,true);
+  q.clearReadiness();
+  check(!q.releaseReadiness(replacement,now+RETRY_MS),"preparation withdrawal revokes the exact old readiness wake");
+  check(q.offer(40,negative,now+HOST_RETRY_MS)==Admission.BACKOFF&&q.offer(40,failed,now+HOST_RETRY_MS)==Admission.BACKOFF,"readiness withdrawal never clears ordinary failure or ten-minute negative records");
+  q.offer(40,card,now,true);Readiness prepared=q.finishHostNotReady(q.poll(40),now,8);
+  check(prepared.attempt==1,"new preparation gets its own bounded readiness sequence");
+  q.advance(41);check(!q.releaseReadiness(prepared,now+RETRY_MS)&&q.size()==0,"epoch withdrawal neither wakes nor replays obsolete readiness work");
+ }
  public static void main(String[]args){
   ContentLanguageVisibleQueue q=new ContentLanguageVisibleQueue();ContentLanguageCache.Item first=item(1,"catalog:songs:1","original");
   check(q.offer(1,first,0)==Admission.ADDED,"first visible item admitted");
@@ -137,7 +169,7 @@ public final class ContentLanguageVisibleQueueTests {
   check(delayed.queuedFor(50)==0,"queue timing never becomes negative after a clock discontinuity");
   batch.offer(6,item(4,"catalog:songs:4","original"),600);batch.finish(running,700,false);
   check(batch.size()==1&&snapshot.size()==2,"later policy and stale completions cannot mutate captured batch or new queue");
-  priority();reconnect();representativeIdentity();
+  priority();reconnect();representativeIdentity();hostReadiness();
   System.out.println("Visible resource queue: "+count+" admission/deduplication/epoch/bounds checks; no network or host acceptance implied");
  }
 }

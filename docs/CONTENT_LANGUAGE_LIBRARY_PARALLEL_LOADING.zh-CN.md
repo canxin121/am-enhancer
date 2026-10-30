@@ -43,6 +43,16 @@ Store 的持久合并与短内存发布共享提交顺序，同时覆盖可见�
 
 并行版本 `1f7812a` 已通过完整隔离构建并实际覆盖安装，注入 BuildStamp 为 `2fa1f47ff2df3c433950b5eccc5622466c2f0ff5f2754f4c6e55fd8381c5e95a`。真实前台两条通道的首批排队为 37 ms、1 ms；这仅证明开始调度，不能称为中文首屏完成时间。专辑搜索已显示“走走 - Single / 李荣浩”，而最近添加当时仍显示“Wander / Li Ronghao”，该对照确认代表标题映射仍需要后续修复。覆盖安装后的服务连接已通过宿主设置恢复，原中文设置与 Vector 作用域保留。
 
+## 冷启动的资料库就绪等待
+
+代表标题修复构建 `52c8251` 已在真机显示“走走 / 李荣浩”“Letting Go / 蔡健雅”“才二十三 / 方大同”“小情歌 / 苏打绿”，专辑页仍是“走走 - Single / 李荣浩”；页面返回时已有中文可直接复用。
+
+最后一次普通 Apple Music 冷重开暴露了另一项启动延迟：账号和中文配置已自动恢复，但 native Library 尚未 ready，`scanNative` 在查询前抛出 `HostNotReadyException`。该等待被误作普通资源失败，套用了 30 秒退避。随后同一项再次获取只用约 863 ms 即建立代表映射，已有名字缓存不需要重新下载。不能把这 30 秒算作 Apple 接口耗时。
+
+就绪等待与普通失败分离：只有精确的 `HostNotReadyException` 进入 750 ms 短退避，同一需求最多八次短唤醒，然后恢复普通节奏。定时器独立于后台 worker，验证原账号、语言、policy、preparation 和完成记录身份；只请求当前渲染入口重新观察，不直接重放旧 Item。没有扩大网络、授权、原组不符或官方缺失的重试权限，普通 30 秒及否定结果 600 秒边界保留。就绪唤醒只走 RenderHooks 的可见入口，不批量通知所有已观察 native model。
+
+就绪重试专项增加 19 项 Runtime 和 72 项 Queue 回归，本地真实依赖门禁累计 Runtime / disk 431 项、failure-isolation 31 项、Queue 1175 项。覆盖 speculative 转为 rendered 后的到期唤醒、旧 callback 对新完成记录无效、完整 8 次预算、后台 worker 阻塞时仍能恢复，以及 namespace / preparation 失效和离屏不重放。
+
 ## 验证
 
 前一轮并行集成通过了真实生产依赖的 Runtime / disk 385 项及 failure-isolation 31 项回归，资料库 Compose 90 项及两个独立门禁各 7 项，独立 VisibleQueue 1094 项。旧 Runtime 明确无法在受控后台预热阻塞期间提交前台结果；旧 Queue 不符合当前页面替换旧 pending 的规则。

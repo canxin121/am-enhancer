@@ -20,7 +20,10 @@ final class ContentLanguageRuntime {
     private static final ScheduledExecutorService visibleCoordinator=Executors.newSingleThreadScheduledExecutor(r->{
         Thread t=new Thread(r,"AMEnhancer-content-visible-dispatch");t.setDaemon(true);return t;
     });
-    private static final Object visibleGate=new Object(),refreshGate=new Object();
+    private static final Object visibleGate=new Object(),refreshGate=new Object(),readinessGate=new Object();
+    private static final LinkedHashMap<String,ReadinessWake> readinessWakes=new LinkedHashMap<>();
+    private static ScheduledFuture<?> readinessTimer;
+    private static long readinessTimerAt=-1,readinessSerial;
     private static final VisibleLane[] visibleLanes={new VisibleLane(0),new VisibleLane(1)};
     private static final AtomicBoolean visibleScheduled=new AtomicBoolean();
     private static final AtomicLong visibleFetches=new AtomicLong(),visibleActivations=new AtomicLong(),visibleFailures=new AtomicLong();
@@ -105,6 +108,78 @@ final class ContentLanguageRuntime {
         final AtomicBoolean open=new AtomicBoolean(true);
         VisibleWork(VisibleLane lane,VisibleContext context,ContentLanguageVisibleQueue.Task task){this.lane=lane;this.context=context;this.task=task;}
         boolean current(){return open.get()&&lane.running==this&&context.current();}
+    }
+    private static final class ReadinessWake {
+        final VisibleContext context;final ContentLanguageVisibleQueue.Readiness retry;
+        ReadinessWake(VisibleContext context,ContentLanguageVisibleQueue.Readiness retry){this.context=context;this.retry=retry;}
+    }
+    /** Only completed exact HostNotReady attempts enter this timer. Both
+     * speculative and rendered observations may later belong to a visible row. */
+    private static void scheduleHostReadiness(VisibleContext context,ContentLanguageVisibleQueue.Readiness retry){
+        synchronized(readinessGate){
+            if(!context.current()){visibleQueue.discardReadiness(retry);return;}
+            readinessWakes.put(retry.task.key,new ReadinessWake(context,retry));
+            while(readinessWakes.size()>ContentLanguageVisibleQueue.RECENT_LIMIT)readinessWakes.remove(readinessWakes.keySet().iterator().next());
+            scheduleReadinessLocked();
+        }
+        ContentLanguageTrace.event("CONTENT_VISIBLE_RETRY","stage","host_not_ready","resource",visibleResource(retry.task.item),
+            "type",retry.task.item.resourceType,"attempt",Integer.toString(retry.attempt),
+            "duration_ms",Long.toString(retry.attempt<=ContentLanguageVisibleQueue.HOST_RETRY_LIMIT?ContentLanguageVisibleQueue.HOST_RETRY_MS:ContentLanguageVisibleQueue.RETRY_MS),
+            "observed",Boolean.toString(retry.task.rendered),"visual_verified","false");
+    }
+    /** Caller holds readinessGate. No host reflection, disk or source read. */
+    private static void scheduleReadinessLocked(){
+        long earliest=Long.MAX_VALUE;
+        Iterator<ReadinessWake> values=readinessWakes.values().iterator();
+        while(values.hasNext()){
+            ReadinessWake wake=values.next();
+            if(!wake.context.current()){
+                visibleQueue.discardReadiness(wake.retry);values.remove();
+            }else if(!visibleQueue.readinessCurrent(wake.retry))values.remove();
+            else earliest=Math.min(earliest,wake.retry.until);
+        }
+        if(earliest==Long.MAX_VALUE){
+            if(readinessTimer!=null)readinessTimer.cancel(false);
+            readinessTimer=null;readinessTimerAt=-1;readinessSerial++;return;
+        }
+        if(readinessTimer!=null&&readinessTimerAt<=earliest)return;
+        if(readinessTimer!=null)readinessTimer.cancel(false);
+        readinessTimerAt=earliest;final long serial=++readinessSerial;
+        readinessTimer=visibleCoordinator.schedule(()->wakeHostReadiness(serial),
+            Math.max(0,earliest-android.os.SystemClock.elapsedRealtime()),TimeUnit.MILLISECONDS);
+    }
+    private static void wakeHostReadiness(long serial){
+        int released=0;VisibleContext current=null;
+        synchronized(readinessGate){
+            if(serial!=readinessSerial)return;
+            readinessTimer=null;readinessTimerAt=-1;
+            long now=android.os.SystemClock.elapsedRealtime();
+            Iterator<ReadinessWake> values=readinessWakes.values().iterator();
+            while(values.hasNext()){
+                ReadinessWake wake=values.next();
+                if(!wake.context.current()){
+                    visibleQueue.discardReadiness(wake.retry);values.remove();
+                }else if(!visibleQueue.readinessCurrent(wake.retry))values.remove();
+                else if(now>=wake.retry.until){
+                    if(visibleQueue.releaseReadiness(wake.retry,now)){released++;current=wake.context;}
+                    values.remove();
+                }
+            }
+            scheduleReadinessLocked();
+        }
+        if(released>0&&current!=null&&current.current()){
+            ContentLanguageTrace.event("CONTENT_VISIBLE_RETRY","stage","host_readiness_elapsed","count",Integer.toString(released),"visual_verified","false");
+            // Rebind only owners that are visible now. Never notify every native
+            // model, enqueue a captured Item, or reset ordinary failure cooldowns.
+            ContentLanguageRenderHooks.requestRefresh();
+        }
+    }
+    /** Caller holds Runtime monitor, as when withdrawing preparation. */
+    private static void clearHostReadiness(){
+        synchronized(readinessGate){
+            readinessSerial++;if(readinessTimer!=null)readinessTimer.cancel(false);
+            readinessTimer=null;readinessTimerAt=-1;readinessWakes.clear();visibleQueue.clearReadiness();
+        }
     }
     private static final class RepresentativeKey {
         final String source,title,artist,album;final long member;
@@ -281,7 +356,7 @@ final class ContentLanguageRuntime {
     private static void drainVisibleOne(VisibleWork work){
         final VisibleContext context=work.context;final long epoch=context.epoch;
         final ContentLanguageVisibleQueue.Task task=work.task;
-        boolean retryable=true;long start=android.os.SystemClock.elapsedRealtime();
+        boolean retryable=true,hostNotReady=false;long start=android.os.SystemClock.elapsedRealtime();
         String resource=visibleResource(task.item);
         ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","queue_wait","resource",resource,
             "type",task.item.resourceType,"duration_ms",Long.toString(task.queuedFor(start)),"queued",Integer.toString(visibleQueue.size()),
@@ -370,15 +445,23 @@ final class ContentLanguageRuntime {
             ContentLanguageTrace.event("CONTENT_VISIBLE_RESULT","resource",resource,"type",item.resourceType,"outcome",result.outcome.name(),
                 "source",task.item.sourceId.startsWith("catalog:")?"catalog":"library","duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-start),"visual_verified","false");
         }catch(Exception failure){
-            visibleState=failure instanceof ContentLanguageCache.SpaceException?"SPACE_EXHAUSTED":"FAILED";
+            hostNotReady=failure instanceof ContentLanguageHostSource.HostNotReadyException;
+            visibleState=hostNotReady?"WAITING_HOST":failure instanceof ContentLanguageCache.SpaceException?"SPACE_EXHAUSTED":"FAILED";
             visibleFailures.incrementAndGet();ContentLanguageTrace.failure("VISIBLE_RESOURCE",failure,"resource",resource,"state",visibleState);
         }finally{
-            work.open.set(false);visibleQueue.finish(task,android.os.SystemClock.elapsedRealtime(),retryable);
-            if(retryable&&epoch==policyEpoch)try{if(!networkAllowed(false))synchronized(ContentLanguageRuntime.class){if(epoch==policyEpoch)visibleNetworkWaitEpoch=epoch;}}
+            work.open.set(false);
+            if(hostNotReady)synchronized(ContentLanguageRuntime.class){
+                if(context.current()){
+                    ContentLanguageVisibleQueue.Readiness retry=visibleQueue.finishHostNotReady(task,android.os.SystemClock.elapsedRealtime(),context.preparation);
+                    if(retry!=null)scheduleHostReadiness(context,retry);
+                }else visibleQueue.abandon(task);
+            }
+            else visibleQueue.finish(task,android.os.SystemClock.elapsedRealtime(),retryable);
+            if(retryable&&!hostNotReady&&epoch==policyEpoch)try{if(!networkAllowed(false))synchronized(ContentLanguageRuntime.class){if(epoch==policyEpoch)visibleNetworkWaitEpoch=epoch;}}
             catch(RuntimeException unavailable){ContentLanguageTrace.failure("VISIBLE_NETWORK_STATE",unavailable);}
             synchronized(visibleGate){if(work.lane.running==work)work.lane.running=null;}
             scheduleVisible(false);
-            if(task.retired&&epoch==policyEpoch)refreshViews();
+            if(!hostNotReady&&task.retired&&epoch==policyEpoch)refreshViews();
         }
     }
     private static boolean sameObserved(ContentLanguageCache.Item a,ContentLanguageCache.Item b){
@@ -455,6 +538,7 @@ final class ContentLanguageRuntime {
             try{retryable|=prepareRepresentativePart(work,reader,visible,proof,part);}
             catch(Exception failure){
                 if(!work.current()||!proof.current())return true;
+                if(failure instanceof ContentLanguageHostSource.HostNotReadyException)throw failure;
                 retryable=true;visibleFailures.incrementAndGet();
                 ContentLanguageTrace.failure("REPRESENTATIVE_RESOURCE",failure,"resource",visibleResource(part),"type",part.resourceType);
             }
@@ -677,6 +761,7 @@ final class ContentLanguageRuntime {
     /** Caller holds the Runtime monitor. No I/O or host reflection occurs here. */
     private static void clearSnapshot() {
         preparationGeneration++;
+        clearHostReadiness();
         for(RepresentativeDisplay display:representatives.values())visibleQueue.retire(display.task);
         representatives.clear();
         active = new ConcurrentHashMap<>(); activeSources = new HashMap<>(); activeSourceGeneration = -1; conflicts = new HashSet<>();
