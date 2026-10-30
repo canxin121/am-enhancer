@@ -16,6 +16,8 @@ final class ContentLanguageAdbDiagnostics {
     private static final Set<String> REFS=set("cursor job job_ref model request resource");
     private static final Set<String> IDENTITY=set("CONFIG_REFRESH_FAILED HOOK_LOADED HOST_EVENTS_DROPPED RUNTIME_BOUND RUNTIME_MISMATCH RUNTIME_RELOAD_REQUIRED SESSION_START");
     private static final Set<String> BUILDS=set("build commit installed");
+    private static final Set<String> PERFORMANCE_NUMBERS=set("snapshot_seq sample_start_ms sample_end_ms revision_end policy_epoch_end display_epoch_end projection_hits loaded_records visible_running visible_lanes visible_queued visible_fetches visible_activations visible_failures visible_lyrics_queued visible_lyrics_fetches visible_lyrics_failures cache_bytes cache_quota source_requests name_cache_hits foreground_transport_leases foreground_transport_peak foreground_transport_limit visible_resource_limit source_captures source_pages capability_responses inventory_validation_pages native_inventory_validations baseline_probes baseline_incomplete inventory_reclaimed_directories http_started http_completed http_active http_peak http_async_started http_sync_started http_tracking_dropped http_hook_errors http_pool_size http_client_pools http_route_count http_route_failures");
+    private static final Set<String> PERFORMANCE_FLAGS=set("storage_available storage_warning runtime_error library_reset_pending reset_persistence_failed api_captured account_observer_ready scope_unchanged http_ready http_pool_ready");
 
     private static boolean className(String value){
         if(value.length()>160||!value.matches("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*){0,15}"))return false;
@@ -35,11 +37,12 @@ final class ContentLanguageAdbDiagnostics {
         Matcher pairs=PAIR.matcher(raw);Set<String> used=new HashSet<>();StringBuilder out=new StringBuilder();
         while(pairs.find()&&used.size()<64){
             String key=pairs.group(1),value=pairs.group(2);if(!used.add(key))continue;
+            if((PERFORMANCE_NUMBERS.contains(key)||PERFORMANCE_FLAGS.contains(key))&&!"CONTENT_PERFORMANCE_SNAPSHOT".equals(event))continue;
             boolean known=true,valid=false;
             if(REFS.contains(key))valid=value.matches("[a-f0-9]{24}|none|unavailable|redacted");
             else if(BUILDS.contains(key)||(key.equals("loaded")&&IDENTITY.contains(event)))valid=value.matches("[a-f0-9]{12}|[a-f0-9]{40}|[a-f0-9]{64}|unknown|unavailable|none");
-            else if(NUMBERS.contains(key))try{Long.parseLong(value);valid=value.matches("-?[0-9]{1,20}");}catch(NumberFormatException ignored){}
-            else if(FLAGS.contains(key))valid=value.equals("true")||value.equals("false");
+            else if(NUMBERS.contains(key)||PERFORMANCE_NUMBERS.contains(key))try{Long.parseLong(value);valid=value.matches("-?[0-9]{1,20}");}catch(NumberFormatException ignored){}
+            else if(FLAGS.contains(key)||PERFORMANCE_FLAGS.contains(key))valid=value.equals("true")||value.equals("false");
             else if(STOREFRONTS.contains(key))valid=value.matches("[a-z]{2}|unavailable");
             else if(LANGUAGES.contains(key))valid=value.length()<=400&&value.matches("[A-Za-z]{2,12}(?:-[A-Za-z0-9]{1,8}){0,5}(?:,[A-Za-z]{2,12}(?:-[A-Za-z0-9]{1,8}){0,5}){0,7}");
             else if(key.equals("cause_class")||key.equals("root_cause_class"))valid=className(value);

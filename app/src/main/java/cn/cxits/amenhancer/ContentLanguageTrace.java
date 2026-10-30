@@ -30,6 +30,10 @@ final class ContentLanguageTrace {
     private static final ArrayBlockingQueue<Record> criticalOutput = new ArrayBlockingQueue<>(CRITICAL_QUEUE_LIMIT);
     // This single coalesced slot contains cumulative loss counts, never frames.
     private static final AtomicReference<Record> criticalSummary = new AtomicReference<>();
+    // One cumulative frame may replace an older pending frame. This is
+    // independent of ordinary trace sampling, never an unbounded queue.
+    private static final String PERFORMANCE_EVENT = "CONTENT_PERFORMANCE_SNAPSHOT";
+    private static final AtomicReference<Record> performanceSummary = new AtomicReference<>();
     private static final Semaphore available = new Semaphore(0);
     private static final AtomicLong delivered = new AtomicLong(), sinkFailures = new AtomicLong(), queueDropped = new AtomicLong(), pendingQueueDrops = new AtomicLong();
     private static final AtomicLong criticalDelivered = new AtomicLong(), criticalSinkFailures = new AtomicLong(), criticalQueueDropped = new AtomicLong();
@@ -66,6 +70,13 @@ final class ContentLanguageTrace {
             if(build==null||commit==null||!build.matches("[a-f0-9]{64}")||!commit.matches("[a-f0-9]{40}"))return;
             injectedBuild=build;injectedCommit=commit;
         }
+    }
+
+    static String processInstance(){return session;}
+    static void offerPerformance(String detail){
+        if(detail==null||detail.length()>2800||detail.indexOf('\n')>=0||detail.indexOf('\r')>=0)return;
+        synchronized(lock){startTimer();}
+        if(performanceSummary.getAndSet(new Record(PERFORMANCE_EVENT,detail))==null)available.release();
     }
 
     /** Unknown fields are discarded. Invalid values become fixed markers. */
@@ -214,18 +225,20 @@ final class ContentLanguageTrace {
                         // their loss summary and ordinary diagnostics after a burst.
                         if(urgentBurst>=4){
                             record=criticalSummary.getAndSet(null);ordinaryDue=record!=null;
+                            if(record==null)record=performanceSummary.getAndSet(null);
                             if(record==null)record=output.poll();urgentBurst=0;
                         }
                         if(record==null&&ordinaryDue){record=output.poll();ordinaryDue=false;}
                         if(record==null){
                             record=criticalOutput.poll();
                             if(record!=null)urgentBurst++;
-                            else{record=criticalSummary.getAndSet(null);if(record==null)record=output.poll();urgentBurst=0;}
+                            else{record=criticalSummary.getAndSet(null);if(record==null)record=performanceSummary.getAndSet(null);if(record==null)record=output.poll();urgentBurst=0;}
                         }
                         if(record!=null)try{
-                            HostRuntime.log(record.event,record.detail);delivered.incrementAndGet();
+                            HostRuntime.log(record.event,record.detail);
+                            if(!PERFORMANCE_EVENT.equals(record.event))delivered.incrementAndGet();
                             if(FAILURE_EVENT.equals(record.event))criticalDelivered.incrementAndGet();
-                        }catch(Exception ignored){sinkFailures.incrementAndGet();if(FAILURE_EVENT.equals(record.event))criticalSinkFailures.incrementAndGet();}
+                        }catch(Exception ignored){if(!PERFORMANCE_EVENT.equals(record.event))sinkFailures.incrementAndGet();if(FAILURE_EVENT.equals(record.event))criticalSinkFailures.incrementAndGet();}
                     }
                     long now=System.nanoTime();if(now-lastSummary>=TimeUnit.SECONDS.toNanos(10)){lastSummary=now;flush();}
                 }catch(InterruptedException stopped){Thread.currentThread().interrupt();return;}

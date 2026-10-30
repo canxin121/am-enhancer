@@ -1218,6 +1218,69 @@ final class ContentLanguageRuntime {
         for (String alias : entry.sourceIds) if (ContentLanguageMetadataProvenance.matchesSource(sourceId, alias)) return true;
         return false;
     }
+    /**
+     * Read only existing atomic/volatile counters. No Runtime/Store monitor,
+     * filesystem work, host reflection, network operation or task dispatch.
+     * Queue sizes use their short in-memory queue lock; Store accessors below
+     * are unsynchronized reads of already-maintained fields, never fsync locks.
+     */
+    static Bundle performanceCounters() {
+        long startRevision = revision, startPolicy = policyEpoch, startDisplay = displayEpoch;
+        ContentLanguageCache.Store disk = store;
+        Bundle out = new Bundle();
+        out.putLong("revision", startRevision); out.putLong("policy_epoch", startPolicy); out.putLong("display_epoch", startDisplay);
+        out.putLong("projection_hits", projectionHits.get()); out.putLong("loaded_records", active.size());
+        int running = 0; for (VisibleLane lane : visibleLanes) if (lane.running != null) running++;
+        out.putLong("visible_running", running); out.putLong("visible_lanes", visibleLanes.length);
+        out.putLong("visible_queued", visibleQueue.size()); out.putLong("visible_fetches", visibleFetches.get());
+        out.putLong("visible_activations", visibleActivations.get()); out.putLong("visible_failures", visibleFailures.get());
+        out.putLong("visible_lyrics_queued", visibleLyricsQueue.size()); out.putLong("visible_lyrics_fetches", visibleLyricsFetches.get());
+        out.putLong("visible_lyrics_failures", visibleLyricsFailures.get());
+        out.putBoolean("audited", auditedHost); out.putBoolean("library_reset_pending", libraryResetPending.get());
+        out.putBoolean("reset_persistence_failed", resetPersistenceFailed); out.putBoolean("runtime_error", !error.isEmpty());
+        out.putBoolean("storage_available", disk != null);
+        if (disk != null) {
+            out.putLong("cache_bytes", disk.bytes()); out.putLong("cache_quota", disk.quota());
+            String warning = disk.maintenanceWarning(); out.putBoolean("storage_warning", warning != null && !warning.isEmpty());
+        }
+        Bundle sourceMetrics = ContentLanguageHostSource.diagnostics();
+        String[] from = {"requests", "nameResponseCacheHits", "foregroundTransportLeases", "foregroundTransportPeak", "foregroundTransportLimit",
+            "visibleResourceLimit", "captures", "pages", "capabilityResponses", "inventoryValidationPages", "nativeInventoryValidations",
+            "baselineProbes", "baselineIncomplete", "inventoryReclaimedDirectories"};
+        String[] to = {"source_requests", "name_cache_hits", "foreground_transport_leases", "foreground_transport_peak", "foreground_transport_limit",
+            "visible_resource_limit", "source_captures", "source_pages", "capability_responses", "inventory_validation_pages", "native_inventory_validations",
+            "baseline_probes", "baseline_incomplete", "inventory_reclaimed_directories"};
+        for (int i = 0; i < from.length; i++) {
+            Object value = sourceMetrics.get(from[i]);
+            if (value instanceof Long || value instanceof Integer) out.putLong(to[i], ((Number)value).longValue());
+        }
+        out.putBoolean("api_captured", sourceMetrics.getBoolean("apiCaptured"));
+        out.putBoolean("account_observer_ready", sourceMetrics.getBoolean("accountObserverReady"));
+        Bundle requestMetrics = ContentLanguageRequestHooks.diagnostics();
+        Bundle http = requestMetrics.getBundle("http"), pool = requestMetrics.getBundle("httpPool");
+        out.putBoolean("http_ready", http != null && http.getBoolean("ready"));
+        out.putBoolean("http_pool_ready", pool != null && pool.getBoolean("poolReady"));
+        if (http != null) {
+            String[] httpFrom = {"started", "completed", "active", "peak", "asyncStarted", "syncStarted", "trackingDropped", "hookErrors"};
+            String[] httpTo = {"http_started", "http_completed", "http_active", "http_peak", "http_async_started", "http_sync_started", "http_tracking_dropped", "http_hook_errors"};
+            for (int i = 0; i < httpFrom.length; i++) {
+                Object value = http.get(httpFrom[i]);
+                if (value instanceof Long || value instanceof Integer) out.putLong(httpTo[i], ((Number)value).longValue());
+            }
+        }
+        if (pool != null) {
+            String[] poolFrom = {"poolSize", "clientPools", "routeCount", "routeFailures"};
+            String[] poolTo = {"http_pool_size", "http_client_pools", "http_route_count", "http_route_failures"};
+            for (int i = 0; i < poolFrom.length; i++) {
+                Object value = pool.get(poolFrom[i]);
+                if (value instanceof Long || value instanceof Integer) out.putLong(poolTo[i], ((Number)value).longValue());
+            }
+        }
+        long endRevision = revision, endPolicy = policyEpoch, endDisplay = displayEpoch;
+        out.putLong("revision_end", endRevision); out.putLong("policy_epoch_end", endPolicy); out.putLong("display_epoch_end", endDisplay);
+        out.putBoolean("scope_unchanged", startRevision == endRevision && startPolicy == endPolicy && startDisplay == endDisplay && disk == store);
+        return out;
+    }
     static Bundle status() {
         Bundle out = new Bundle();
         out.putString("state", runtimeState); out.putString("error", error); out.putString("language", language);

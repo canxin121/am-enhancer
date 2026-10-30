@@ -236,20 +236,26 @@ fixtures["cn/cxits/amenhancer/ContentLanguageRuntime.java"] = (runtime[:start]+r
     static boolean switchInsideLookup;
     static boolean metadataReady=true;static final java.util.List<String> metadataSources=new java.util.ArrayList<>();
     static int metadataDemands;
+    static Runnable afterMetadataLookup;
     static void recordMetadataDemand(String type,String id,String source,String[] raw,boolean rendered){
         metadataDemands++;metadataSources.add(source==null?"catalog":source);
         if(raw.length!=3||!type.equals("songs"))throw new AssertionError("invalid metadata demand");
     }
 
+    static String[] metadataLookupResult(String[] value){
+        // Deliver cache completion after the snapshot was read, before the caller consumes it.
+        if(afterMetadataLookup!=null){Runnable action=afterMetadataLookup;afterMetadataLookup=null;action.run();}
+        return value;
+    }
     static String[] lookupDisplayFields(String type,String id,String source,String title,String artist,String album) {
         String[] raw={title,artist,album};
         boolean allowed=source==null || source.equals("library:501") || source.equals("cloud:i.101")
             || ContentLanguageMetadataProvenance.matchesSource(source,"library:501") || ContentLanguageMetadataProvenance.matchesSource(source,"cloud:i.101");
         if(!selected || !metadataReady || !id.equals("101") || !allowed || !"original-101:title".equals(title)
-                || !"original-101:artist".equals(artist) || !"original-101:album".equals(album)) return raw;
+                || !"original-101:artist".equals(artist) || !"original-101:album".equals(album)) return metadataLookupResult(raw);
         String[] values={"target-"+language+"-101:title","target-"+language+"-101:artist","target-"+language+"-101:album"};
         if(switchInsideLookup) { switchInsideLookup=false;epoch++; }
-        return values;
+        return metadataLookupResult(values);
     }''')
 fixtures["androidx/recyclerview/widget/RecyclerView.java"] = r'''
 package androidx.recyclerview.widget;
@@ -301,6 +307,32 @@ public class ContentLanguageMetadataFixtureTests {
             manager.j=new v3.t(manager.j.a,manager.j.uri,new v3.v(copy));}
         return ContentLanguageMediaMetadataHooks.refresh();
     }
+    static void coalescedCacheCompletion() throws Exception {
+        ContentLanguageDisplayHooks.install(ContentLanguageMetadataFixtureTests.class.getClassLoader());
+        ContentLanguageRuntime.metadataReady=false;
+        ContentLanguageMediaMetadataHooks.prepareProvenance(java.nio.file.Files.createTempDirectory("ame-metadata-coalesced-fixture-").toFile());
+        StoreMediaItem item=new StoreMediaItem();item.persistent=501;
+        Queue queue=new Queue(item);MediaPlayerController controller=new MediaPlayerController();controller.current=queue;
+        Q manager=(Q)XposedBridge.construct(Q.class.getConstructor(m0.class,Handler.class),new m0(controller),new Handler(Looper.getMainLooper()));
+        equal("original-101:title",manager.j.d.a,"uncached current item starts with raw metadata");
+        ContentLanguageRuntime.afterMetadataLookup=()->{
+            ContentLanguageRuntime.metadataReady=true;
+            for(int i=0;i<4;i++)ContentLanguageMediaMetadataHooks.refresh();
+        };
+        equal(1,ContentLanguageMediaMetadataHooks.refresh(),"first metadata refresh is posted");
+        Handler.drain();
+        equal("target-zh-101:title",manager.j.d.a,"cache completion during pending refresh must reach current title");
+        equal("target-zh-101:artist",manager.j.d.b,"cache completion reaches current artist");
+        equal("target-zh-101:album",manager.j.d.c,"cache completion reaches current album");
+        equal(1,manager.metadataRequests,"coalesced completions publish the changed metadata once");
+        equal(1,manager.publications,"no stale no-op publication is needed");
+        equal("101",manager.j.a,"cache completion retains media identity");
+        equal("unchanged://asset",manager.j.uri,"cache completion retains playback URI");
+        equal(queue,controller.current,"cache completion retains the exact queue item");
+        ContentLanguageMediaMetadataHooks.refresh();Handler.drain();
+        equal(1,manager.metadataRequests,"unchanged final fields do not replay metadata callbacks");
+        System.out.println(checks+" coalesced cache-completion assertions passed; synthetic only");
+    }
     static void provenanceRetry(String mode) throws Exception {
         ContentLanguageDisplayHooks.install(ContentLanguageMetadataFixtureTests.class.getClassLoader());
         StoreMediaItem item=new StoreMediaItem();item.persistent=501;
@@ -333,6 +365,7 @@ public class ContentLanguageMetadataFixtureTests {
         System.out.println(checks+" provenance readiness retry assertions passed: "+mode+"; synthetic only");
     }
     public static void main(String[] args)throws Exception {
+        if(args.length==1 && args[0].equals("coalesced")) {coalescedCacheCompletion();return;}
         if(args.length==2 && args[0].equals("retry")) {provenanceRetry(args[1]);return;}
         if(args.length==3 && args[0].equals("cold")) {
             ContentLanguageDisplayHooks.install(ContentLanguageMetadataFixtureTests.class.getClassLoader());
@@ -569,3 +602,4 @@ subprocess.run(["java","-cp",str(classes),"cn.cxits.amenhancer.ContentLanguageAu
 subprocess.run(["java","-cp",str(classes),"cn.cxits.amenhancer.ContentLanguageMetadataFixtureTests"],check=True)
 for retry_mode in ("ready", "switch", "cancel", "late-switch", "late-cancel"):
     subprocess.run(["java","-cp",str(classes),"cn.cxits.amenhancer.ContentLanguageMetadataFixtureTests","retry",retry_mode],check=True)
+subprocess.run(["java","-cp",str(classes),"cn.cxits.amenhancer.ContentLanguageMetadataFixtureTests","coalesced"],check=True)

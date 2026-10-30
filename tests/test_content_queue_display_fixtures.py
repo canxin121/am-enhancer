@@ -23,7 +23,7 @@ fixtures={
 'androidx/databinding/ViewDataBinding.java':r'''package androidx.databinding;public class ViewDataBinding {public final android.view.View d=new android.view.View();}''',
 'v3/v.java':r'''package v3;public final class v {public CharSequence a,b,c;public final String id;public v(String id,String title,String artist,String album){this.id=id;this.a=title;this.b=artist;this.c=album;}}''',
 'v3/t.java':r'''package v3;public final class t {public final v d;public final Object artwork=new Object();public t(v value){d=value;}}''',
-'n7/l2.java':r'''package n7;import com.apple.android.music.common.views.CustomTextView;public final class l2 {public static int calls;public static void b(CustomTextView view,boolean flag,CharSequence title){calls++;view.g=title==null?"":title;view.j=flag;if(flag)view.setText(new CustomTextView.Decorated(view.g.toString()+" E",CustomTextView.O));}}''',
+ 'n7/l2.java':r'''package n7;import com.apple.android.music.common.views.CustomTextView;public final class l2 {public static int calls;public static Runnable afterFormat;public static void b(CustomTextView view,boolean flag,CharSequence title){calls++;view.g=title==null?"":title;view.j=flag;if(flag)view.setText(new CustomTextView.Decorated(view.g.toString()+" E",CustomTextView.O));if(afterFormat!=null){Runnable action=afterFormat;afterFormat=null;action.run();}}}''',
 'n7/we.java':r'''package n7;import com.apple.android.music.common.views.CustomTextView;public abstract class we extends androidx.databinding.ViewDataBinding {public final CustomTextView U=new CustomTextView(),V=new CustomTextView();public v3.t X;public boolean d0;public int hostBinds,artworkBinds;}''',
 'n7/xe.java':r'''package n7;public final class xe extends we {public final void l(){hostBinds++;artworkBinds++;U.setText(X.d.b);V.setText(X.d.a);l2.b(V,d0,X.d.a);}}''',
 'n7/ye.java':r'''package n7;import com.apple.android.music.common.views.CustomTextView;public abstract class ye extends androidx.databinding.ViewDataBinding {public final CustomTextView U=new CustomTextView(),V=new CustomTextView();public v3.t Z;public boolean h0;public int hostBinds,artworkBinds;}''',
@@ -42,7 +42,33 @@ public final class ContentLanguageQueueDisplayTests {
  static v3.v raw(String id){return new v3.v(id,"Official English "+id,"Official artist "+id,"Official album "+id);}static v3.v cn(String id){return new v3.v(id,"官方曲名 "+id,"官方艺人 "+id,"官方专辑 "+id);}
  static n7.xe row(String id)throws Exception {n7.xe r=new n7.xe();r.X=new v3.t(raw(id));XposedBridge.execute(r);return r;}
  static void refresh(){ContentLanguageQueueDisplayHooks.refreshAttached();android.os.Handler.drain();}
+  static void formatterReentry(String mode)throws Exception {
+   ContentLanguageQueueDisplayHooks.installVerified653(ContentLanguageQueueDisplayTests.class.getClassLoader(),HostRuntime.context);
+   n7.xe current=row("reentry");ContentLanguageMediaMetadataHooks.target.put("reentry",cn("reentry"));
+   n7.l2.afterFormat=()->{
+    if(mode.equals("identity")){
+     current.X=new v3.t(raw("replacement"));
+     try{XposedBridge.execute(current);}catch(Exception failure){throw new RuntimeException(failure);}
+    }else if(mode.equals("generation"))ContentLanguageRuntime.generation++;
+    else if(mode.equals("visibility"))current.d.shown=false;
+    else if(mode.equals("ownership"))current.U.setText("Host artist replacement");
+    else throw new AssertionError("unknown formatter reentry");
+   };
+   refresh();
+   String expected=mode.equals("identity")?"Official artist replacement":mode.equals("ownership")?"Host artist replacement":"Official artist reentry";
+   equal(expected,text(current.U.getText()),"formatter reentry must revalidate "+mode+" before writing artist");
+   if(mode.equals("identity"))equal("Official English replacement",text(current.V.g),"replacement binding retains its own title");
+   else if(!mode.equals("ownership")){
+    current.d.shown=true;refresh();equal("官方艺人 reentry",text(current.U.getText()),"later valid refresh completes the retained row");
+   }
+   equal(mode.equals("identity")?2:1,current.hostBinds,"only the explicit host rebind may execute");
+   equal(current.hostBinds,current.artworkBinds,"module never replays cover binding");
+   equal(257,current.d.scrollY,"formatter reentry cannot change scroll position");
+   equal(0,ContentLanguageTrace.errors,"formatter reentry has no callback failures");
+   System.out.println("Queue formatter reentry "+mode+": "+checks+" assertions; synthetic only");
+  }
  public static void main(String[]args)throws Exception {
+   if(args.length==2&&args[0].equals("reentry")){formatterReentry(args[1]);return;}
   if(args.length!=0){if(args[0].equals("version"))HostRuntime.context.pm.info.versionName="6.5.4";else HostRuntime.context.pm.info.versionCode=1600;ContentLanguageQueueDisplayHooks.installVerified653(ContentLanguageQueueDisplayTests.class.getClassLoader(),HostRuntime.context);equal(0,XposedBridge.hooks.size(),"unsupported exact host cannot install row hooks");equal(0,ContentLanguageQueueDisplayHooks.refreshAttached(),"unsupported host cannot refresh");System.out.println("Queue binding version gate: "+checks+" assertions");return;}
   ContentLanguageQueueDisplayHooks.installVerified653(ContentLanguageQueueDisplayTests.class.getClassLoader(),HostRuntime.context);equal(2,XposedBridge.hooks.size(),"both audited layouts installed");
   n7.xe first=row("one");v3.t source=first.X;Object artwork=source.artwork;int beforeReads=ContentLanguageMediaMetadataHooks.reads;
@@ -74,4 +100,4 @@ for name,body in fixtures.items():
  path=src/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(body);files.append(str(path))
 production=Path('app/src/main/java/cn/cxits/amenhancer/ContentLanguageQueueDisplayHooks.java')
 subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),str(production),*files],check=True)
-for mode in [[],['version'],['code']]:subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageQueueDisplayTests',*mode],check=True)
+for mode in [[],['version'],['code'],*[['reentry',case] for case in ('identity','generation','visibility','ownership')]]:subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageQueueDisplayTests',*mode],check=True)

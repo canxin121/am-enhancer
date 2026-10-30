@@ -34,6 +34,7 @@ public final class Bundle {
     public void putString(String key, String value) { values.put(key,value); }
     public void putBoolean(String key, boolean value) { values.put(key,value); }
     public void putLong(String key, long value) { values.put(key,value); }
+    public void putInt(String key, int value) { values.put(key,value); }
 }
 ''',
 "de/robv/android/xposed/XC_MethodHook.java": r'''
@@ -86,6 +87,7 @@ public final class XposedBridge {
     }
 }
 ''',
+"cn/cxits/amenhancer/ContentLanguageEditorialRecovery.java": r'''package cn.cxits.amenhancer; final class ContentLanguageEditorialRecovery {static void install(ClassLoader loader,java.util.function.BooleanSupplier enabled){}}''',
 "cn/cxits/amenhancer/HostRuntime.java": r'''
 package cn.cxits.amenhancer;
 final class HostRuntime { static void log(String label,String message) { } }
@@ -574,6 +576,25 @@ for name, content in fixtures.items():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
     files.append(str(path))
-subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes), args.policy, args.source_policy, args.hooks, args.tests, *files], check=True)
+# Supply the normal Xposed original-factory API to this synthetic hook host.
+# The unknown 6.5.2 execution profile still fails optional 6.5.3 setup closed.
+for fixture_file in files:
+    fixture_path = Path(fixture_file)
+    if fixture_path.name != "XposedBridge.java":
+        continue
+    fixture_text = fixture_path.read_text(encoding="utf-8")
+    if "invokeOriginalMethod(" not in fixture_text:
+        end = fixture_text.rfind("}")
+        assert end >= 0, "Synthetic XposedBridge class is missing"
+        factory_api = """
+public static Object invokeOriginalMethod(java.lang.reflect.Member member,Object owner,Object[] args)throws Throwable {
+    try { return ((java.lang.reflect.Method)member).invoke(owner,args); }
+    catch(java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+}
+"""
+        fixture_path.write_text(fixture_text[:end] + factory_api + fixture_text[end:], encoding="utf-8")
+http_source = Path(__file__).resolve().parents[1] / "app/src/main/java/cn/cxits/amenhancer"
+subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes), args.policy, args.source_policy, args.hooks, args.tests,
+    str(http_source / "ContentLanguageHttpConcurrency.java"), str(http_source / "ContentLanguageHttpClientPool.java"), *files], check=True)
 subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageRequestTests", "--scopes"], check=True)
 subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageRequestHookFixtureTests"], check=True)

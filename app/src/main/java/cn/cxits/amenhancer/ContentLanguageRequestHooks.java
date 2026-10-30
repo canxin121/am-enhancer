@@ -142,6 +142,7 @@ final class ContentLanguageRequestHooks {
     }
     private static volatile boolean finalReady, namespaceReady, editorialReady, editorialProfileReady;
     private ContentLanguageRequestHooks() {}
+    static boolean editorialSelectionEnabled(){return !language.isEmpty()||!editorialStorefront.isEmpty();}
     static synchronized void onConfig(Bundle state) {
         Bundle b = state == null ? null : state.getBundle("contentLanguages");
         if (b != null) {
@@ -182,6 +183,11 @@ final class ContentLanguageRequestHooks {
             ContentLanguageTrace.event("CONTENT_REQUEST_SCOPE_CLOSED", "request", ContentLanguageTrace.ref("request", token), "observed", Boolean.toString(seen), "scope_revision", Long.toString(traceRevision), "job_ref", traceJob);
         }
     }
+    private static boolean moduleHttpScope(Scope scope) {
+        return scope != null && ContentLanguageHttpClientPool.moduleScope(scope.token,
+            scopes.get(scope.token) == scope, scope == AUTO, scope.editorial, scope.closed);
+    }
+
     static Scope begin(String negotiatedTag, String expectedPath) {
         if (!finalReady) throw new IllegalStateException("Final request boundary unavailable");
         String tag = ContentLanguageRequestPolicy.supportedTag(negotiatedTag);
@@ -202,7 +208,9 @@ final class ContentLanguageRequestHooks {
     }
     static Bundle diagnostics() {
         Bundle b = new Bundle(); b.putBoolean("finalReady", finalReady); b.putBoolean("namespaceReady", namespaceReady);b.putBoolean("editorialReady",editorialReady&&editorialProfileReady);
-        b.putLong("rawObserved", rawObserved.get()); b.putLong("prepared", prepared.get()); b.putLong("observed", observed.get()); b.putLong("namespaces", namespaces.get()); b.putLong("rejected", rejected.get()); return b;
+        b.putLong("rawObserved", rawObserved.get()); b.putLong("prepared", prepared.get()); b.putLong("observed", observed.get()); b.putLong("namespaces", namespaces.get()); b.putLong("rejected", rejected.get());
+        b.putBundle("http", ContentLanguageHttpConcurrency.diagnostics());
+        b.putBundle("httpPool", ContentLanguageHttpClientPool.diagnostics()); return b;
     }
     static void install(ClassLoader loader) {
         for (String[] profile : new String[][]{{"u8.k","zi","Ag.c","Di.e"},{"w8.k","Gi","Hg.c","Ki.e"}}) {
@@ -238,6 +246,10 @@ final class ContentLanguageRequestHooks {
         if (requestUrl.getType()!=urlType || requestMethod.getType()!=String.class || requestBody.getType()!=body)
             throw new IllegalStateException("Request ABI mismatch");
         base.setAccessible(true); requestUrl.setAccessible(true); requestMethod.setAccessible(true); requestBody.setAccessible(true);
+        if ("w8.k".equals(profile[0])) {
+            ContentLanguageHttpConcurrency.install(loader);
+            ContentLanguageHttpClientPool.install(loader);
+        }
         XposedBridge.hookMethod(newCall, new XC_MethodHook() {
             protected void beforeHookedMethod(MethodHookParam q) {
                 Observation context = observing.get();
@@ -267,6 +279,13 @@ final class ContentLanguageRequestHooks {
                     if (context.scope != null && context.scope.readUrl != null) {
                         if (!sameRead(context.scope.readUrl, value)) throw new IllegalStateException("Scoped read target changed");
                         rawObserved.incrementAndGet(); context.scope.seen=true;
+                        if (moduleHttpScope(context.scope)) {
+                            q.setObjectExtra("am.http.measure", Boolean.TRUE);
+                            ContentLanguageHttpClientPool.route(q, newCall);
+                            if (!moduleHttpScope(context.scope)) {
+                                q.setThrowable(new IllegalStateException("Cancelled content request")); return;
+                            }
+                        }
                         traceRequest("CONTENT_CLIENT_REQUEST_OBSERVED",context.scope,value,"GET",false,null,"EXACT_READ"); return;
                     }
                     URI uri = new URI(value);
@@ -277,6 +296,13 @@ final class ContentLanguageRequestHooks {
                     observed.incrementAndGet();
                     if (context.scope!=null && !context.scope.closed) {
                         context.scope.observedLanguage=context.language; context.scope.seen=true;
+                        if (moduleHttpScope(context.scope)) {
+                            q.setObjectExtra("am.http.measure", Boolean.TRUE);
+                            ContentLanguageHttpClientPool.route(q, newCall);
+                            if (!moduleHttpScope(context.scope)) {
+                                q.setThrowable(new IllegalStateException("Cancelled content request")); return;
+                            }
+                        }
                     }
                     traceRequest("CONTENT_CLIENT_REQUEST_OBSERVED",context.scope,value,"GET",false,null,"LANGUAGE_MATCH");
                     if (observed.get()<=6) HostRuntime.log("CONTENT_CLIENT_REQUEST_OBSERVED",
@@ -287,6 +313,10 @@ final class ContentLanguageRequestHooks {
                         "scope_revision",Long.toString(context==null||context.scope==null?-1:context.scope.traceRevision),"job_ref",context==null||context.scope==null?"none":context.scope.traceJob);
                     if(context!=null)q.setThrowable(new IllegalStateException("Scoped client request rejected"));
                 }
+            }
+            protected void afterHookedMethod(MethodHookParam q) {
+                if (!q.hasThrowable() && Boolean.TRUE.equals(q.getObjectExtra("am.http.measure")))
+                    ContentLanguageHttpConcurrency.mark(q.getResult());
             }
         });
         XposedBridge.hookMethod(assembler, new XC_MethodHook() {
@@ -543,6 +573,7 @@ final class ContentLanguageRequestHooks {
             }
         });
         editorialReady=true;
+        ContentLanguageEditorialRecovery.install(loader,ContentLanguageRequestHooks::editorialSelectionEnabled);
         HostRuntime.log("CONTENT_EDITORIAL_REQUEST_INSTALLED","getGroupResponse separate-map read boundary; profile=6.5.3; hits=0");
     }
     private static void traceRejected(String stage,String reason,Scope scope) {

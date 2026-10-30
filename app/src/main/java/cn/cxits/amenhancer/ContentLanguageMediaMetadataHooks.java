@@ -661,19 +661,28 @@ final class ContentLanguageMediaMetadataHooks {
         }
     }
 
+    private static final java.util.concurrent.atomic.AtomicLong metadataRefreshSerial = new java.util.concurrent.atomic.AtomicLong();
+
     static int refresh() {
         if (!installed || !ContentLanguageRuntime.isAuditedHost()) {ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","contract_or_audit_unavailable");return 0;}
         int adapterRequests = refreshAdapters();
+        metadataRefreshSerial.incrementAndGet();
+        return refreshMetadata(adapterRequests);
+    }
+
+    private static int refreshMetadata(int adapterRequests) {
+        if (!installed || !ContentLanguageRuntime.isAuditedHost()) return adapterRequests;
         if (updateMetadata == null || !refreshGuardReady || !refreshPosted.compareAndSet(false, true)) {
             ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason",updateMetadata==null?"update_contract_missing":!refreshGuardReady?"guard_unavailable":"coalesced","count",Integer.toString(adapterRequests));return adapterRequests;
         }
+        final long requested = metadataRefreshSerial.get();
         List<Object> instances = new ArrayList<>();
         synchronized (managers) {
             for (WeakReference<Object> reference : managers) {
                 Object instance = reference.get(); if (instance != null) instances.add(instance);
             }
         }
-        if (instances.isEmpty()) { refreshPosted.set(false);ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","no_observed_managers","count",Integer.toString(adapterRequests));return adapterRequests; }
+        if (instances.isEmpty()) { finishMetadataRefresh(requested);ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","skipped","reason","no_observed_managers","count",Integer.toString(adapterRequests));return adapterRequests; }
         AtomicInteger pending = new AtomicInteger(instances.size());
         int posted = 0;
         for (Object manager : instances) {
@@ -693,17 +702,24 @@ final class ContentLanguageMediaMetadataHooks {
                             dispatchRefresh(new RefreshWork(manager, controller, current, id, ContentLanguageRuntime.projectionGeneration()));
                         }
                     } catch (Throwable failure) { failure("refresh", failure); }
-                    finally { if (pending.decrementAndGet() == 0) refreshPosted.set(false); }
+                    finally { if (pending.decrementAndGet() == 0) finishMetadataRefresh(requested); }
                 });
                 if (accepted) posted++;
-                else if (pending.decrementAndGet() == 0) refreshPosted.set(false);
+                else if (pending.decrementAndGet() == 0) finishMetadataRefresh(requested);
             } catch (Throwable failure) {
-                if (pending.decrementAndGet() == 0) refreshPosted.set(false);
+                if (pending.decrementAndGet() == 0) finishMetadataRefresh(requested);
                 failure("refresh_post", failure);
             }
         }
         ContentLanguageTrace.event("CONTENT_METADATA_REFRESH","stage","posted","count",Integer.toString(posted),"total",Integer.toString(instances.size()),"visual_verified","false");
         return posted + adapterRequests;
+    }
+
+    private static void finishMetadataRefresh(long requested) {
+        refreshPosted.set(false);
+        // A cache activation can arrive after a running handler read the fields.
+        // Repeat only the metadata check, on the host handlers, without replaying rows.
+        if (requested != metadataRefreshSerial.get()) refreshMetadata(0);
     }
 
     private static Method method(Class<?> owner, String name, Class<?> result, Class<?>... parameters) throws Exception {

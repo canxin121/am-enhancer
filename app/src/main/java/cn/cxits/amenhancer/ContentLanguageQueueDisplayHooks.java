@@ -149,6 +149,11 @@ final class ContentLanguageQueueDisplayHooks {
                 formatTitle.invoke(null,titleView,bound.explicit,(CharSequence)title.get(projected));
                 bound.lastTitle=target[0];bound.lastRendered=text(titleView.getText());changed++;
             }
+            // The host title formatter may synchronously rebind or hide this row.
+            // Retain our last title write, but never apply its artist to a new owner.
+            if(epoch!=ContentLanguageRuntime.projectionGeneration()||!ContentLanguageRuntime.isAuditedHost()
+                    ||!current(bound,binding,item,source,root,titleView,artistView)||!titleOwned(bound,titleView)
+                    ||!bound.lastArtist.equals(text(artistView.getText())))return;
             if(!bound.lastArtist.equals(target[1])){artistView.setText((CharSequence)artist.get(projected));bound.lastArtist=target[1];changed++;}
             if(changed!=0){applications.incrementAndGet();ContentLanguageTrace.event("CONTENT_QUEUE_BINDING_REFRESH","stage","labels_applied","count",Integer.toString(changed),"visual_verified","false");}
         }catch(Throwable failure){fail("refresh",failure);}

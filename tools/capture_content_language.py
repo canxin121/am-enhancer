@@ -64,7 +64,24 @@ LANGUAGE_MARKERS = {"original", "unknown", "absent", "unspecified", "unavailable
 BUILD_FIELDS = {"installed", "build", "commit"}
 CLASSES = {"cause_class", "root_cause_class"}
 STOREFRONTS = {"source_storefront", "display_storefront", "actual_storefront"}
-FIELDS = TOKENS | NUMBERS | FLAGS | LANGUAGES | REFS | BUILD_FIELDS | CLASSES | STOREFRONTS | {
+# Exact cumulative host observations. source_requests is the existing legacy
+# source counter; foreground_transport_peak counts retained host continuations,
+# not HTTP sockets. A process/build change starts a different measurement.
+PERFORMANCE_NUMBERS = set("""snapshot_seq sample_start_ms sample_end_ms
+revision_end policy_epoch_end display_epoch_end projection_hits loaded_records
+visible_running visible_lanes visible_queued visible_fetches visible_activations
+visible_failures visible_lyrics_queued visible_lyrics_fetches visible_lyrics_failures
+cache_bytes cache_quota source_requests name_cache_hits foreground_transport_leases
+foreground_transport_peak foreground_transport_limit visible_resource_limit
+source_captures source_pages capability_responses inventory_validation_pages
+native_inventory_validations baseline_probes baseline_incomplete inventory_reclaimed_directories
+http_started http_completed http_active http_peak http_async_started http_sync_started
+http_tracking_dropped http_hook_errors http_pool_size http_client_pools http_route_count
+http_route_failures""".split())
+PERFORMANCE_FLAGS = set("""storage_available storage_warning runtime_error
+library_reset_pending reset_persistence_failed api_captured account_observer_ready
+scope_unchanged http_ready http_pool_ready""".split())
+FIELDS = TOKENS | NUMBERS | FLAGS | LANGUAGES | REFS | BUILD_FIELDS | CLASSES | STOREFRONTS | PERFORMANCE_NUMBERS | PERFORMANCE_FLAGS | {
     "session", "path", "at", "process", "module", "suppressed_by_event", "counters"}
 PATH = re.compile(
     r"unknown|/v1/me/storefront|/v1/storefronts/\{storefront\}|"
@@ -145,15 +162,17 @@ def safe_detail(value, event=""):
     for key, item in PAIRS.findall(bounded):
         if key not in FIELDS or key in used:
             continue
+        if key in (PERFORMANCE_NUMBERS | PERFORMANCE_FLAGS) and event != "CONTENT_PERFORMANCE_SNAPSHOT":
+            continue
         used.add(key)
         valid = False
         if key in REFS:
             valid = re.fullmatch(r"[a-f0-9]{24}|none|unavailable|redacted", item) is not None
         elif key in BUILD_FIELDS or (key == "loaded" and event in IDENTITY_EVENTS):
             valid = build_value(item)
-        elif key in NUMBERS:
+        elif key in NUMBERS or key in PERFORMANCE_NUMBERS:
             valid = re.fullmatch(r"-?[0-9]{1,20}", item) is not None and -2**63 <= int(item) <= 2**63 - 1
-        elif key in FLAGS:
+        elif key in FLAGS or key in PERFORMANCE_FLAGS:
             valid = item in ("true", "false")
         elif key in LANGUAGES:
             valid = language(item, key in ("lyrics_language", "script_language"))

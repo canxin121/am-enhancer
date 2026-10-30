@@ -28,6 +28,8 @@ package android.os;
 import java.util.*;
 public final class Bundle {
     private final Map<String,Object> values=new HashMap<>();
+    public Object get(String k){return values.get(k);}
+    public boolean getBoolean(String k){return getBoolean(k,false);}
     public Bundle getBundle(String k){return (Bundle)values.get(k);}
     public String getString(String k,String d){Object v=values.get(k);return v instanceof String?(String)v:d;}
     public String getString(String k){return getString(k,null);}
