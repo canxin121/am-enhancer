@@ -1,6 +1,7 @@
 package cn.cxits.amenhancer;
 
 import android.os.Looper;
+import android.graphics.Rect;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import java.lang.ref.WeakReference;
@@ -66,7 +67,7 @@ final class ContentLanguageLibraryDisplayHooks {
         long revision;
         boolean shown;
         WeakReference<ViewTreeObserver> observer;
-        ViewState(View view,Object state,long revision){this.view=new WeakReference<>(view);this.state=state;this.revision=revision;shown=view.isShown();}
+        ViewState(View view,Object state,long revision){this.view=new WeakReference<>(view);this.state=state;this.revision=revision;shown=visible(view);}
         void detach(){
             ViewTreeObserver old=observer==null?null:observer.get();observer=null;shown=false;
             if(old!=null&&old.isAlive())old.removeOnGlobalLayoutListener(this);
@@ -78,13 +79,13 @@ final class ContentLanguageLibraryDisplayHooks {
         void attach(View view){
             detach();if(!view.isAttachedToWindow())return;ViewTreeObserver next=view.getViewTreeObserver();
             if(next!=null&&next.isAlive()){next.addOnGlobalLayoutListener(this);observer=new WeakReference<>(next);}
-            shown=view.isShown();
+            shown=visible(view);
         }
         @Override public void onGlobalLayout(){
             View current=view.get();if(current==null)return;
-            boolean visible=current.isAttachedToWindow()&&current.isShown();
-            if(visible&&!shown)ContentLanguageRenderHooks.requestRefresh();
-            shown=visible;
+            boolean currentVisible=visible(current);
+            if(currentVisible&&!shown)ContentLanguageRenderHooks.requestRefresh();
+            shown=currentVisible;
         }
     }
 
@@ -139,6 +140,12 @@ final class ContentLanguageLibraryDisplayHooks {
         if(method.getReturnType()!=result||Modifier.isStatic(flags)!=isStatic||!Modifier.isPublic(flags)||Modifier.isAbstract(flags))
             throw new IllegalStateException("Unsupported library compose member");
     }
+    /** LocalView is the page root, not a per-item coordinate. A retained page
+     * must intersect the visible window before it can admit foreground work. */
+    private static boolean visible(View view) {
+        return view!=null&&view.isAttachedToWindow()&&view.isShown()
+            &&view.getWindowVisibility()==View.VISIBLE&&view.getGlobalVisibleRect(new Rect());
+    }
     private static boolean usable() {
         return ready&&Looper.getMainLooper()!=null&&Looper.myLooper()==Looper.getMainLooper();
     }
@@ -148,7 +155,13 @@ final class ContentLanguageLibraryDisplayHooks {
         return ContentLanguageDisplayHooks.withOriginalValues(()->{
             String kind=(String)type.invoke(owner),key=(String)id.invoke(owner);
             Object data=attributes.invoke(owner);
-            if(!allowed.get(owner.getClass()).equals(kind)||key==null||key.isEmpty()||key.length()>192||data==null)return null;
+            String expected=allowed.get(owner.getClass());
+            // The audited native LibraryPlaylist reports "playlists" while an
+            // API library-playlist reports "library-playlists". This only grants
+            // a row/recomposition scope; DisplayHooks still verifies its exact
+            // native fields and official source before projecting any text.
+            boolean nativePlaylist="library-playlists".equals(expected)&&"playlists".equals(kind);
+            if((!expected.equals(kind)&&!nativePlaylist)||key==null||key.isEmpty()||key.length()>192||data==null)return null;
             return new Identity(owner,data,key,kind,ContentLanguageRuntime.projectionGeneration());
         });
     }
@@ -195,7 +208,7 @@ final class ContentLanguageLibraryDisplayHooks {
                     ViewState state=state(view);
                     if(state==null){original(frame);return;}
                     stateRead.invoke(state.state);
-                    boolean project=view.isAttachedToWindow()&&view.isShown()&&ContentLanguageRuntime.isAuditedHost()&&current(frame);
+                    boolean project=visible(view)&&ContentLanguageRuntime.isAuditedHost()&&current(frame);
                     if(project)frame.renderScope=ContentLanguageRenderHooks.beginLibraryRender(frame.identity.owner);
                     if(frame.renderScope==null)original(frame);
                     reads.incrementAndGet();trace("subscribed",frame.renderScope==null?"ORIGINAL_ONLY":"CURRENT_ROW",1);
@@ -224,11 +237,11 @@ final class ContentLanguageLibraryDisplayHooks {
         if(views.size()>=MAX_VIEWS){
             // Navigation can leave old Compose roots strongly retained by the
             // host. Retire one owned subscription rather than permanently
-            // refusing all later visible pages. Prefer a hidden/detached root.
+            // refusing all later visible pages. Prefer a hidden/detached/offscreen root.
             int retired=0;
             for(int i=0;i<views.size();i++){
                 View candidate=views.get(i).view.get();
-                if(candidate==null||!candidate.isAttachedToWindow()||!candidate.isShown()){retired=i;break;}
+                if(!visible(candidate)){retired=i;break;}
             }
             views.remove(retired).dispose();
         }
@@ -257,7 +270,7 @@ final class ContentLanguageLibraryDisplayHooks {
             try {
                 // An attached but hidden composition also receives the epoch, so
                 // it cannot retain old text when its host later reveals it.
-                // The row hook admits acquisition only after its LocalView is shown.
+                // The row hook admits acquisition only after its LocalView is visible in the window.
                 stateWrite.invoke(state.state,Long.valueOf(revision));
                 state.revision=revision;changed++;
             }catch(Throwable failure){fail("snapshot_write",failure);}

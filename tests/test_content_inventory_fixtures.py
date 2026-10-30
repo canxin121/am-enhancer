@@ -11,7 +11,7 @@ fixtures={k:base[k] for k in ['android/os/Bundle.java','de/robv/android/xposed/X
 fixtures['android/os/Bundle.java']=fixtures['android/os/Bundle.java'].replace('public final class Bundle {','public final class Bundle { public void putInt(String key,int value){values.put(key,value);}')
 fixtures.update({
 'de/robv/android/xposed/XposedBridge.java':'''package de.robv.android.xposed;public class XposedBridge{public static void hookMethod(java.lang.reflect.Member m,XC_MethodHook h){}public static void hookAllConstructors(Class<?> c,XC_MethodHook h){}}''',
-'cn/cxits/amenhancer/ContentLanguageRuntime.java':'''package cn.cxits.amenhancer;final class ContentLanguageRuntime {static boolean current=true;static long generation=1;static long sourceGeneration(){return generation;}static boolean sourceGenerationCurrent(long g){return current&&g==generation;}static String libraryIncarnation(){return "fixture-library";}static void invalidateAccount(){generation++;}static void invalidateLibrary(){generation++;}}''',
+'cn/cxits/amenhancer/ContentLanguageRuntime.java':'''package cn.cxits.amenhancer;final class ContentLanguageRuntime {static volatile boolean current=true;static volatile long generation=1,preparation=1;static long sourcePreparationGeneration(){return preparation;}static long sourceGeneration(){return generation;}static boolean sourceGenerationCurrent(long g){return current&&g==generation;}static String libraryIncarnation(){return "fixture-library";}static void invalidateAccount(){generation++;}static void invalidateLibrary(){generation++;}}''',
 'cn/cxits/amenhancer/ContentLanguageRequestHooks.java':'''package cn.cxits.amenhancer;import java.util.*;final class ContentLanguageRequestHooks {static boolean observed=true;static long epoch=1;static Scope begin(String l,String p){return new Scope(l,p);}static Scope beginReadOnly(String p){return new Scope("",p);}static void invalidateCapabilities(){epoch++;}static long capabilityEpoch(){return epoch;}static boolean publishCapabilities(long e,String s,Collection<String> t,long time){return e==epoch;}static final class Scope implements AutoCloseable {final String l,p;Scope(String l,String p){this.l=l;this.p=p;}Map<String,String> parameters(Map<String,String> orig){Map<String,String> r=new HashMap<>(orig);r.put("l",l);return r;}String requestUrl(){return p;}boolean finalObserved(){return observed;}public void close(){}}}''',
 'kotlin/coroutines/Continuation.java':'''package kotlin.coroutines;public interface Continuation {Object getContext();void resumeWith(Object value);}''',
 'yg/g.java':'''package yg;public final class g{public static final g a=new g();}''',
@@ -293,6 +293,7 @@ fixtures["cn/cxits/amenhancer/ContentLanguageNativeCollectionsTests.java"] = Pat
 fixtures["cn/cxits/amenhancer/ContentLanguageNativeMemberSnapshotTests.java"] = Path("tests/ContentLanguageNativeMemberSnapshotTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleSourceProofTests.java"] = Path("tests/ContentLanguageVisibleSourceProofTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleLibraryResolutionTests.java"] = Path("tests/ContentLanguageVisibleLibraryResolutionTests.java").read_text()
+fixtures["cn/cxits/amenhancer/ContentLanguageVisibleReaderTests.java"] = Path("tests/ContentLanguageVisibleReaderTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageVisiblePlaylistTests.java"] = Path("tests/ContentLanguageVisiblePlaylistTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageMaterialConcurrencyTests.java"] = Path("tests/ContentLanguageMaterialConcurrencyTests.java").read_text()
 fixtures["cn/cxits/amenhancer/ContentLanguageVisibleLibraryBatchTests.java"] = Path("tests/ContentLanguageVisibleLibraryBatchTests.java").read_text()
@@ -318,6 +319,7 @@ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageEd
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleNativeLookupTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleSourceProofTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleLibraryResolutionTests'],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleReaderTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisiblePlaylistTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageMaterialConcurrencyTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleLibraryBatchTests'],check=True)

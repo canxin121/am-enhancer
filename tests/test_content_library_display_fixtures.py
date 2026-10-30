@@ -8,6 +8,7 @@ import argparse, ast, subprocess
 parser=argparse.ArgumentParser()
 parser.add_argument("--build-dir", default="build/content-library-display-fixtures")
 parser.add_argument("--render-implementation", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageRenderHooks.java")
+parser.add_argument("--library-implementation", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageLibraryDisplayHooks.java")
 parser.add_argument("--without-library", action="store_true")
 parser.add_argument("--broken-abi", action="store_true")
 args=parser.parse_args()
@@ -146,7 +147,7 @@ import java.lang.reflect.*;import java.util.*;import java.util.concurrent.atomic
 import android.os.*;import android.view.View;
 import com.apple.android.music.mediaapi.models.*;
 public final class ContentLanguageLibraryDisplayFixtureTests {
- static int checks,readAdmissions,afterAdmissions;
+ static int checks,readAdmissions,afterAdmissions,renderedAdmissions;
  static void check(boolean actual,String label){checks++;if(!actual)throw new AssertionError(label);}
  static void equal(Object expected,Object actual,String label){check(Objects.equals(expected,actual),label+" expected="+expected+" actual="+actual);}
  static void refresh(){ContentLanguageRenderHooks.requestRefresh();Handler.drain();}
@@ -162,7 +163,7 @@ public final class ContentLanguageLibraryDisplayFixtureTests {
   // Model the existing lower-priority display callback before installing the
   // library hook: hidden/early rows must be guarded before either callback runs.
   de.robv.android.xposed.XposedBridge.hookMethod(MediaEntity.class.getDeclaredMethod("getTitle"),new de.robv.android.xposed.XC_MethodHook(){
-   @Override protected void beforeHookedMethod(MethodHookParam p){if(ContentLanguageDisplayHooks.renderAttributeAccessAllowed()&&Looper.myLooper()==Looper.getMainLooper()&&ContentLanguageRuntime.audited)readAdmissions++;}
+   @Override protected void beforeHookedMethod(MethodHookParam p){if(ContentLanguageDisplayHooks.renderAttributeAccessAllowed()&&Looper.myLooper()==Looper.getMainLooper()&&ContentLanguageRuntime.audited){readAdmissions++;if(ContentLanguageRenderHooks.isActive())renderedAdmissions++;}}
    @Override protected void afterHookedMethod(MethodHookParam p){if(ContentLanguageDisplayHooks.renderAttributeAccessAllowed()&&Looper.myLooper()==Looper.getMainLooper()&&ContentLanguageRuntime.audited)afterAdmissions++;}
   });
   ContentLanguageRenderHooks.install(ContentLanguageLibraryDisplayFixtureTests.class.getClassLoader());
@@ -289,16 +290,42 @@ public final class ContentLanguageLibraryDisplayFixtureTests {
   equal("raw title",unaudited.title,"Runtime unready composition remains original");
   equal(proofs,ContentLanguageDisplayHooks.captures,"early subscription performs no source proof or projection");
   ContentLanguageRuntime.audited=true;refresh();equal("target A",unaudited.title,"Runtime preparation refreshes the existing early composition");
+  // Native LibraryPlaylist has the catalog-shaped declared type, while its
+  // exact source proof remains the responsibility of DisplayHooks.
+  LibraryPlaylist nativePlaylist=new LibraryPlaylist();nativePlaylist.type="playlists";nativePlaylist.id="native-playlist";
+  nativePlaylist.target=new String[]{"中文原生歌单","",""};z0.o nativeList=new z0.o();
+  int beforeRendered=renderedAdmissions;nativeList.compose(nativePlaylist);
+  equal("中文原生歌单",nativeList.title,"native LibraryPlaylist uses the audited current-row projection scope");
+  check(renderedAdmissions>beforeRendered,"native LibraryPlaylist acquisition is marked rendered");
+  nativePlaylist.type="albums";count=b7.T0.creates;z0.o invalidNative=new z0.o();invalidNative.compose(nativePlaylist);
+  equal("raw title",invalidNative.title,"native playlist compatibility rejects unrelated declared types");
+  equal(count,b7.T0.creates,"unrelated declared type creates no row state");
+  nativeList.disposed=true;
+  // A retained LocalView can remain attached and isShown while outside the
+  // window. It may subscribe for later visibility, but must not acquire names.
+  z0.o offscreen=new z0.o();offscreen.root.onscreen=false;
+  beforeReads=readAdmissions;beforeRendered=renderedAdmissions;offscreen.compose(a);
+  equal(beforeReads,readAdmissions,"offscreen retained page does not admit speculative getters");
+  equal(beforeRendered,renderedAdmissions,"offscreen retained page does not claim rendered priority");
+  equal("raw title",offscreen.title,"offscreen root only subscribes to the module epoch");
+  offscreen.root.onscreen=true;offscreen.root.observer.dispatch();Handler.drain();
+  equal("target A",offscreen.title,"viewport entry refreshes the retained composition automatically");
+  z0.o hiddenWindow=new z0.o();hiddenWindow.root.windowVisibility=4;
+  beforeReads=readAdmissions;hiddenWindow.compose(a);
+  equal(beforeReads,readAdmissions,"hidden window cannot admit foreground material reads");
+  equal("raw title",hiddenWindow.title,"hidden-window composition retains original text");
+  hiddenWindow.root.windowVisibility=View.VISIBLE;hiddenWindow.root.observer.dispatch();Handler.drain();
+  equal("target A",hiddenWindow.title,"window becoming visible refreshes current material");
   // Keep old roots alive to reproduce navigation beyond the capacity. An old
   // hidden root must not permanently prevent a new visible page subscribing.
   java.util.List<z0.o> retained=new java.util.ArrayList<>();
   for(int i=0;i<24;i++){
    z0.o more=new z0.o();Song next=song(Integer.toString(1000+i),"bounded "+i);next.eligible=false;more.compose(next);
-   retained.add(more);more.root.shown=false;more.root.observer.dispatch();
+   retained.add(more);more.root.onscreen=false;more.root.observer.dispatch();
   }
   z0.o evicted=retained.get(0);equal(0,evicted.root.attachListenerCount(),"capacity eviction removes the old root attach listener");
   equal(0,evicted.root.observer.listeners.size(),"capacity eviction removes the old root layout observer");
-  z0.o latest=retained.get(retained.size()-1);latest.root.shown=true;latest.root.observer.dispatch();
+  z0.o latest=retained.get(retained.size()-1);latest.root.onscreen=true;latest.root.observer.dispatch();
   latest.owner.eligible=true;refresh();equal("bounded 23",latest.title,"new visible page still refreshes after more than sixteen retained old roots");
   equal(1,latest.root.attachListenerCount(),"retained root has one owned attach listener");
   equal(1,latest.root.observer.listeners.size(),"retained root has one owned layout observer");
@@ -316,7 +343,7 @@ files=[]
 for name,content in fixtures.items():
  path=src/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content);files.append(path)
 implementations=[Path(args.render_implementation)]
-if not args.without_library:implementations.append(Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageLibraryDisplayHooks.java"))
+if not args.without_library:implementations.append(Path(args.library_implementation))
 subprocess.run(["javac","--release","8","-encoding","UTF-8","-d",str(classes),*map(str,implementations),*map(str,files)],check=True)
 cases=[["6.5.3","broken"]] if args.broken_abi else [[],["6.5.2"],["unknown"]]
 for case in cases:

@@ -117,14 +117,21 @@ import java.util.concurrent.atomic.*;
 import static cn.cxits.amenhancer.ContentLanguageCache.*;
 final class ContentLanguageHostSource implements Source {
     static final AtomicInteger constructors=new AtomicInteger(),fetches=new AtomicInteger(),accountReads=new AtomicInteger();
+    static final AtomicInteger readerForks=new AtomicInteger(),visibleActive=new AtomicInteger(),visiblePeak=new AtomicInteger();
+    final int visibleLane;
     static final List<String> fetchOrder=new CopyOnWriteArrayList<>();
+    static final List<String> fetchedSources=new CopyOnWriteArrayList<>();
     static volatile int constructorFailures;static volatile boolean signedOut;
     static volatile Outcome fetchOutcome=Outcome.VERIFIED;
     static volatile String identity="account-A";
     static volatile CountDownLatch accountEntered,accountRelease,fetchEntered,fetchRelease;
     static volatile java.util.function.BooleanSupplier lastFetchGuard;
     static volatile List<Item> inventory=Collections.emptyList();
-    ContentLanguageHostSource(ClassLoader loader,String salt,java.io.File inventoryRoot){constructors.incrementAndGet();if(constructorFailures>0){constructorFailures--;throw new IllegalStateException("synthetic constructor failure");}}
+    ContentLanguageHostSource(ClassLoader loader,String salt,java.io.File inventoryRoot){visibleLane=-1;constructors.incrementAndGet();if(constructorFailures>0){constructorFailures--;throw new IllegalStateException("synthetic constructor failure");}}
+    private ContentLanguageHostSource(int lane){visibleLane=lane;readerForks.incrementAndGet();}
+    ContentLanguageHostSource forkVisibleReader(int lane){if(lane<0||lane>1)throw new AssertionError("unbounded visible reader");return new ContentLanguageHostSource(lane);}
+    static final class FetchGate{final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);volatile java.util.function.BooleanSupplier guard;}
+    static final Map<String,FetchGate> heldFetches=new ConcurrentHashMap<>();
     static void install(ClassLoader loader){}
     void beginInventory(){}
     public void validateInventory(String scope,String cursor){}
@@ -141,6 +148,10 @@ final class ContentLanguageHostSource implements Source {
         return new Page(items.subList(start,end),end==items.size()?"":Integer.toString(end),end==items.size());
     }
     Item verifiedVisibleItem(Item item){return item.sourceId.startsWith("catalog:") ? item : null;}
+    Item verifiedVisibleItem(Item item,java.util.function.BooleanSupplier allowed){
+        if(!allowed.getAsBoolean())throw new CancellationException();
+        Item verified=verifiedVisibleItem(item);if(!allowed.getAsBoolean())throw new CancellationException();return verified;
+    }
     static final AtomicInteger lyricBaselineCalls=new AtomicInteger();
     static volatile Outcome lyricBaseline=Outcome.VERIFIED;static volatile String lyricThread="";
     static volatile CountDownLatch lyricEntered,lyricRelease;
@@ -164,6 +175,10 @@ final class ContentLanguageHostSource implements Source {
                 ||!Objects.equals(proof.originalArtist,item.originalArtist)||!Objects.equals(proof.originalAlbum,item.originalAlbum))return null;
         return proof;
     }
+    Item resolveVisibleLibraryItem(Item item,java.util.function.BooleanSupplier allowed)throws Exception{
+        if(!allowed.getAsBoolean())throw new CancellationException();
+        Item resolved=resolveVisibleLibraryItem(item);if(!allowed.getAsBoolean())throw new CancellationException();return resolved;
+    }
     static final AtomicInteger warmCalls=new AtomicInteger(),warmPublished=new AtomicInteger();
     static volatile boolean warmFailure;static volatile String warmRegion="",warmThread="",publishedRegion="";
     static volatile java.util.function.BooleanSupplier warmGuard;
@@ -181,20 +196,25 @@ final class ContentLanguageHostSource implements Source {
     static final AtomicInteger largestBatch=new AtomicInteger();
     static final AtomicInteger observedBatchCalls=new AtomicInteger();
     static volatile java.util.List<Item> lastObservedBatch;
+    static volatile java.util.function.Consumer<java.util.List<Item>> onObservedPrefetch;
     static volatile java.util.function.BooleanSupplier lastBatchGuard;
     static volatile Runnable onPrefetch;
     void prefetchVisibleObserved(java.util.List<Item> items,String language,java.util.function.BooleanSupplier allowed){
-        observedBatchCalls.incrementAndGet();lastObservedBatch=new java.util.ArrayList<>(items);
+        observedBatchCalls.incrementAndGet();java.util.List<Item> copy=new java.util.ArrayList<>(items);lastObservedBatch=copy;
+        java.util.function.Consumer<java.util.List<Item>> action;synchronized(ContentLanguageHostSource.class){action=onObservedPrefetch;onObservedPrefetch=null;}
+        if(action!=null)action.accept(copy);
         prefetchVisibleCatalog(items,language,allowed);
     }
     void prefetchVisibleCatalog(java.util.List<Item> items,String language,java.util.function.BooleanSupplier allowed){
         if(!allowed.getAsBoolean())throw new AssertionError("prefetch entered without its scoped runtime/network permit");
         largestBatch.accumulateAndGet(items.size(),Math::max);lastBatchGuard=allowed;
-        Runnable action=onPrefetch;if(action!=null){onPrefetch=null;action.run();}
+        Runnable action;synchronized(ContentLanguageHostSource.class){action=onPrefetch;onPrefetch=null;}if(action!=null)action.run();
     }
     public Result fetch(Item i,String lang,boolean force)throws Exception{
-        fetchOrder.add(i.catalogId);fetches.incrementAndGet();CountDownLatch entered=fetchEntered,release=fetchRelease;
-        if(entered!=null){fetchEntered=null;entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
+        fetchOrder.add(i.catalogId);fetchedSources.add(i.sourceId);fetches.incrementAndGet();CountDownLatch entered,release;
+        synchronized(ContentLanguageHostSource.class){entered=fetchEntered;release=fetchRelease;fetchEntered=null;}
+        if(entered!=null){entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
+        FetchGate held=heldFetches.get(i.catalogId);if(held!=null){held.entered.countDown();if(!held.release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
         if(fetchOutcome!=Outcome.VERIFIED)return Result.unavailable(i,lang,fetchOutcome);
         return new Result(Outcome.VERIFIED,i.catalogId,i.storefront.isEmpty()?"us":i.storefront,lang,lang,
             "target-"+i.catalogId+"-"+(i.storefront.isEmpty()?"us":i.storefront),"artist","album","synthetic-runtime",i.resourceType,
@@ -202,7 +222,13 @@ final class ContentLanguageHostSource implements Source {
     }
     Result fetch(Item i,String lang,boolean force,java.util.function.BooleanSupplier allowed)throws Exception{
         lastFetchGuard=allowed;if(!allowed.getAsBoolean())throw new CancellationException();
-        Result result=fetch(i,lang,force);if(!allowed.getAsBoolean())throw new CancellationException();return result;
+        FetchGate held=heldFetches.get(i.catalogId);if(held!=null)held.guard=allowed;
+        if(visibleLane>=0){
+            if(!Thread.currentThread().getName().equals("AMEnhancer-content-visible-"+visibleLane))throw new AssertionError("mutable source escaped its fixed owner lane");
+            visiblePeak.accumulateAndGet(visibleActive.incrementAndGet(),Math::max);
+        }
+        try{Result result=fetch(i,lang,force);if(!allowed.getAsBoolean())throw new CancellationException();return result;}
+        finally{if(visibleLane>=0)visibleActive.decrementAndGet();}
     }
     static final class AuthorizationRequiredException extends Exception{}static final class InventoryChangedException extends Exception{}
     static final class AccountChangedException extends Exception{}static final class HostNotReadyException extends Exception{}
@@ -291,6 +317,20 @@ public final class ContentLanguageRuntimeFixtureTests {
             return result;
         }
     }
+    static final class ActivationPausedStore extends Store {
+        final String heldSource,followingSource;
+        final CountDownLatch committed=new CountDownLatch(1),release=new CountDownLatch(1),followingCommitted=new CountDownLatch(1);
+        ActivationPausedStore(java.io.File root,String held,String following)throws java.io.IOException{super(root,DEFAULT_LIMIT);heldSource=held;followingSource=following;}
+        @Override Entry activate(Job job,Item item,Result result,Guard guard)throws java.io.IOException{
+            Entry entry=super.activate(job,item,result,guard);
+            if(heldSource.equals(item.sourceId)){
+                committed.countDown();
+                try{if(!release.await(10,TimeUnit.SECONDS))throw new java.io.IOException("fixture activation barrier timed out");}
+                catch(InterruptedException e){Thread.currentThread().interrupt();throw new java.io.IOException(e);}
+            }else if(followingSource.equals(item.sourceId))followingCommitted.countDown();
+            return entry;
+        }
+    }
     static final class FailAfterPointerStore extends Store {
         final java.io.File root;
         FailAfterPointerStore(java.io.File root)throws java.io.IOException{super(root,DEFAULT_LIMIT);this.root=root;}
@@ -303,11 +343,18 @@ public final class ContentLanguageRuntimeFixtureTests {
         }
     }
     static ExecutorService worker()throws Exception{return (ExecutorService)field("worker");}
+    static ScheduledExecutorService visibleCoordinator()throws Exception{
+        try{return (ScheduledExecutorService)field("visibleCoordinator");}
+        catch(NoSuchFieldException oldProduction){return (ScheduledExecutorService)worker();}
+    }
     static <T>T work(Callable<T> work)throws Exception{return worker().submit(work).get(15,TimeUnit.SECONDS);}
     static void barrier()throws Exception{
         // Drain the bounded first-frame visible admission window as well as
         // immediate worker tasks before asserting an offline/invalidated state.
         ((ScheduledExecutorService)worker()).schedule(()->{},40,TimeUnit.MILLISECONDS).get(15,TimeUnit.SECONDS);
+        visibleCoordinator().schedule(()->{},40,TimeUnit.MILLISECONDS).get(15,TimeUnit.SECONDS);
+        until(()->ContentLanguageRuntime.status().getInt("visibleQueued",0)==0
+            &&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"all independently scheduled visible work settled");
         work(()->null);
     }
     static void until(BooleanSupplier done,String why)throws Exception{
@@ -321,9 +368,109 @@ public final class ContentLanguageRuntimeFixtureTests {
         try{ContentLanguageRuntime.class.getDeclaredMethod("observeVisible",String.class,String.class,String.class,String[].class,boolean.class).invoke(null,"songs",id,null,raw,true);}
         catch(NoSuchMethodException oldProduction){ContentLanguageRuntime.observeVisible("songs",id,null,raw);}
     }
+    static boolean within(BooleanSupplier done,long millis)throws Exception{
+        long end=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(millis);
+        while(!done.getAsBoolean()&&System.nanoTime()<end)Thread.sleep(5);
+        return done.getAsBoolean();
+    }
+    static void activationOrdering(String[] raw,boolean bulk)throws Exception{
+        Store previous=store();Job previousJob=(Job)field("job");
+        String catalog=bulk?"895201":"895101",first=bulk?"library:980011":"library:980001",second=bulk?"library:980012":"library:980002";
+        ActivationPausedStore staged=new ActivationPausedStore(Files.createTempDirectory("am-visible-commit-order-").toFile(),first,second);
+        staged.installationSalt();
+        work(()->{setField("store",staged);setField("job",null);return null;});
+        ContentLanguageRuntime.invalidateAccount();barrier();
+        Item firstItem=libraryProof("songs",first,catalog,raw);libraryProof("songs",second,catalog,raw);
+        try{
+            if(bulk){ContentLanguageHostSource.inventory=Collections.singletonList(firstItem);ContentLanguageRuntime.command("start","library",true,false);}
+            else observedLibrary("songs",first,raw,true);
+            check(staged.committed.await(3,TimeUnit.SECONDS),(bulk?"bulk":"visible")+" first source reaches durable commit before its publication callback");
+            observedLibrary("songs",second,raw,true);
+            check(within(()->ContentLanguageHostSource.fetchedSources.contains(second),3000),"second source fetch completes independently while the earlier commit callback is held");
+            boolean overtook=staged.followingCommitted.await(1000,TimeUnit.MILLISECONDS);
+            staged.release.countDown();
+            check(!overtook,(bulk?"bulk":"visible")+" durable commit and publication share one order with visible activation");
+            until(()->catalog.equals(ContentLanguageRuntime.resolveLibraryCatalog("songs",first,raw[0],raw[1],raw[2]))
+                &&catalog.equals(ContentLanguageRuntime.resolveLibraryCatalog("songs",second,raw[0],raw[1],raw[2])),"later alias merge remains active after both source callbacks finish");
+            barrier();
+            check(work(()->{Entry entry=staged.load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(catalog);return entry!=null&&entry.allowsSource(first)&&entry.allowsSource(second);}),"durable and active alias unions agree after interleaved source results");
+        }finally{
+            staged.release.countDown();ContentLanguageHostSource.inventory=Collections.emptyList();barrier();
+            work(()->{setField("store",previous);setField("job",previousJob);return null;});staged.close();
+            ContentLanguageHostSource.aliasProofs.remove("songs\n"+first);ContentLanguageHostSource.aliasProofs.remove("songs\n"+second);
+            ContentLanguageRuntime.invalidateAccount();barrier();
+        }
+    }
+    static void parallelVisibleScheduling(String[] raw)throws Exception{
+        int forks=ContentLanguageHostSource.readerForks.get();
+        CountDownLatch warmEntered=new CountDownLatch(1),warmRelease=new CountDownLatch(1),displayed=new CountDownLatch(1);
+        ContentLanguageHostSource.warmEntered=warmEntered;ContentLanguageHostSource.warmRelease=warmRelease;
+        android.os.SystemClock.advance(301000);repeatSelection("zh-Hans");
+        check(warmEntered.await(3,TimeUnit.SECONDS),"background capability warm occupies its existing owner worker");
+        ContentLanguageDisplayHooks.onRefresh=()->{
+            if("target-893001-us".equals(ContentLanguageRuntime.lookupResource("songs","893001","title",ORIGINAL)))displayed.countDown();
+        };
+        try{
+            setField("lastRefresh",android.os.SystemClock.elapsedRealtime());renderedVisible("893001",raw);
+            check(within(()->"target-893001-us".equals(ContentLanguageRuntime.lookupResource("songs","893001","title",ORIGINAL)),3000),
+                "rendered first-page result commits while background warm is still blocked");
+            check(warmRelease.getCount()==1,"visible completion did not release or replay background work");
+            check(displayed.await(2,TimeUnit.SECONDS),"trailing display refresh is independent of the blocked background worker");
+        }finally{warmRelease.countDown();ContentLanguageDisplayHooks.onRefresh=null;}
+        barrier();
+        ContentLanguageHostSource.FetchGate slow=new ContentLanguageHostSource.FetchGate(),fast=new ContentLanguageHostSource.FetchGate();
+        ContentLanguageHostSource.heldFetches.put("893002",slow);ContentLanguageHostSource.heldFetches.put("893003",fast);
+        ContentLanguageHostSource.visiblePeak.set(0);int before=ContentLanguageHostSource.fetches.get();
+        try{
+            renderedVisible("893002",raw);renderedVisible("893003",raw);
+            check(slow.entered.await(3,TimeUnit.SECONDS)&&fast.entered.await(3,TimeUnit.SECONDS),"two independently owned visible reads overlap");
+            equal(2,ContentLanguageHostSource.visibleActive.get(),"visible transport work has exactly two active source lanes");
+            for(int n=0;n<200;n++)renderedVisible("893002",raw);
+            equal(before+2,ContentLanguageHostSource.fetches.get(),"duplicate demand does not create another in-flight read");
+            fast.release.countDown();
+            check(within(()->"target-893003-us".equals(ContentLanguageRuntime.lookupResource("songs","893003","title",ORIGINAL)),3000),"fast visible result publishes without waiting for the slow item");
+            check(within(()->!fast.guard.getAsBoolean(),1000),"completed lane closes only its own source permit");
+            check(slow.guard.getAsBoolean(),"another lane completing does not revoke the still-running same-epoch permit");
+            equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs","893002","title",ORIGINAL),"blocked source cannot publish a partial result");
+            renderedVisible("893004",raw);
+            check(within(()->"target-893004-us".equals(ContentLanguageRuntime.lookupResource("songs","893004","title",ORIGINAL)),3000),"free lane serves another current row while the first lane remains slow");
+            check(ContentLanguageHostSource.visiblePeak.get()<=2,"visible reader concurrency remains bounded at two");
+            selected("ja-JP");check(!slow.guard.getAsBoolean(),"selection change revokes every old visible task permit immediately");
+        }finally{slow.release.countDown();fast.release.countDown();ContentLanguageHostSource.heldFetches.clear();}
+        barrier();
+        check(!work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey("893002")),"late old-epoch source cannot persist its blocked result");
+        equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs","893002","title",ORIGINAL),"late old-epoch result never contaminates current display");
+        selected("zh-Hans");barrier();int cached=ContentLanguageHostSource.fetches.get();
+        renderedVisible("893003",raw);barrier();equal(cached,ContentLanguageHostSource.fetches.get(),"completed visible entry is reused from the persistent cache after selection returns");
+        check(ContentLanguageHostSource.readerForks.get()<=forks+2,"fixed source readers are reused across tasks and language changes");
+        ContentLanguageHostSource.FetchGate unprepared=new ContentLanguageHostSource.FetchGate();ContentLanguageHostSource.heldFetches.put("893006",unprepared);
+        try{
+            renderedVisible("893006",raw);check(unprepared.entered.await(3,TimeUnit.SECONDS),"visible read reaches controlled boundary before preparation withdrawal");
+            long sameEpoch=ContentLanguageRuntime.sourceGeneration();ContentLanguageHostSource.signedOut=true;repeatSelection("zh-Hans");
+            check(within(()->"AUTH_REQUIRED".equals(state()),2000),"same-selection maintenance can revoke a failed account preparation");
+            equal(sameEpoch,ContentLanguageRuntime.sourceGeneration(),"preparation failure is exercised without changing policy epoch");
+            check(!unprepared.guard.getAsBoolean(),"same-epoch preparation withdrawal revokes the already-running visible permit");
+        }finally{ContentLanguageHostSource.signedOut=false;unprepared.release.countDown();ContentLanguageHostSource.heldFetches.remove("893006");}
+        barrier();check(!work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey("893006")),"withdrawn preparation cannot persist a late completed read");
+        repeatSelection("zh-Hans");barrier();
+        activationOrdering(raw,false);activationOrdering(raw,true);
+
+        ContentLanguageVisibleQueue queue=new ContentLanguageVisibleQueue();long epoch=55;
+        Item running=item("catalog:songs:894000","894000","us",false);queue.offer(epoch,running,0,true);ContentLanguageVisibleQueue.Task retained=queue.poll(epoch);
+        for(int n=1;n<ContentLanguageVisibleQueue.LIMIT;n++)queue.offer(epoch,item("catalog:songs:"+(894000+n),Integer.toString(894000+n),"us",false),n,true);
+        Item latest=item("catalog:songs:894099","894099","us",false);
+        equal(ContentLanguageVisibleQueue.Admission.REPLACED,queue.offer(epoch,latest,100,true),"new page demand replaces the oldest pending rendered row when full");
+        equal(ContentLanguageVisibleQueue.Admission.COALESCED,queue.offer(epoch,running,101,true),"new page admission never cancels an in-flight owner");
+        equal("894099",queue.poll(epoch).item.catalogId,"newest actual rendered demand outranks the old page backlog");
+        boolean oldestPresent=false;for(Item candidate:queue.snapshot(epoch,32))if(candidate.catalogId.equals("894001"))oldestPresent=true;
+        check(!oldestPresent,"oldest pending page item was evicted without a negative result");
+        Item revisited=item("catalog:songs:894002","894002","us",false);queue.offer(epoch,revisited,102,true);
+        equal("894002",queue.poll(epoch).item.catalogId,"returning visible owner promotes its existing pending request without duplication");
+        queue.finish(retained,200,true);equal(ContentLanguageVisibleQueue.Admission.BACKOFF,queue.offer(epoch,running,201,true),"transient source failures retain their thirty-second backoff");
+    }
     static void renderedPriority(String[] raw)throws Exception{
         CountDownLatch heldEntered=new CountDownLatch(1),heldRelease=new CountDownLatch(1);
-        Future<?> held=worker().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        Future<?> held=visibleCoordinator().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
         check(heldEntered.await(10,TimeUnit.SECONDS),"hold coordinator while stale generic reads and the current page enqueue");
         ContentLanguageHostSource.fetchOrder.clear();
         for(int n=0;n<16;n++)ContentLanguageRuntime.observeVisible("songs",Integer.toString(889000+n),null,raw);
@@ -333,7 +480,8 @@ public final class ContentLanguageRuntimeFixtureTests {
         heldRelease.countDown();held.get(10,TimeUnit.SECONDS);
         try{
             check(entered.await(10,TimeUnit.SECONDS),"worker reaches first source verification");
-            equal("889999",ContentLanguageHostSource.fetchOrder.get(0),"current rendered row reaches verified fetch before the old getter backlog");
+            check(within(()->ContentLanguageHostSource.fetchOrder.contains("889999"),1000),"current rendered row enters an available source lane");
+            check(ContentLanguageHostSource.fetchOrder.indexOf("889999")<2,"current rendered row starts in the first bounded pair before the old getter backlog");
         }finally{release.countDown();}
         until(()->ContentLanguageHostSource.fetchOrder.size()==17,"lower-priority resources continue after the current row");barrier();
         equal("target-889999-us",ContentLanguageRuntime.lookupResource("songs","889999","title",ORIGINAL),"priority still commits through durable verified display activation");
@@ -353,7 +501,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         String alias="library:910001",catalog="885001";libraryProof("songs",alias,catalog,raw);
         int before=ContentLanguageHostSource.fetches.get(),resolved=ContentLanguageHostSource.aliasResolutions.get();
         CountDownLatch heldEntered=new CountDownLatch(1),heldRelease=new CountDownLatch(1);
-        Future<?> held=worker().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        Future<?> held=visibleCoordinator().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
         check(heldEntered.await(3,TimeUnit.SECONDS),"hold owner to distinguish UI observation from source IO");
         CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
         ContentLanguageHostSource.aliasEntered=entered;ContentLanguageHostSource.aliasRelease=release;
@@ -366,7 +514,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         until(()->catalog.equals(ContentLanguageRuntime.resolveLibraryCatalog("songs",alias,raw[0],raw[1],raw[2])),"proved native alias becomes available to current row");barrier();
         equal(resolved+1,ContentLanguageHostSource.aliasResolutions.get(),"repeated unknown-catalog getters coalesce one source lookup");
         equal(before+1,ContentLanguageHostSource.fetches.get(),"native catalog proof reaches exactly one normal metadata fetch");
-        equal("AMEnhancer-content-language",ContentLanguageHostSource.aliasThread,"alias source IO is owned by existing coordinator thread");
+        check(ContentLanguageHostSource.aliasThread.startsWith("AMEnhancer-content-visible-"),"alias source IO remains confined to a fixed visible owner lane");
         equal("target-885001-us",ContentLanguageRuntime.lookupLibraryResource("songs",catalog,alias,"title",raw[0]),"new native source uses guarded library display projection");
         check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(catalog).allowsSource(alias)),"automatic source alias is durably authorized in target-language cache");
         int warm=ContentLanguageHostSource.fetches.get(),warmResolve=ContentLanguageHostSource.aliasResolutions.get();
@@ -422,18 +570,14 @@ public final class ContentLanguageRuntimeFixtureTests {
         int batches=ContentLanguageHostSource.observedBatchCalls.get();ContentLanguageHostSource.lastObservedBatch=null;
         for(int n=1;n<=8;n++)libraryProof("songs","library:"+(920000+n),"88600"+n,raw);
         CountDownLatch heldEntered=new CountDownLatch(1),heldRelease=new CountDownLatch(1);
-        Future<?> held=worker().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        Future<?> held=visibleCoordinator().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
         check(heldEntered.await(3,TimeUnit.SECONDS),"hold owner while the missing-catalog page forms one bounded snapshot");
-        ContentLanguageHostSource.onPrefetch=()->{
+        ContentLanguageHostSource.onObservedPrefetch=snapshot->{
             try{
-                equal(7,((ContentLanguageVisibleQueue)field("visibleQueue")).size(),"prefetch keeps all seven pending tasks in their original queue");
-                equal(resolved+1,ContentLanguageHostSource.aliasResolutions.get(),"only the polled row has consumed its normal source verification");
-                equal(before,ContentLanguageHostSource.fetches.get(),"prefetch cannot itself complete or fetch a row");
-                java.util.List<Item> snapshot=ContentLanguageHostSource.lastObservedBatch;
                 if(snapshot!=null){
-                    equal(8,snapshot.size(),"new observed prefetch receives current row and seven pending observations");
-                    equal("library:920001",snapshot.get(0).sourceId,"verified head retains its library ownership");
-                    for(int n=1;n<8;n++)check(snapshot.get(n).catalogId.isEmpty(),"pending alias resolution remains local to source material preparation");
+                    check(snapshot.size()>=2&&snapshot.size()<=8,"prefetch remains a bounded snapshot of independently owned demand");
+                    check(snapshot.get(0).sourceId.startsWith("library:92000")&&!snapshot.get(0).catalogId.isEmpty(),"verified head retains its exact library ownership");
+                    for(int n=1;n<snapshot.size();n++)check(snapshot.get(n).catalogId.isEmpty(),"other pending/running observations do not acquire an alias grant from this prefetch");
                 }
             }catch(Exception failure){throw new AssertionError(failure);}
         };
@@ -456,6 +600,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         selected("zh-Hans");barrier();
         String oldJob=work(()->store().current().ticket.jobId);
         String[] raw={ORIGINAL,"original-artist","original-album"};
+        parallelVisibleScheduling(raw);
         renderedPriority(raw);
         automaticLibraryRequests(raw);
         automaticLibraryBatch(raw);
@@ -508,7 +653,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         equal(legacyFetches+1,ContentLanguageHostSource.fetches.get(),"complete supplemental entry is not fetched again after queue backoff expires");
         ContentLanguageHostSource.largestBatch.set(0);
         CountDownLatch heldEntered=new CountDownLatch(1),heldRelease=new CountDownLatch(1);
-        Future<?> held=worker().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        Future<?> held=visibleCoordinator().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
         check(heldEntered.await(10,TimeUnit.SECONDS),"hold worker while one visible page enters the queue");
         for(int n=1;n<=8;n++)ContentLanguageRuntime.observeVisible("songs","88100"+n,null,raw);
         heldRelease.countDown();held.get(10,TimeUnit.SECONDS);
@@ -533,7 +678,9 @@ public final class ContentLanguageRuntimeFixtureTests {
         };
         ContentLanguageRuntime.command("start","library",true,true);
         check(bulkEntered.await(10,TimeUnit.SECONDS),"bulk metadata reaches its controlled boundary");
-        ContentLanguageRuntime.observeVisible("songs","882002",null,raw);bulkRelease.countDown();
+        ContentLanguageRuntime.observeVisible("songs","882002",null,raw);
+        try{check(within(()->"target-882002-us".equals(ContentLanguageRuntime.lookupResource("songs","882002","title",ORIGINAL)),3000),"current visible metadata progresses while the bulk source read remains blocked");}
+        finally{bulkRelease.countDown();}
         check(lyricsEntered.await(10,TimeUnit.SECONDS),"bulk reaches lyric stage after metadata");
         check(visibleBeforeLyrics.get(),"a queued current page row is serviced before bulk lyric work begins");
         barrier();ContentLanguageLyricsHooks.active=false;ContentLanguageHostSource.inventory=Collections.emptyList();

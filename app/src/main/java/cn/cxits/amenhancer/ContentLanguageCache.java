@@ -749,17 +749,23 @@ final class ContentLanguageCache {
                         if(affected!=null)revoke(j,item.sourceId,affected.values(),cached,conflicts);
                     }
                     if (r.hasDisplay()) {
-                        Entry e = store.activate(j, item, r, t -> {
-                            try { return eligible(j); } catch (Exception ignored) { return false; }
-                        });
-                        if (e == null) return;
-                        Entry previous = cached.get(e.identityKey());
-                        if (previous != null && !previous.storefront.equals(e.storefront)) conflicts.add(e.identityKey());
-                        if (conflicts.contains(e.identityKey())) cached.remove(e.identityKey()); else cached.put(e.identityKey(), e);
-                        indexSources(sourceIndex, e);
-                        if (j.force && !conflicts.contains(e.identityKey()) && !e.extra.retryable)
-                            forcedThisRun.put(e.identityKey(),e);
-                        if (eligible(j)) listener.activated(e);
+                        // Visible readers may commit concurrently. Keep the
+                        // durable merge and memory publication in the same
+                        // Store order as source withdrawal; no Runtime lock
+                        // is held while the Store performs disk IO.
+                        synchronized (store) {
+                            Entry e = store.activate(j, item, r, t -> {
+                                try { return eligible(j); } catch (Exception ignored) { return false; }
+                            });
+                            if (e == null) return;
+                            Entry previous = cached.get(e.identityKey());
+                            if (previous != null && !previous.storefront.equals(e.storefront)) conflicts.add(e.identityKey());
+                            if (conflicts.contains(e.identityKey())) cached.remove(e.identityKey()); else cached.put(e.identityKey(), e);
+                            indexSources(sourceIndex, e);
+                            if (j.force && !conflicts.contains(e.identityKey()) && !e.extra.retryable)
+                                forcedThisRun.put(e.identityKey(),e);
+                            if (eligible(j)) listener.activated(e);
+                        }
                     }
                     if (!eligible(j)) return;
                     if (r.outcome == Outcome.WAITING_NETWORK || r.outcome == Outcome.AUTH_REQUIRED) {

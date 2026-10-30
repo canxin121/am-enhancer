@@ -42,8 +42,11 @@ public final class ContentLanguageVisibleQueueTests {
 
   ContentLanguageVisibleQueue protectedQueue=new ContentLanguageVisibleQueue();
   for(int i=1;i<=LIMIT;i++)rendered(protectedQueue,12,item(i,"catalog:songs:"+i,"raw"),i);
-  check(rendered(protectedQueue,12,item(99,"catalog:songs:99","raw"),99)==Admission.FULL,"bounded queue never evicts another current render");
+  check(rendered(protectedQueue,12,item(99,"catalog:songs:99","raw"),99)==Admission.REPLACED,"new current render supersedes the oldest pending page observation");
+  check(protectedQueue.size()==LIMIT,"replacing an old rendered observation preserves the queue bound");
+  check(protectedQueue.snapshot(12,LIMIT).stream().noneMatch(i->i.catalogId.equals("1")),"render replacement removes the least recently observed pending row");
   Task old=protectedQueue.poll(12);
+  check(old.item.catalogId.equals("99"),"most recently rendered demand is serviced before older page observations");
   check(rendered(protectedQueue,13,item(100,"library:100","raw"),100)==Admission.ADDED,"new policy clears old render priority and keeps original source alias");
   protectedQueue.finish(old,100,false);
   check(protectedQueue.size()==1&&protectedQueue.poll(13).item.sourceId.equals("library:100"),"late old-policy finish cannot revoke new source work");
@@ -53,7 +56,12 @@ public final class ContentLanguageVisibleQueueTests {
   rendered(originals,14,item(5,"library:6","raw"),2);
   rendered(originals,14,item(5,"library:5","edited"),3);
   check(originals.size()==3,"priority never merges distinct aliases or original groups");
-  check(originals.poll(14).item.sourceId.equals("library:6"),"current alias ordering remains independent of equal catalog ID");
+  Task newestOriginal=originals.poll(14);
+  check(newestOriginal.item.sourceId.equals("library:5")&&newestOriginal.item.originalTitle.equals("edited"),"latest rendered original group has priority without borrowing an equal catalog identity");
+  Task earlierAlias=originals.poll(14);
+  check(earlierAlias.item.sourceId.equals("library:6")&&earlierAlias.item.originalTitle.equals("raw"),"earlier rendered alias remains independently queued with its original group");
+  Task originalGetter=originals.poll(14);
+  check(originalGetter.item.sourceId.equals("library:5")&&originalGetter.item.originalTitle.equals("raw"),"speculative original remains distinct from the newer rendered edit");
  }
  static int retryNetwork(ContentLanguageVisibleQueue q,long generation){
   try{return ((Integer)ContentLanguageVisibleQueue.class.getDeclaredMethod("retryAfterNetwork",long.class).invoke(q,generation)).intValue();}
