@@ -44,6 +44,7 @@ final class ContentLanguageRequestPolicy {
     static boolean metadataPath(String path, Map<String,String> query) {
         if (path == null || path.contains("%") || path.contains("..") || path.contains("//")) return false;
         if (editorialPath(path)) return true;
+        if (recommendationPath(path)) return true;
         if (path.matches("/v1/catalog/[a-zA-Z]{2}/(songs|albums|artists|playlists)(?:/[A-Za-z0-9,_-]+(?:\\.[A-Za-z0-9,_-]+)*)?(?:/(tracks|songs|albums|artists|relationships)(?:/(tracks|songs|albums|artists))?)?/?")) return true;
         if (path.matches("/v1/catalog/[a-zA-Z]{2}/(search|charts)/?")) {
             String types = query == null ? null : query.get("types");
@@ -60,6 +61,33 @@ final class ContentLanguageRequestPolicy {
             return any;
         }
         return false;
+    }
+    /** 6.5.3 Listen Now recommendation reads. This never admits the POST-only
+     * suggested endpoint, stations, playback, history or other account APIs. */
+    static boolean recommendationPath(String path) {
+        if (path == null || path.contains("%") || path.contains("..") || path.contains("//")) return false;
+        if (path.matches("/v1/me/recommendations/?")) return true;
+        if (!path.matches("/v1/me/recommendations/[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*/?")) return false;
+        String leaf=path.substring("/v1/me/recommendations/".length()).replaceFirst("/$", "");
+        return leaf.length()<=256&&!"suggested".equals(leaf);
+    }
+    /** The ordinary query cache sees this decision before its language key is
+     * formed. A null ID is the audited root request with name=listen-now. */
+    static boolean recommendationTarget(String className,String id,String type,String href,String path,String url,Map<?,?> input) {
+        Map<String,String> params=copy(input);if(params==null)return false;
+        if(path!=null&&!path.isEmpty())return recommendationUrl(path,params);
+        if(href!=null&&!href.isEmpty())return recommendationUrl(href,params);
+        if(className==null)return url!=null&&recommendationUrl(url,params);
+        if(!"com.apple.android.music.mediaapi.models.Recommendation".equals(className)
+                ||!"personal-recommendation".equals(type))return false;
+        if(id==null||id.isEmpty()) {
+            if(!"listen-now".equals(params.get("name")))return false;
+        }else if(id.length()>256||!id.matches("[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*")||"suggested".equals(id))return false;
+        return url==null||url.isEmpty()||recommendationUrl(url,params);
+    }
+    private static boolean recommendationUrl(String value,Map<String,String> params) {
+        try{return recommendationPath(new URI(value).getRawPath())&&safePathOrUrl(value,params);}
+        catch(Exception rejected){return false;}
     }
     /** Exact read-only editorial routes audited in the supported host; no station/play endpoints. */
     static boolean editorialPath(String path) {

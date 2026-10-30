@@ -222,6 +222,7 @@ final class ContentLanguageHostSource implements Source {
     static volatile boolean warmFailure;static volatile String warmRegion="",warmThread="",publishedRegion="";
     static volatile java.util.function.BooleanSupplier warmGuard;
     static volatile CountDownLatch warmEntered,warmRelease;
+    boolean warmEditorialCapabilities(String region,String language,java.util.function.BooleanSupplier allowed)throws Exception {return warmEditorialCapabilities(region,allowed);}
     boolean warmEditorialCapabilities(String region,java.util.function.BooleanSupplier allowed)throws Exception {
         warmCalls.incrementAndGet();warmRegion=region;warmThread=Thread.currentThread().getName();warmGuard=allowed;
         if(!ContentLanguageRuntime.sourceGenerationCurrent(ContentLanguageRuntime.sourceGeneration()))

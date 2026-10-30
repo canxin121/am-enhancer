@@ -87,6 +87,7 @@ public final class XposedBridge {
     }
 }
 ''',
+"cn/cxits/amenhancer/ContentLanguageRecommendationHooks.java": r'''package cn.cxits.amenhancer; final class ContentLanguageRecommendationHooks {static void installVerified653(ClassLoader loader){}static void selectionChanged(){}}''',
 "cn/cxits/amenhancer/ContentLanguageEditorialRecovery.java": r'''package cn.cxits.amenhancer; final class ContentLanguageEditorialRecovery {static void install(ClassLoader loader,java.util.function.BooleanSupplier enabled){}}''',
 "cn/cxits/amenhancer/HostRuntime.java": r'''
 package cn.cxits.amenhancer;
@@ -159,6 +160,10 @@ public class MediaEntity {
 "com/apple/android/music/mediaapi/models/Song.java": r'''
 package com.apple.android.music.mediaapi.models;
 public final class Song extends MediaEntity {public Song(String value){id=value;type="songs";} }
+''',
+"com/apple/android/music/mediaapi/models/Recommendation.java": r'''
+package com.apple.android.music.mediaapi.models;
+public final class Recommendation extends MediaEntity {public Recommendation(String value){id=value;type="personal-recommendation";}}
 ''',
 "com/apple/android/music/mediaapi/repository/cmd/MediaApiQueryCmd.java": r'''
 package com.apple.android.music.mediaapi.repository.cmd;
@@ -390,8 +395,17 @@ public final class ContentLanguageRequestHookFixtureTests {
         }
         groupCall(group(GroupType.APPLE_CURATOR_ID,"123"),original);
         equal("/v1/catalog/tr/apple-curators/123",new URI(zi.y.last.a.toString()).getRawPath(),"curator group does not inherit editorial regional scope");
-        groupCall(group(GroupType.FROM_PATH,"/v1/editorial/tr/rooms/room.example"),original);
-        equal("/v1/editorial/tr/rooms/room.example",new URI(zi.y.last.a.toString()).getRawPath(),"unverified from-path dispatch remains original");
+        groupCall(group(GroupType.FROM_PATH,"/v1/editorial/tr/rooms/room.example?offset=25"),original);
+        equal("/v1/editorial/cn/rooms/room.example",new URI(zi.y.last.a.toString()).getRawPath(),"audited PathRoom separate-map dispatch reaches selected editorial storefront");
+        equal("zh-Hans-CN",language(),"PathRoom request reaches selected official language");
+        check(zi.y.last.a.toString().contains("offset=25"),"PathRoom pagination parameters remain unchanged");
+        groupCall(group(GroupType.FROM_PATH,"/v1/editorial/cn/rooms/room.example?offset=50"),original);
+        equal("/v1/editorial/cn/rooms/room.example",new URI(zi.y.last.a.toString()).getRawPath(),"PathRoom explicit display-storefront href does not borrow account source storefront");
+        check(zi.y.last.a.toString().contains("offset=50"),"explicit display href retains its next page offset");
+        Method editorialGroup=ContentLanguageRequestHooks.class.getDeclaredMethod("editorialGroup",String.class,String.class);editorialGroup.setAccessible(true);
+        for(String excluded:Arrays.asList("/v1/catalog/tr/stations/ra.example","/v1/me/recommendations","/v1/editorial/tr/rooms/room.example/play",
+                "https://example.invalid/v1/editorial/tr/rooms/room.example","/v1/editorial/tr/rooms/room.example?__am_content_language_scope=foreign"))
+            check(!(Boolean)editorialGroup.invoke(null,"FROM_PATH",excluded),"non-editorial, foreign and marked paths cannot enter PathRoom scope");
         groupCall(group(GroupType.EDITORIAL_GROUPING,"recommendations"),original);
         check(!MediaApiRepositoryImpl.received.containsKey(MARKER),"personalized or unknown grouping name is not a permitted regional feed");
         radio.groupingId="browse";int calls=zi.y.calls;boolean rejected=false;
@@ -403,6 +417,47 @@ public final class ContentLanguageRequestHookFixtureTests {
         capability("us","zh-Hans","ja","en-US");editorialCapability("us","us","en-US","zh-Hans","ja","en-US");selected("zh-Hans","");
     }
     @SuppressWarnings("unchecked")
+    static void recommendations()throws Exception{
+        ContentLanguageRequestHooks.invalidateCapabilities();capability("tr","tr-TR","en-GB");
+        editorialCapability("tr","cn","zh-Hans-CN","zh-Hans-CN");selected("zh-Hans","cn");
+        String base="https://amp-api.music.apple.com",path="/v1/me/recommendations";
+        MediaApiQueryCmd home=new MediaApiQueryCmd();home.entity=new com.apple.android.music.mediaapi.models.Recommendation(null);
+        home.params.putAll(map("name","listen-now","l","en-GB","platform","android","with","library,friendsMix"));
+        Map<String,String> original=new LinkedHashMap<>(home.params),captured=(Map<String,String>)XposedBridge.read(home,"getUrlQueryParams");
+        equal("zh-Hans-CN",captured.get("l"),"Home root captures selected official language before normal cache lookup");
+        check(captured.containsKey(MARKER),"personal recommendation cache has account/language correlation");
+        Method selectedKey=ContentLanguageRequestHooks.class.getDeclaredMethod("recommendationSelectionKey");selectedKey.setAccessible(true);
+        check(((String)selectedKey.invoke(null)).startsWith("recommendation:"),"visible Home refresh sees a ready personalized namespace");
+        check(captured.get(MARKER).contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),"personal namespace includes verified account and library scope");
+        Map<String,String> lower=new LinkedHashMap<>(captured);lower.put("l","en-GB");
+        call(base+path+"?l=en-GB&offset=25","GET",lower,null);
+        equal(path,new URI(zi.y.last.a.toString()).getRawPath(),"personal URL never changes to editorial or another account/storefront");
+        equal("zh-Hans-CN",language(),"final Home request defeats default storefront-language overwrite");
+        check(zi.y.last.a.toString().contains("offset=25")&&zi.y.last.a.toString().contains("platform=android"),"Home query identity and pagination preserved");
+        equal(original,home.params,"Home original parameters untouched");
+        for(String leaf:Arrays.asList("fixture-module","modules")){
+            MediaApiQueryCmd child=new MediaApiQueryCmd();child.entity=new com.apple.android.music.mediaapi.models.Recommendation(leaf);
+            Map<String,String> childParams=(Map<String,String>)XposedBridge.read(child,"getUrlQueryParams");
+            call(base+path+"/"+leaf,"GET",childParams,null);
+            equal(path+"/"+leaf,new URI(zi.y.last.a.toString()).getRawPath(),"audited recommendation item GET stays exact");
+            equal("zh-Hans-CN",language(),"recommendation item language inherited through its own cache namespace");
+        }
+        blocked(base+path+"/suggested","GET",captured,null);
+        blocked(base+path,"POST",captured,null);blocked(base+path,"GET",captured,new zi.C());
+        blocked(base+"/v1/me/account","GET",captured,null);blocked(base+"/v1/catalog/tr/stations/ra.fixture","GET",captured,null);
+        selected("ja-JP","cn");editorialCapability("tr","jp","ja","ja");
+        MediaApiQueryCmd next=new MediaApiQueryCmd();next.entity=new com.apple.android.music.mediaapi.models.Recommendation(null);next.params.putAll(original);
+        Map<String,String> japanese=(Map<String,String>)XposedBridge.read(next,"getUrlQueryParams");
+        equal("ja",japanese.get("l"),"Home language may use verified language capability without changing selected editorial region");
+        check(!captured.get(MARKER).equals(japanese.get(MARKER)),"Home cache namespace changes with selected language");
+        equal(captured,XposedBridge.read(home,"getUrlQueryParams"),"existing Home command keeps frozen language during preference change");
+        call(base+path,"GET",captured,null);equal("zh-Hans-CN",language(),"in-flight Home request keeps its original language scope");
+        selected("","cn");MediaApiQueryCmd follow=new MediaApiQueryCmd();follow.entity=new com.apple.android.music.mediaapi.models.Recommendation(null);follow.params.putAll(original);
+        equal(original,XposedBridge.read(follow,"getUrlQueryParams"),"Follow Official does not localize Home even with explicit editorial region");
+        check(((String)selectedKey.invoke(null)).startsWith("original:"),"Follow Official has an explicit refresh key distinct from unavailable capability");
+        ContentLanguageRequestHooks.invalidateCapabilities();blocked(base+path,"GET",captured,null);
+        capability("us","zh-Hans","ja","en-US");editorialCapability("us","us","en-US","zh-Hans","ja","en-US");selected("zh-Hans","");
+    }
     public static void main(String[]args)throws Exception{
         ContentLanguageRequestHooks.install(ContentLanguageRequestHookFixtureTests.class.getClassLoader());
         selected("zh-Hans");
@@ -456,6 +511,7 @@ public final class ContentLanguageRequestHookFixtureTests {
         editorialPaths();
         editorialRegions();
         editorialGroups();
+        recommendations();
 
         selected("");MediaApiQueryCmd automatic=new MediaApiQueryCmd();automatic.entity=new Song("101");automatic.params.put("l","en-US");
         Map<String,String> auto=(Map<String,String>)XposedBridge.read(automatic,"getUrlQueryParams");

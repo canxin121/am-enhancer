@@ -34,7 +34,7 @@ final class ContentLanguageLibraryDisplayHooks {
     private static final ThreadLocal<Frame> frames=new ThreadLocal<>();
     private static final AtomicLong reads=new AtomicLong(),updates=new AtomicLong();
     private static Class<?> composerClass,stateClass;
-    private static Method consume,factory,stateRead,stateWrite,id,type,attributes;
+    private static Method consume,factory,stateRead,stateWrite,id,type,persistentId,attributes;
     private static Object localView;
     private static boolean attempted;
     private static volatile boolean ready;
@@ -44,13 +44,13 @@ final class ContentLanguageLibraryDisplayHooks {
     private static final class Identity {
         final Object owner,attributes;
         final String id,type;
-        final long generation;
-        Identity(Object owner,Object attributes,String id,String type,long generation) {
-            this.owner=owner;this.attributes=attributes;this.id=id;this.type=type;this.generation=generation;
+        final long persistent,generation;
+        Identity(Object owner,Object attributes,String id,String type,long persistent,long generation) {
+            this.owner=owner;this.attributes=attributes;this.id=id;this.type=type;this.persistent=persistent;this.generation=generation;
         }
         boolean same(Identity other) {
             return other!=null&&owner==other.owner&&attributes==other.attributes
-                &&Objects.equals(id,other.id)&&type.equals(other.type)&&generation==other.generation;
+                &&Objects.equals(id,other.id)&&type.equals(other.type)&&persistent==other.persistent&&generation==other.generation;
         }
     }
     private static final class Frame {
@@ -108,6 +108,7 @@ final class ContentLanguageLibraryDisplayHooks {
             Method title=entity.getDeclaredMethod("getTitle");require(title,String.class,false);
             id=entity.getDeclaredMethod("getId");require(id,String.class,false);
             type=entity.getDeclaredMethod("getType");require(type,String.class,false);
+            persistentId=entity.getDeclaredMethod("getPersistentId");require(persistentId,Long.class,false);
             attributes=entity.getDeclaredMethod("getAttributes");
             require(attributes,load(loader,ENTITY+"internals.Attributes"),false);
             consume=composerClass.getDeclaredMethod("y",local);require(consume,Object.class,false);
@@ -154,15 +155,20 @@ final class ContentLanguageLibraryDisplayHooks {
         if(owner==null||!allowed.containsKey(owner.getClass()))return null;
         return ContentLanguageDisplayHooks.withOriginalValues(()->{
             String kind=(String)type.invoke(owner),key=(String)id.invoke(owner);
-            Object data=attributes.invoke(owner);
+            Object data=attributes.invoke(owner),nativeId=persistentId.invoke(owner);
+            long persistent=nativeId instanceof Long?((Long)nativeId).longValue():0;
             String expected=allowed.get(owner.getClass());
             // The audited native LibraryPlaylist reports "playlists" while an
             // API library-playlist reports "library-playlists". This only grants
             // a row/recomposition scope; DisplayHooks still verifies its exact
             // native fields and official source before projecting any text.
             boolean nativePlaylist="library-playlists".equals(expected)&&"playlists".equals(kind);
-            if((!expected.equals(kind)&&!nativePlaylist)||key==null||key.isEmpty()||key.length()>192||data==null)return null;
-            return new Identity(owner,data,key,kind,ContentLanguageRuntime.projectionGeneration());
+            if((!expected.equals(kind)&&!nativePlaylist)||(key!=null&&key.length()>192)||data==null)return null;
+            // Native library rows may have only a persistent ID. This grants
+            // a current-row subscription, not a catalog association: the
+            // DisplayHooks identity still queues its ordinary native proof.
+            if((key==null||key.isEmpty())&&(!expected.startsWith("library-")||persistent==0))return null;
+            return new Identity(owner,data,key,kind,persistent,ContentLanguageRuntime.projectionGeneration());
         });
     }
     private static boolean current(Frame frame)throws Exception {

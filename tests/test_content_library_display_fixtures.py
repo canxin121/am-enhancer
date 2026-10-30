@@ -74,8 +74,8 @@ if "captures++" not in fixtures[d]:
  fixtures[d]=fixtures[d].replace("static Object captureRenderedIdentity(Object owner,Object attrs){", "static Object captureRenderedIdentity(Object owner,Object attrs){captures++;")
 d="com/apple/android/music/mediaapi/models/MediaEntity.java"
 fixtures[d]=fixtures[d].replace('public String id="resource-A";',r'''
-public String id="101",type="songs";public Runnable beforeTitle;
-public String getId(){return id;}public String getType(){return type;}
+public String id="101",type="songs";public Long persistent=0L;public Runnable beforeTitle;
+public String getId(){return id;}public String getType(){return type;}public Long getPersistentId(){return persistent;}
 public String getTitle(){if(beforeTitle!=null){Runnable r=beforeTitle;beforeTitle=null;r.run();}return (String)fixture.Render.call(fixture.Render.attrs(this),"getName",new Class<?>[0]);}
 public String getSubtitle(){return (String)fixture.Render.call(fixture.Render.attrs(this),"getArtistName",new Class<?>[0]);}
 ''')
@@ -301,6 +301,17 @@ public final class ContentLanguageLibraryDisplayFixtureTests {
   equal("raw title",invalidNative.title,"native playlist compatibility rejects unrelated declared types");
   equal(count,b7.T0.creates,"unrelated declared type creates no row state");
   nativeList.disposed=true;
+  LibraryArtist pidArtist=new LibraryArtist();pidArtist.id="";pidArtist.persistent=701L;pidArtist.eligible=false;
+  pidArtist.target=new String[]{"中文资料库艺人","",""};z0.o pidRow=new z0.o();beforeRendered=renderedAdmissions;pidRow.compose(pidArtist);
+  check(renderedAdmissions>beforeRendered,"PID-only native artist enters visible acquisition before opening or playback");
+  pidArtist.eligible=true;refresh();equal("中文资料库艺人",pidRow.title,"PID-only native artist refreshes when its target cache arrives");
+  z0.n1.duringRead=()->pidArtist.persistent=702L;pidRow.rerender();equal("raw title",pidRow.title,"PID mutation during subscription rejects the stale owner scope");
+  pidRow.rerender();equal("中文资料库艺人",pidRow.title,"fresh composition may observe the current native PID");
+  LibraryArtist noIdentity=new LibraryArtist();noIdentity.id="";noIdentity.persistent=0L;count=b7.T0.creates;new z0.o().compose(noIdentity);
+  equal(count,b7.T0.creates,"empty native ID without a PID creates no subscription");
+  Artist invalidCatalog=new Artist();invalidCatalog.id="";invalidCatalog.persistent=703L;new z0.o().compose(invalidCatalog);
+  equal(count,b7.T0.creates,"PID cannot authorize an ID-less catalog entity subscription");
+  pidRow.disposed=true;pidRow.root.attach(false);
   // A retained LocalView can remain attached and isShown while outside the
   // window. It may subscribe for later visibility, but must not acquire names.
   z0.o offscreen=new z0.o();offscreen.root.onscreen=false;

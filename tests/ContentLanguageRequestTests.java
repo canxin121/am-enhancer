@@ -93,6 +93,18 @@ public final class ContentLanguageRequestTests {
         check(!namespace("com.apple.android.music.mediaapi.models.Grouping", "radio", "groupings", null, null, null, Collections.emptyMap()),
             "unverified ID-only editorial entity does not infer a request path");
 
+        for(String path:Arrays.asList("/v1/me/recommendations","/v1/me/recommendations/fixture-module","/v1/me/recommendations/modules")) {
+            result=rewrite(HOST+path+"?l=en-GB",map("platform","android"));
+            check(result!=null,"allow audited personal recommendation GET "+path);
+            equal(path,new URI(result.url).getRawPath(),"personal language rewrite never changes request identity");
+            equal("zh-Hans",result.query.get("l"),"personal recommendation selected language");
+        }
+        for(String path:Arrays.asList("/v1/me/recommendations/suggested","/v1/me/recommendations/fixture/play",
+                "/v1/me/recommendations/%73uggested","/v1/me/recommendations/../account","/v1/me/stations"))
+            rejected(HOST+path,Collections.emptyMap());
+        check(ContentLanguageRequestPolicy.rewrite(HOST+"/v1/me/recommendations","POST",Collections.emptyMap(),"zh-Hans")==null,
+            "personal scope never authorizes writes");
+
         for (String method : Arrays.asList("POST", "PUT", "PATCH", "DELETE", "HEAD", "get", ""))
             check(ContentLanguageRequestPolicy.rewrite(HOST + "/v1/catalog/us/songs/101", method, Collections.emptyMap(), "ja-JP") == null, "method gate " + method);
         for (String url : Arrays.asList("http://amp-api.music.apple.com/v1/catalog/us/songs/101",

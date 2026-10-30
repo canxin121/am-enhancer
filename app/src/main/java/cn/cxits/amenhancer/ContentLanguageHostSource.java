@@ -2177,9 +2177,12 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
 
     /** Existing owner worker only; these are capability reads, never a region/account mutation. */
     boolean warmEditorialCapabilities(String selectedRegion,java.util.function.BooleanSupplier allowed)throws Exception {
+        return warmEditorialCapabilities(selectedRegion,"",allowed);
+    }
+    boolean warmEditorialCapabilities(String selectedRegion,String requestedLanguage,java.util.function.BooleanSupplier allowed)throws Exception {
         if(!allowed.getAsBoolean())return false;
         MemoScope scope=new MemoScope(readPreparation());
-        try{return withReadPermission(()->true,()->warmEditorialCapabilitiesInternal(selectedRegion,allowed));}
+        try{return withReadPermission(()->true,()->warmEditorialCapabilitiesInternal(selectedRegion,requestedLanguage,allowed));}
         catch(CancellationException stopped){
             // This optional publisher historically reports an invalidated
             // capability epoch as unavailable. Keep stale documents rejected
@@ -2192,7 +2195,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             throw stopped;
         }
     }
-    private boolean warmEditorialCapabilitiesInternal(String selectedRegion,java.util.function.BooleanSupplier allowed)throws Exception {
+    private boolean warmEditorialCapabilitiesInternal(String selectedRegion,String requestedLanguage,java.util.function.BooleanSupplier allowed)throws Exception {
         String wanted=ContentLanguagePolicy.editorialStorefront(selectedRegion);
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
         long capabilityEpoch=ContentLanguageRequestHooks.capabilityEpoch();
@@ -2209,8 +2212,28 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         // checks succeeded. The target is never passed to publishCapabilities.
         if(!ContentLanguageRequestHooks.publishCapabilities(capabilityEpoch,accountStorefront,original.supported,original.created))return false;
         checkCurrent(account,generation,policy);if(!allowed.getAsBoolean())return false;
-        return ContentLanguageRequestHooks.publishEditorialCapabilities(capabilityEpoch,account,accountStorefront,
+        boolean published=ContentLanguageRequestHooks.publishEditorialCapabilities(capabilityEpoch,account,accountStorefront,
             targetStorefront,target.supported,target.defaultLanguage,target.created);
+        if(!published||requestedLanguage.isEmpty()
+                ||!ContentLanguageSourcePolicy.negotiate(requestedLanguage,original.supported).isEmpty()
+                ||!ContentLanguageSourcePolicy.negotiate(requestedLanguage,target.supported).isEmpty())return published;
+        // Personal recommendations retain the account URL. If neither the
+        // account nor selected editorial region offers the chosen language,
+        // verify its first official language candidate on this existing worker.
+        // No request hook or UI thread performs capability I/O.
+        for(String candidate:ContentLanguageSourcePolicy.readStorefrontCandidates(requestedLanguage,accountStorefront)){
+            if(candidate.equals(accountStorefront)||candidate.equals(targetStorefront))continue;
+            try{
+                checkCurrent(account,generation,policy);if(!allowed.getAsBoolean())return published;
+                Capability languageCapability=capability(client,candidate,account,false,policy);
+                checkCurrent(account,generation,policy);if(!allowed.getAsBoolean())return published;
+                if(!ContentLanguageSourcePolicy.negotiate(requestedLanguage,languageCapability.supported).isEmpty())
+                    ContentLanguageRequestHooks.publishEditorialCapabilities(capabilityEpoch,account,accountStorefront,
+                        candidate,languageCapability.supported,languageCapability.defaultLanguage,languageCapability.created);
+            }catch(ContentMissingException|CapabilityUnavailableException absent){ /* Retain the already-published regional capability. */ }
+            break; // At most one additional official document per maintenance attempt.
+        }
+        return published;
     }
 
     public ContentLanguageCache.Result fetch(ContentLanguageCache.Item item,String language,boolean force) throws Exception {

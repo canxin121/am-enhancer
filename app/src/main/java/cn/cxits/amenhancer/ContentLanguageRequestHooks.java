@@ -49,13 +49,61 @@ final class ContentLanguageRequestHooks {
         while((dead=(IdentityReference)commandsCollected.poll())!=null){commandSelections.remove(dead);groupSelections.remove(dead);}
     }
     private static synchronized Scope commandSelection(Object command, boolean eligible, String explicitStorefront, boolean editorial) {
+        return commandSelection(command,eligible,explicitStorefront,editorial,false);
+    }
+    private static synchronized Scope commandSelection(Object command, boolean eligible, String explicitStorefront, boolean editorial, boolean recommendation) {
         pruneSelections();IdentityReference probe=new IdentityReference(command,null);
         Scope value=commandSelections.get(probe);
         if(value==null){
-            value=selectScope(eligible,explicitStorefront,editorial);
+            value=recommendation?selectRecommendationScope(eligible):selectScope(eligible,explicitStorefront,editorial);
             commandSelections.put(new IdentityReference(command,commandsCollected),value);
         }
         return value;
+    }
+    /** Personalized content keeps the account's URL and authorization. Only
+     * its language/cache namespace changes; display-region routing is forbidden. */
+    private static Scope selectRecommendationScope(boolean eligible) {
+        if(!eligible||!editorialProfileReady||!ContentLanguageRuntime.isAuditedHost()||language.isEmpty()
+                ||confirmedStorefront.isEmpty()||editorialAccountNamespace.isEmpty()
+                ||!editorialAccountStorefront.equals(confirmedStorefront))return AUTO;
+        long now=System.currentTimeMillis();String capabilityStorefront=confirmedStorefront;
+        CapabilitySnapshot capability=capabilities.get(capabilityStorefront);
+        String negotiated=freshCapability(capability,now)?ContentLanguageSourcePolicy.negotiate(language,capability.supported):"";
+        if(negotiated.isEmpty()&&!editorialStorefront.isEmpty()){
+            capabilityStorefront=editorialStorefront;capability=editorialCapabilities.get(capabilityStorefront);
+            negotiated=freshCapability(capability,now)?ContentLanguageSourcePolicy.negotiate(language,capability.supported):"";
+        }
+        if(negotiated.isEmpty())for(String candidate:ContentLanguageSourcePolicy.readStorefrontCandidates(language,confirmedStorefront)){
+            CapabilitySnapshot available=editorialCapabilities.get(candidate);
+            String match=freshCapability(available,now)?ContentLanguageSourcePolicy.negotiate(language,available.supported):"";
+            if(!match.isEmpty()){capabilityStorefront=candidate;negotiated=match;break;}
+        }
+        if(negotiated.isEmpty())return AUTO;
+        String token="recommendation:"+editorialAccountNamespace+":"+capabilityGeneration+":"+policyRevision+":"
+            +confirmedStorefront+":"+capabilityStorefront+":"+negotiated;
+        Scope value=scopes.get(token);
+        if(value==null){
+            value=new Scope(negotiated,"",token,confirmedStorefront,null,confirmedStorefront,false,true,capabilityStorefront);
+            scopes.put(token,value);
+        }
+        return value;
+    }
+    private static boolean freshCapability(CapabilitySnapshot capability,long now) {
+        return capability!=null&&now>=capability.observedAt&&now-capability.observedAt<CAPABILITY_TTL;
+    }
+    static synchronized String recommendationSelectionKey() {
+        if(!editorialProfileReady||!ContentLanguageRuntime.isAuditedHost())return "";
+        if(language.isEmpty())return "original:"+capabilityGeneration+":"+policyRevision+":"+editorialAccountNamespace;
+        Scope selected=selectRecommendationScope(true);return selected==AUTO?"":selected.token;
+    }
+    private static synchronized boolean recommendationWireReady(Scope scope) {
+        if(scope.closed||!scope.recommendation||!editorialProfileReady||!ContentLanguageRuntime.isAuditedHost()||editorialAccountNamespace.isEmpty()
+                ||!scope.token.startsWith("recommendation:"+editorialAccountNamespace+":"+capabilityGeneration+":")
+                ||!scope.sourceStorefront.equals(confirmedStorefront)||!scope.storefront.equals(confirmedStorefront)
+                ||!editorialAccountStorefront.equals(confirmedStorefront))return false;
+        CapabilitySnapshot capability=scope.capabilityStorefront.equals(confirmedStorefront)
+            ?capabilities.get(scope.capabilityStorefront):editorialCapabilities.get(scope.capabilityStorefront);
+        return freshCapability(capability,System.currentTimeMillis())&&capability.supported.contains(scope.language);
     }
     /** Caller holds the class monitor. Selection values never depend on later preference changes. */
     private static Scope selectScope(boolean eligible,String explicitStorefront,boolean editorial){
@@ -104,6 +152,7 @@ final class ContentLanguageRequestHooks {
         capabilityGeneration++;confirmedStorefront="";capabilities.clear();editorialCapabilities.clear();editorialAccountNamespace="";editorialAccountStorefront="";
         ContentLanguageTrace.event("CONTENT_CAPABILITIES_INVALIDATED", "epoch", Long.toString(capabilityGeneration));
         for(Scope scope:scopes.values())if(!scope.storefront.isEmpty() || scope.readUrl != null)scope.close();
+        ContentLanguageRecommendationHooks.selectionChanged();
     }
     static synchronized boolean publishCapabilities(long epoch,String storefront,Collection<String> supported,long observedAt){
         long now=System.currentTimeMillis();
@@ -132,6 +181,7 @@ final class ContentLanguageRequestHooks {
         editorialCapabilities.put(storefront,new CapabilitySnapshot(copied,observedAt,fallback));
         ContentLanguageTrace.event("CONTENT_EDITORIAL_CAPABILITIES","source_storefront",accountStorefront,"display_storefront",storefront,
             "count",Integer.toString(copied.size()),"epoch",Long.toString(epoch),"language",fallback);
+        ContentLanguageRecommendationHooks.selectionChanged();
         return true;
     }
     private static synchronized boolean editorialWireReady(Scope scope){
@@ -151,12 +201,14 @@ final class ContentLanguageRequestHooks {
             long rev=b.getLong("revision",0);
             if(!next.equals(language) || !nextStorefront.equals(editorialStorefront) || rev!=policyRevision) {
                 language=next; editorialStorefront=nextStorefront; policyRevision=rev;
+                ContentLanguageRecommendationHooks.selectionChanged();
             }
         }
     }
     static final class Scope implements AutoCloseable {
         final String token, language, path, storefront, readUrl, sourceStorefront;
-        final boolean editorial;
+        final boolean editorial,recommendation;
+        final String capabilityStorefront;
         final long traceRevision = policyRevision;
         final String traceJob;
         volatile boolean seen, closed;
@@ -166,8 +218,13 @@ final class ContentLanguageRequestHooks {
         Scope(String language,String path,String token,String storefront){this(language,path,token,storefront,null);}
         Scope(String language,String path,String token,String storefront,String readUrl){this(language,path,token,storefront,readUrl,storefront,false);}
         Scope(String language,String path,String token,String storefront,String readUrl,String sourceStorefront,boolean editorial){
+            this(language,path,token,storefront,readUrl,sourceStorefront,editorial,false,"");
+        }
+        Scope(String language,String path,String token,String storefront,String readUrl,String sourceStorefront,boolean editorial,
+                boolean recommendation,String capabilityStorefront){
             this.language=language;this.path=path;this.token=token;this.storefront=storefront;this.readUrl=readUrl;this.sourceStorefront=sourceStorefront;this.editorial=editorial;
-            this.traceJob=token.startsWith("policy:")||token.startsWith("editorial:")?"none":ContentLanguageTrace.currentJobRef();
+            this.recommendation=recommendation;this.capabilityStorefront=capabilityStorefront;
+            this.traceJob=token.startsWith("policy:")||token.startsWith("editorial:")||token.startsWith("recommendation:")?"none":ContentLanguageTrace.currentJobRef();
         }
         Map<String,String> parameters(Map<String,String> original) {
             if (closed) throw new IllegalStateException("Scope closed");
@@ -220,6 +277,7 @@ final class ContentLanguageRequestHooks {
         }
         try { installNamespace(loader); }
         catch (Throwable error) { fatal(error); ContentLanguageTrace.failure("INSTALL_CACHE_NAMESPACE", error); HostRuntime.log("CONTENT_CACHE_NAMESPACE_UNAVAILABLE", error.getClass().getSimpleName()); }
+        if(editorialProfileReady)ContentLanguageRecommendationHooks.installVerified653(loader);
         try { installEditorialGroups(loader); }
         catch(ClassNotFoundException absent){ /* The independently audited 6.5.3 group boundary is optional on older hosts. */ }
         catch(Throwable error){fatal(error);ContentLanguageTrace.failure("INSTALL_EDITORIAL_REQUEST",error);}
@@ -268,6 +326,8 @@ final class ContentLanguageRequestHooks {
                     }
                     if(context.scope!=null && context.scope.editorial && !editorialWireReady(context.scope))
                         throw new IllegalStateException("Scoped editorial capability unavailable");
+                    if(context.scope!=null && context.scope.recommendation && !recommendationWireReady(context.scope))
+                        throw new IllegalStateException("Scoped recommendation capability unavailable");
                     if(context.scope!=null && context.scope.closed) {
                         traceRejected("CLIENT","SCOPE_CLOSED",context.scope);
                         q.setThrowable(new IllegalStateException("Cancelled content request")); return;
@@ -362,6 +422,10 @@ final class ContentLanguageRequestHooks {
                     String chosen = scope == null ? "" : scope.language;
                     if (chosen.isEmpty()) return;
                     String originalPath=new URI(full).getRawPath();
+                    if(scope.recommendation&&(!recommendationWireReady(scope)||!ContentLanguageRequestPolicy.recommendationPath(originalPath))){
+                        traceRejected("ASSEMBLER","RECOMMENDATION_CAPABILITY_OR_TARGET_CHANGED",scope);
+                        q.setThrowable(new IllegalStateException("Scoped recommendation request unavailable"));return;
+                    }
                     if(scope.editorial){
                         if(!editorialWireReady(scope) || !ContentLanguageRequestPolicy.editorialPath(originalPath)){
                             traceRejected("ASSEMBLER","EDITORIAL_CAPABILITY_OR_TARGET_CHANGED",scope);
@@ -378,7 +442,7 @@ final class ContentLanguageRequestHooks {
                         if (scope!=null) q.setThrowable(new IllegalStateException("Scoped request target rejected"));
                         return;
                     }
-                    if(!scope.storefront.isEmpty() && !scope.storefront.equals(storefrontFrom(full))) {
+                    if(!scope.recommendation && !scope.storefront.isEmpty() && !scope.storefront.equals(storefrontFrom(full))) {
                         traceRejected("ASSEMBLER","STOREFRONT_CHANGED",scope);
                         q.setThrowable(new IllegalStateException("Scoped request storefront changed"));return;
                     }
@@ -493,11 +557,15 @@ final class ContentLanguageRequestHooks {
                     boolean eligible=ContentLanguageRequestPolicy.namespaceTarget(object==null?null:object.getClass().getName(),
                         object==null?null:(String)id.invoke(object),object==null?null:(String)type.invoke(object),
                         commandHref,commandPath,commandUrl,original);
+                    boolean recommendation=ContentLanguageRequestPolicy.recommendationTarget(object==null?null:object.getClass().getName(),
+                        object==null?null:(String)id.invoke(object),object==null?null:(String)type.invoke(object),
+                        commandHref,commandPath,commandUrl,original);
+                    eligible|=recommendation;
                     selection=nonce==null?commandSelection(q.thisObject,eligible,eligible?explicitStorefront(commandPath,commandHref,commandUrl):"",
-                        eligible&&editorialTarget(commandPath,commandHref,commandUrl)):scope;
+                        eligible&&!recommendation&&editorialTarget(commandPath,commandHref,commandUrl),recommendation):scope;
                     if(scope==null)scope=selection;
                     if(scope==AUTO || scope.language.isEmpty()){ContentLanguageTrace.event("CONTENT_NAMESPACE_SKIPPED","reason","FROZEN_AUTO","eligible",Boolean.toString(eligible));return;}
-                    if(scope.closed || !eligible){traceRejected("NAMESPACE","COMMAND_CHANGED",scope);q.setThrowable(new IllegalStateException("Scoped content command changed"));return;}
+                    if(scope.closed || !eligible || scope.recommendation!=recommendation){traceRejected("NAMESPACE","COMMAND_CHANGED",scope);q.setThrowable(new IllegalStateException("Scoped content command changed"));return;}
                     String explicit=explicitStorefront(commandPath,commandHref,commandUrl);
                     if(!scope.sourceStorefront.isEmpty() && !explicit.isEmpty() && !scope.sourceStorefront.equals(explicit)) {
                         traceRejected("NAMESPACE","STOREFRONT_CHANGED",scope);
@@ -521,8 +589,20 @@ final class ContentLanguageRequestHooks {
     private static boolean editorialGroup(String kind,String id){
         // 6.5.3's L8.j uses the fixed "music" grouping for the modern New feed.
         if("EDITORIAL_GROUPING".equals(kind))return "browse".equals(id)||"music".equals(id)||"radio".equals(id);
+        if("FROM_PATH".equals(kind))return !editorialPathStorefront(id).isEmpty();
         return ("EDITORIAL_GROUPING_BY_ID".equals(kind)||"ROOM_ID".equals(kind)) && id!=null
             && id.length()<=256 && id.matches("[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*");
+    }
+    /** PathRoomViewModel and its paging source use FROM_PATH rather than ROOM_ID.
+     * Validate the literal target before freezing a scope; catalog, personal,
+     * playback and foreign-host paths never enter this editorial boundary. */
+    private static String editorialPathStorefront(String target){
+        if(target==null || target.isEmpty() || target.length()>8192)return "";
+        try{
+            if(hasMarker(target) || !ContentLanguageRequestPolicy.namespaceTarget(null,null,null,null,target,null,Collections.emptyMap())
+                    || !editorialTarget(target,null,null))return "";
+            return storefrontFrom(target);
+        }catch(Exception rejected){return "";}
     }
     /** Radio3/Browse group commands supply a separate map and bypass the ordinary repository cache-key getter. */
     private static void installEditorialGroups(ClassLoader loader)throws Exception{
@@ -546,7 +626,11 @@ final class ContentLanguageRequestHooks {
                         pruneSelections();IdentityReference probe=new IdentityReference(q.args[0],null);
                         captured=groupSelections.get(probe);
                         if(captured==null){
-                            captured=new GroupSelection(type,identity,selectScope(eligible&&ready,"",true));
+                            // A child room can carry an explicit display-storefront href.
+                            // Its frozen source must match that exact path, not the account's
+                            // storefront used by ID-only root grouping commands.
+                            String source=eligible&&"FROM_PATH".equals(type)?editorialPathStorefront(identity):"";
+                            captured=new GroupSelection(type,identity,selectScope(eligible&&ready,source,true));
                             groupSelections.put(new IdentityReference(q.args[0],commandsCollected),captured);
                         }
                     }

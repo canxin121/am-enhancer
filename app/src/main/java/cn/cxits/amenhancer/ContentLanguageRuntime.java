@@ -878,7 +878,7 @@ final class ContentLanguageRuntime {
                 &&expectedAccount.equals(account)&&selectedRegion.equals(editorialStorefront)&&selectedLanguage.equals(language)
                 &&capabilityEpoch==ContentLanguageRequestHooks.capabilityEpoch()&&networkAllowed(false);
             if(!current.getAsBoolean())return;
-            boolean published=source.warmEditorialCapabilities(selectedRegion,current);
+            boolean published=source.warmEditorialCapabilities(selectedRegion,selectedLanguage,current);
             ContentLanguageTrace.event("CONTENT_EDITORIAL_WARM","stage",published?"published":"deferred",
                 "selection",selectedRegion.isEmpty()?"account":selectedRegion,"epoch",Long.toString(epoch),
                 "duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-started));
