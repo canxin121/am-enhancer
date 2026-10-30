@@ -144,7 +144,12 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             // The owner may retain valid capabilities across an inventory-only
             // reset while the shared document memo is empty. Copy immutable
             // entries before dispatch; each read still checks its scope and TTL.
-            Map<String,Capability> capabilitySeed=new HashMap<>(capabilities);
+            Map<String,Capability> capabilitySeed=new HashMap<>();
+            // Unused entries from an older policy/preparation may remain on the
+            // owner. Do not let optional stale cache material revoke this new
+            // document at the strict result-merge check below.
+            for(Map.Entry<String,Capability> entry:capabilities.entrySet())
+                if(entry.getValue().scope.current())capabilitySeed.put(entry.getKey(),entry.getValue());
             try {future=executor.submit(()->{
                 ContentLanguageHostSource isolated=new ContentLanguageHostSource(loader,salt,null,monotonicNanos,shared,visibleReader);
                 isolated.capabilities.putAll(capabilitySeed);

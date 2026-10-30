@@ -161,9 +161,86 @@ public final class ContentLanguageConcurrentDocumentTests {
         check(failure.get()==null&&done.get()==limit+1,"all bounded foreground requests finish without a lost callback");
         check(active.get()==0,"every issued transport lease has a real completion");
     }
+    private static Object loadCapability(ContentLanguageHostSource source,String storefront)throws Exception {
+        Field client=ContentLanguageHostSource.class.getDeclaredField("api");client.setAccessible(true);
+        Method read=ContentLanguageHostSource.class.getDeclaredMethod("capability",Object.class,String.class,String.class,boolean.class,long.class);read.setAccessible(true);
+        try{return read.invoke(source,client.get(null),storefront,source.accountNamespace(),false,ContentLanguageRuntime.generation);}
+        catch(InvocationTargetException failure){Throwable cause=failure.getCause();if(cause instanceof Exception)throw (Exception)cause;throw (Error)cause;}
+    }
+    private static boolean capabilityCurrent(Object capability)throws Exception {
+        Field field=capability.getClass().getDeclaredField("scope");field.setAccessible(true);Object scope=field.get(capability);
+        Method current=scope.getClass().getDeclaredMethod("current");current.setAccessible(true);return (Boolean)current.invoke(scope);
+    }
+    private static void revokeDocumentScope(String dimension) {
+        if(dimension.equals("policy"))ContentLanguageRuntime.generation++;
+        else if(dimension.equals("preparation"))ContentLanguageRuntime.preparation++;
+        else if(dimension.equals("capability"))try{
+            Field epoch=ContentLanguageRequestHooks.class.getDeclaredField("epoch");epoch.setAccessible(true);epoch.setLong(null,epoch.getLong(null)+1);
+        }catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
+        else if(dimension.equals("current"))ContentLanguageRuntime.current=false;
+        else throw new AssertionError("Unknown synthetic revocation dimension");
+    }
+    private static void batchDocuments(String first,String second) {
+        for(String language:new String[]{"en-US","zh-Hans"}){
+            JSONArray rows=new JSONArray();
+            for(String id:new String[]{first,second})rows.put(new JSONObject().put("type","songs").put("id",id)
+                .put("attributes",new JSONObject().put("name","Song "+id).put("artistName","Artist").put("albumName","Album "+id)));
+            ContentLanguageInventoryFixtureTests.raw("/v1/catalog/us/songs?ids="+first+","+second+"&l="+language+"&include=artists,albums",new JSONObject().put("data",rows));
+        }
+    }
+    /** A leftover foreign capability was not read by this current document.
+     * It must not revoke an otherwise valid name or optional batch result. */
+    private static void staleCapabilitySeed(boolean batch)throws Exception {
+        for(String dimension:new String[]{"policy","preparation","capability"}){
+            ContentLanguageHostSource parent=fresh();documents();ContentLanguageHostSource reader=parent.forkVisibleReader(0);
+            ContentLanguageInventoryFixtureTests.capability("tw","zh-Hant","zh-Hant");
+            AtomicInteger foreignReads=new AtomicInteger(),batchReads=new AtomicInteger();
+            Server.onRaw=url->{if(url.contains("/v1/storefronts/tw"))foreignReads.incrementAndGet();if(url.contains("/songs?ids="))batchReads.incrementAndGet();};
+            try {
+                Object stale=loadCapability(reader,"tw");check(capabilityCurrent(stale),"foreign seed begins as a genuinely current official capability");
+                revokeDocumentScope(dimension);check(!capabilityCurrent(stale),"unused foreign capability is stale in "+dimension);
+                long policy=ContentLanguageRuntime.generation,preparation=ContentLanguageRuntime.preparation;
+                if(batch){
+                    String first="995101",second="995102";batchDocuments(first,second);
+                    List<Item> items=Arrays.asList(new Item("catalog:songs:"+first,first,"us",false,false,"Song "+first,"Artist","Album "+first),
+                        new Item("catalog:songs:"+second,second,"us",false,false,"Song "+second,"Artist","Album "+second));
+                    reader.prefetchVisibleObserved(items,"zh-Hans",()->true);
+                    check(batchReads.get()==2,"both current source and target batches complete despite unrelated stale "+dimension+" capability");
+                }else{
+                    Item item=new Item("catalog:albums:9901","9901","us",false,false,"Official album","Artist","","albums");
+                    Result result=reader.fetch(item,"zh-Hans",false);
+                    check(result.hasDisplay()&&result.title.equals("官方专辑"),"validated current name survives unrelated stale "+dimension+" capability");
+                }
+                check(ContentLanguageRuntime.generation==policy&&ContentLanguageRuntime.preparation==preparation,"live document scope did not change during the successful read");
+                check(foreignReads.get()==1,"unused stale storefront is neither requested nor needed by the current document");
+                check(!capabilityCurrent(stale),"success does not relabel stale capability authority");
+                Object refreshed=loadCapability(reader,"tw");
+                check(refreshed!=stale&&capabilityCurrent(refreshed),"later actual use refreshes the stale foreign capability under current authority");
+                check(foreignReads.get()==2,"actual stale storefront use performs exactly one new authorized read");
+            } finally {Server.onRaw=null;}
+        }
+    }
+    /** Filtering optional seed entries must never accept a genuinely revoked
+     * active read, its name result, or a result whose current guard was withdrawn. */
+    private static void activeDocumentRevocation()throws Exception {
+        for(String dimension:new String[]{"policy","preparation","capability","current"}){
+            ContentLanguageHostSource parent=fresh();documents();ContentLanguageHostSource reader=parent.forkVisibleReader(0);
+            AtomicBoolean changed=new AtomicBoolean();
+            Server.onTyped=key->{if(key.equals("albums/9901:zh-Hans")&&changed.compareAndSet(false,true))revokeDocumentScope(dimension);};
+            boolean cancelled=false;
+            try {
+                Item item=new Item("catalog:albums:9901","9901","us",false,false,"Official album","Artist","","albums");
+                reader.fetch(item,"zh-Hans",false);
+            }catch(CancellationException expected){cancelled=true;}
+            finally{Server.onTyped=null;ContentLanguageRuntime.current=true;}
+            check(changed.get(),"real target-name continuation triggered "+dimension+" revocation");
+            check(cancelled,"actual active "+dimension+" revocation still rejects the whole result");
+        }
+    }
     public static void main(String[] args)throws Exception {
         String mode=args.length==0?"names":args[0];
-        if(mode.equals("transport"))transports();else if(mode.equals("shared"))sharedMaterials();else if(mode.equals("ttl"))completedMaterialTtl();else pair(mode.equals("names"));
+        if(mode.equals("stale"))staleCapabilitySeed(false);else if(mode.equals("stale_batch"))staleCapabilitySeed(true);else if(mode.equals("revoke"))activeDocumentRevocation();
+        else if(mode.equals("transport"))transports();else if(mode.equals("shared"))sharedMaterials();else if(mode.equals("ttl"))completedMaterialTtl();else pair(mode.equals("names"));
         System.out.println("Concurrent document "+mode+": "+checks+" actual source/continuation assertions; synthetic responses, no device acceptance");
     }
 }
