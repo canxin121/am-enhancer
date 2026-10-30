@@ -252,7 +252,13 @@ final class ContentLanguageEditorialRecovery {
     }
     private static ErrorInfo errorInfo(Object state)throws Exception {
         if(state==null)return NO_STATE;if(state.getClass()!=contract.errorState)return OTHER_STATE;
-        Object value=contract.errors.get(state);if(!(value instanceof List))return new ErrorInfo("ERRORS_NOT_LIST",-1,0);
+        Object value=contract.errors.get(state);
+        // Audited c$a accepts a nullable List; its native error renderer also
+        // handles null. This is only a candidate: inspect still requires
+        // observing this same Error while the network is known offline, then
+        // matching owner/state/epoch and a validated network before one reload.
+        if(value==null)return new ErrorInfo(null,0,0);
+        if(!(value instanceof List))return new ErrorInfo("ERRORS_NOT_LIST",-1,0);
         List<?> errors=(List<?>)value;
         if(errors.isEmpty())return new ErrorInfo("ERRORS_EMPTY",0,0);
         int count=errors.size();if(count>MAX_ERRORS)return new ErrorInfo("ERRORS_OVERSIZE",count,0);
