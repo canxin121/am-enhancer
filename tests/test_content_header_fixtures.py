@@ -23,6 +23,7 @@ finally:
     sys.argv = prior
 fixtures, src, classes = shared['fixtures'], shared['src'], shared['classes']
 fixtures.update({
+'cn/cxits/amenhancer/ContentLanguageAlbumToolbarDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageAlbumToolbarDisplayHooks{static void installVerified653(ClassLoader loader){}static void refreshAttached(){}}''',
 'cn/cxits/amenhancer/ContentLanguageAlbumEditorialDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageAlbumEditorialDisplayHooks{static void installVerified653(ClassLoader loader){}static void refreshAttached(){}static String diagnostics(){return "contracts=0 bindings=0";}}''',
 'android/view/View.java':r'''package android.view;public class View{public boolean attached=true,shown=true;public boolean isAttachedToWindow(){return attached;}public boolean isShown(){return shown;}}''',
 'android/widget/TextView.java':r'''package android.widget;public class TextView extends android.view.View{private CharSequence text="";public int writes;public Runnable afterWrite;public CharSequence getText(){return text;}public void setText(CharSequence value){text=value==null?"":value;writes++;if(afterWrite!=null)afterWrite.run();}}''',

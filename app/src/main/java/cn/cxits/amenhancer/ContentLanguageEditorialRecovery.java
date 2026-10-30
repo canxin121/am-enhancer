@@ -28,6 +28,10 @@ import de.robv.android.xposed.XposedBridge;
 final class ContentLanguageEditorialRecovery {
     private static final String RADIO="com.apple.android.music.radio3.";
     private static final int MAX_OWNERS=4,MAX_ERRORS=32;
+    private static final int MAX_BOUND_DECISIONS=32,MAX_CAPTURE_DECISIONS=16;
+    private static final Object captureDiagnosticLock=new Object();
+    private static String lastCaptureDecision;
+    private static int captureDecisions;
     private static final AtomicBoolean attempted=new AtomicBoolean(),prepared=new AtomicBoolean(),posted=new AtomicBoolean();
     private static final Object networkLock=new Object();
     // View/owner state is main-thread-only. The network callback touches only networkLock.
@@ -168,6 +172,8 @@ final class ContentLanguageEditorialRecovery {
         Object pending,attemptedError;
         long pendingEpoch=-1,attemptedEpoch=-1;
         boolean stopped,disposed;
+        String lastDecision;
+        int decisionCount,lastErrorCount,lastDiagnosticMask;
         Bound(Object owner,Object model,Object flow,View view){this.owner=new WeakReference<>(owner);this.model=new WeakReference<>(model);this.flow=new WeakReference<>(flow);this.view=new WeakReference<>(view);}
         void listen(){View root=view.get();if(root!=null){root.addOnAttachStateChangeListener(this);watch();}}
         void watch(){View root=view.get();if(disposed||stopped||root==null||!root.isAttachedToWindow())return;ViewTreeObserver next=root.getViewTreeObserver();if(next==observer)return;unwatch();if(next.isAlive()){observer=next;next.addOnPreDrawListener(this);}}
@@ -175,73 +181,167 @@ final class ContentLanguageEditorialRecovery {
         void clearPending(){pending=null;pendingEpoch=-1;}
         void dispose(){disposed=true;clearPending();attemptedError=null;unwatch();View root=view.get();if(root!=null)root.removeOnAttachStateChangeListener(this);}
         @Override public void onViewAttachedToWindow(View root){watch();inspect(this);}
-        @Override public void onViewDetachedFromWindow(View root){clearPending();unwatch();}
+        @Override public void onViewDetachedFromWindow(View root){clearPending();unwatch();decision(this,"VIEW_DETACHED",null,-1);}
         @Override public boolean onPreDraw(){inspect(this);return true;}
     }
     private static Bound find(Object owner){for(Bound item:owners)if(item.owner.get()==owner)return item;return null;}
     private static void prune(){for(int i=owners.size()-1;i>=0;i--){Bound item=owners.get(i);if(item.owner.get()==null||item.view.get()==null||item.model.get()==null||item.flow.get()==null){owners.remove(i);item.dispose();}}}
     private static void capture(Object owner,boolean starting){
-        if(!ready||!main()||owner==null||owner.getClass()!=contract.fragment)return;
+        if(!ready||owner==null||owner.getClass()!=contract.fragment)return;
+        if(!main()){captureDecision(starting,"OFF_MAIN");return;}
         try {
             prune();Object model=contract.model.invoke(owner);Object flow=model==null?null:contract.state.invoke(model);View view=(View)contract.getView.invoke(owner);
-            if(model==null||model.getClass()!=contract.viewModel||flow==null||!contract.flow.isInstance(flow)||view==null)return;
+            if(model==null){captureDecision(starting,"MODEL_NULL");return;}
+            if(model.getClass()!=contract.viewModel){captureDecision(starting,"MODEL_CLASS");return;}
+            if(flow==null){captureDecision(starting,"FLOW_NULL");return;}
+            if(!contract.flow.isInstance(flow)){captureDecision(starting,"FLOW_CLASS");return;}
+            if(view==null){captureDecision(starting,"VIEW_NULL");return;}
             Bound old=find(owner);
             if(old!=null&&old.model.get()==model&&old.flow.get()==flow&&old.view.get()==view){if(starting)old.stopped=false;old.watch();inspect(old);return;}
             if(old!=null){owners.remove(old);old.dispose();}
             if(owners.size()>=MAX_OWNERS)owners.remove(0).dispose();
-            Bound bound=new Bound(owner,model,flow,view);owners.add(bound);bound.listen();inspect(bound);
+            Bound bound=new Bound(owner,model,flow,view);owners.add(bound);
+            decision(bound,starting?"BOUND_CAPTURED_START":"BOUND_CAPTURED_RENDER",null,-1);
+            bound.listen();inspect(bound);
         }catch(Throwable failure){fail("capture",failure);}
     }
     private static void stop(Object owner,boolean destroyed){
         if(!ready||!main()||owner==null||owner.getClass()!=contract.fragment)return;
         Bound bound=find(owner);if(bound==null)return;
         bound.stopped=true;bound.clearPending();bound.unwatch();
+        decision(bound,destroyed?"OWNER_DESTROYED":"OWNER_STOPPED",null,-1);
         if(destroyed){owners.remove(bound);bound.dispose();}
     }
     private static void inspectAll(){if(!ready||!main())return;prune();for(Bound bound:new ArrayList<>(owners))inspect(bound);}
     private static boolean enabled(){return ready&&ContentLanguageRuntime.isAuditedHost()&&selection!=null&&selection.getAsBoolean();}
-    private static boolean current(Bound bound,Object owner,Object model,Object flow,View view)throws Exception {
-        return !bound.disposed&&!bound.stopped&&owner!=null&&model!=null&&flow!=null&&view!=null
-            &&find(owner)==bound&&contract.getView.invoke(owner)==view&&contract.model.invoke(owner)==model
-            &&contract.state.invoke(model)==flow&&Boolean.TRUE.equals(contract.isAdded.invoke(owner))
-            &&Boolean.TRUE.equals(contract.isResumed.invoke(owner))&&Boolean.TRUE.equals(contract.isVisible.invoke(owner))
-            &&view.isAttachedToWindow()&&view.isShown()&&view.getWindowVisibility()==View.VISIBLE&&view.getGlobalVisibleRect(new Rect());
+    // Return the first failing gate in the original short-circuit order.
+    private static String currentGate(Bound bound,Object owner,Object model,Object flow,View view)throws Exception {
+        if(bound.disposed)return "OWNER_DISPOSED";
+        if(bound.stopped)return "OWNER_STOPPED";
+        if(owner==null)return "OWNER_COLLECTED";
+        if(model==null)return "MODEL_COLLECTED";
+        if(flow==null)return "FLOW_COLLECTED";
+        if(view==null)return "VIEW_COLLECTED";
+        if(find(owner)!=bound)return "OWNER_REPLACED";
+        if(contract.getView.invoke(owner)!=view)return "VIEW_REPLACED";
+        if(contract.model.invoke(owner)!=model)return "MODEL_REPLACED";
+        if(contract.state.invoke(model)!=flow)return "FLOW_REPLACED";
+        if(!Boolean.TRUE.equals(contract.isAdded.invoke(owner)))return "OWNER_NOT_ADDED";
+        if(!Boolean.TRUE.equals(contract.isResumed.invoke(owner)))return "OWNER_NOT_RESUMED";
+        if(!Boolean.TRUE.equals(contract.isVisible.invoke(owner)))return "OWNER_NOT_VISIBLE";
+        if(!view.isAttachedToWindow())return "VIEW_NOT_ATTACHED";
+        if(!view.isShown())return "VIEW_NOT_SHOWN";
+        if(view.getWindowVisibility()!=View.VISIBLE)return "WINDOW_NOT_VISIBLE";
+        if(!view.getGlobalVisibleRect(new Rect()))return "VIEW_OFFSCREEN";
+        return null;
     }
-    private static boolean retryable(Object state)throws Exception {
-        if(state==null||state.getClass()!=contract.errorState)return false;
-        Object value=contract.errors.get(state);if(!(value instanceof List))return false;
-        List<?> errors=(List<?>)value;if(errors.isEmpty()||errors.size()>MAX_ERRORS)return false;
+    private static boolean current(Bound bound,Object owner,Object model,Object flow,View view)throws Exception {
+        return currentGate(bound,owner,model,flow,view)==null;
+    }
+    private static final class ErrorInfo {
+        final String gate;final int count,statusMask;
+        ErrorInfo(String gate,int count,int statusMask){this.gate=gate;this.count=count;this.statusMask=statusMask;}
+    }
+    private static final ErrorInfo NO_STATE=new ErrorInfo("STATE_NULL",-1,0),OTHER_STATE=new ErrorInfo("STATE_OTHER",-1,0);
+    // Status categories only: null=1, zero=2, 408=4, 5xx=8, negative=16,
+    // 401/403=32, other 4xx=64, other positive=128. No Error text/code is read.
+    private static int statusMask(Integer status){
+        if(status==null)return 1;if(status==0)return 2;if(status==408)return 4;
+        if(status>=500&&status<600)return 8;if(status<0)return 16;
+        if(status==401||status==403)return 32;if(status>=400&&status<500)return 64;return 128;
+    }
+    private static ErrorInfo errorInfo(Object state)throws Exception {
+        if(state==null)return NO_STATE;if(state.getClass()!=contract.errorState)return OTHER_STATE;
+        Object value=contract.errors.get(state);if(!(value instanceof List))return new ErrorInfo("ERRORS_NOT_LIST",-1,0);
+        List<?> errors=(List<?>)value;
+        if(errors.isEmpty())return new ErrorInfo("ERRORS_EMPTY",0,0);
+        int count=errors.size();if(count>MAX_ERRORS)return new ErrorInfo("ERRORS_OVERSIZE",count,0);
+        int mask=0;
         for(Object error:errors){
-            if(error==null||!contract.error.isInstance(error))return false;
-            Integer status=(Integer)contract.status.invoke(error);
-            if(status!=null&&status!=0&&status!=408&&(status<500||status>=600))return false;
+            if(error==null||!contract.error.isInstance(error))return new ErrorInfo("ERROR_CLASS",count,mask);
+            Integer status=(Integer)contract.status.invoke(error);mask|=statusMask(status);
+            if(status!=null&&status!=0&&status!=408&&(status<500||status>=600))return new ErrorInfo("STATUS_REJECTED",count,mask);
         }
-        return true;
+        return new ErrorInfo(null,count,mask);
+    }
+    private static boolean retryable(Object state)throws Exception{return errorInfo(state).gate==null;}
+    private static String enabledGate(){
+        if(!ready)return "NOT_READY";
+        if(!ContentLanguageRuntime.isAuditedHost())return "AUDIT_DISABLED";
+        if(selection==null)return "SELECTION_MISSING";
+        if(!selection.getAsBoolean())return "SELECTION_DISABLED";
+        return null;
+    }
+    private static void captureDecision(boolean starting,String gate){
+        String reason=(starting?"CAPTURE_START_":"CAPTURE_RENDER_")+gate;int sequence;
+        synchronized(captureDiagnosticLock){
+            if(reason.equals(lastCaptureDecision)||captureDecisions>=MAX_CAPTURE_DECISIONS)return;
+            lastCaptureDecision=reason;sequence=++captureDecisions;
+        }
+        diagnosticEvent(sequence==MAX_CAPTURE_DECISIONS?"capture_decision_limit":"capture_decision",reason,sequence,0);
+    }
+    private static void decision(Bound bound,String reason,ErrorInfo info,long epoch){
+        if(bound.decisionCount>=MAX_BOUND_DECISIONS)return;
+        decision(bound,reason,info,epoch,networkState());
+    }
+    private static void decision(Bound bound,String reason,ErrorInfo info,long epoch,NetworkState network){
+        if(bound.decisionCount>=MAX_BOUND_DECISIONS)return;
+        int count=info==null?0:Math.max(0,Math.min(MAX_ERRORS+1,info.count));
+        // Existing numeric allowlisted keys only. Low 8 bits are the status categories above;
+        // bit 8 = network known, 9 = online, 10 = pending, 11 = pending epoch matches.
+        int mask=(info==null?0:info.statusMask)|(network.known?256:0)|(network.online?512:0)
+            |(bound.pending!=null?1024:0)|(bound.pending!=null&&bound.pendingEpoch==epoch?2048:0);
+        if(reason.equals(bound.lastDecision)&&count==bound.lastErrorCount&&mask==bound.lastDiagnosticMask)return;
+        bound.lastDecision=reason;bound.lastErrorCount=count;bound.lastDiagnosticMask=mask;
+        int sequence=++bound.decisionCount;
+        diagnosticEvent(sequence==MAX_BOUND_DECISIONS?"decision_limit":"decision",reason,count,mask);
+    }
+    private static void diagnosticEvent(String stage,String reason,int count,int mask){
+        try {
+            ContentLanguageTrace.event("CONTENT_EDITORIAL_RECOVERY","stage",stage,"reason",reason,"profile","radio_653",
+                "count",Integer.toString(count),"changed_mask",Integer.toString(mask),"visual_verified","false");
+        }catch(Throwable failure){
+            // An optional diagnostic must never disable capture or prevent a qualified retry.
+            if(failure instanceof VirtualMachineError||failure instanceof ThreadDeath)throw (Error)failure;
+        }
     }
     private static void inspect(Bound bound){
         if(!ready||!main())return;
         try {
             Object owner=bound.owner.get(),model=bound.model.get(),flow=bound.flow.get();View view=bound.view.get();
-            if(!enabled()||!current(bound,owner,model,flow,view)){bound.clearPending();return;}
+            String gate=enabledGate();
+            if(gate!=null){bound.clearPending();decision(bound,gate,null,-1);return;}
+            gate=currentGate(bound,owner,model,flow,view);
+            if(gate!=null){bound.clearPending();decision(bound,gate,null,-1);return;}
             long epoch=ContentLanguageRuntime.sourceGeneration();
-            Object state=contract.getValue.invoke(flow);
-            if(!retryable(state)){bound.clearPending();return;}
-            if(bound.pending!=null&&(bound.pending!=state||bound.pendingEpoch!=epoch))bound.clearPending();
-            NetworkState network=networkState();if(!network.known)return;
+            Object state=contract.getValue.invoke(flow);ErrorInfo info=errorInfo(state);
+            if(info.gate!=null){bound.clearPending();decision(bound,info.gate,info,epoch);return;}
+            if(bound.pending!=null&&(bound.pending!=state||bound.pendingEpoch!=epoch)){
+                String reason=bound.pending!=state?"PENDING_STATE_CHANGED":"PENDING_EPOCH_CHANGED";
+                bound.clearPending();decision(bound,reason,info,epoch);
+            }
+            NetworkState network=networkState();
+            if(!network.known){decision(bound,"NETWORK_UNKNOWN",info,epoch,network);return;}
             if(!network.online){
                 if(bound.pending==null&&(bound.attemptedError!=state||bound.attemptedEpoch!=epoch)){
                     bound.pending=state;bound.pendingEpoch=epoch;trace("waiting_network","CURRENT_RADIO_ERROR");
                 }
+                decision(bound,bound.pending!=null?"WAITING_NETWORK":"OFFLINE_ALREADY_ATTEMPTED",info,epoch,network);
                 return;
             }
-            if(bound.pending!=state||bound.pendingEpoch!=epoch||bound.attemptedError==state&&bound.attemptedEpoch==epoch)return;
+            if(bound.pending!=state||bound.pendingEpoch!=epoch||bound.attemptedError==state&&bound.attemptedEpoch==epoch){
+                decision(bound,bound.attemptedError==state&&bound.attemptedEpoch==epoch?"ONLINE_ALREADY_ATTEMPTED":"ONLINE_NO_PENDING",info,epoch,network);return;
+            }
             // Recheck immediately before invoking the host. No UI/source work is done under networkLock.
             if(!enabled()||epoch!=ContentLanguageRuntime.sourceGeneration()||!current(bound,owner,model,flow,view)
-                    ||contract.getValue.invoke(flow)!=state||!retryable(state)||epoch!=ContentLanguageRuntime.sourceGeneration()||!networkState().online){bound.clearPending();return;}
+                    ||contract.getValue.invoke(flow)!=state||!retryable(state)||epoch!=ContentLanguageRuntime.sourceGeneration()||!networkState().online){
+                bound.clearPending();decision(bound,"FINAL_RECHECK_REJECTED",info,epoch);return;
+            }
             bound.attemptedError=state;bound.attemptedEpoch=epoch;bound.clearPending();
             contract.reload.invoke(owner);
             trace("reload_requested","VALIDATED_NETWORK_RETURNED");
-        }catch(Throwable failure){bound.clearPending();fail("refresh",failure);}
+            decision(bound,"RELOAD_REQUESTED",info,epoch,network);
+        }catch(Throwable failure){bound.clearPending();decision(bound,"INSPECTION_EXCEPTION",null,-1);fail("refresh",failure);}
     }
     private static boolean main(){return Looper.getMainLooper()!=null&&Looper.myLooper()==Looper.getMainLooper();}
     private static Class<?> type(ClassLoader loader,String name)throws Exception{return Class.forName(name,false,loader);}

@@ -43,6 +43,10 @@ public class ProbeTextFixture {
   check(ProbeText.excluded("com.apple.android.music:id/mini_player"),"Mini player excluded");
   check(ProbeText.excluded("com.apple.android.music:id/player_sheet"),"Current player excluded");
   check(!ProbeText.excluded("com.apple.android.music:id/search_results_recyclerview"),"Main results allowed");
+  check(ProbeText.canTraverse("com.apple.android.music:id/player_sheet",true),"Discovery reaches explicit queue list below player ancestor without reading text");
+  check(!ProbeText.canTraverse("com.apple.android.music:id/player_sheet",false),"Player fields remain excluded during text collection");
+  check(!ProbeText.canTraverse("com.apple.android.music:id/mini_player",false),"Nested mini-player fields remain excluded");
+  check(ProbeText.canTraverse("com.apple.android.music:id/queue_main_content",false),"Explicit queue contents can be measured");
   check(ProbeText.safeId("com.apple.android.music:id/recently_added_12345678").equals("com.apple.android.music:id/recently_added"),"Dynamic private ids normalized");
   check(ProbeText.safeId("com.apple.android.music:id/item_12345678").equals("redacted_resource"),"Long resource-number suffix excluded");
   System.out.println("UI_OBSERVER_PRIVACY_CHECKS="+n);

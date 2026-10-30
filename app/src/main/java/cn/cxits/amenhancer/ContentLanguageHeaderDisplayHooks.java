@@ -208,6 +208,7 @@ final class ContentLanguageHeaderDisplayHooks {
             ContentLanguageTrace.event("CONTENT_HEADER_CONTRACT","stage","installed","profile","apple_653","count",Integer.toString(installed),"visual_verified","false");
         }catch(Throwable failure){fail("contract",failure);}
         ContentLanguageAlbumEditorialDisplayHooks.installVerified653(loader);
+        ContentLanguageAlbumToolbarDisplayHooks.installVerified653(loader);
     }
     private static void bindHook(Method method,List<Contract> contracts,int index){
         XposedBridge.hookMethod(method,new XC_MethodHook(){
@@ -417,6 +418,7 @@ final class ContentLanguageHeaderDisplayHooks {
     }
     static void refreshAttached(){
         ContentLanguageAlbumEditorialDisplayHooks.refreshAttached();
+        ContentLanguageAlbumToolbarDisplayHooks.refreshAttached();
         if(!usable())return;
         synchronized(bindings){for(BoundHeader item:new ArrayList<>(bindings))apply(item,true);}
     }

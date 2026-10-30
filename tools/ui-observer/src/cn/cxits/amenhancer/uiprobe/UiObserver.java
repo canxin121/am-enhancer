@@ -148,7 +148,7 @@ public final class UiObserver extends Instrumentation {
     }
 
     private void discover(AccessibilityNodeInfo node,Rect screen,Frame frame,int depth) throws Exception {
-        if(finished.get() || !visit(node,frame,depth)) return;
+        if(finished.get() || !visit(node,frame,depth,true)) return;
         String id=node.getViewIdResourceName();
         int list=listIds.indexOf(id);
         if(list>=0) {
@@ -186,7 +186,7 @@ public final class UiObserver extends Instrumentation {
     }
 
     private void fields(AccessibilityNodeInfo node,Rect screen,Frame frame,Row row,int depth) throws Exception {
-        if(finished.get() || !visit(node,frame,depth)) {row.partial|=frame.partial;return;}
+        if(finished.get() || !visit(node,frame,depth,false)) {row.partial|=frame.partial;return;}
         if(isProgress(node)) row.progress++;
         String id=node.getViewIdResourceName();
         if(fieldIds.contains(id)) {
@@ -209,9 +209,9 @@ public final class UiObserver extends Instrumentation {
         }
     }
 
-    private boolean visit(AccessibilityNodeInfo node,Frame frame,int depth) {
+    private boolean visit(AccessibilityNodeInfo node,Frame frame,int depth,boolean discovering) {
         if(depth>MAX_DEPTH || ++frame.visited>MAX_NODES) {frame.partial=true;return false;}
-        return node.isVisibleToUser() && !ProbeText.excluded(node.getViewIdResourceName())
+        return node.isVisibleToUser() && ProbeText.canTraverse(node.getViewIdResourceName(),discovering)
             && HOST.contentEquals(node.getPackageName()==null?"":node.getPackageName());
     }
     private static boolean isProgress(AccessibilityNodeInfo node) {

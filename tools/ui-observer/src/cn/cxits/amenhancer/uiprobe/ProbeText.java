@@ -49,6 +49,11 @@ final class ProbeText {
         return name.contains("player") || name.contains("now_playing") || name.contains("nowplaying")
             || name.contains("current_song") || name.contains("current_track");
     }
+    // Discovery reads no text: a named queue/history list may sit below a player
+    // sheet. Within an explicitly allowed list, player subtrees stay excluded.
+    static boolean canTraverse(String id, boolean discovering) {
+        return discovering || !excluded(id);
+    }
     static String safeId(String id) {
         if(id==null || id.isEmpty()) return "";
         if(!validId(id)) return "redacted_resource";
