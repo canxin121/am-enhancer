@@ -40,6 +40,6 @@ USB独占开关保存“连接DAC时自动接管”的偏好，没插DAC也可�
 
 纯Java仲裁覆盖300次连续轨道切换、单物理owner、满预读队列、取消打开、暂时忙、重采样尾部与枚举抖动。Android测试执行生产SinkEngine/仲裁/原生PCM，连续41条不同16/24位轨道验证源字节和完成时钟、同设备40次重配、真实provider冲突与重绑授权。自动策略、保存参数、生产sinc输出时长/音高/幅度、原系统AudioTrack路由、UI开关/顶部按钮/HUD/真实日志ZIP导出也验证。
 
-USB端点与设备枚举为夹具。真实Android服务和播放记录可以验证，但不等于用户实体DAC、蓝牙、厂商ROM、LSPosed注入已完成端到端验收。延长后台测试的实际时长和最终APK哈希以机器验证文件为准。版本继续固定0.1.0/4008，原签名覆盖安装；更新模块后一次性重新加载Hook，日常插拔无需重启。
+USB端点与设备枚举为夹具。真实Android服务和播放记录可以验证，但不等于用户实体DAC、蓝牙、厂商ROM、LSPosed注入已完成端到端验收。延长后台测试的实际时长和最终APK哈希以机器验证文件为准。版本继续固定0.1.0/4008；开发签名不再强制使用历史原证书，但覆盖安装必须遵守 Android 的同签名规则，换证书不得未经批准卸载或清除模块数据。更新模块后一次性重新加载Hook，日常插拔无需重启。
 
 参考：Android USB Host权限/插拔模型 https://developer.android.com/develop/connectivity/usb/host ，AudioRouting本应用preferred device及实际路由区别 https://developer.android.com/reference/android/media/AudioRouting 。

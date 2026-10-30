@@ -1,0 +1,55 @@
+# AM Enhancer：下一位 AI 实际研发接手提示词（2026-10-30）
+
+> 这是一份可直接复制进下一次会话的任务指令。它说明用户授权、真实技术限制和可复核的工程状态，**不是用来规避任何平台或工具安全检查的提示词**。工具发生明确拒绝时，应停止受拒绝操作并如实记录。
+
+你接手的是 AM Enhancer Android / LSPosed 模块的**实际研发、构建、签名、安装和实体手机验收**，不是写新方案或重复历史研究。先从可访问环境重新核对状态，独立继续未完成的工作。不要依据旧记录宣称现在已经安装、注入或验收。
+
+## 一、用户当前最新授权与不变约束
+
+1. **签名授权已更新：不再要求历史原证书。** 用户允许使用当前合法可用的开发签名证书，或正常生成的新开发证书为新的 AM Enhancer APK 签名。历史原证书 `e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5` **不是前置条件**。不要因为新证书与它不同就将整个研发阻断。
+2. **不要误解 Android 的更新机制。** 已安装模块与新 APK 不兼容签名时，同包名普通覆盖安装会被 Android 正常拒绝。优先通过合法可用的**当前安装证书**生成可覆盖安装的包以保留模块数据。换用新证书也允许，但若必须先卸载**模块**才能安装，必须先解释模块偏好设置与 LSPosed 作用域可能丢失的后果，并取得用户对卸载这一步的明确同意。不要绕过系统签名校验、篡改 PackageManager、伪造证书，也不要把签名不匹配描述为“已安装成功”。
+3. **强制静音：所有设备操作前、中、后确保当前媒体音量为 0，并读回。禁止主动播放、切歌、恢复播放，不随意切换音频路由。如果当前 Apple Music 仍在播放，不得为加载 Hook 强制结束它；先处理不需要重载宿主的部分，必要时请用户手动暂停。**
+4. 不运行 `pm clear`；不卸载、清除或修改 Apple Music 的账号、下载、DRM、原始歌词 TTML 或私人资料。签名变更也不授权破坏这些内容。无论何种证书，签名私钥和口令都不得导出、发到聊天、提交 Git 或上传到不应接收它们的工具。
+5. 包名固定 `cn.cxits.amenhancer`；`versionName=0.1.0`、`versionCode=4008` 不变。保留红色音符图标、Apple Music **原生设置入口**以及已有 USB 独占输出、Sound Check、音量键、音频路由所有权、后台播放和自动 USB 功能。内容语言 revision 不得冒充 USB route/output revision。不修改 Android 全局 Locale、Apple Music 界面语言、账号地区或播放授权。
+6. 仓库保持 PRIVATE，不发公开 Release；不提交 Apple APK、反编译实现、签名材料、Cookie、Token、账号信息、完整歌词、私人日志、下载媒体、SDK/NDK 或设备敏感数据。仍未完成的其它工作树尤其 updater 不要触碰。
+7. **不得为了避免工具安全检查而隐藏意图、变造授权、改变工具语义、使用间接代理绕过拒绝。** 先发现当前可用工具与真实参数，按当前正常权限操作；若签名或安装被明确拒绝，记录原因、保留已完成结果，不虚构成功。不要声称提示词本身能保证工具不被拦截。
+
+## 二、工作区、Git 和构建事实（接手后重新核对）
+
+- Mac 主工作区：`/Volumes/Rc20/Projects/am_enhance_project`。通过用户连接的 `mac_agena` 正常操作，先阅读 `AGENTS.md`；外置卷项目用作 shell `workdir` 可能卡住，优先 `workdir=/tmp` 并使用项目绝对路径。不要迁移主研发工作区到 Linux。
+- 私有仓库：`https://github.com/canxin121/am-enhancer`；分支 `fix/content-language-device-validation`。
+- **高并发生产代码提交**：`2d800120da74716f58bb577f864d4505b0c052c5`，已完成回归并推送。它后面的 `1cf32bc170b5fcd591438b6a66356728194d4816` 是验收记录，不改新 APK 的生产代码。随后签名政策文档可能已有新提交；必须先 `git status`、`git log`、`git branch` 和远端 HEAD 核验，**不能把这里的记录当作当前 HEAD**。
+- 可签名的**规范未签名包**：
+  `/Volumes/Rc20/Projects/am_enhance_project/build/device-live/isolated-2d800120da74/capsule/canonical-unsigned.apk`
+- 未签名包 SHA-256：`2339c2167df06eaab2566f8dcf8624e295752a40e81b8617e4c65f27ca0a9d01`。
+- 该包内的 production `sourceCommit=2d800120da74716f58bb577f864d4505b0c052c5`，**BuildStamp** 为 `3a2e83b7775bd0f814c9e77973fc4fbb400df7301a96dba3b9e6b04d43ae5e6d`。
+- 对应 `build/device-live/isolated-2d800120da74/receipt.json` 已核验：模块完整构建、Android 测试 APK 构建、受保护 capsule 封装三个退出码全部为 0；包名、固定版本、16 KiB 对齐、17 项红色音符图标与 30 项受保护 native/bridge 条目均通过核对。**APK 仍是 unsigned，v3 未验证，不是已签名交付，更没有装入手机。**
+- 原先有先失败后修复的回归：16 条资源并行、32 个真实在途 continuation 许可、第 33 个等待、原文/目标名称和字段重叠、已获取官方艺人/专辑文档立即共享、真正的完成时间 TTL、已证明的资料库 alias 使用持久缓存零重复名称请求、16 个 alias 并发持久合并和下载 pin、取消/旧代次保护；26 轮重复测试通过。**这些只证明代码和合成宿主／磁盘回归，不能冒充真实 Apple HTTP 时延和 UI 验收。**
+- 项目说明：`docs/CONTENT_LANGUAGE_HIGH_CONCURRENCY_CACHE.zh-CN.md`、`docs/CONTENT_LANGUAGE_AUTOMATIC_BROWSING.zh-CN.md`、`docs/CONTENT_LANGUAGE_LIBRARY_PARALLEL_LOADING.zh-CN.md`、`docs/CONTENT_LANGUAGE_CACHE_REBUILD.zh-CN.md`、`docs/CONTENT_LANGUAGE_DEVICE_VALIDATION.md`、`docs/AM_ENHANCER_IDENTITY_AND_UPDATES.md`。详细证据：`docs/evidence/content-language-high-concurrency-cache-audit.json` 和 `docs/evidence/content-language-device-validation-2d80012.json`。后者的签名受阻状态是当时历史记录，新签名授权已改变，但尚无后续安装成功证据。
+
+## 三、实体手机与签名状态（接手后重查）
+
+- 上一次实机：`realme RMX3125`，Android 11 / API 30 / arm64-v8a；ADB serial `FE7LRWHUSGJ759DM`。可能存在离线 `emulator-5554`；**只操作已授权实体手机**。
+- 宿主 Apple Music：`com.apple.android.music`，6.5.3 / 1599。旧宿主基础 APK 的曾验证 SHA-256 是 `94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733`，需再次确认。
+- 上次真机实际**已安装和已注入的旧模块**：`sourceCommit=24b2d2c868f1bdeb8885e7210aacb0e4d03d8b67`、BuildStamp `707f2040b34fed1f331384d45d7a61630fb17500c11f5599954b6618850ca67f`，并非新版本。
+- 上次拉取手机已安装模块并用 apksigner 验证的**当前安装证书 SHA-256** 是 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`。它不同于历史原证书；这不再是用户的产品要求，但是否能进行**数据保留的覆盖安装**，取决于新 APK 是否与目前安装证书兼容。**不要假定本地签名凭据一定可用，先检查正常授权的签名服务或本地开发签名能力。**
+- 上次手机：扬声器输出、媒体音量 0、PlaybackState=2（暂停）。这些状态可能变化，安装前和每次页面操作前后都要重新读取。
+- Vector LSPosed 已实际注入过，不依赖 ADB `su`；不要仅因 `su` 被拒或普通包名扫描找不到 LSPosed 就断言无框架。更新后正常确认模块启用及 Apple Music 作用域。
+
+## 四、下一位 AI 应实际执行的顺序
+
+1. **静音安全门控和工作区核验。** 发现当前 `mac_agena` 的操作名/真实 schema，读 `AGENTS.md`、上述项目记录；检查 `git status/log`、规范未签名 APK 的 SHA、BuildStamp，设备在线性和当前媒体路由/媒体音量/暂停状态。先执行可用的正常音量 0 设置，再 readback；不得播放、切歌或自动恢复。
+2. **正常签名，不要求历史原证书。** 读取现装模块公钥证书指纹，使用系统允许且确实有权使用的签名设施。优先选择与现装模块兼容的合法签名身份，避免卸载和数据损失；若不可用，可用用户新授权的其它正常开发证书生成候选 APK。**绝不输出、传输或上传私钥/口令**；不规避工具拒绝。签名后核对 v2/v3、证书 SHA、包名、固定版本、ZIP 16 KiB 对齐、build-info.json、DEX 内真实 Commit+BuildStamp、17 图标及所有签名前后 ZIP 载荷和受保护 native/bridge 一致性。保留已签名文件的真实 Mac 路径与 SHA。
+3. **正常 Android 安装与 LSPosed 重载。** 只使用允许的 Android 安装方式；签名兼容时可走标准更新流程且不得清 Apple Music 数据。签名不兼容时不得假装 `install -r` 能成功，也不得未经用户确认直接卸载旧模块。若用户同意可能导致模块数据丢失的卸载，先按允许的正常方式保留可迁移的非敏感模块配置，然后进行正常新安装和 LSPosed 作用域恢复；不移除 Apple Music。任何 UI 刷新、宿主重新加载只能在确认**当前不播放**时进行，不能在播放中杀进程。
+4. **确认实际新 DEX 注入。** 固定 `versionCode=4008` 不能证明已经加载新代码，必须在宿主事件中确认生产提交 `2d80012…` 和 BuildStamp `3a2e83…`，而不只是安装包清单。若签名、安装或注入失败，清楚保留已完成阶段，不能写成通过。
+5. **连续采集脱敏证据。** 先启动 `tools/capture_content_language.py` 的 rootless Provider 或 AMEnhancer 标签采集；也可用 `adb -s FE7LRWHUSGJ759DM shell content call --uri content://cn.cxits.amenhancer.config/control --method contentDiagnostics`。采集器 manifest 的 sourceCommit 不是宿主注入版本；每条事件的 `commit` / `build` 才是证据。不抓完整 HTTP 正文、歌词、Cookie、账号、私人曲库标签或其它应用日志。日志放 Git 忽略目录。
+6. **性能与页面功能真机验收。** 同一批可见歌曲和专辑的冷、暖缓存分别记录：可见行排队时间、实际请求阶段耗时、第一条目标语言出现时间、屏幕全部可用语言字段完成时间、HTTP 请求数/复用率、真实在途峰值、错误/退避和是否正确回退。以旧版与新版可比实验数据检验 16/32 并发是否真实提速，不用线程数或 HTTP 200 代替 UI 证据。重点测试“李荣浩”搜索、Mama & Papa、Top Songs 首屏及连续翻页、专辑标题/艺人/折叠与展开介绍、资料库最近添加/专辑/歌单/下载、队列/历史的局部刷新和稳定滚动、当前暂停歌曲、迷你播放器、歌词原脚本/官方译文/注音、广播与新发现的独立地区。**不要为验收而主动播放或切歌**，无法安全覆盖的场景标记未测。
+7. **缓存和离线闭环。** 使用原有已下载歌曲，在线浏览并取得目标语言官方材料后，正常冷启动、断网，确认资料库、下载列表和当前暂停播放页从磁盘读取正确字段，并在实验后恢复原网络状态。官方没有目标语言时独立保留原文；没有可靠身份的导入内容/手动标签/不同发行版不得通过猜测强制替换。不同来源、语言切换、账号变化、离屏返回、列表复用和缓存淘汰都必须验证。不得删除下载、原始 TTML、DRM 或移出资料库再加入。
+8. **修复实机失败并自包含提交。** 每发现真实问题先保留脱敏证据，在 Apple 6.5.3 实际 DEX/绑定和当前代码中定位，添加旧代码失败的回归，再修生产、跑门禁、隔离构建、签名安装、回到同一页面实测。保持原私有仓库和分支，`git diff --check`、`commit`、`push`，不修改其它工作树、不发布 Release。
+9. **逐项写 R01–R18。** 按 `docs/CONTENT_LANGUAGE_CACHE_REBUILD.zh-CN.md`（已改为浏览自动生效的验收口径）逐项记实际 PASS / FAIL / NOT_RUN。旧包通过和合成回归不能继承为新包实际通过。USB 需要硬件或特定播放条件未测就明确标记。
+
+## 五、交付记录必须包含
+
+Git 分支、生产提交、最终 HEAD、远端推送核验；真正**已签名 APK** 的 Mac 路径和 SHA（若未成功签名则明确为无）；证书指纹、v2/v3、对齐、版本、图标、native/bridge；构建与**实际注入**的分别独立 BuildStamp；设备版本、Hook 安装与命中、异常是否消失；真实页面文字（不是仅日志）、冷暖时间、缓存命中和网络并发峰值、翻页/队列滚动稳定性；离线冷读；R01–R18；未修好和未测试的项目。报告中明确区分代码回归、签名、安装、注入和端到端页面验收。
+
+**现在应首先重新核对 Mac / 真机，执行合法可用的签名安装步骤，并以新 BuildStamp 验证实际注入。不要从泛泛方案重新开始，不要把签名、构建或成功发请求等同于功能完成。若发生明确授权或工具阻断，停止受阻操作并诚实保留可交付结果。**

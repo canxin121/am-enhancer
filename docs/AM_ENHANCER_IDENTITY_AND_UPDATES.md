@@ -5,7 +5,15 @@
 - 显示名称（模块 / Android App / LSPosed）：**AM Enhancer**
 - **新 Android 包名**：`cn.cxits.amenhancer`。不保留旧的 `cn.cxits.amenhancer` 别名、Provider authorities 或旧的安装覆盖机制。新签名 APK 与旧包并存；用户第一次安装需要在 LSPosed 选择新的模块、勾选 Apple Music 作用域并重启。旧模块不要同时启用，以免两个模块重复 Hook。
 - LSPosed 主入口：`cn.cxits.amenhancer.HookEntry`；音频 NativeUsb JNI、LegacyAudioSinkBridge、Provider authority、全部 Android instrumented tests 均迁移到新命名空间。宿主 `com.apple.android.music` 的实际包名及适配版本不改变。
-- 固定 `versionName=0.1.0`，`versionCode=4008`，原签名继续使用；不自动升级版本号。独立 `BuildStamp` 可识别同版本不同构建。
+- 固定 `versionName=0.1.0`，`versionCode=4008`；**不再要求使用历史原证书签名开发 APK**，也不自动升级版本号。独立 `BuildStamp` 可识别同版本不同构建。详见下一节“开发签名与 Android 更新的区别”。
+
+## 开发签名与 Android 更新的区别（2026-10-30 用户更新授权）
+
+用户明确允许 AM Enhancer 后续开发构建使用正常可用的本地开发证书或新证书，**旧的原签名证书不再是研发构建和交付的前置条件**。优先选择和手机当前安装模块一致、可合法使用的证书，以便不丢模块设置地覆盖安装；如果拿不到当前证书，也允许制作另一张开发证书并验证签名产物。
+
+**这并不改变 Android 的应用更新规则**：同包名、不同签名的 APK 不能普通覆盖安装，仍必须经过系统支持的签名轮换机制或合法的新安装流程。不得绕过系统签名验证、伪造证书或静默清除模块设置。若必须卸载旧模块才能换证书，先确认模块专属配置、LSPosed 作用域可能丢失的影响，取得用户对卸载这一步的具体同意；不要卸载 Apple Music、`pm clear` Apple Music、删除音乐下载或 DRM 材料。正式安装后按正常 LSPosed 机制重载宿主，并以真实注入事件的 `sourceCommit` 与 BuildStamp 验收。
+
+新签名必须验证证书指纹、APK v2/v3、16 KiB 对齐、包名、固定版本、图标、嵌入的源码提交和 BuildStamp，及受保护 native/bridge 载荷。私钥与口令留在本地许可的签名设施，不提交 Git，不上传私钥、Cookie、Token 或私人日志。此前各阶段写下的原证书指纹与签名阻断属于当时的历史事实，并非目前仍有效的签名要求。
 
 ## Apple Music 原生设置中的一级选项
 
@@ -25,7 +33,7 @@
 
 ## 安装更新
 
-顶层“安装更新”按钮可从 Android 系统文件选择器选取 APK。也可以在检查签名清单发现公开可用的新版本后直接选择下载。下载必须位于 `https://github.com/canxin121/am-enhancer-releases/releases/download/...apk`，仅允许 GitHub 已知发布资产 HTTPS 重定向主机。APK 必须是 `cn.cxits.amenhancer`、当前开发者签名证书、正确构建元数据、且 Android `versionCode`/构建 epoch 符合升级规则。错误签名、旧包、旧构建或被修改的数据均拒绝，不会静默执行安装。
+顶层“安装更新”按钮可从 Android 系统文件选择器选取 APK。也可以在检查签名清单发现公开可用的新版本后直接选择下载。下载必须位于 `https://github.com/canxin121/am-enhancer-releases/releases/download/...apk`，仅允许 GitHub 已知发布资产 HTTPS 重定向主机。**内置更新器仍要求** APK 为 `cn.cxits.amenhancer`、与其信任策略和当前安装签名兼容、构建元数据正确，且 Android `versionCode`/构建 epoch 符合升级规则。错误签名、旧包、旧构建或被修改的数据均拒绝，不会静默执行安装。这是更新器自身的安全边界，不禁止研发人员通过 Android 正常授权的安装流程使用新的开发证书。
 
 仅在用户明确点按后使用 Android `PackageInstaller` 提交经过重校验的 APK；当系统需要时，使用 **“允许从此来源安装应用”** 系统授权界面，最终仍必须由用户点确认。安装完成提示重启设备，使 LSPosed 重新加载模块。更新器 Activity 不导出，不公开接收其它包的任意安装 Intent，不收集 GitHub token，不修改 Apple Music 自身 APK。
 

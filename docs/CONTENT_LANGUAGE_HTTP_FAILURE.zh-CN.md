@@ -31,4 +31,4 @@ JADX 与独立 `dexdump` 均确认以下 ABI 事实：
 
 运行 `python3 tests/test_content_inventory_fixtures.py`，包含库存适配检查及 `ContentLanguageHttpFailureTests`。新增测试在修复前失败；修复后通过 58 项状态分类、反射包裹、同步/恢复回调、未知异常保留和响应正文不读取检查。所有测试宿主均为合成夹具，不包含 Apple 实现，也不代表实机联网、目标语言显示或断网冷启动验收通过。
 
-后续同证书安装及实机复测结果保留在 Mac 的忽略目录 `build/device-live/`，不能以本回归替代 R01–R18。
+后续按**当前授权的开发签名策略**正常签名安装（不再要求历史原证书；覆盖更新仍遵守 Android 签名兼容规则）及实机复测结果保留在 Mac 的忽略目录 `build/device-live/`，不能以本回归替代 R01–R18。
