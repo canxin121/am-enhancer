@@ -1,0 +1,210 @@
+{
+  "schema": 1,
+  "recordedDate": "2026-10-30",
+  "displayTimeZone": "Asia/Singapore",
+  "stage": "SIGNED_AND_INSTALLED_RUNTIME_RELOAD_DEFERRED_ACTIVE_PLAYBACK",
+  "repository": {
+    "branch": "fix/content-language-device-validation",
+    "startingLocalAndRemoteHead": "2a7904fddea4a7f0d9b99979cc4819202561c9f4",
+    "startingWorkingTreeClean": true,
+    "productionCommit": "2d800120da74716f58bb577f864d4505b0c052c5",
+    "productionCodeChangedThisSession": false
+  },
+  "artifact": {
+    "unsignedApk": "build/device-live/isolated-2d800120da74/capsule/canonical-unsigned.apk",
+    "unsignedSha256": "2339c2167df06eaab2566f8dcf8624e295752a40e81b8617e4c65f27ca0a9d01",
+    "signedApk": "build/device-live/session-20261030-resume/AM-Enhancer-0.1.0-2d80012-signed.apk",
+    "signedSha256": "d0cb79b93c2bcc530457b4b86a99d173a0ae4725af4581b03bf323301c813cc0",
+    "certificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "certificateMatchesPreviouslyInstalledModule": true,
+    "package": "cn.cxits.amenhancer",
+    "versionName": "0.1.0",
+    "versionCode": 4008,
+    "buildId": "3a2e83b7775bd0f814c9e77973fc4fbb400df7301a96dba3b9e6b04d43ae5e6d",
+    "v2CryptographicallyVerified": true,
+    "v2VerificationSdkRange": [
+      24,
+      27
+    ],
+    "v3CryptographicallyVerified": true,
+    "v3VerificationSdkRange": [
+      30,
+      30
+    ],
+    "verificationSdkRangesAreSignatureTestsNotCompatibilityClaims": true,
+    "nativeZipAlignmentBytes": 16384,
+    "iconEntriesUnchanged": 17,
+    "protectedEntriesUnchanged": 30,
+    "allZipDataEntriesUnchanged": 32,
+    "dexContainsExpectedCommitAndBuildId": true,
+    "nativeAndBridgeRetained": true,
+    "independentVerification": "build/device-live/session-20261030-resume/signed-independent-verification.json"
+  },
+  "installation": {
+    "status": "PASS",
+    "method": "standard adb install -r",
+    "result": "Success",
+    "time": "2026-10-30T18:00:26+08:00",
+    "installedApkPulledBack": true,
+    "installedReadbackSha256": "d0cb79b93c2bcc530457b4b86a99d173a0ae4725af4581b03bf323301c813cc0",
+    "hostPidUnchanged": true,
+    "uninstallPerformed": false,
+    "dataClearPerformed": false,
+    "hostRestartPerformed": false,
+    "receipt": "build/device-live/session-20261030-resume/installation-receipt.json"
+  },
+  "device": {
+    "model": "realme RMX3125",
+    "android": "11",
+    "api": 30,
+    "hostPackage": "com.apple.android.music",
+    "hostVersionName": "6.5.3",
+    "hostVersionCode": 1599,
+    "activeMediaRoute": "speaker",
+    "activeMediaVolumeBefore": 0,
+    "activeMediaVolumeAfter": 0,
+    "playbackStateBefore": 3,
+    "playbackStateAfter": 3,
+    "playOrSkipOrResumeOrRouteChangeRequested": false,
+    "emulatorUsed": false
+  },
+  "runtime": {
+    "newInjectedBuildVerified": false,
+    "status": "NOT_RUN",
+    "reason": "Host remains playing; user instruction forbids forcing it to stop for Hook reload. Await user manual pause.",
+    "lastObservedInjectedCommit": "24b2d2c868f1bdeb8885e7210aacb0e4d03d8b67",
+    "lastObservedInjectedBuild": "707f2040b34fed1f331384d45d7a61630fb17500c11f5599954b6618850ca67f",
+    "lastObservedDataSource": "rootless AMEnhancer-tag-only logcat, including post-install snapshot",
+    "lsposedNewModuleAndScopeUiVerified": false,
+    "providerDiagnostic": {
+      "status": "FAIL",
+      "defaultAndExplicitUser0Tried": true,
+      "stderrClass": "IllegalStateException: Could not find provider: cn.cxits.amenhancer.config",
+      "manifestAndPackageManagerAuthorityRegistered": true,
+      "cause": "UNRESOLVED",
+      "fallbackLogcatCaptureSucceeded": true
+    },
+    "capture": "build/device-live/session-20261030-resume/baseline-logcat",
+    "baselineCaptureIsOldRuntimeNotNewAcceptance": true
+  },
+  "performance": {
+    "status": "NOT_RUN",
+    "coldFirstChineseMs": null,
+    "coldScreenCompleteMs": null,
+    "warmFirstChineseMs": null,
+    "warmScreenCompleteMs": null,
+    "actualTransportPeak": null,
+    "httpRequests": null,
+    "cacheHits": null,
+    "backoffValidated": false,
+    "finalUiRefreshValidated": false,
+    "reason": "New injected runtime and page trials have not run.",
+    "observabilityLimitation": "Trace is bounded/rate-limited; source.requests, nameResponseCacheHits, and foregroundTransportPeak are not exposed through contentDiagnostics. Event counts alone are not complete HTTP statistics."
+  },
+  "offline": {
+    "status": "NOT_RUN",
+    "networkChanged": false,
+    "existingDownloadsChanged": false,
+    "originalTtmlOrDrmChanged": false
+  },
+  "acceptanceStandard": "docs/CONTENT_LANGUAGE_AUTOMATIC_BROWSING.zh-CN.md",
+  "acceptance": [
+    {
+      "id": "R01",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R02",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R03",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R04",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R05",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R06",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R07",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R08",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R09",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R10",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R11",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R12",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R13",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R14",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R15",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R16",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R17",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    },
+    {
+      "id": "R18",
+      "status": "NOT_RUN",
+      "reason": "New host DEX has not been reloaded; no old-version or synthetic result is inherited."
+    }
+  ],
+  "remaining": [
+    "User must manually pause Apple Music; re-read media volume 0 and playback state before normal host reload.",
+    "Verify current LSPosed module/scope and exact injected BuildStamp.",
+    "Diagnose unavailable Provider while retaining existing authorization boundaries.",
+    "Run new-code cold/warm UI and persistent offline acceptance; record genuine metrics and per-R results.",
+    "Do not infer USB hardware or audio behavior acceptance from unchanged APK payloads."
+  ]
+}
