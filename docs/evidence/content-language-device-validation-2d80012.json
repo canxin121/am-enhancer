@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "recordedUtc": "2026-10-30T08:33:35.698432+00:00",
+  "productionSourceCommit": "2d800120da74716f58bb577f864d4505b0c052c5",
+  "state": "BUILD_VERIFIED_DEVICE_NOT_RUN_SIGNER_CONFLICT",
+  "artifact": {
+    "schema": 1,
+    "verifiedUtc": "2026-10-30T08:31:49.987360+00:00",
+    "state": "UNSIGNED_VERIFIED_NOT_INSTALLED",
+    "sourceCommit": "2d800120da74716f58bb577f864d4505b0c052c5",
+    "apkPath": "/Volumes/Rc20/Projects/am_enhance_project/build/device-live/isolated-2d800120da74/capsule/canonical-unsigned.apk",
+    "apkSha256": "2339c2167df06eaab2566f8dcf8624e295752a40e81b8617e4c65f27ca0a9d01",
+    "apkBytes": 5265159,
+    "buildStamp": "3a2e83b7775bd0f814c9e77973fc4fbb400df7301a96dba3b9e6b04d43ae5e6d",
+    "package": "cn.cxits.amenhancer",
+    "versionName": "0.1.0",
+    "versionCode": 4008,
+    "aligned16KiB": true,
+    "iconResourcesPassed": 17,
+    "protectedEntriesUnchanged": 30,
+    "compiledDexStampVerified": true,
+    "moduleBuildExit": 0,
+    "testApkBuildExit": 0,
+    "capsuleExit": 0,
+    "instrumentationExecuted": false,
+    "signed": false,
+    "v3Verified": false,
+    "newBuildInstalled": false,
+    "actualDeviceAcceptance": false,
+    "sourceWorktreeClean": true,
+    "signatureVerifierRejectsUnsigned": true
+  },
+  "deviceBaseline": {
+    "model": "RMX3125",
+    "android": "11",
+    "sdk": "30",
+    "appleMusicVersion": "6.5.3",
+    "appleMusicVersionCode": "1599",
+    "recentHostBuildIdentities": [
+      {
+        "build": "707f2040b34fed1f331384d45d7a61630fb17500c11f5599954b6618850ca67f",
+        "sourceCommit": "24b2d2c868f1bdeb8885e7210aacb0e4d03d8b67"
+      }
+    ],
+    "mediaVolume": 0,
+    "playbackStates": [
+      "2"
+    ],
+    "newBuildInstalled": false
+  },
+  "installedCertificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+  "requiredOriginalCertificateSha256": "e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5",
+  "signedApkPath": null,
+  "newSigningKeyCreated": false,
+  "privateKeyExported": false,
+  "moduleUninstalled": false,
+  "hostRestarted": false,
+  "playbackCommandIssued": false,
+  "phoneNetworkChanged": false,
+  "regressionAudit": "content-language-high-concurrency-cache-audit.json",
+  "repeatedRegressionRuns": 26,
+  "repeatedRegressionsPassed": true,
+  "privateReceiptSha256": "82466cbd62416672bd68e5216687b88f32eb02aee620173673ea4faf34453e0d",
+  "actualAppleNetworkLatencyMeasured": false,
+  "actualNewBuildHookHitsVerified": false,
+  "actualNewBuildPageTextVerified": false,
+  "actualNewBuildOfflineColdStartVerified": false,
+  "R01_R18": {
+    "R01": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R02": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R03": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R04": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R05": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R06": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R07": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R08": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R09": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R10": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R11": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R12": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R13": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R14": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R15": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R16": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R17": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    },
+    "R18": {
+      "status": "NOT_RUN",
+      "reason": "New build not signed or installed; installed signer differs from the explicitly required original signer."
+    }
+  }
+}
