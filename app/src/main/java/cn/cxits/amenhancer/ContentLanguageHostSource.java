@@ -421,7 +421,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 identities.add(inventoryIdentity(type,id,mixedTracks,page.received+i));continue;
             }
             JSONObject attributes=entity.optJSONObject("attributes");
-            String title=attributes==null?"":jsonString(attributes,"name"),artist=attributes==null?"":jsonString(attributes,"artistName"),album=attributes==null?"":jsonString(attributes,"albumName");
+            String title=attributes==null?"":jsonString(attributes,"name"),artist=attributes==null||"playlists".equals(resource)?"":jsonString(attributes,"artistName"),album=attributes==null?"":jsonString(attributes,"albumName");
             String catalog=library?catalogAssociation(entity,resource):id;
             if(!library && !ContentLanguageSourcePolicy.resourceId(resource,catalog))throw new IdentityMismatchException();
             boolean preserve=library || title.isEmpty(),downloaded=false;
@@ -546,6 +546,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
 
     private ContentLanguageCache.Item verifiedVisibleLibrary(ContentLanguageCache.Item observed,boolean missingCatalog) throws Exception {
+        if("playlists".equals(observed.resourceType))return verifiedPlaylistVisible(observed,missingCatalog);
         if("albums".equals(observed.resourceType)||"artists".equals(observed.resourceType))return verifiedCollectionVisible(observed,missingCatalog);
         if(!"songs".equals(observed.resourceType))return null;
         ensureNativeTrust(accountNamespace());
@@ -570,6 +571,64 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         }
         return new ContentLanguageCache.Item(observed.sourceId,proof.catalogId,proof.storefront,proof.downloaded,
             proof.preserveOriginal,proof.originalTitle,proof.originalArtist,proof.originalAlbum,proof.resourceType);
+    }
+
+    /** A followed official playlist is proved by one authenticated cloud read,
+     * never by its native PID, title, or a public/shared globalId alone. Playlist
+     * names deliberately have no song artist/album fields; curator UI is separate. */
+    private ContentLanguageCache.Item verifiedPlaylistVisible(ContentLanguageCache.Item observed,boolean missingCatalog) throws Exception {
+        if(!ContentLanguageSourcePolicy.visibleLibraryAlias("playlists",observed.sourceId)
+                ||observed.preserveOriginal||!observed.originalArtist.isEmpty()||!observed.originalAlbum.isEmpty())return null;
+        String cloud=observed.sourceId.substring("cloud:".length());
+        String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        checkCurrent(account,generation,policy);
+        JSONObject response=new JSONObject(readAuthorizedJson("/v1/me/library/playlists/"+cloud+"?include=catalog",2*1024*1024));
+        checkJsonErrors(response);checkCurrent(account,generation,policy);
+        JSONArray data=response.optJSONArray("data");
+        if(data==null||data.length()!=1||!jsonString(response,"next").isEmpty())throw new IdentityMismatchException();
+        JSONObject entity=data.getJSONObject(0);
+        if(!"library-playlists".equals(jsonString(entity,"type"))||!cloud.equals(jsonString(entity,"id")))throw new IdentityMismatchException();
+        JSONObject attrs=entity.optJSONObject("attributes");
+        if(attrs==null||!Boolean.FALSE.equals(attrs.opt("canEdit"))||!Boolean.TRUE.equals(attrs.opt("hasCatalog"))){
+            visibleSourceRejection(observed,null,"PLAYLIST_EDITABLE_OR_NO_CATALOG");return null;
+        }
+        JSONObject relations=entity.optJSONObject("relationships"),relation=relations==null?null:relations.optJSONObject("catalog");
+        JSONArray candidates=relation==null?null:relation.optJSONArray("data");
+        if(candidates==null||candidates.length()!=1||!jsonString(relation,"next").isEmpty()){
+            visibleSourceRejection(observed,null,"PLAYLIST_CATALOG_ASSOCIATION_UNAVAILABLE");return null;
+        }
+        JSONObject linked=candidates.getJSONObject(0),linkedAttrs=linked.optJSONObject("attributes");
+        String kind=jsonString(linkedAttrs,"playlistType");
+        // Public user playlists can also have globalId/hasCatalog. They retain
+        // the user's own name even when the account cannot edit that playlist.
+        if(!Arrays.asList("editorial","personal-mix","external").contains(kind)){
+            visibleSourceRejection(observed,null,"PLAYLIST_CATALOG_KIND_UNVERIFIED");return null;
+        }
+        String catalog=catalogAssociation(entity,"playlists");
+        JSONObject params=attrs.optJSONObject("playParams");String global=jsonString(params,"globalId");
+        if(params!=null)for(String key:new String[]{"globalId","catalogId"}){
+            Object value=params.opt(key);
+            if(value!=null&&!(value instanceof String)){
+                visibleSourceRejection(observed,null,"PLAYLIST_CATALOG_ASSOCIATION_UNAVAILABLE");return null;
+            }
+        }
+        if(catalog.isEmpty()||(!global.isEmpty()&&!catalog.equals(global))){
+            visibleSourceRejection(observed,null,"PLAYLIST_CATALOG_ASSOCIATION_UNAVAILABLE");return null;
+        }
+        ContentLanguageCache.Item proof=new ContentLanguageCache.Item(observed.sourceId,catalog,observed.storefront,
+            false,false,jsonString(attrs,"name"),"","","playlists");
+        if(!missingCatalog&&!catalog.equals(observed.catalogId)){
+            visibleSourceRejection(observed,proof,"PLAYLIST_CATALOG_ID_MISMATCH");return null;
+        }
+        if(!ContentLanguageSourcePolicy.baselineMatches(observed.originalTitle,observed.originalArtist,observed.originalAlbum,
+                proof.originalTitle,proof.originalArtist,proof.originalAlbum)){
+            visibleSourceRejection(observed,proof,"PLAYLIST_ORIGINAL_GROUP_MISMATCH");return null;
+        }
+        checkCurrent(account,generation,policy);
+        ContentLanguageTrace.event("CONTENT_VISIBLE_SOURCE_PROOF","resource",traceResource(proof),
+            "type","playlists","source","cloud_library","reason","PLAYLIST_OFFICIAL_ASSOCIATION_VERIFIED",
+            "identity_match","true","baseline_mask","7");
+        return proof;
     }
 
     /** Worker-only reverse match against complete current native evidence.
@@ -872,7 +931,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             && Arrays.asList("songs","albums","artists","playlists").contains(resource)) {
             String catalog=library?catalogAssociation(entity,resource):id;
             ContentLanguageCache.Item item=new ContentLanguageCache.Item((library?"cloud:":"cache:"+resource+":")+id,catalog,"",false,library,
-                jsonString(attributes,"name"),jsonString(attributes,"artistName"),"songs".equals(resource)?jsonString(attributes,"albumName"):"",resource);
+                jsonString(attributes,"name"),"playlists".equals(resource)?"":jsonString(attributes,"artistName"),"songs".equals(resource)?jsonString(attributes,"albumName"):"",resource);
             addCached(found,bytes,type+":"+id,item);
         }
         for(String key:new String[]{"data","relationships","views","results"}) {
@@ -1813,10 +1872,9 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 return new ContentLanguageCache.Result(ContentLanguageCache.Outcome.BASELINE_UNVERIFIED,item.catalogId,storefront,language,"","","","",
                     "baseline-incomplete;checked="+original.checked+";total="+capability.supported.size()+";reason="+original.reason,item.resourceType);
             }
-            // Playlists are an already-supported display resource, but their
-            // curator credit is not a song artist/album relationship. Keep their
-            // verified names and mark supplements inapplicable after all owner
-            // identity and whole-original-group checks above have passed.
+            // Playlist names use a title-only group. Curator UI is independent
+            // and must never inherit a song artist/album replacement. Preserve
+            // the verified title after all owner and original-group checks.
             if("playlists".equals(item.resourceType)){
                 ContentLanguageCache.Extra extra=new ContentLanguageCache.Extra(ContentLanguageCache.Extra.VERSION,false,"",
                     Collections.emptySet(),"NOT_APPLICABLE","NOT_APPLICABLE","NOT_APPLICABLE");
@@ -2162,7 +2220,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(!resourceType.equals(jsonString(entity,"type")) || !id.equals(jsonString(entity,"id")))throw new IdentityMismatchException();
         JSONObject attributes=entity.optJSONObject("attributes");
         if(attributes==null || jsonString(attributes,"name").isEmpty())throw new ContentMissingException();
-        return new Names(jsonString(attributes,"name"),jsonString(attributes,"artistName"),"songs".equals(resourceType)?jsonString(attributes,"albumName"):"");
+        return new Names(jsonString(attributes,"name"),"playlists".equals(resourceType)?"":jsonString(attributes,"artistName"),"songs".equals(resourceType)?jsonString(attributes,"albumName"):"");
     }
 
     private Names names(Object client,String path,String language,String expectedType,String expectedId) throws Exception {
@@ -2193,7 +2251,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(!expectedId.equals(text(call(entity,"getId"))) || !expectedType.equals(text(call(entity,"getType")))) throw new IdentityMismatchException();
             Object attributes=call(entity,"getAttributes");
             if(attributes==null) throw new ContentMissingException();
-            Names value=new Names(text(call(attributes,"getName")),text(call(attributes,"getArtistName")),"songs".equals(expectedType)?text(call(attributes,"getAlbumName")):"");
+            Names value=new Names(text(call(attributes,"getName")),"playlists".equals(expectedType)?"":text(call(attributes,"getArtistName")),"songs".equals(expectedType)?text(call(attributes,"getAlbumName")):"");
             if(value.title.isEmpty()) throw new ContentMissingException();
             return value;
         }

@@ -68,6 +68,17 @@ final class ContentLanguageVisibleQueue {
         while(values.hasNext())if(values.next().retryable){values.remove();released++;}
         return released;
     }
+    /** Release only elapsed transient failures. Current visible owners must
+     * observe again; no captured task or negative source proof is replayed. */
+    synchronized int retryReady(long generation,long now){
+        if(generation!=epoch)return 0;
+        int released=0;Iterator<Recent> values=recent.values().iterator();
+        while(values.hasNext()){
+            Recent value=values.next();
+            if(value.retryable&&now>=value.until){values.remove();released++;}
+        }
+        return released;
+    }
     synchronized int size(){return pending.size();}
     /** Read-only snapshot; each queued row keeps its original admission and guard. */
     synchronized List<ContentLanguageCache.Item> snapshot(long generation,int limit){

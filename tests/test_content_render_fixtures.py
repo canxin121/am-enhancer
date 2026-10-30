@@ -25,6 +25,8 @@ fixtures={
 'cn/cxits/amenhancer/ContentLanguageHeaderDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageHeaderDisplayHooks{static int installs,refreshes;static void installVerified653(ClassLoader l){installs++;}static void refreshAttached(){refreshes++;}}''',
 'cn/cxits/amenhancer/ContentLanguageBiographyDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageBiographyDisplayHooks{static int installs,refreshes;static void installVerified653(ClassLoader l){installs++;}static void refreshAttached(){refreshes++;}}''',
 'cn/cxits/amenhancer/ContentLanguageLibraryDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageLibraryDisplayHooks{static int installs,refreshes;static void installVerified653(ClassLoader l){installs++;}static void refreshAttached(long revision){refreshes++;}}''',
+'cn/cxits/amenhancer/ContentLanguageLibraryRows.java':r'''package cn.cxits.amenhancer;final class ContentLanguageLibraryRows{static int installs,refreshes;static void installVerified653(ClassLoader l,android.content.Context c){installs++;}static int refreshAttached(){refreshes++;return 1;}}''',
+'cn/cxits/amenhancer/ContentLanguageVisibleRows.java':r'''package cn.cxits.amenhancer;final class ContentLanguageVisibleRows{static int installs,refreshes;static void installVerified653(ClassLoader l,android.content.Context c){installs++;}static int refreshAttached(){refreshes++;return 1;}}''',
 'cn/cxits/amenhancer/ContentLanguageQueueDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageQueueDisplayHooks{static int installs;static android.content.Context context;static void installVerified653(ClassLoader l,android.content.Context c){installs++;context=c;}}''',
 'cn/cxits/amenhancer/ContentLanguageRuntime.java':r'''package cn.cxits.amenhancer;final class ContentLanguageRuntime{static volatile boolean audited=true;static volatile long generation=1;static boolean isAuditedHost(){return audited;}static long projectionGeneration(){return generation;}}''',
 'cn/cxits/amenhancer/ContentLanguageTrace.java':r'''package cn.cxits.amenhancer;import java.util.*;final class ContentLanguageTrace{static final List<String> errors=new ArrayList<>();static final List<String> events=new ArrayList<>();static synchronized void event(String event,String...kv){events.add(event+Arrays.toString(kv));}static synchronized void failure(String stage,Throwable t){errors.add(stage+":"+t.getClass().getSimpleName());}}''',
@@ -176,6 +178,7 @@ public final class ContentLanguageRenderFixtureTests {
   equal(1,android.content.pm.PackageManager.reads,"display reads do not call PackageManager");
   equal("6.5.3".equals(version)?1:0,ContentLanguageLibraryDisplayHooks.installs,"library state adapter shares the exact verified release gate");
   equal("6.5.3".equals(version)?1:0,ContentLanguageQueueDisplayHooks.installs,"queue adapter shares the exact verified release gate");
+  equal("6.5.3".equals(version)?1:0,ContentLanguageVisibleRows.installs,"visible row adapter shares the exact release gate");
   if("6.5.3".equals(version))check(ContentLanguageQueueDisplayHooks.context==context,"deferred queue install receives the observed Application context");
   System.out.println("Render release gate "+version+(deferred?" deferred":"")+": "+checks+" synthetic assertions");
  }
@@ -241,9 +244,9 @@ public final class ContentLanguageRenderFixtureTests {
   equal(1,search.dataCalls,"guard retries never replay the search page");
   y9.l other=new y9.l();other.entity=e;fixture.Render.call(other,"I",new Class<?>[]{y9.c.class},holder);equal(TARGET,holder.text,"second audited row binder");
   ContentLanguageRuntime.audited=false;artist.setData(e,Boolean.FALSE,selected);equal(RAW,artist.rendered,"unaudited host no projection");before=artist.builds;refresh();equal(before,artist.builds,"unaudited host no refresh");ContentLanguageRuntime.audited=true;
-  int libraryRefreshes=ContentLanguageLibraryDisplayHooks.refreshes;
+  int libraryRefreshes=ContentLanguageLibraryDisplayHooks.refreshes;int rowRefreshes=ContentLanguageVisibleRows.refreshes;
   for(int i=0;i<20;i++)ContentLanguageRenderHooks.requestRefresh();equal(1,Handler.size(),"library and renderer refresh requests coalesce into one main task");
-  Handler.drain();equal(libraryRefreshes+1,ContentLanguageLibraryDisplayHooks.refreshes,"one coalesced serial reaches the independent library adapter once");
+  Handler.drain();equal(libraryRefreshes+1,ContentLanguageLibraryDisplayHooks.refreshes,"one coalesced serial reaches the independent library adapter once");equal(rowRefreshes+1,ContentLanguageVisibleRows.refreshes,"cache serial reaches visible frozen row observer");
   ContentLanguageRuntime.audited=false;libraryRefreshes=ContentLanguageLibraryDisplayHooks.refreshes;refresh();
   equal(libraryRefreshes+1,ContentLanguageLibraryDisplayHooks.refreshes,"verified library adapter can withdraw labels before Runtime readiness");ContentLanguageRuntime.audited=true;
   paged();

@@ -74,8 +74,8 @@ public final class NetworkCapabilities {
 "android/net/ConnectivityManager.java": r'''
 package android.net;
 public final class ConnectivityManager {
-    public static volatile boolean online=true,wifi=true;
-    public Network getActiveNetwork(){return online?new Network():null;}
+    public static volatile boolean online=true,wifi=true,failRead;
+    public Network getActiveNetwork(){if(failRead)throw new IllegalStateException("synthetic connectivity read failure");return online?new Network():null;}
     public NetworkCapabilities getNetworkCapabilities(Network n){return n==null?null:new NetworkCapabilities();}
 }
 ''',
@@ -553,6 +553,64 @@ public final class ContentLanguageRuntimeFixtureTests {
         until(()->ContentLanguageHostSource.fetches.get()==v1Fetches+1,"complete old v1 requests current canonical/editorial materials online");barrier();
         check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get("880007").extra.version==Extra.VERSION&&Extra.VERSION>=2),"v1 upgrades to current durable supplemental schema");
         equal(sameRevision,revision,"material migration does not change user policy revision");
+    }
+    static void visibleMaintenanceRetry()throws Exception {
+        android.net.ConnectivityManager.online=true;selected("zh-Hans");barrier();
+        java.util.concurrent.atomic.AtomicBoolean refreshPending=(java.util.concurrent.atomic.AtomicBoolean)field("refreshPending");
+        until(()->!refreshPending.get(),"prior policy refresh settles before online retry checks");barrier();
+        String[] raw={ORIGINAL,"original-artist","original-album"};
+        String visible="886801",hidden="886802",negative="886803";
+        String retained=ContentLanguageRuntime.lookupResource("songs","880007","title",ORIGINAL);
+        check(!ORIGINAL.equals(retained),"previously committed names are active before optional retry maintenance");
+        long epoch=ContentLanguageRuntime.sourceGeneration();int before=ContentLanguageHostSource.fetches.get();
+        ContentLanguageHostSource.fetchOutcome=Outcome.FAILED;
+        try {
+            renderedVisible(visible,raw);ContentLanguageRuntime.observeVisible("songs",hidden,null,raw);
+            ContentLanguageRuntime.observeVisible("songs",negative,"library:990001",raw);
+            until(()->ContentLanguageHostSource.fetches.get()==before+2,"online transient failures reach source once each");barrier();
+            ContentLanguageVisibleQueue queue=(ContentLanguageVisibleQueue)field("visibleQueue");
+            equal(3,queue.recentSize(),"two online transient failures and one negative proof are remembered");
+            equal(-1L,field("visibleNetworkWaitEpoch"),"online failure has no reconnect wakeup to rely on");
+            equal(0,queue.retryReady(epoch-1,Long.MAX_VALUE),"obsolete maintenance generation cannot release current failures");
+            equal(0,queue.retryReady(epoch+1,Long.MAX_VALUE),"unowned future generation cannot consume current retry state");
+            equal(3,queue.recentSize(),"epoch mismatches retain all current retry and negative records");
+            int refreshes=ContentLanguageDisplayHooks.refreshes.get();
+            android.os.SystemClock.advance(1000);repeatSelection("zh-Hans");barrier();
+            equal(before+2,ContentLanguageHostSource.fetches.get(),"maintenance before backoff expires performs no refetch");
+            equal(refreshes,ContentLanguageDisplayHooks.refreshes.get(),"maintenance before expiry does not refresh the page");
+            equal(3,queue.recentSize(),"unexpired transient backoff and negative proof remain intact");
+            ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;
+            android.os.SystemClock.advance(31_000);android.net.ConnectivityManager.failRead=true;
+            repeatSelection("zh-Hans");barrier();
+            equal(retained,ContentLanguageRuntime.lookupResource("songs","880007","title",ORIGINAL),
+                "optional retry connectivity failure cannot clear already published names");
+            equal(3,queue.recentSize(),"failed optional connectivity check leaves due retry records untouched");
+            equal(refreshes,ContentLanguageDisplayHooks.refreshes.get(),"failed retry connectivity check does not refresh the page");
+            android.net.ConnectivityManager.failRead=false;android.net.ConnectivityManager.online=false;
+            repeatSelection("zh-Hans");barrier();
+            equal(3,queue.recentSize(),"offline maintenance does not release even elapsed retry records");
+            equal(refreshes,ContentLanguageDisplayHooks.refreshes.get(),"offline maintenance does not replay page observations");
+            ContentLanguageDisplayHooks.onRefresh=()->{
+                try{renderedVisible(visible,raw);}catch(Exception failure){throw new AssertionError(failure);}
+            };
+            android.net.ConnectivityManager.online=true;repeatSelection("zh-Hans");
+            until(()->("target-"+visible+"-us").equals(ContentLanguageRuntime.lookupResource("songs",visible,"title",ORIGINAL)),
+                "existing same-policy maintenance lets the still-visible row recover without manual re-entry");barrier();
+            equal(epoch,ContentLanguageRuntime.sourceGeneration(),"online retry preserves the current policy generation");
+            equal(before+3,ContentLanguageHostSource.fetches.get(),"only a fresh visible observation retries; hidden failures are not replayed");
+            equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs",hidden,"title",ORIGINAL),"hidden old row does not gain an unsolicited cache entry");
+            equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs",negative,"title",ORIGINAL),"negative source proof cannot acquire display authority from retry maintenance");
+            equal(2,queue.recentSize(),"failed hidden record is released; successful visible and negative source records remain");
+            equal(0,queue.retryReady(epoch,android.os.SystemClock.elapsedRealtime()+ContentLanguageVisibleQueue.NEGATIVE_MS+1),
+                "retry maintenance never consumes negative records, including expired ones");
+            equal(2,queue.recentSize(),"negative cache policy remains owned by normal observation admission");
+            until(()->!refreshPending.get(),"successful retry's trailing refresh settles");barrier();
+            int settled=ContentLanguageDisplayHooks.refreshes.get();repeatSelection("zh-Hans");barrier();
+            equal(settled,ContentLanguageDisplayHooks.refreshes.get(),"later unchanged maintenance does not keep invalidating recovered rows");
+        } finally {
+            ContentLanguageDisplayHooks.onRefresh=null;ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;
+            android.net.ConnectivityManager.failRead=false;android.net.ConnectivityManager.online=true;
+        }
     }
     static void editorialConfig(String language,String region,boolean advanceRevision){
         Bundle prefs=new Bundle(),outer=new Bundle();prefs.putString("catalogLanguage",language);
@@ -1038,6 +1096,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         check(!new java.io.File(new java.io.File(diskRoot,"jobs"),obsoleteJob).exists(),"failure handling cannot recreate pruned obsolete task");
         ContentLanguageFailureIsolationTests.runtimeBoundary(ContentLanguageRuntime.class);
         visibleRequests(diskRoot);
+        visibleMaintenanceRetry();
         trustedSourceIndex();
         biographyProjection();
         editorialProjection();

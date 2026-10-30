@@ -376,7 +376,7 @@ final class ContentLanguageRuntime {
         if (!maintenanceQueued.compareAndSet(false, true)) return;
         worker.execute(() -> {
             final long startedEpoch = policyEpoch;
-            try { if(prepare()){resumeVisibleAfterNetwork();resumeVisibleLyricsAfterNetwork();warmEditorialCapabilities();} }
+            try { if(prepare()){resumeVisibleAfterNetwork();resumeVisibleAfterBackoff(startedEpoch);resumeVisibleLyricsAfterNetwork();warmEditorialCapabilities();} }
             catch (Exception failure) {
                 synchronized (ContentLanguageRuntime.class) {
                     if (startedEpoch == policyEpoch) {
@@ -403,6 +403,21 @@ final class ContentLanguageRuntime {
         visibleNetworkWaitEpoch=-1;int released=visibleQueue.retryAfterNetwork(policyEpoch);
         if(released>0){
             ContentLanguageTrace.event("CONTENT_VISIBLE_RETRY","stage","network_ready","count",Integer.toString(released),"visual_verified","false");
+            refreshViews();
+        }
+    }
+    /** The existing config observer supplies this maintenance tick. A transient
+     * online failure needs a new visible-owner observation after its backoff;
+     * it must not wait for a network transition or replay a now-hidden row. */
+    private static void resumeVisibleAfterBackoff(long expectedEpoch){
+        if(expectedEpoch!=policyEpoch||!auditedHost||account.isEmpty()||language.isEmpty())return;
+        try{if(!networkAllowed(false))return;}
+        catch(RuntimeException unavailable){
+            ContentLanguageTrace.failure("VISIBLE_RETRY_NETWORK_STATE",unavailable);return;
+        }
+        int released=visibleQueue.retryReady(expectedEpoch,android.os.SystemClock.elapsedRealtime());
+        if(released>0&&expectedEpoch==policyEpoch){
+            ContentLanguageTrace.event("CONTENT_VISIBLE_RETRY","stage","backoff_elapsed","count",Integer.toString(released),"visual_verified","false");
             refreshViews();
         }
     }

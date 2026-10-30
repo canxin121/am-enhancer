@@ -77,7 +77,12 @@ final class ContentLanguageSourcePolicy {
 
     /** Admission syntax only. A display alias never establishes catalog/source trust. */
     static boolean visibleLibraryAlias(String type,String source) {
-        if (!("songs".equals(type)||"albums".equals(type)||"artists".equals(type)) || source==null) return false;
+        if (source==null) return false;
+        // Playlist PIDs have no audited native lookup. Only the account's exact
+        // cloud ID can enter the worker's independent official association check.
+        if ("playlists".equals(type))
+            return source.startsWith("cloud:p.") && source.length()>8 && libraryId(source.substring(6));
+        if (!("songs".equals(type)||"albums".equals(type)||"artists".equals(type))) return false;
         if (source.startsWith("library:")) {
             try { long pid=Long.parseLong(source.substring(8));return pid!=0&&source.equals("library:"+pid); }
             catch (NumberFormatException invalid) { return false; }

@@ -205,15 +205,16 @@ final class ContentLanguageRuntime {
     static String lookupLibraryResource(String type, String id, String sourceId, String field, String original) {
         if (type.equals("songs")) return lookupLibrary(id, sourceId, field, original);
         boolean allowed = type.equals("albums") && (sourceId.equals("cloud:i.album") || sourceId.equals("library:601"))
-            || type.equals("artists") && (sourceId.equals("cloud:i.artist") || sourceId.equals("library:701") || sourceId.equals("library:-701"));
-        return allowed && id.equals("101") && ("original-101:" + field).equals(original)
+            || type.equals("artists") && (sourceId.equals("cloud:i.artist") || sourceId.equals("library:701") || sourceId.equals("library:-701"))
+            || type.equals("playlists") && sourceId.equals("cloud:p.followed");
+        return allowed && (id.equals("101")||type.equals("playlists")&&id.equals("pl.101")) && ("original-"+id+":" + field).equals(original)
             ? lookupResource(type, id, field, original) : original;
     }
     // BEGIN_RAW_GROUP_FIXTURE
     static String[] lookupDisplayFields(String type, String id, String source, String title, String artist, String album) {
         String[] raw={title,artist,album};
         if(!selected || !accountKnown || currentPolicy != cachedPolicy) return raw;
-        if(!("original-"+id+":title").equals(title) || !(type.equals("artists") ? "" : "original-"+id+":artist").equals(artist)
+        if(!("original-"+id+":title").equals(title) || !(type.equals("artists") || type.equals("playlists") ? "" : "original-"+id+":artist").equals(artist)
                 || !(type.equals("songs") ? "original-"+id+":album" : "").equals(album)) return raw;
         String[] names={"title","artist","album"}, out=new String[3];
         for(int i=0;i<3;i++)out[i]=source==null ? lookupResource(type,id,names[i],raw[i]) : lookupLibraryResource(type,id,source,names[i],raw[i]);
@@ -229,6 +230,7 @@ final class ContentLanguageRuntime {
     static String resolveLibraryCatalog(String type,String source,String title,String artist,String album) {
         aliasReads++;
         if(!aliasAvailable || aliasAmbiguous || !selected || !accountKnown || currentPolicy!=cachedPolicy)return "";
+        if(type.equals("playlists"))return source.equals("cloud:p.followed")&&title.equals("original-pl.101:title")&&artist.isEmpty()&&album.isEmpty()?"pl.101":"";
         boolean allowed=type.equals("artists") && (source.equals("library:701") || source.equals("library:-701") || source.equals("cloud:i.artist"))
             || type.equals("albums") && (source.equals("library:601") || source.equals("cloud:i.album"))
             || type.equals("songs") && source.equals("library:501");
@@ -502,6 +504,125 @@ public final class ContentLanguageDisplayFixtureTests {
         finally{ContentLanguageRenderHooks.active.remove();}
         equal(prior,ContentLanguageRuntime.renderedObservations,"raw conversion remains excluded even inside an audited render scope");
     }
+    static void playlistSourceEvidence() throws Exception {
+        com.apple.android.music.mediaapi.models.LibraryPlaylist row=new com.apple.android.music.mediaapi.models.LibraryPlaylist();
+        PlaylistLibraryAttributes nativeData=new PlaylistLibraryAttributes();nativeData.persistentId=808L;nativeData.globalId="pl.101";
+        row.libraryAttributes=nativeData;row.id="pl.101";row.type="playlists";row.cloud="p.followed";
+        row.title="original-pl.101:title";row.attributes.artist="Curator is not a song artist";
+        equal("target-playlists-pl.101:title",read(row,"getTitle"),"actual native-converted LibraryPlaylist type resolves the exact official cloud source");
+        ContentLanguageDisplayHooks.VisibleSnapshot snapshot=ContentLanguageDisplayHooks.captureVisibleSnapshot(row);
+        equal("",snapshot.originalArtist,"playlist provenance has a title-only group");
+        equal("Curator is not a song artist",row.attributes.artist,"playlist projection never modifies curator or host attributes");
+        ContentLanguageDisplayHooks.HeaderSnapshot header=ContentLanguageDisplayHooks.captureHeaderSnapshot(row);
+        equal("target-playlists-pl.101:title",header.title,"exact playlist header supports the same title-only source proof");
+        equal("",header.originalArtist,"header provenance never borrows the curator field");
+        ContentLanguageRuntime.selected=false;
+        equal(false,ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(header),"same-epoch policy withdrawal rejects an old playlist header projection");
+        ContentLanguageRuntime.selected=true;
+        row.type="library-playlists";
+        equal("target-playlists-pl.101:title",read(row,"getTitle"),"cloud-created LibraryPlaylist remains supported");
+        row.id="pl.bad/invalid";
+        equal(row.title,read(row,"getTitle"),"malformed supplied catalog ID cannot fall back to a native globalId");
+        row.id="pl.101";
+        nativeData.globalId="pl.other";
+        equal(row.title,read(row,"getTitle"),"conflicting native globalId rejects the displayed playlist association");
+        equal(false,ContentLanguageDisplayHooks.isVisibleSnapshotCurrent(snapshot),"native catalog mutation revokes an existing row snapshot");
+        nativeData.globalId="pl.101";row.legacyCloud="p.other";
+        equal(row.title,read(row,"getTitle"),"conflicting universal and legacy cloud identities are not combined");
+        row.legacyCloud="12345";
+        equal("target-playlists-pl.101:title",read(row,"getTitle"),"numeric legacy cloud field is not mistaken for a cloud playlist ID");
+        row.attributes.params=new PlayParams();row.attributes.params.catalogId="pl.other";
+        equal(row.title,read(row,"getTitle"),"catalog parameter disagreement rejects the playlist");
+        row.attributes.params=null;row.cloud=null;row.legacyCloud=null;
+        equal(row.title,read(row,"getTitle"),"native PID and globalId alone grant no followed-playlist source");
+        row.id="p.followed";row.cloud="p.followed";
+        equal("target-playlists-pl.101:title",read(row,"getTitle"),"library p ID stays distinct from native global catalog ID");
+        row.id="pl.101";row.cloud="invalid/cloud";
+        equal(row.title,read(row,"getTitle"),"malformed universal cloud evidence cannot fall back to catalog-only display");
+        row.cloud="p.personal";row.title="My playlist";
+        equal(row.title,read(row,"getTitle"),"an unproved personal playlist keeps its own name");
+        com.apple.android.music.mediaapi.models.Playlist concrete=new com.apple.android.music.mediaapi.models.Playlist();
+        concrete.id="pl.101";concrete.title="original-pl.101:title";concrete.libraryAttributes=nativeData;concrete.cloud="p.followed";
+        equal("target-playlists-pl.101:title",read(concrete,"getTitle"),"native Playlist constructor uses the same independently verified cloud association");
+        com.apple.android.music.mediaapi.models.LibraryPlaylist cold=new com.apple.android.music.mediaapi.models.LibraryPlaylist();
+        cold.id="p.followed";cold.title="original-pl.101:title";
+        ContentLanguageRuntime.aliasAvailable=false;
+        try {
+            int queued=ContentLanguageRuntime.renderedLibraryObservations;
+            ContentLanguageDisplayHooks.VisibleSnapshot pending=ContentLanguageDisplayHooks.captureVisibleSnapshot(cold);
+            equal(cold.title,pending.title,"cold cloud-only playlist retains original before worker proof");
+            equal(true,ContentLanguageRuntime.renderedLibraryObservations>queued,"cold visible cloud playlist is scheduled without a manual rebuild");
+            equal("cloud:p.followed",ContentLanguageRuntime.lastLibrarySource,"playlist scheduling uses cloud identity instead of a guessed native PID");
+            equal("",ContentLanguageRuntime.lastLibraryRaw[1],"worker receives no fabricated playlist song-artist field");
+            queued=ContentLanguageRuntime.renderedLibraryObservations;
+            equal(cold.title,ContentLanguageDisplayHooks.captureHeaderSnapshot(cold).title,"cold playlist header retains the original while proving the source");
+            equal(true,ContentLanguageRuntime.renderedLibraryObservations>queued,"opening a cold exact playlist header receives render priority without a list warmup");
+        } finally {ContentLanguageRuntime.aliasAvailable=true;}
+        equal("target-playlists-pl.101:title",ContentLanguageDisplayHooks.captureVisibleSnapshot(cold).title,"verified catalog proof can refresh the retained cold playlist row");
+    }
+    static void visibleBindingEvidence() throws Exception {
+        com.apple.android.music.mediaapi.models.LibrarySong row=new com.apple.android.music.mediaapi.models.LibrarySong();
+        row.persistent=501L;row.attributes.params=new PlayParams();row.attributes.params.catalogId="101";
+        int observed=ContentLanguageRuntime.renderedObservations;
+        ContentLanguageDisplayHooks.VisibleSnapshot first=ContentLanguageDisplayHooks.captureVisibleSnapshot(row);
+        equal(true,first!=null,"visible library song has an exact current owner snapshot");
+        equal("target-101:title",first.title,"visible song reads cached title without replaying a host bind");
+        equal("target-101:artist",first.artist,"visible song independently reads cached artist");
+        equal("original-101:album",first.originalAlbum,"visible song validates its complete album companion");
+        equal(true,ContentLanguageRuntime.renderedObservations>observed,"actual bound row promotes acquisition over generic getters");
+        equal(false,ContentLanguageRenderHooks.isScoped(),"visible snapshot releases its owned render scope");
+        equal(true,ContentLanguageDisplayHooks.isVisibleSnapshotCurrent(first),"stable snapshot may be published to its own row");
+        int priorPolicy=ContentLanguageRuntime.currentPolicy;
+        ContentLanguageRuntime.currentPolicy++;
+        equal(false,ContentLanguageDisplayHooks.isVisibleSnapshotCurrent(first),"same-language cache withdrawal invalidates explicit-catalog snapshot without an epoch change");
+        ContentLanguageDisplayHooks.VisibleSnapshot withdrawn=ContentLanguageDisplayHooks.captureVisibleSnapshot(row);
+        equal(row.title,withdrawn.title,"withdrawn cache restores the current original title");
+        equal(true,ContentLanguageDisplayHooks.sameVisibleOwner(first,withdrawn),"cache withdrawal may restore only the same bound original owner");
+        ContentLanguageRuntime.currentPolicy=priorPolicy;
+        Attributes original=row.attributes;row.attributes=new Attributes();row.attributes.params=original.params;
+        equal(false,ContentLanguageDisplayHooks.isVisibleSnapshotCurrent(first),"attribute object replacement invalidates an old row snapshot");
+        equal(false,ContentLanguageDisplayHooks.sameVisibleOwner(first,ContentLanguageDisplayHooks.captureVisibleSnapshot(row)),"replacement attributes do not inherit ownership despite identical text");
+        row.attributes=original;row.attributes.album="Hand-edited album";
+        ContentLanguageDisplayHooks.VisibleSnapshot edited=ContentLanguageDisplayHooks.captureVisibleSnapshot(row);
+        equal(row.title,edited.title,"album companion edits preserve every displayed song name");
+        equal(false,ContentLanguageDisplayHooks.sameVisibleOwner(first,edited),"edited original group cannot restore an older binding");
+        row.attributes.album="original-101:album";row.persistent=900L;
+        equal(row.title,ContentLanguageDisplayHooks.captureVisibleSnapshot(row).title,"matching catalog does not grant an imported library source");
+        row.persistent=501L;
+        equal(null,ContentLanguageDisplayHooks.withOriginalValues(()->ContentLanguageDisplayHooks.captureVisibleSnapshot(row)),"raw conversion never acquires or publishes a visible snapshot");
+        AtomicReference<Object> offMain=new AtomicReference<>();Thread worker=new Thread(()->offMain.set(ContentLanguageDisplayHooks.captureVisibleSnapshot(row)));worker.start();worker.join();
+        equal(null,offMain.get(),"background callers cannot use the visible-row API");
+        ContentLanguageRuntime.displayGeneration++;
+        equal(false,ContentLanguageDisplayHooks.isVisibleSnapshotCurrent(first),"language/cache generation change rejects an old publication");
+        ContentLanguageDisplayHooks.VisibleSnapshot fresh=ContentLanguageDisplayHooks.captureVisibleSnapshot(row);
+        equal(true,ContentLanguageDisplayHooks.sameVisibleOwner(first,fresh),"same original owner can safely refresh after a generation change");
+        row.onTitleRead=()->{row.onTitleRead=null;ContentLanguageRuntime.displayGeneration++;};
+        equal(null,ContentLanguageDisplayHooks.captureVisibleSnapshot(row),"generation change during capture rejects the whole snapshot");
+        ContentLanguageRuntime.aliasAvailable=false;row.attributes.params=null;
+        try {
+            int queued=ContentLanguageRuntime.renderedLibraryObservations;
+            ContentLanguageDisplayHooks.VisibleSnapshot cold=ContentLanguageDisplayHooks.captureVisibleSnapshot(row);
+            equal(row.title,cold.title,"cold alias retains original song text until source proof completes");
+            equal(false,cold.hasCatalog,"cold view evidence grants no catalog association");
+            equal(true,ContentLanguageRuntime.renderedLibraryObservations>queued,"cold visible alias enters the priority queue automatically");
+            ContentLanguageRuntime.aliasAvailable=true;
+            ContentLanguageDisplayHooks.VisibleSnapshot warm=ContentLanguageDisplayHooks.captureVisibleSnapshot(row);
+            equal("target-101:artist",warm.artist,"later verified alias can update the retained current song row");
+            equal(true,ContentLanguageDisplayHooks.sameVisibleOwner(cold,warm),"proof arrival preserves the exact row ownership");
+            ContentLanguageRuntime.aliasAvailable=false;
+            equal(false,ContentLanguageDisplayHooks.isVisibleSnapshotCurrent(warm),"revoked alias cannot publish stale translated text");
+        } finally {ContentLanguageRuntime.aliasAvailable=true;}
+        com.apple.android.music.mediaapi.models.Song online=new com.apple.android.music.mediaapi.models.Song();
+        equal("target-101:title",ContentLanguageDisplayHooks.captureVisibleSnapshot(online).title,"catalog playlist tracks retain their typed catalog identity");
+        com.apple.android.music.mediaapi.models.Playlist playlist=new com.apple.android.music.mediaapi.models.Playlist();
+        playlist.id="pl.101";playlist.title="original-pl.101:title";playlist.attributes.artist="original-pl.101:artist";
+        equal("target-playlists-pl.101:title",ContentLanguageDisplayHooks.captureVisibleSnapshot(playlist).title,"official playlist rows use a playlist cache namespace");
+        com.apple.android.music.mediaapi.models.LibraryPlaylist personal=new com.apple.android.music.mediaapi.models.LibraryPlaylist();
+        personal.persistent=808L;personal.title="My custom playlist";
+        equal(personal.title,ContentLanguageDisplayHooks.captureVisibleSnapshot(personal).title,"personal playlist name is never guessed or translated as catalog content");
+        equal(null,ContentLanguageDisplayHooks.captureVisibleSnapshot(new com.apple.android.music.mediaapi.models.MediaEntity()),"unknown base entities cannot acquire a row projection");
+        equal(false,ContentLanguageRenderHooks.isScoped(),"all row snapshot paths leave the host scope unchanged");
+    }
     static void automaticLibraryEvidence() throws Exception {
         ContentLanguageRuntime.aliasAvailable=false;
         try {
@@ -623,6 +744,8 @@ public final class ContentLanguageDisplayFixtureTests {
         equal(true, installed > 12, "typed models and raw conversion boundaries installed");
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
         equal(installed, XposedBridge.hooks.size(), "installation idempotence");
+        playlistSourceEvidence();
+        visibleBindingEvidence();
         Song song = new Song();
         equal("target-101:title", read(song, "getTitle"), "main thread projection");
         equal("target-101:artist", read(song, "getArtistName"), "artist field");
@@ -829,6 +952,10 @@ fixtures["com/apple/android/music/mediaapi/models/internals/AlbumLibraryAttribut
 package com.apple.android.music.mediaapi.models.internals;
 public final class AlbumLibraryAttributes extends LibraryAttributes { public String storeId=""; public String getStoreId() { return storeId; } }
 """
+fixtures["com/apple/android/music/mediaapi/models/internals/PlaylistLibraryAttributes.java"] = """
+package com.apple.android.music.mediaapi.models.internals;
+public final class PlaylistLibraryAttributes extends LibraryAttributes { public String globalId=""; public String getGlobalId() { return globalId; } }
+"""
 fixtures["com/apple/android/music/mediaapi/models/internals/Meta.java"] = """
 package com.apple.android.music.mediaapi.models.internals;
 public final class Meta { public String[] catalogIds; public String[] getCatalogIds() { return catalogIds; } }
@@ -838,7 +965,7 @@ package com.apple.android.music.mediaapi.models;
 import java.util.*;
 import com.apple.android.music.mediaapi.models.internals.*;
 public class MediaEntity {
-    public String id="101", type, title="original-101:title", subtitle="original-101:artist", cloud;
+    public String id="101", type, title="original-101:title", subtitle="original-101:artist", cloud,legacyCloud;
     public Long persistent;
     public Boolean fromLibrary;
     public Attributes attributes = new Attributes();
@@ -855,6 +982,7 @@ public class MediaEntity {
     public Long getPersistentId() { return libraryAttributes == null ? persistent : Long.valueOf(libraryAttributes.getPersistentId()); }
     public Boolean isFromLibrary() { return fromLibrary; }
     public String getUniversalCloudLibraryId() { return cloud; }
+    public String getCloudId() { return legacyCloud; }
     public Attributes getAttributes() { return attributes; }
     public Map<String,Relationship> getRelationships() { return relationships; }
 }
@@ -922,6 +1050,8 @@ final class ContentLanguageRenderHooks {
     static void install(ClassLoader loader) {}
     static boolean isActive() { return Boolean.TRUE.equals(active.get()); }
     static boolean isScoped() { return active.get() != null; }
+    static Object beginLibraryRender(Object owner) { Object[] prior={active.get()};active.set(Boolean.TRUE);return prior; }
+    static void endLibraryRender(Object token) { Boolean prior=(Boolean)((Object[])token)[0];if(prior==null)active.remove();else active.set(prior); }
     static void requestRefresh() {}
     static String diagnostics() { return "fixture"; }
 }

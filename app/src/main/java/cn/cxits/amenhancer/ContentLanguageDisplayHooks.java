@@ -50,6 +50,7 @@ final class ContentLanguageDisplayHooks {
     private static final Map<Class<?>, Identity> contentIdentities = new HashMap<>();
     private static final Map<Class<?>, Identity> entityIdentities = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<Class<?>, HeaderAccess> headerAccess = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<Class<?>, HeaderAccess> visibleAccess = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<Class<?>, Method> observedTypes = new HashMap<>();
     private static final Set<Member> originalGuards = new HashSet<>();
     private static final List<ModelOrigin> modelOrigins = new ArrayList<>();
@@ -173,7 +174,7 @@ final class ContentLanguageDisplayHooks {
             final int contentType = Integer.parseInt(spec[2]);
             Method cloud = getter(model, resourceType.equals("playlists") ? "getLibraryPlaylistId" : "getCloudId", String.class);
             Method title = getter(model, "getTitle", String.class);
-            Method[] rawLabels = {title, resourceType.equals("artists") ? null : getter(model, "getArtistName", String.class), null};
+            Method[] rawLabels = {title, resourceType.equals("artists") || resourceType.equals("playlists") ? null : getter(model, "getArtistName", String.class), null};
             Identity identity = owner -> {
                 if (owner == null || owner.getClass() != model || ((Integer) type.invoke(owner)).intValue() != contentType) return null;
                 String suppliedCatalog = (String) id.invoke(owner);
@@ -183,6 +184,10 @@ final class ContentLanguageDisplayHooks {
                 if (catalog.isEmpty() && suppliedCatalog != null && !suppliedCatalog.isEmpty()) return null;
                 long local = ((Long) pid.invoke(owner)).longValue();
                 String source = local != 0 ? "library:" + local : cloudAlias(cloud.invoke(owner));
+                if (resourceType.equals("playlists")) {
+                    String playlistSource = playlistCloudAlias(cloud.invoke(owner));
+                    if (playlistSource != null) source = playlistSource;
+                }
                 if (source == null && Boolean.TRUE.equals(inLibrary.invoke(owner))) return null;
                 String[] raw = readLabels(owner, rawLabels);
                 if (catalog.isEmpty()) return missingCatalogKey(resourceType, source, raw, owner);
@@ -223,6 +228,8 @@ final class ContentLanguageDisplayHooks {
         Class<?> relation = Class.forName(prefix + "internals.Relationship", false, loader);
         Method entities = relation.getMethod("getEntities");
         LibraryCatalogFields collectionCatalog = LibraryCatalogFields.load(loader, entity);
+        PlaylistCatalogFields playlistCatalog = PlaylistCatalogFields.load(loader, entity, id, type, pid, cloud,
+            fromLibrary, attributes, title, playParams, playCatalog, relationships, entities);
         Map<Class<?>, Identity> identities = entityIdentities;
         Set<Method> subtitles = new HashSet<>();
         for (String[] spec : new String[][] {{"Song", "songs"}, {"LibrarySong", "songs"},
@@ -233,6 +240,8 @@ final class ContentLanguageDisplayHooks {
             final boolean libraryClass = spec[0].startsWith("Library");
             Identity identity = owner -> {
                 if (owner == null || owner.getClass() != model) return null;
+                if (resourceType.equals("playlists") && playlistCatalog != null)
+                    return playlistCatalog.key(owner, libraryClass);
                 String declaredType = (String) type.invoke(owner);
                 if (!((libraryClass ? "library-" : "") + resourceType).equals(declaredType)) return null;
                 String ownId = (String) id.invoke(owner);
@@ -288,7 +297,7 @@ final class ContentLanguageDisplayHooks {
                 if (alias == null && (libraryClass || Boolean.TRUE.equals(fromLibrary.invoke(owner)))) return null;
                 String[] raw = withOriginalValues(() -> {
                     Object attrs = attributes.invoke(owner);
-                    return new String[] {(String) title.invoke(owner), resourceType.equals("artists") ? "" : attrs == null ? null : (String) artistName.invoke(attrs),
+                    return new String[] {(String) title.invoke(owner), resourceType.equals("artists") || resourceType.equals("playlists") ? "" : attrs == null ? null : (String) artistName.invoke(attrs),
                         !resourceType.equals("songs") ? "" : attrs == null ? null : (String) albumName.invoke(attrs)};
                 });
                 if (catalog.isEmpty()) {
@@ -299,7 +308,9 @@ final class ContentLanguageDisplayHooks {
                 return new Key(resourceType, catalog, alias, raw, -1, alias == null);
             };
             identities.put(model, identity);
-            if (resourceType.equals("albums") || resourceType.equals("artists"))
+            visibleAccess.put(model, new HeaderAccess(resourceType, id, type, pid, cloud, attributes, title, artistName,
+                resourceType.equals("songs") ? albumName : null));
+            if (resourceType.equals("albums") || resourceType.equals("artists") || resourceType.equals("playlists"))
                 headerAccess.put(model, new HeaderAccess(resourceType, id, type, pid, cloud, attributes, title, artistName));
             if (resourceType.equals("songs") || resourceType.equals("albums")) subtitles.add(getter(model, "getSubtitle", String.class));
             // All audited model conversions must retain raw labels. This includes
@@ -395,6 +406,81 @@ final class ContentLanguageDisplayHooks {
             if (!fromStore.isEmpty() && !fromMeta.isEmpty() && !fromStore.equals(fromMeta)) return null;
             return fromStore.isEmpty() ? fromMeta : fromStore;
         }
+    }
+
+    /** Native LibraryPlaylist objects use type=playlists and keep their catalog
+     * globalId in PlaylistLibraryAttributes. Neither a PID nor globalId alone
+     * grants source authority: followed rows retain their exact cloud alias. */
+    private static final class PlaylistCatalogFields {
+        final Class<?> nativeAttributes;
+        final Method id,type,pid,cloud,fromLibrary,attributes,title,params,parameter,relationships,entities,library,global,legacyCloud;
+        PlaylistCatalogFields(Class<?> nativeAttributes,Method id,Method type,Method pid,Method cloud,Method fromLibrary,
+                Method attributes,Method title,Method params,Method parameter,Method relationships,Method entities,
+                Method library,Method global,Method legacyCloud) {
+            this.nativeAttributes=nativeAttributes;this.id=id;this.type=type;this.pid=pid;this.cloud=cloud;this.fromLibrary=fromLibrary;
+            this.attributes=attributes;this.title=title;this.params=params;this.parameter=parameter;this.relationships=relationships;
+            this.entities=entities;this.library=library;this.global=global;this.legacyCloud=legacyCloud;
+        }
+        static PlaylistCatalogFields load(ClassLoader loader,Class<?> entity,Method id,Method type,Method pid,Method cloud,
+                Method fromLibrary,Method attributes,Method title,Method params,Method parameter,Method relationships,Method entities) {
+            try {
+                Class<?> libraryType=Class.forName("com.apple.android.music.mediaapi.models.internals.LibraryAttributes",false,loader);
+                Class<?> nativeType=Class.forName("com.apple.android.music.mediaapi.models.internals.PlaylistLibraryAttributes",false,loader);
+                if(!libraryType.isAssignableFrom(nativeType))throw new IllegalStateException("Unsupported playlist library attributes");
+                return new PlaylistCatalogFields(nativeType,id,type,pid,cloud,fromLibrary,attributes,title,params,parameter,relationships,entities,
+                    getter(entity,"getLibraryAttributes",libraryType),getter(nativeType,"getGlobalId",String.class),getter(entity,"getCloudId",String.class));
+            }catch(Throwable failure){reportFailure("playlist_identity_contract",failure);return null;}
+        }
+        private String merge(String current,Object supplied) {
+            if(supplied==null||"".equals(supplied))return current;
+            String candidate=resourceId("playlists",supplied);
+            return candidate.isEmpty()||(!current.isEmpty()&&!current.equals(candidate))?null:candidate;
+        }
+        private String mergeCloud(String current,Object supplied,boolean exactNamespace) {
+            if(supplied==null||"".equals(supplied))return current;
+            if(!exactNamespace&&supplied instanceof String&&!((String)supplied).startsWith("p."))return current;
+            String candidate=playlistCloudAlias(supplied);
+            return candidate==null||(current!=null&&!current.equals(candidate))?"invalid":candidate;
+        }
+        Key key(Object owner,boolean libraryClass)throws Exception {
+            String declared=(String)type.invoke(owner);
+            if(!"playlists".equals(declared)&&!(libraryClass&&"library-playlists".equals(declared)))return null;
+            String own=(String)id.invoke(owner);
+            Object rawPersistent=pid.invoke(owner),nativeData=library.invoke(owner);
+            long persistent=rawPersistent instanceof Long?((Long)rawPersistent).longValue():0;
+            if(nativeData!=null&&nativeData.getClass()!=nativeAttributes)return null;
+            String source=mergeCloud(null,cloud.invoke(owner),true);
+            source=mergeCloud(source,legacyCloud.invoke(owner),false);
+            if(own!=null&&own.startsWith("p."))source=mergeCloud(source,own,true);
+            if("invalid".equals(source))return null;
+            boolean libraryBacked=libraryClass||persistent!=0||nativeData!=null||source!=null||Boolean.TRUE.equals(fromLibrary.invoke(owner));
+            String catalog=resourceId("playlists",own);
+            if(catalog.isEmpty()&&own!=null&&own.startsWith("pl."))return null;
+            if(catalog.isEmpty()&&own!=null&&!own.isEmpty()&&!libraryBacked)return null;
+            if(nativeData!=null){catalog=merge(catalog,global.invoke(nativeData));if(catalog==null)return null;}
+            Object attrs=attributes.invoke(owner),play=attrs==null?null:params.invoke(attrs);
+            if(play!=null){catalog=merge(catalog,parameter.invoke(play));if(catalog==null)return null;}
+            Object map=relationships.invoke(owner);
+            if(map!=null&&!(map instanceof Map))return null;
+            if(map instanceof Map&&((Map<?,?>)map).containsKey("catalog")) {
+                Object relation=((Map<?,?>)map).get("catalog");
+                Object values=relation==null?null:entities.invoke(relation);
+                if(!(values instanceof Object[])||((Object[])values).length!=1)return null;
+                Object linked=((Object[])values)[0];
+                if(linked==null||!type.getDeclaringClass().isInstance(linked)||!"playlists".equals(type.invoke(linked)))return null;
+                Object linkedId=id.invoke(linked);
+                if(resourceId("playlists",linkedId).isEmpty())return null;
+                catalog=merge(catalog,linkedId);if(catalog==null)return null;
+            }
+            if(libraryBacked&&source==null)return null;
+            String[] raw=withOriginalValues(()->new String[]{(String)title.invoke(owner),"",""});
+            if(catalog.isEmpty())return missingCatalogKey("playlists",source,raw,owner);
+            return new Key("playlists",catalog,source,raw,-1,source==null);
+        }
+    }
+    private static String playlistCloudAlias(Object value) {
+        if(!(value instanceof String)||!((String)value).startsWith("p.")||((String)value).length()<=2)return null;
+        return cloudAlias(value);
     }
 
     private static String cloudAlias(Object value) {
@@ -644,11 +730,15 @@ final class ContentLanguageDisplayHooks {
      * it never authorizes a catalog mapping or a translated cache lookup. */
     private static final class HeaderAccess {
         final String type;
-        final Method id, declaredType, pid, cloud, attributes, title, artist;
+        final Method id, declaredType, pid, cloud, attributes, title, artist, album;
         HeaderAccess(String type, Method id, Method declaredType, Method pid, Method cloud,
                 Method attributes, Method title, Method artist) {
+            this(type,id,declaredType,pid,cloud,attributes,title,artist,null);
+        }
+        HeaderAccess(String type, Method id, Method declaredType, Method pid, Method cloud,
+                Method attributes, Method title, Method artist, Method album) {
             this.type=type; this.id=id; this.declaredType=declaredType; this.pid=pid; this.cloud=cloud;
-            this.attributes=attributes; this.title=title; this.artist=artist;
+            this.attributes=attributes; this.title=title; this.artist=artist; this.album=album;
         }
         HeaderRaw read(Object owner) throws Exception {
             String declared=(String)declaredType.invoke(owner);
@@ -661,9 +751,9 @@ final class ContentLanguageDisplayHooks {
             if (attrs==null) return null;
             String name=(String)title.invoke(owner);
             if (name==null) return null;
-            String artistName=type.equals("artists") ? "" : (String)artist.invoke(attrs);
+            String artistName=type.equals("artists")||type.equals("playlists") ? "" : (String)artist.invoke(attrs);
             return new HeaderRaw(owner,attrs,type,declared,ownId,cloudId,local,
-                new String[]{name,artistName,""});
+                new String[]{name,artistName,album==null?"":(String)album.invoke(attrs)});
         }
     }
     private static final class HeaderRaw {
@@ -691,10 +781,84 @@ final class ContentLanguageDisplayHooks {
             originalTitle=raw.labels[0];originalArtist=raw.labels[1];title=display[0];artist=display[1];
         }
     }
+    /** A visible binding owns this read snapshot, never a catalog/source grant.
+     * It is consumed only by concrete audited row bindings on the main thread. */
+    static final class VisibleSnapshot {
+        private final HeaderRaw raw;
+        private final Key key;
+        final long generation;
+        final String type,originalTitle,originalArtist,originalAlbum,title,artist,album;
+        final boolean hasCatalog;
+        VisibleSnapshot(HeaderRaw raw,Key key,long generation,String[] display) {
+            this.raw=raw;this.key=key;this.generation=generation;type=raw.type;hasCatalog=key!=null;
+            originalTitle=raw.labels[0];originalArtist=raw.labels[1];originalAlbum=raw.labels[2];
+            title=display[0];artist=display[1];album=display[2];
+        }
+    }
+    static VisibleSnapshot captureVisibleSnapshot(Object owner) {
+        if(!ContentLanguageRuntime.isAuditedHost()||Looper.getMainLooper()==null
+                ||Looper.myLooper()!=Looper.getMainLooper()||!renderAttributeAccessAllowed())return null;
+        HeaderAccess access=owner==null?null:visibleAccess.get(owner.getClass());
+        Identity identity=owner==null?null:entityIdentities.get(owner.getClass());
+        if(access==null||identity==null)return null;
+        Object scope=ContentLanguageRenderHooks.beginLibraryRender(owner);
+        if(scope==null)return null;
+        long generation=ContentLanguageRuntime.projectionGeneration();
+        insideLookup.set(Boolean.TRUE);
+        try {
+            HeaderRaw raw=access.read(owner);
+            if(raw==null)return null;
+            Key key=identity.get(owner);
+            String[] display=raw.labels;
+            if(key!=null) {
+                if(!raw.type.equals(key.type)||!Arrays.equals(raw.labels,key.baseline)
+                        ||(key.generation>=0&&key.generation!=generation))return null;
+                if(!key.sourceResolved)ContentLanguageRuntime.observeVisible(key.type,key.catalog,key.source,key.baseline,true);
+                display=ContentLanguageRuntime.lookupDisplayFields(key.type,key.catalog,key.source,
+                    raw.labels[0],raw.labels[1],raw.labels[2]);
+            }
+            if(display==null||display.length!=3||!raw.same(access.read(owner))
+                    ||!Objects.equals(key,identity.get(owner))||generation!=ContentLanguageRuntime.projectionGeneration()
+                    ||!ContentLanguageRuntime.isAuditedHost())return null;
+            return new VisibleSnapshot(raw,key,generation,display);
+        }catch(Throwable failure){reportFailure("visible_snapshot",failure);return null;}
+        finally{insideLookup.remove();ContentLanguageRenderHooks.endLibraryRender(scope);}
+    }
+    static boolean sameVisibleOwner(VisibleSnapshot prior,VisibleSnapshot current) {
+        if(prior==null||current==null||!prior.raw.same(current.raw))return false;
+        return prior.key==null||current.key==null||(prior.key.type.equals(current.key.type)
+            &&prior.key.catalog.equals(current.key.catalog)&&Objects.equals(prior.key.source,current.key.source));
+    }
+    static boolean isVisibleSnapshotCurrent(VisibleSnapshot snapshot) {
+        if(snapshot==null||!ContentLanguageRuntime.isAuditedHost()||Looper.getMainLooper()==null
+                ||Looper.myLooper()!=Looper.getMainLooper()||!renderAttributeAccessAllowed()
+                ||snapshot.generation!=ContentLanguageRuntime.projectionGeneration())return false;
+        HeaderAccess access=visibleAccess.get(snapshot.raw.owner.getClass());
+        Identity identity=entityIdentities.get(snapshot.raw.owner.getClass());
+        if(access==null||identity==null)return false;
+        insideLookup.set(Boolean.TRUE);
+        try {
+            if(!snapshot.raw.same(access.read(snapshot.raw.owner))
+                    ||!Objects.equals(snapshot.key,identity.get(snapshot.raw.owner)))return false;
+            // Cache/source revocation can occur within the same display epoch.
+            // Recheck the current memory projection before publishing old text.
+            String[] display=snapshot.key==null?snapshot.raw.labels:ContentLanguageRuntime.lookupDisplayFields(
+                snapshot.key.type,snapshot.key.catalog,snapshot.key.source,
+                snapshot.raw.labels[0],snapshot.raw.labels[1],snapshot.raw.labels[2]);
+            return Arrays.equals(display,new String[]{snapshot.title,snapshot.artist,snapshot.album})
+                &&snapshot.raw.same(access.read(snapshot.raw.owner))
+                &&Objects.equals(snapshot.key,identity.get(snapshot.raw.owner))
+                &&snapshot.generation==ContentLanguageRuntime.projectionGeneration()&&ContentLanguageRuntime.isAuditedHost();
+        }catch(Throwable failure){reportFailure("visible_current",failure);return false;}
+        finally{insideLookup.remove();}
+    }
+
     /** Memory-only, whole-group lookup; only the concrete main-thread header
      * adapter may consume it. A missing/rejected catalog returns host originals. */
     static HeaderSnapshot captureHeaderSnapshot(Object owner) {
-        return captureHeaderSnapshot(owner, false);
+        Object scope=ContentLanguageRenderHooks.beginLibraryRender(owner);
+        try{return captureHeaderSnapshot(owner, false);}
+        finally{ContentLanguageRenderHooks.endLibraryRender(scope);}
     }
     private static HeaderSnapshot captureHeaderSnapshot(Object owner, boolean scopedRender) {
         if (!ContentLanguageRuntime.isAuditedHost() || Looper.getMainLooper()==null
@@ -743,9 +907,14 @@ final class ContentLanguageDisplayHooks {
         if (access==null || identity==null) return false;
         insideLookup.set(Boolean.TRUE);
         try {
-            return snapshot.raw.same(access.read(snapshot.raw.owner))
-                && Objects.equals(snapshot.key,identity.get(snapshot.raw.owner))
-                && snapshot.generation==ContentLanguageRuntime.projectionGeneration() && ContentLanguageRuntime.isAuditedHost();
+            if(!snapshot.raw.same(access.read(snapshot.raw.owner))
+                    ||!Objects.equals(snapshot.key,identity.get(snapshot.raw.owner)))return false;
+            String[] display=snapshot.key==null?snapshot.raw.labels:ContentLanguageRuntime.lookupDisplayFields(
+                snapshot.key.type,snapshot.key.catalog,snapshot.key.source,
+                snapshot.raw.labels[0],snapshot.raw.labels[1],snapshot.raw.labels[2]);
+            return display!=null&&display.length==3&&Objects.equals(display[0],snapshot.title)&&Objects.equals(display[1],snapshot.artist)
+                &&snapshot.raw.same(access.read(snapshot.raw.owner))&&Objects.equals(snapshot.key,identity.get(snapshot.raw.owner))
+                &&snapshot.generation==ContentLanguageRuntime.projectionGeneration()&&ContentLanguageRuntime.isAuditedHost();
         } catch(Throwable failure) { reportFailure("header_current",failure);return false; }
         finally { insideLookup.remove(); }
     }

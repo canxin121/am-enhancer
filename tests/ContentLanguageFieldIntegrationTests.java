@@ -76,10 +76,13 @@ public final class ContentLanguageFieldIntegrationTests {
         check(bio.extra.biography.isEmpty()&&bio.extra.biographyState.equals("TARGET_NOT_PRESENT")&&!bio.extra.retryable,"explicitly requested but absent target biography keeps host fallback");
         Server.typed.put("playlists/pl.field:en-US",new Response(new Response.Entity("playlists","pl.field","Original Playlist","Curator","")));
         Server.typed.put("playlists/pl.field:zh-Hans",new Response(new Response.Entity("playlists","pl.field","\u76ee\u6807\u6b4c\u5355","\u7b56\u5c55\u4eba","")));
-        Item playlist=new Item("catalog:playlists:pl.field","pl.field","us",false,false,"Original Playlist","Curator","","playlists");
+        // Playlist names use a title-only group. A response's incidental artist
+        // field must not become a curator UI or a song-artist replacement.
+        Item playlist=new Item("catalog:playlists:pl.field","pl.field","us",false,false,"Original Playlist","","","playlists");
         ContentLanguageHostSource playlistSource=source();
         Result playlistResult=playlistSource.fetch(playlist,"zh-Hans",false);
-        check(playlistResult.hasDisplay()&&playlistResult.title.equals("\u76ee\u6807\u6b4c\u5355")&&playlistResult.artist.equals("\u7b56\u5c55\u4eba"),"supported playlist retains its verified title and curator without entering artist resolver");
+        check(playlistResult.hasDisplay()&&playlistResult.title.equals("\u76ee\u6807\u6b4c\u5355")&&playlistResult.artist.isEmpty()&&playlistResult.album.isEmpty(),
+            "supported playlist localizes its verified title while curator and song-artist fields remain separate");
         check(playlistResult.extra.version==Extra.VERSION&&!playlistResult.extra.retryable
             &&playlistResult.extra.artistState.equals("NOT_APPLICABLE")&&playlistResult.extra.albumState.equals("NOT_APPLICABLE")
             &&playlistResult.extra.biographyState.equals("NOT_APPLICABLE"),"playlist supplement is explicitly inapplicable and complete");
@@ -91,10 +94,14 @@ public final class ContentLanguageFieldIntegrationTests {
         }
         try(Store store=new Store(playlistDisk,ContentLanguageCache.DEFAULT_LIMIT)){
             Entry cold=store.load(playlistAccount,"zh-Hans").get("playlists:pl.field");
-            check(cold!=null&&cold.title.equals("\u76ee\u6807\u6b4c\u5355")&&!playlistSource.needsRefresh(cold),"cold playlist cache avoids repeated supplemental migration");
+            check(cold!=null&&cold.title.equals("\u76ee\u6807\u6b4c\u5355")&&cold.artist.isEmpty()&&cold.originalArtist.isEmpty()
+                &&!playlistSource.needsRefresh(cold),"cold title-only playlist cache avoids repeated supplemental migration");
         }
-        Item customPlaylist=new Item("catalog:playlists:pl.field","pl.field","us",false,false,"Personal playlist title","Curator","","playlists");
+        Item customPlaylist=new Item("catalog:playlists:pl.field","pl.field","us",false,false,"Personal playlist title","","","playlists");
         check(source().fetch(customPlaylist,"zh-Hans",false).outcome==Outcome.CUSTOM_PRESERVED,"playlist bypass does not bypass whole-original-group proof");
+        Item creditedPlaylist=new Item("catalog:playlists:pl.field","pl.field","us",false,false,"Original Playlist","Curator","","playlists");
+        check(source().fetch(creditedPlaylist,"zh-Hans",false).outcome==Outcome.CUSTOM_PRESERVED,
+            "playlist fetch cannot silently erase a nonempty observed artist to pass original-group checks");
         Server.typed.put("playlists/pl.field:zh-Hans",new Response(new Response.Entity("playlists","pl.other","Wrong Playlist","Curator","")));
         check(source().fetch(playlist,"zh-Hans",false).outcome==Outcome.UNMATCHED,"playlist response must still have the exact requested resource identity");
         System.out.println("Content field production integration: "+checks+" assertions; synthetic responses only; no device acceptance");

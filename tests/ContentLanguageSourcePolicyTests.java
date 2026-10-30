@@ -33,6 +33,9 @@ public final class ContentLanguageSourcePolicyTests {
         check(!ContentLanguageSourcePolicy.catalogId("0"),"zero id refused");
         check(!ContentLanguageSourcePolicy.catalogId("123/lyrics"),"path injection refused");
         check(!ContentLanguageSourcePolicy.catalogId("-10"),"local persistent id is not catalog id");
+        check(ContentLanguageSourcePolicy.visibleLibraryAlias("playlists","cloud:p.synthetic"),"exact cloud playlist may request independent source proof");
+        for(String alias:Arrays.asList("library:123","cloud:pl.synthetic","cloud:p.","cloud:p.unsafe/path","catalog:playlists:pl.synthetic"))
+            check(!ContentLanguageSourcePolicy.visibleLibraryAlias("playlists",alias),"playlist alias does not guess native or catalog ownership "+alias);
         check(ContentLanguageSourcePolicy.explicitSubscription(3,123,"123"),"explicit native subscription identity");
         check(!ContentLanguageSourcePolicy.explicitSubscription(0,123,"123"),"unknown native source stays original despite subscription id");
         check(!ContentLanguageSourcePolicy.explicitSubscription(2,123,"123"),"matched imported song stays original despite catalog association");

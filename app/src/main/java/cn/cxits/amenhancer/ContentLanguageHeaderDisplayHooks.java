@@ -9,7 +9,9 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import de.robv.android.xposed.XC_MethodHook;
@@ -33,12 +35,33 @@ final class ContentLanguageHeaderDisplayHooks {
     private static int installed;
     private ContentLanguageHeaderDisplayHooks(){}
 
+    /** Exact host title formatter. Favourite headers may append host marker
+     * spans; the logical text and flag remain the ownership evidence. */
+    private static final class TitleFormat {
+        final Field logical,favorite;
+        final Method format,render;
+        TitleFormat(ClassLoader loader)throws Exception {
+            Class<?> text=type(loader,MUSIC+"common.views.CustomTextView");
+            logical=field(text,"g",CharSequence.class);favorite=field(text,"L",boolean.class);
+            format=type(loader,"n7.l2").getDeclaredMethod("c",text,boolean.class,CharSequence.class);
+            if(format.getReturnType()!=void.class||!Modifier.isStatic(format.getModifiers()))
+                throw new IllegalStateException("Unsupported header title formatter");
+            format.setAccessible(true);
+            render=method(text,"h");
+        }
+        String logical(TextView view)throws Exception {return Objects.toString(logical.get(view),"");}
+    }
     private static final class Layout {
         final Class<?> implementation;
-        final Field titleProperty,artistProperty,titleView,artistView,root;
+        final Field titleProperty,artistProperty,titleView,artistView,root,favorite;
         final Method execute;
+        final TitleFormat titleFormat;
         Layout(ClassLoader loader,String implementation,String base,String titleProperty,String artistProperty,
                 String titleView,String artistView)throws Exception {
+            this(loader,implementation,base,titleProperty,artistProperty,titleView,artistView,null,null);
+        }
+        Layout(ClassLoader loader,String implementation,String base,String titleProperty,String artistProperty,
+                String titleView,String artistView,TitleFormat titleFormat,String favorite)throws Exception {
             this.implementation=type(loader,implementation);
             Class<?> parent=type(loader,base),text=type(loader,MUSIC+"common.views.CustomTextView");
             if(!parent.isAssignableFrom(this.implementation)||!TextView.class.isAssignableFrom(text))
@@ -47,6 +70,7 @@ final class ContentLanguageHeaderDisplayHooks {
             this.artistProperty=artistProperty==null?null:field(parent,artistProperty,String.class);
             this.titleView=field(parent,titleView,text);
             this.artistView=artistView==null?null:field(parent,artistView,text);
+            this.titleFormat=titleFormat;this.favorite=favorite==null?null:field(parent,favorite,boolean.class);
             root=field(type(loader,"androidx.databinding.ViewDataBinding"),"d",View.class);
             execute=method(this.implementation,"l");
         }
@@ -60,22 +84,25 @@ final class ContentLanguageHeaderDisplayHooks {
         final String name;
         final Class<?> base,concrete,controller,callback,concreteSubclass;
         final Field title,artist,owner,controllerOwner,boundCallback,callbackOwner,callbackController;
-        final Field subclassOwner,subclassController;
+        final Field subclassOwner,subclassController,currentOwner;
         final Layout[] layouts;
         Contract(ClassLoader loader,String name,String base,String concrete,String controller,
                 String title,String artist,String owner,String controllerOwner,String callback,Layout...layouts)throws Exception {
             this.name=name;this.base=type(loader,base);this.concrete=type(loader,concrete);this.controller=type(loader,controller);
             if(!this.base.isAssignableFrom(this.concrete))throw new IllegalStateException("Unsupported header model ancestry");
             this.title=field(this.base,title,String.class);this.artist=artist==null?null:field(this.base,artist,String.class);
-            Class<?> entity=type(loader,MUSIC+"mediaapi.models."+(name.equals("artist")?"MediaEntity":"Album"));
+            boolean playlist=name.startsWith("playlist_");
+            Class<?> entity=type(loader,MUSIC+"mediaapi.models."+(name.equals("artist")?"MediaEntity":playlist?"Playlist":"Album"));
             this.owner=owner==null?null:field(this.concrete,owner,entity);
             this.controllerOwner=controllerOwner==null?null:field(this.concrete,controllerOwner,this.controller);
             this.callback=callback==null?null:type(loader,callback);
             if(this.callback!=null){
                 boundCallback=field(this.base,"k",type(loader,"com.airbnb.epoxy.b0"));
-                callbackOwner=field(this.callback,"b",entity);
-                callbackController=field(this.callback,"a",this.controller);
+                boolean erased=name.equals("playlist_motion");
+                callbackOwner=field(this.callback,name.equals("playlist_static")?"c":"b",erased?Object.class:entity);
+                callbackController=field(this.callback,"a",erased?Object.class:this.controller);
             }else{boundCallback=null;callbackOwner=null;callbackController=null;}
+            currentOwner=playlist?field(this.controller,"playlist",entity):null;
             if(name.equals("album_static")){
                 concreteSubclass=type(loader,MUSIC+"collection.mediaapi.controller.AlbumPageController$c");
                 if(concreteSubclass.getSuperclass()!=this.concrete)throw new IllegalStateException("Unsupported concrete album header ancestry");
@@ -88,15 +115,16 @@ final class ContentLanguageHeaderDisplayHooks {
             boolean subclass=model.getClass()==concreteSubclass;
             Field sourceOwner=subclass?subclassOwner:owner,sourceController=subclass?subclassController:controllerOwner;
             Object direct=sourceOwner==null?null:sourceOwner.get(model),control=sourceController==null?null:sourceController.get(model);
-            if(sourceController!=null&&(control==null||control.getClass()!=controller))return null;
+            if((sourceOwner!=null&&direct==null)||(sourceController!=null&&(control==null||control.getClass()!=controller)))return null;
             if(callback!=null){
                 Object listener=boundCallback.get(model);
                 if(listener==null||listener.getClass()!=callback)return null;
                 Object associated=callbackOwner.get(listener),associatedController=callbackController.get(listener);
-                if(associatedController==null||associatedController.getClass()!=controller
+                if(associated==null||associatedController==null||associatedController.getClass()!=controller
                         ||(control!=null&&control!=associatedController)||(direct!=null&&direct!=associated))return null;
-                direct=associated;
+                direct=associated;control=associatedController;
             }
+            if(currentOwner!=null&&(control==null||currentOwner.get(control)!=direct))return null;
             return direct;
         }
         Layout layout(Object binding){for(Layout item:layouts)if(item.implementation==binding.getClass())return item;return null;}
@@ -119,9 +147,21 @@ final class ContentLanguageHeaderDisplayHooks {
         final WeakReference<Object> binding;
         final Layout layout;
         final ModelOrigin origin;
-        String lastTitle,lastArtist;
-        boolean ownsTitle,ownsArtist;
-        BoundHeader(Object binding,Layout layout,ModelOrigin origin){this.binding=new WeakReference<>(binding);this.layout=layout;this.origin=origin;}
+        final WeakReference<View> root;
+        final WeakReference<TextView> titleView,artistView;
+        String lastTitle,lastRendered,lastArtist;
+        boolean ownsTitle,ownsArtist,favorite,applying;
+        BoundHeader(Object binding,Layout layout,ModelOrigin origin)throws Exception {
+            this.binding=new WeakReference<>(binding);this.layout=layout;this.origin=origin;
+            root=new WeakReference<>((View)layout.root.get(binding));titleView=new WeakReference<>((TextView)layout.titleView.get(binding));
+            artistView=new WeakReference<>(layout.artistView==null?null:(TextView)layout.artistView.get(binding));
+        }
+    }
+    private static final class TitlePass {
+        final BoundHeader item;
+        final String logical;
+        final ContentLanguageDisplayHooks.HeaderSnapshot snapshot;
+        TitlePass(BoundHeader item,String logical,ContentLanguageDisplayHooks.HeaderSnapshot snapshot){this.item=item;this.logical=logical;this.snapshot=snapshot;}
     }
 
     /** Called only after RenderHooks has verified the installed host release. */
@@ -129,41 +169,64 @@ final class ContentLanguageHeaderDisplayHooks {
         if(attempted)return;attempted=true;
         try {
             Layout artist=new Layout(loader,"n7.m7","n7.l7","b0",null,"W",null);
-            Layout album=new Layout(loader,"n7.X3","n7.W3","p0","q0","c0","Y");
-            Layout albumWide=new Layout(loader,"n7.Y3","n7.W3","p0","q0","c0","Y");
-            Layout motion=new Layout(loader,"n7.a4","n7.Z3","p0","q0","a0","W");
+            TitleFormat favoriteTitle=new TitleFormat(loader);
+            Layout album=new Layout(loader,"n7.X3","n7.W3","p0","q0","c0","Y",favoriteTitle,"x0");
+            Layout albumWide=new Layout(loader,"n7.Y3","n7.W3","p0","q0","c0","Y",favoriteTitle,"x0");
+            Layout motion=new Layout(loader,"n7.a4","n7.Z3","p0","q0","a0","W",favoriteTitle,"B0");
+            Layout playlist=new Layout(loader,"n7.X3","n7.W3","p0",null,"c0",null,favoriteTitle,"x0");
+            Layout playlistWide=new Layout(loader,"n7.Y3","n7.W3","p0",null,"c0",null,favoriteTitle,"x0");
+            Layout playlistMotion=new Layout(loader,"n7.a4","n7.Z3","p0",null,"a0",null,favoriteTitle,"B0");
             Contract[] contracts={
                 new Contract(loader,"artist",MUSIC+"S",MUSIC+"profiles.ArtistEpoxyController$d",MUSIC+"profiles.ArtistEpoxyController",
                     "x",null,"Q","P",null,artist),
                 new Contract(loader,"album_static",MUSIC+"y",MUSIC+"y",MUSIC+"collection.mediaapi.controller.AlbumPageController",
                     "N","O",null,null,"k6.r",album,albumWide),
                 new Contract(loader,"album_motion",MUSIC+"z",MUSIC+"collection.mediaapi.controller.AlbumPageController$d",MUSIC+"collection.mediaapi.controller.AlbumPageController",
-                    "N","O","c0","b0","k6.q",motion)
+                    "N","O","c0","b0","k6.q",motion),
+                new Contract(loader,"playlist_static",MUSIC+"y",MUSIC+"collection.mediaapi.controller.PlaylistPageController$f",MUSIC+"collection.mediaapi.controller.PlaylistPageController",
+                    "N",null,"a0","Z","k6.J",playlist,playlistWide),
+                new Contract(loader,"playlist_motion",MUSIC+"z",MUSIC+"collection.mediaapi.controller.PlaylistPageController$g",MUSIC+"collection.mediaapi.controller.PlaylistPageController",
+                    "N",null,"c0","b0","P6.a",playlistMotion)
             };
             Class<?> binding=type(loader,"androidx.databinding.ViewDataBinding"),model=type(loader,"com.airbnb.epoxy.w");
             // Validate every descriptor before installing any part of this profile.
-            List<Method> full=new ArrayList<>(),diff=new ArrayList<>();
-            for(Contract c:contracts){full.add(method(c.base,"J",binding));diff.add(method(c.base,"K",model,binding));}
-            for(int i=0;i<contracts.length;i++){
-                bindHook(full.get(i),contracts[i],0);bindHook(diff.get(i),contracts[i],1);
-                for(Layout layout:contracts[i].layouts)executeHook(layout);
+            Map<Method,List<Contract>> full=new LinkedHashMap<>(),diff=new LinkedHashMap<>();
+            Map<Method,Layout> executions=new LinkedHashMap<>();
+            for(Contract c:contracts){
+                full.computeIfAbsent(method(c.base,"J",binding),unused->new ArrayList<>()).add(c);
+                diff.computeIfAbsent(method(c.base,"K",model,binding),unused->new ArrayList<>()).add(c);
+                for(Layout layout:c.layouts)executions.putIfAbsent(layout.execute,layout);
             }
+            // Album and playlist headers share the same generated J/K methods
+            // and layouts. One hook owns each boundary and selects one exact
+            // resource contract; sibling hooks must not forget each other's bind.
+            for(Map.Entry<Method,List<Contract>> item:full.entrySet())bindHook(item.getKey(),item.getValue(),0);
+            for(Map.Entry<Method,List<Contract>> item:diff.entrySet())bindHook(item.getKey(),item.getValue(),1);
+            for(Layout layout:executions.values())executeHook(layout);
+            titleRenderHook(favoriteTitle);
             ready=true;
             ContentLanguageTrace.event("CONTENT_HEADER_CONTRACT","stage","installed","profile","apple_653","count",Integer.toString(installed),"visual_verified","false");
         }catch(Throwable failure){fail("contract",failure);}
         ContentLanguageAlbumEditorialDisplayHooks.installVerified653(loader);
     }
-    private static void bindHook(Method method,Contract contract,int index){
+    private static void bindHook(Method method,List<Contract> contracts,int index){
         XposedBridge.hookMethod(method,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p){
                 Object binding=p.args[index];
                 if(binding==null)return;
                 synchronized(bindings){
                     BoundHeader previous=forget(binding);
-                    if(!usable()){trace("skipped",contract,"NOT_MAIN_OR_READY",0);return;}
+                    if(!usable()){trace("skipped",contracts.get(0),"NOT_MAIN_OR_READY",0);return;}
                     try{
-                        Layout layout=contract.layout(binding);Object owner=contract.resource(p.thisObject);
-                        if(layout==null||owner==null){trace("rejected",contract,"UNPROVEN_OWNER",0);return;}
+                        Contract contract=null;Layout layout=null;Object owner=null;
+                        for(Contract candidate:contracts){
+                            Layout nextLayout=candidate.layout(binding);
+                            Object nextOwner=nextLayout==null?null:candidate.resource(p.thisObject);
+                            if(nextOwner==null)continue;
+                            if(contract!=null){trace("rejected",candidate,"AMBIGUOUS_OWNER",0);return;}
+                            contract=candidate;layout=nextLayout;owner=nextOwner;
+                        }
+                        if(contract==null){trace("rejected",contracts.get(0),"UNPROVEN_OWNER",0);return;}
                         ContentLanguageDisplayHooks.HeaderSnapshot snapshot=ContentLanguageDisplayHooks.captureHeaderSnapshot(owner);
                         if(snapshot==null){trace("rejected",contract,"IDENTITY_UNAVAILABLE",0);return;}
                         String title=(String)contract.title.get(p.thisObject);
@@ -179,7 +242,10 @@ final class ContentLanguageHeaderDisplayHooks {
                             if(models.size()>=MAX_MODELS)models.remove(0);models.add(origin);
                         }else if(!origin.anchor.hasCatalog&&snapshot.hasCatalog)origin.anchor=snapshot;
                         BoundHeader next=new BoundHeader(binding,layout,origin);
-                        if(previous!=null&&previous.origin==origin){next.lastTitle=previous.lastTitle;next.lastArtist=previous.lastArtist;next.ownsTitle=previous.ownsTitle;next.ownsArtist=previous.ownsArtist;}
+                        if(previous!=null&&previous.origin==origin&&previous.titleView.get()==next.titleView.get()&&previous.artistView.get()==next.artistView.get()){
+                            next.lastTitle=previous.lastTitle;next.lastRendered=previous.lastRendered;next.lastArtist=previous.lastArtist;
+                            next.ownsTitle=previous.ownsTitle;next.ownsArtist=previous.ownsArtist;
+                        }
                         p.setObjectExtra(EXTRA,next);
                     }catch(Throwable failure){fail("capture",failure);}
                 }
@@ -191,6 +257,8 @@ final class ContentLanguageHeaderDisplayHooks {
                 synchronized(bindings){
                     if(p.hasThrowable()||!usable()){forget(binding);return;}
                     try{
+                        Contract contract=next.origin.contract;
+                        next.favorite=next.layout.favorite!=null&&next.layout.favorite.getBoolean(binding);
                         Object model=next.origin.model.get();
                         if(model==null||!next.origin.contract.unchanged(model,next.origin)||!next.layout.properties(binding,next.origin)){
                             forget(binding);trace("rejected",contract,"BINDING_CHANGED",0);return;
@@ -216,6 +284,45 @@ final class ContentLanguageHeaderDisplayHooks {
             }
         });installed++;
     }
+    private static void titleRenderHook(TitleFormat format){
+        XposedBridge.hookMethod(format.render,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p){
+                if(!usable()||!(p.thisObject instanceof TextView))return;
+                synchronized(bindings){
+                    try{
+                        TextView title=(TextView)p.thisObject;BoundHeader found=null;
+                        for(BoundHeader item:bindings){
+                            if(item.titleView.get()!=title||item.layout.titleFormat!=format)continue;
+                            Object binding=item.binding.get(),model=item.origin.model.get();
+                            if(binding==null||model==null||!stillBound(item,binding,model)||!mayWriteTitle(item,title))continue;
+                            if(found!=null)return;found=item;
+                        }
+                        if(found==null)return;
+                        ContentLanguageDisplayHooks.HeaderSnapshot snapshot=ContentLanguageDisplayHooks.captureHeaderSnapshot(found.origin.owner.get());
+                        if(ContentLanguageDisplayHooks.sameHeaderOwner(found.origin.anchor,snapshot))
+                            p.setObjectExtra(EXTRA+".title",new TitlePass(found,format.logical(title),snapshot));
+                    }catch(Throwable failure){fail("title_before",failure);}
+                }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p){
+                Object value=p.getObjectExtra(EXTRA+".title");if(p.hasThrowable()||!(value instanceof TitlePass)||!usable())return;
+                synchronized(bindings){
+                    try{
+                        TitlePass pass=(TitlePass)value;BoundHeader item=pass.item;TextView title=(TextView)p.thisObject;
+                        Object binding=item.binding.get(),model=item.origin.model.get();
+                        if(binding==null||model==null||!stillBound(item,binding,model)
+                                ||!pass.logical.equals(format.logical(title))||format.favorite.getBoolean(title)!=item.favorite)return;
+                        ContentLanguageDisplayHooks.HeaderSnapshot current=ContentLanguageDisplayHooks.captureHeaderSnapshot(item.origin.owner.get());
+                        if(!ContentLanguageDisplayHooks.sameHeaderOwner(pass.snapshot,current))return;
+                        // Only this observed host h() may replace a proven
+                        // rendered string with its new decoration/ellipsis.
+                        // Public zero-length marker spans are not ownership.
+                        item.lastTitle=pass.logical;item.lastRendered=text(title);item.ownsTitle=true;
+                    }catch(Throwable failure){fail("title_after",failure);}
+                }
+            }
+        });installed++;
+    }
     private static ModelOrigin findModel(Object model){
         for(int i=models.size()-1;i>=0;i--){ModelOrigin item=models.get(i);Object current=item.model.get();
             if(current==null||item.owner.get()==null)models.remove(i);else if(current==model)return item;}
@@ -230,45 +337,75 @@ final class ContentLanguageHeaderDisplayHooks {
     private static String text(TextView view){CharSequence text=view.getText();return text==null?"":text.toString();}
     private static String label(String value){return value==null?"":value;}
     private static boolean mayWrite(TextView view,String frozen,boolean owned,String last){String current=text(view);return current.equals(label(frozen))||(owned&&current.equals(label(last)));}
+    private static boolean mayWriteTitle(BoundHeader item,TextView view)throws Exception {
+        TitleFormat format=item.layout.titleFormat;
+        if(format==null)return mayWrite(view,item.origin.title,item.ownsTitle,item.lastTitle);
+        String logical=format.logical(view),shown=text(view);
+        return format.favorite.getBoolean(view)==item.favorite
+            &&(logical.equals(label(item.origin.title))||(item.ownsTitle&&logical.equals(label(item.lastTitle))))
+            &&(shown.equals(logical)||(item.ownsTitle&&shown.equals(item.lastRendered)));
+    }
+    private static boolean stillBound(BoundHeader item,Object binding,Object model)throws Exception {
+        return findBinding(binding)==item&&item.origin.contract.unchanged(model,item.origin)&&item.layout.properties(binding,item.origin)
+            &&item.layout.root.get(binding)==item.root.get()&&item.layout.titleView.get(binding)==item.titleView.get()
+            &&(item.layout.artistView==null||item.layout.artistView.get(binding)==item.artistView.get())
+            &&(item.layout.favorite==null||item.layout.favorite.getBoolean(binding)==item.favorite);
+    }
+    private static boolean publishedTitle(BoundHeader item,TextView title,String value)throws Exception {
+        if(text(title).equals(value))return true;
+        TitleFormat format=item.layout.titleFormat;
+        return format!=null&&format.logical(title).equals(value)&&format.favorite.getBoolean(title)==item.favorite
+            &&text(title).equals(item.lastRendered);
+    }
+    private static void writeTitle(BoundHeader item,Object binding,Object model,TextView title,String value)throws Exception {
+        item.lastTitle=value;item.lastRendered=value;item.ownsTitle=true;
+        title.setText(value);
+        // setText may synchronously rebind the host control. Never run its
+        // formatter for a different owner or for externally replaced text.
+        if(!stillBound(item,binding,model)||!text(title).equals(value))return;
+        TitleFormat format=item.layout.titleFormat;
+        if(format!=null)format.format.invoke(null,title,item.favorite,value);
+        if(stillBound(item,binding,model)&&publishedTitle(item,title,value))item.lastRendered=text(title);
+    }
     private static boolean usable(){return ready&&ContentLanguageRuntime.isAuditedHost()&&Looper.getMainLooper()!=null&&Looper.myLooper()==Looper.getMainLooper();}
     private static void apply(BoundHeader item,boolean attachedOnly){
         Object binding=item.binding.get(),model=item.origin.model.get(),owner=item.origin.owner.get();
-        if(binding==null||model==null||owner==null||!usable())return;
+        if(binding==null||model==null||owner==null||!usable()||item.applying)return;
         Contract contract=item.origin.contract;
+        item.applying=true;
         try{
-            View root=(View)item.layout.root.get(binding);
+            View root=item.root.get();
             if(root==null||(attachedOnly&&(!root.isAttachedToWindow()||!root.isShown())))return;
-            if(findBinding(binding)!=item||!contract.unchanged(model,item.origin)||!item.layout.properties(binding,item.origin)){
+            if(!stillBound(item,binding,model)){
                 forget(binding);trace("rejected",contract,"REUSED_BINDING",0);return;
             }
             ContentLanguageDisplayHooks.HeaderSnapshot snapshot=ContentLanguageDisplayHooks.captureHeaderSnapshot(owner);
             if(!ContentLanguageDisplayHooks.sameHeaderOwner(item.origin.anchor,snapshot)){
                 forget(binding);trace("rejected",contract,"OWNER_OR_BASELINE_CHANGED",0);return;
             }
-            TextView title=(TextView)item.layout.titleView.get(binding);
-            TextView artist=item.layout.artistView==null?null:(TextView)item.layout.artistView.get(binding);
+            TextView title=item.titleView.get(),artist=item.artistView.get();
             if(title==null||(item.layout.artistView!=null&&artist==null)
-                    ||!mayWrite(title,item.origin.title,item.ownsTitle,item.lastTitle)
+                    ||!mayWriteTitle(item,title)
                     ||(artist!=null&&!mayWrite(artist,item.origin.artist,item.ownsArtist,item.lastArtist))){
                 trace("rejected",contract,"CONTROL_TEXT_CHANGED",0);return;
             }
-            if(!ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(snapshot)||findBinding(binding)!=item
-                    ||!contract.unchanged(model,item.origin)||!item.layout.properties(binding,item.origin)){
+            if(!ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(snapshot)||!stillBound(item,binding,model)){
                 trace("rejected",contract,"STALE_GENERATION",0);return;
             }
             String nextTitle=label(snapshot.title),nextArtist=label(snapshot.artist);
             int mask=0;
-            if(!text(title).equals(nextTitle)){title.setText(nextTitle);mask|=1;}
-            item.lastTitle=nextTitle;item.ownsTitle=true;
+            String currentTitle=item.layout.titleFormat==null?text(title):item.layout.titleFormat.logical(title);
+            if(!currentTitle.equals(nextTitle)){writeTitle(item,binding,model,title,nextTitle);mask|=1;}
+            else{item.lastTitle=nextTitle;item.lastRendered=text(title);item.ownsTitle=true;}
+            if(!stillBound(item,binding,model)){trace("rejected",contract,"CHANGED_DURING_APPLY",0);return;}
             if(artist!=null){if(!text(artist).equals(nextArtist)){artist.setText(nextArtist);mask|=2;}item.lastArtist=nextArtist;item.ownsArtist=true;}
             if(!ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(snapshot)){
                 // A reentrant host text callback may change policy. Withdraw only
                 // text still owned by this exact binding, never another model.
                 ContentLanguageDisplayHooks.HeaderSnapshot current=ContentLanguageDisplayHooks.captureHeaderSnapshot(owner);
-                if(findBinding(binding)==item&&contract.unchanged(model,item.origin)
-                        &&item.layout.properties(binding,item.origin)&&ContentLanguageDisplayHooks.sameHeaderOwner(item.origin.anchor,current)){
-                    if(text(title).equals(nextTitle)){item.lastTitle=label(current.originalTitle);title.setText(item.lastTitle);}
-                    if(artist!=null&&text(artist).equals(nextArtist)){item.lastArtist=label(current.originalArtist);artist.setText(item.lastArtist);}
+                if(stillBound(item,binding,model)&&ContentLanguageDisplayHooks.sameHeaderOwner(item.origin.anchor,current)){
+                    if(publishedTitle(item,title,nextTitle))writeTitle(item,binding,model,title,label(current.originalTitle));
+                    if(artist!=null&&stillBound(item,binding,model)&&text(artist).equals(nextArtist)){item.lastArtist=label(current.originalArtist);artist.setText(item.lastArtist);}
                 }
                 trace("rejected",contract,"CHANGED_DURING_APPLY",0);return;
             }
@@ -276,6 +413,7 @@ final class ContentLanguageHeaderDisplayHooks {
             if(mask!=0)applications.incrementAndGet();
             trace("applied",contract,mask==0?"UNCHANGED":"CURRENT_SNAPSHOT",mask);
         }catch(Throwable failure){forget(binding);fail("apply",failure);}
+        finally{item.applying=false;}
     }
     static void refreshAttached(){
         ContentLanguageAlbumEditorialDisplayHooks.refreshAttached();

@@ -101,6 +101,8 @@ final class ContentLanguageRenderHooks {
         ContentLanguageBiographyDisplayHooks.installVerified653(loader);
         ContentLanguageLibraryDisplayHooks.installVerified653(loader);
         ContentLanguageQueueDisplayHooks.installVerified653(loader,context);
+        ContentLanguageVisibleRows.installVerified653(loader,context);
+        ContentLanguageLibraryRows.installVerified653(loader,context);
         // These concrete descriptors were checked against actual 6.5.3 DEX.
         controller(loader,"com.apple.android.music.profiles.ArtistEpoxyController",Mode.PASSIVE,ENTITY,"boolean","java.util.Set");
         controller(loader,"com.apple.android.music.collection.mediaapi.controller.AlbumPageController",Mode.PASSIVE,"com.apple.android.music.mediaapi.models.Album","java.util.Set");
@@ -301,6 +303,8 @@ final class ContentLanguageRenderHooks {
             // actual display projection remains behind Runtime's audited gate.
             ContentLanguageLibraryDisplayHooks.refreshAttached(serial);
             if(!ContentLanguageRuntime.isAuditedHost())return;
+            ContentLanguageVisibleRows.refreshAttached();
+            ContentLanguageLibraryRows.refreshAttached();
             ContentLanguageHeaderDisplayHooks.refreshAttached();
             ContentLanguageBiographyDisplayHooks.refreshAttached();
             List<View> visible=new ArrayList<>();
