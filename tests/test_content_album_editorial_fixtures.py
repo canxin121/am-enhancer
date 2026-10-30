@@ -14,6 +14,9 @@ if base.count(marker)!=1:
 shared={}
 exec(compile(base.split(marker)[0], 'tests/test_content_header_fixtures.py', 'exec'),shared)
 fixtures=shared['fixtures']
+# Reuse host contracts, not the header test driver: this suite deliberately
+# overrides binders and rich-text types for editorial-specific behavior.
+fixtures.pop('cn/cxits/amenhancer/ContentLanguageHeaderFixtureTests.java')
 src=Path('build/content-album-editorial-fixtures/src')
 classes=Path('build/content-album-editorial-fixtures/classes')
 classes.mkdir(parents=True,exist_ok=True)
@@ -82,8 +85,11 @@ for model,binding in [('y','W3'),('z','Z3')]:
 for name in ['W3','Z3']:
     key=f'n7/{name}.java'
     fixtures[key]=fixtures[key].replace('public String p0,q0;','public String p0,q0,s0;public String rendered;public int editorialWrites;public Runnable afterEditorialWrite;')
-for name,parent,title,artist,genre in [('X3','W3','c0','Y','Z'),('Y3','W3','c0','Y','Z'),('a4','Z3','a0','W','X')]:
-    fixtures[f'n7/{name}.java']=f'''package n7;public class {name} extends {parent}{{public boolean h0(int variable,Object value){{if(variable!=287)return false;s0=(String)value;editorialWrites++;if(afterEditorialWrite!=null)afterEditorialWrite.run();return true;}}public void l(){{{title}.setText(p0);{artist}.setText(q0);{genre}.setText("unrelated host genre");rendered=s0;}}}}'''
+for name,parent,title,artist,genre,favorite in [('X3','W3','c0','Y','Z','x0'),('Y3','W3','c0','Y','Z','x0'),('a4','Z3','a0','W','X','B0')]:
+    # The real layouts publish their logical title/favourite flag through c()
+    # after setText. Preserve that host step when adding editorial behavior so
+    # both adapters see the same audited title-ownership boundary.
+    fixtures[f'n7/{name}.java']=f'''package n7;public class {name} extends {parent}{{public boolean h0(int variable,Object value){{if(variable!=287)return false;s0=(String)value;editorialWrites++;if(afterEditorialWrite!=null)afterEditorialWrite.run();return true;}}public void l(){{{title}.setText(p0);l2.c({title},{favorite},p0);{artist}.setText(q0);{genre}.setText("unrelated host genre");rendered=s0;}}}}'''
 
 runtime=fixtures['cn/cxits/amenhancer/ContentLanguageRuntime.java']
 old='static String lookupAlbumEditorial(String id,String source,String title,String artist,String album,String original) { return original; }'
@@ -108,7 +114,12 @@ public final class ContentLanguageAlbumEditorialFixtureTests{
  static void check(boolean v,String why){checks++;if(!v)throw new AssertionError(why);}
  static void eq(Object expected,Object actual,String why){check(Objects.equals(expected,actual),why+" expected="+expected+" actual="+actual);}
  static void epoch(){ContentLanguageRuntime.displayGeneration++;}
- static void bind(Object model,androidx.databinding.ViewDataBinding binding,boolean diff)throws Exception{ContentLanguageHeaderFixtureTests.bind(model,binding,diff);}
+ static void bind(Object model,androidx.databinding.ViewDataBinding binding,boolean diff)throws Exception{
+  Class<?> owner=model instanceof com.apple.android.music.S?com.apple.android.music.S.class:model instanceof com.apple.android.music.y?com.apple.android.music.y.class:com.apple.android.music.z.class;
+  if(diff)XposedBridge.invoke(owner.getDeclaredMethod("K",com.airbnb.epoxy.w.class,androidx.databinding.ViewDataBinding.class),model,new com.airbnb.epoxy.w(),binding);
+  else XposedBridge.invoke(owner.getDeclaredMethod("J",androidx.databinding.ViewDataBinding.class),model,binding);
+  binding.n();
+ }
  static void refresh(androidx.databinding.ViewDataBinding binding)throws Exception{ContentLanguageHeaderDisplayHooks.refreshAttached();binding.n();}
  static void reset(){ContentLanguageRuntime.selected=true;ContentLanguageRuntime.accountKnown=true;ContentLanguageRuntime.currentPolicy=ContentLanguageRuntime.cachedPolicy=1;ContentLanguageRuntime.aliasAvailable=true;ContentLanguageRuntime.aliasAmbiguous=false;ContentLanguageRuntime.editorialReady=true;ContentLanguageRuntime.editorialNullableBaseline=false;ContentLanguageRuntime.editorialTarget=TARGET;epoch();}
  static n7.g2 create(androidx.fragment.app.m fragment)throws Exception{
@@ -124,6 +135,7 @@ public final class ContentLanguageAlbumEditorialFixtureTests{
  }
  public static void main(String[] args)throws Exception{
   android.os.Looper.getMainLooper();ClassLoader loader=ContentLanguageAlbumEditorialFixtureTests.class.getClassLoader();ContentLanguageDisplayHooks.install(loader);ContentLanguageHeaderDisplayHooks.installVerified653(loader);
+  check(ContentLanguageHeaderDisplayHooks.diagnostics().contains("contracts=11"),"name adapter exact shared header contracts installed alongside editorial");
   Album album=new Album();AlbumPageController controller=new AlbumPageController();AlbumPageController.c model=new AlbumPageController.c(controller,album);n7.X3 view=new n7.X3();
   bind(model,view,false);eq(RAW,view.rendered,"missing target keeps original HTML");
   ContentLanguageRuntime.editorialReady=true;epoch();refresh(view);eq(TARGET,view.rendered,"late official album editorial updates frozen header binding");
