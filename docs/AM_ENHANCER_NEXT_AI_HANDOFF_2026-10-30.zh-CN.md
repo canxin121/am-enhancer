@@ -1,4 +1,18 @@
-> **2026-10-31 最新范围：四处定点修复已安装，用户负责页面验收。**
+> **2026-11-01 最新：资料库合辑遗漏已修复并安装，等待宿主暂停后重载。**
+> 延续用户最新范围：保持联网，不执行断网；用户负责页面验收，不新增批量页面扫描或测试框架。媒体音量操作前后读回 0，不播放、切歌、改路由，不结束播放中的宿主。
+>
+> 生产提交 `d239a7c8863b68183acc70fdc65c34df72b769d4`。对照 6.5.3 实际 DEX，修复三处合辑漏接：H5 专辑查询在默认 ALBUM 掩码上加入 COMPILATION；显示模型与来源模型接受经审计的专辑类型 5。索引与 offset 重读使用相同查询；精确类、PID/catalog、完整成员来源及署名保护保留。16 个可见资源通道、32 个前台许可、主线程 UI 写入均未改变。
+> 仅在既有 NativeCollections suite 补最小回归：旧 HEAD 的 HostSource 在可见合辑 PID 查找处失败，修复版 230 项断言通过，导入/自定义成员和多艺人署名保护仍通过。完整隔离模块构建、原有构建门禁、测试 APK 构建和 capsule 封装完成；这些不是新包页面验收。
+>
+> 已签名 APK：`build/device-live/session-20261030-autonomous/AM-Enhancer-0.1.0-d239a7c-signed.apk`；SHA-256 `59f82cd564e0fd31a2635fc0e03cec206ebd883cf267fa366b8cf288bdc6c1c6`。
+> 新包 BuildStamp `c74462f65d896ad4e56aee3a44c9df269da17b91cbed562b3b84f9bc86485ee1`。使用现装兼容的本地开发证书 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999` 正常签名；独立 v2/v3、16 KiB ZIP/ELF、32 项包条目、30 项受保护载荷和 17 项红色图标均通过。包名及 0.1.0/4008 不变；私钥和口令未导出。
+> 正常 `adb install -r` 成功，手机回拉 APK 的 SHA 与签名包一致；未卸载或清数据。更新后通过宿主原生“音乐内容语言”入口恢复正常配置连接，无 Root provider 诊断已恢复 COMPLETE；曲库简体中文、歌词译文简体中文、推荐中国大陆保持原值。
+>
+> **实际宿主仍为旧代码，不能标记本修复已注入或页面 PASS。** 最后读回媒体音量 0、播放状态 3、PID 3341 不变。新采集的 `RUNTIME_RELOAD_REQUIRED` 明确给出 loaded=`991df72975e811b4cf5f443ab80b9325843fd7d3a84300b6692af73188493c43`、installed=`c74462f65d896ad4e56aee3a44c9df269da17b91cbed562b3b84f9bc86485ee1`；旧宿主提交仍为 `a59c7b97ec9030a259a9e204aaf66f71e85f8b18`。因为仍在播放，没有强制停止或重载宿主。
+> 下一步仅在重新读回宿主暂停后正常重载，核对实际新 BuildStamp，再由用户验证资料库合辑卡片和页头的艺人名称。新包页面、冷/热加载耗时、缓存与并发实测、R01–R18 均未重新验收；不把旧进程计数、合成回归或安装成功当作通过。离线测试按用户要求不执行。
+> 本地凭据：`build/device-live/isolated-d239a7c8863b/receipt.json`、`build/device-live/compilation-source-regression-20261031/result.json`，以及上述 session 目录内的 `signed-d239a7c-independent-verification.json`、`install-d239a7c8863b.json`、`d239a7c-connected-readback.json`。设备诊断与 DEX 审计材料仅保留本地，不提交。
+
+> **2026-10-31 历史范围：四处定点修复已安装，用户负责页面验收。**
 > 用户最新要求：“你别写这么多测试用的东西了。我来测试吧”。停止批量页面扫描、全分页补矩阵和额外测试工具研发；继续保持联网，不执行断网或 Wi-Fi 关闭/重连。下文较早的接手指令与验收结果均为历史记录，以本段范围、产物和状态为准，不能把旧包页面结果记作本包 PASS。
 >
 > 本轮生产提交：`a59c7b97ec9030a259a9e204aaf66f71e85f8b18`，分支 `fix/content-language-device-validation`。修复：主页个性化推荐的语言请求、缓存隔离与能力就绪后刷新；广播“探索更多”及分页的可信 FROM_PATH 请求；专辑可见歌曲行的主动取数和缓存到达刷新；只有 native PID 的资料库艺人进入原有取数与刷新链路。网络仍使用 16 个可见资源通道与 32 个前台许可，UI 写入在主线程执行并校验控件归属与代次。
