@@ -57,7 +57,7 @@ public final class NativeInventory {
  public interface Filter {long pid();String role();boolean released();}
  public static final class Pending {public final Results result;Pending(Results r){result=r;}}
  public static void reset(){songs.clear();albums.clear();artists.clear();albumMembers.clear();artistMembers.clear();operations.clear();filters.clear();cloud=7;downloads=8;ready=true;onRead=onMemberRead=null;onMemberItem=null;deferNextMember=invalidMemberResult=fullMemberResults=false;memberCountOverride=null;lateSuccess=null;subscribed=null;reads=lastLimit=lastOffset=memberReads=filterCreates=filterReleases=resultReleases=referenceReleases=borrowedModelReads=resultReleaseAfterFilter=0;}
- public static Object read(String op,boolean downloaded,int offset,int limit,Filter filter){
+ public static Object read(String op,boolean downloaded,int offset,int limit,Filter filter,int albumMask){
   reads++;lastLimit=limit;lastOffset=offset;operations.add(op+":"+offset+":"+limit+":"+downloaded);
   if(onRead!=null){Runnable r=onRead;onRead=null;r.run();}
   List<?> source;
@@ -73,7 +73,10 @@ public final class NativeInventory {
    source=groups.getOrDefault(filter.pid(),Collections.emptyList());
   }
   List<Object> selected=new ArrayList<>();
-  for(Object value:source)if(!downloaded||downloaded(value))selected.add(value);
+  for(Object value:source){
+   if(op.equals("albums")&&(albumMask&(((AlbumCollectionItem)value).getContentType()==5?2:1))==0)continue;
+   if(!downloaded||downloaded(value))selected.add(value);
+  }
   List<Object> page=new ArrayList<>();
   if(filter!=null&&fullMemberResults)page.addAll(selected);else for(int i=offset;i<selected.size()&&page.size()<limit;i++)page.add(selected.get(i));
   Results result=new Results(page,filter!=null&&invalidMemberResult,filter==null?null:memberCountOverride,filter);
@@ -105,7 +108,8 @@ public final class NativeInventory {
         setter="c" if query=="G5" else "d"
         fixtures[query+"/g.java"] = "package %s;public class g{public enum a{Downloaded,None}public enum c{MediaTypeSong,MediaTypeMusicVideo}public boolean downloaded;public int mediaMask=1;private final h range=new h();public void %s(a f){downloaded=f==a.Downloaded;}public h h(){return range;}}" % (query,setter)
         fixtures[query+"/f.java"] = "package %s;public final class f extends g{public static final class a{private int mask=1;public void c(g.c t){mask=t==g.c.MediaTypeSong?1:2;}public g a(){f q=new f();q.mediaMask=mask;return q;}}}" % query
-        fixtures[query+"/a.java"] = "package %s;public final class a extends g{public static final class b{private int mask=3;public void c(g.c t){mask|=t==g.c.MediaTypeSong?1:2;}public void e(g.c t){mask=t==g.c.MediaTypeSong?1:2;}public g a(){%s.a q=new %s.a();q.mediaMask=mask;return q;}}}" % (query,query,query)
+        fixtures[query+"/a$a.java"] = "package %s;public enum a$a{ALBUM(1),COMPILATION(2);public final int mask;a$a(int value){mask=value;}}" % query
+        fixtures[query+"/a.java"] = "package %s;public final class a extends g{public int albumMask=1;public static final class b{private int mask=3,albumMask=1;public void b(a$a kind){albumMask|=kind.mask;}public void c(g.c t){mask|=t==g.c.MediaTypeSong?1:2;}public void e(g.c t){mask=t==g.c.MediaTypeSong?1:2;}public g a(){%s.a q=new %s.a();q.mediaMask=mask;q.albumMask=albumMask;return q;}}}" % (query,query,query)
         fixtures[query+"/b.java"] = "package %s;public final class b extends g{public static final class a{public g a(){return new b();}}}" % query
         fixtures[query+"/h.java"] = "package %s;public final class h{public com.apple.android.medialibrary.javanative.medialibrary.query.params.SVQueryRange b=new com.apple.android.medialibrary.javanative.medialibrary.query.params.SVQueryRange(0,100);}" % query
         fixtures[consumer+"/e.java"] = "package %s;public interface e{void accept(Object value)throws Exception;}" % consumer
@@ -142,8 +146,8 @@ package com.apple.android.medialibrary.library;
 public final class a {
  public static a W(){return new a();}public boolean isReady(){return fixture.NativeInventory.ready;}
  private static void requireQuery(String op,Object query,int mask,Class<?> song,Class<?> album,Class<?> artist){Class<?> expected=op.equals("albums")?album:op.equals("artists")?artist:song;if(query.getClass()!=expected)throw new NullPointerException("native result pointer absent for incompatible query params: "+op);if(mask!=1)throw new AssertionError("collection inventory must request songs only");}
- private static Object old(String op,G5.g q,fixture.NativeInventory.Filter f){requireQuery(op,q,q.mediaMask,G5.f.class,G5.a.class,G5.b.class);return fixture.NativeInventory.read(op,q.downloaded,q.h().b.offset,q.h().b.limit,f);}
- private static Object newer(String op,H5.g q,fixture.NativeInventory.Filter f){requireQuery(op,q,q.mediaMask,H5.f.class,H5.a.class,H5.b.class);return fixture.NativeInventory.read(op,q.downloaded,q.h().b.offset,q.h().b.limit,f);}
+ private static Object old(String op,G5.g q,fixture.NativeInventory.Filter f){requireQuery(op,q,q.mediaMask,G5.f.class,G5.a.class,G5.b.class);return fixture.NativeInventory.read(op,q.downloaded,q.h().b.offset,q.h().b.limit,f,q instanceof G5.a?((G5.a)q).albumMask:3);}
+ private static Object newer(String op,H5.g q,fixture.NativeInventory.Filter f){requireQuery(op,q,q.mediaMask,H5.f.class,H5.a.class,H5.b.class);return fixture.NativeInventory.read(op,q.downloaded,q.h().b.offset,q.h().b.limit,f,q instanceof H5.a?((H5.a)q).albumMask:3);}
  public Sf.o g(G5.g q){return new Sf.o(old("songs",q,null));}
  public Sf.o y(G5.g q){return new Sf.o(old("albums",q,null));}
  public Sf.o n(G5.g q){return new Sf.o(old("artists",q,null));}

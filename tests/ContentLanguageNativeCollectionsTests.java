@@ -110,13 +110,33 @@ public final class ContentLanguageNativeCollectionsTests {
         check(collectionModelSupported(source,"albums",base),"existing exact AlbumCollectionItem contract remains supported");
         AlbumCollectionItem unknown=new AlbumCollectionItem(500,"9001","l.album","Album","Album Artist",true){};
         check(!collectionModelSupported(source,"albums",unknown),"arbitrary AlbumCollectionItem subclass is not authorized by inheritance");
-        Album wrongType=new Album(500,"9001","l.album","Album","Album Artist",true);wrongType.contentType=5;
+        Album compilation=new Album(500,"9001","l.album","Album","Album Artist",true);compilation.contentType=5;
+        check(collectionModelSupported(source,"albums",compilation),"audited compilation remains an album source");
+        base.contentType=5;
+        check(collectionModelSupported(source,"albums",base),"exact AlbumCollectionItem also supports compilation type");
+        Album wrongType=new Album(500,"9001","l.album","Album","Album Artist",true);wrongType.contentType=4;
         check(!collectionModelSupported(source,"albums",wrongType),"concrete Album still requires music album content type");
         Album proper=new Album(500,"9001","l.album","Album","Album Artist",true);
         check(!collectionModelSupported(source,"artists",proper),"an Album never becomes an artist source");
         ArtistCollectionItem artist=new ArtistCollectionItem(600,"8001","r.artist","Artist","",false);
         check(collectionModelSupported(source,"artists",artist),"existing exact artist contract is unchanged");
         check(!collectionModelSupported(source,"albums",artist),"an ArtistCollectionItem never becomes an album source");
+    }
+    static void visibleCompilationSource() throws Exception {
+        for(int protectedMember=0;protectedMember<3;protectedMember++){
+            reset();seed(2);individualLinks();
+            NativeInventory.albums.get(0).contentType=5;
+            NativeInventory.albums.add(0,new AlbumCollectionItem(499,"9000","l.other","Other Album","Other Artist",false));
+            NativeInventory.songs.get(0).artist="First Performer";
+            NativeInventory.songs.get(1).artist="Second Performer";
+            if(protectedMember==1)NativeInventory.songs.get(1).endpoint=2;
+            if(protectedMember==2)NativeInventory.songs.get(1).custom=true;
+            Item observed=new Item("library:500","9001","us",false,false,"Album","Album Artist","","albums");
+            Item verified=source(1).verifiedVisibleItem(observed);
+            check(verified!=null,"visible compilation PID survives the complete album query and offset reread");
+            equal(protectedMember!=0,verified.preserveOriginal,"compilation retains complete member origin protection");
+            equal("Album Artist",verified.originalArtist,"compilation credit comes from the album, not a member performer");
+        }
     }
     static void oldProfileCollectionGuard() throws Exception {
         reset();seed(1);
@@ -436,7 +456,7 @@ public final class ContentLanguageNativeCollectionsTests {
         equal("Performer",NativeInventory.songs.get(0).artist,"collection scan never replaces song artist with album artist");
     }
     public static void main(String[] args)throws Exception{
-        collectionBoundaryDiagnostics();nativeAlbumModelContract();oldProfileCollectionGuard();profilesAndPersistedAliases();remoteReuseAndRole();preservedAndAmbiguous();downloadedIntersection();tailRecoveryAndGuards();damagedSnapshotFlags();boundedAssociationMemo();cancellationOwnership();cancellationBeforeSubscription();editedCollectionBaseline();
+        collectionBoundaryDiagnostics();visibleCompilationSource();nativeAlbumModelContract();oldProfileCollectionGuard();profilesAndPersistedAliases();remoteReuseAndRole();preservedAndAmbiguous();downloadedIntersection();tailRecoveryAndGuards();damagedSnapshotFlags();boundedAssociationMemo();cancellationOwnership();cancellationBeforeSubscription();editedCollectionBaseline();
         System.out.println(checks+" native collection production-adapter assertions passed; real host query ABI and displayed language require device validation");
     }
 }

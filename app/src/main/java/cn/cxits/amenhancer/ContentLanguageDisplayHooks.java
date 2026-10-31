@@ -222,7 +222,11 @@ final class ContentLanguageDisplayHooks {
             Method title = getter(model, "getTitle", String.class);
             Method[] rawLabels = {title, resourceType.equals("artists") || resourceType.equals("playlists") ? null : getter(model, "getArtistName", String.class), null};
             Identity identity = owner -> {
-                if (owner == null || owner.getClass() != model || ((Integer) type.invoke(owner)).intValue() != contentType) return null;
+                if (owner == null || owner.getClass() != model) return null;
+                int actualType = ((Integer) type.invoke(owner)).intValue();
+                // The audited album converter preserves compilation content type 5.
+                // It remains an album and needs the same full identity/source proof.
+                if (actualType != contentType && !(resourceType.equals("albums") && actualType == 5)) return null;
                 String suppliedCatalog = (String) id.invoke(owner);
                 String catalog = resourceId(resourceType, suppliedCatalog);
                 // A supplied malformed catalog ID is evidence to reject, not a

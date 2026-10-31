@@ -1434,6 +1434,12 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(!"songs".equals(resource) && !("u8.E".equals(p.api) && "H5".equals(p.query)))
             throw new HostBoundaryUnavailableException();
         Object builder=type(p.query+builderSuffix).getDeclaredConstructor().newInstance();
+        if(resource.equals("albums")) {
+            // H5.a$b defaults to ALBUM only. The host's complete library query
+            // adds COMPILATION with this audited OR-mask setter before paging.
+            Class<?> albumKind=type(p.query+".a$a");
+            call(builder,"b",new Class<?>[]{albumKind},albumKind.getField("COMPILATION").get(null));
+        }
         if(!setMedia.isEmpty()) {
             Class<?> mediaType=type(p.query+".g$c");
             call(builder,setMedia,new Class<?>[]{mediaType},mediaType.getField("MediaTypeSong").get(null));
@@ -1472,7 +1478,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         boolean supported=(album
             ?name.equals("com.apple.android.music.model.AlbumCollectionItem") || name.equals("com.apple.android.music.model.Album")
             :name.equals("com.apple.android.music.model.ArtistCollectionItem"))
-            && (album?contentType==3:contentType==6||contentType==33);
+            && (album?contentType==3||contentType==5:contentType==6||contentType==33);
         String catalog=text(call(model,"getId")),cloud=text(call(model,"getCloudId"));
         String title=text(call(model,"getTitle")),artist=album?text(call(model,"getArtistName")):"";
         boolean malformed=(!catalog.isEmpty() && !ContentLanguageSourcePolicy.resourceId(resource,catalog))
