@@ -16,7 +16,7 @@ final class ContentLanguageVisibleQueue {
     enum Admission { ADDED, PROMOTED, REPLACED, COALESCED, BACKOFF, FULL, STALE }
     static final class Task {
         final long epoch,enqueuedAtMs,priority,representativeId; final String key; final ContentLanguageCache.Item item; final boolean rendered;
-        volatile boolean retired;
+        volatile boolean retired,capacityDeferred;
         Task(long epoch,String key,ContentLanguageCache.Item item,long now,boolean rendered,long priority,long representativeId){this.epoch=epoch;this.key=key;this.item=item;this.enqueuedAtMs=now;this.rendered=rendered;this.priority=priority;this.representativeId=representativeId;}
         long queuedFor(long now){return Math.max(0,now-enqueuedAtMs);}
     }
@@ -26,9 +26,10 @@ final class ContentLanguageVisibleQueue {
     private final Set<String> running=new HashSet<>();
     private static final class Recent {
         final long until,taskSequence;final boolean retryable;
-        final Readiness readiness;
+        final Readiness readiness;final Task capacityDeferred;
         Recent(long until,boolean retryable,long taskSequence){this(until,retryable,taskSequence,null);}
-        Recent(long until,boolean retryable,long taskSequence,Readiness readiness){this.until=until;this.retryable=retryable;this.taskSequence=taskSequence;this.readiness=readiness;}
+        Recent(long until,boolean retryable,long taskSequence,Readiness readiness){this(until,retryable,taskSequence,readiness,null);}
+        Recent(long until,boolean retryable,long taskSequence,Readiness readiness,Task capacityDeferred){this.until=until;this.retryable=retryable;this.taskSequence=taskSequence;this.readiness=readiness;this.capacityDeferred=capacityDeferred;}
     }
     /** Identity of one completed not-ready attempt, never permission to replay
      * its Item. Retaining the notified record preserves its bounded retry budget. */
@@ -41,6 +42,8 @@ final class ContentLanguageVisibleQueue {
     synchronized void advance(long generation){
         if(generation>epoch){epoch=generation;pending.clear();running.clear();recent.clear();}
     }
+    /** Supplement ordering uses actual display observations, not HTTP completion order. */
+    synchronized long observationPriority(long generation){return generation==epoch?++sequence:-1;}
     synchronized Admission offer(long generation,ContentLanguageCache.Item item,long now){
         return offer(generation,item,now,false);
     }
@@ -51,6 +54,9 @@ final class ContentLanguageVisibleQueue {
     /** A native collection's representative member is part of its observed
      * display identity, never a field on its persistent catalog cache item. */
     synchronized Admission offer(long generation,ContentLanguageCache.Item item,long now,boolean rendered,long representativeId){
+        return offer(generation,item,now,rendered,representativeId,false);
+    }
+    synchronized Admission offer(long generation,ContentLanguageCache.Item item,long now,boolean rendered,long representativeId,boolean capacityAvailable){
         if(generation<epoch)return Admission.STALE;
         advance(generation);
         String key=item.resourceType+":"+item.catalogId+"\n"+item.sourceId+"\n"
@@ -67,7 +73,8 @@ final class ContentLanguageVisibleQueue {
             }
             return Admission.COALESCED;
         }
-        Recent prior=recent.get(key);if(prior!=null&&now<prior.until)return Admission.BACKOFF;
+        Recent prior=recent.get(key);
+        if(prior!=null&&now<prior.until&&!(rendered&&capacityAvailable&&sameCapacityObservation(prior.capacityDeferred,item,representativeId)))return Admission.BACKOFF;
         boolean replaced=false;
         if(pending.size()+running.size()>=LIMIT){
             if(!rendered)return Admission.FULL;
@@ -95,8 +102,23 @@ final class ContentLanguageVisibleQueue {
     synchronized void finish(Task task,long now,boolean retryable){
         if(task.epoch!=epoch)return;running.remove(task.key);
         if(task.retired)return;
-        recent.put(task.key,new Recent(now+(retryable?RETRY_MS:NEGATIVE_MS),retryable,task.priority));
+        recent.put(task.key,new Recent(now+(retryable?RETRY_MS:NEGATIVE_MS),retryable,task.priority,null,retryable&&task.capacityDeferred?task:null));
         trimRecent();
+    }
+    /** Queue pressure is not a failed request. Only a fresh exact render may
+     * retry it early, after Runtime confirms there is room or an older queued owner. */
+    synchronized void deferForCapacity(Task task){
+        if(task.epoch!=epoch||task.retired)return;
+        task.capacityDeferred=true;
+        Recent completed=recent.get(task.key);
+        if(completed!=null&&completed.taskSequence==task.priority&&completed.retryable&&completed.readiness==null)
+            recent.put(task.key,new Recent(completed.until,true,completed.taskSequence,null,task));
+    }
+    private static boolean sameCapacityObservation(Task task,ContentLanguageCache.Item item,long representativeId){
+        if(task==null||task.retired||task.representativeId!=representativeId)return false;
+        ContentLanguageCache.Item prior=task.item;
+        return prior.resourceType.equals(item.resourceType)&&prior.catalogId.equals(item.catalogId)&&prior.sourceId.equals(item.sourceId)
+            &&prior.originalTitle.equals(item.originalTitle)&&prior.originalArtist.equals(item.originalArtist)&&prior.originalAlbum.equals(item.originalAlbum);
     }
     /** Only the exact HostNotReady exception uses this independent cadence.
      * A new completed attempt inherits budget only within its preparation. */

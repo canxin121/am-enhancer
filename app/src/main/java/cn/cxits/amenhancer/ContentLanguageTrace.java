@@ -7,6 +7,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -16,6 +17,14 @@ final class ContentLanguageTrace {
     private static final Object lock = new Object();
     private static final long WINDOW = TimeUnit.SECONDS.toNanos(5);
     private static final int EVENT_LIMIT = 32, GLOBAL_LIMIT = 160, MAX_EVENTS = 96;
+    // These 48 slots are part of the existing 160-record ordinary budget.
+    // Each fixed late stage has its own small share, so early display/queue
+    // noise cannot hide fetch, publication or supplemental latency.
+    private static final String[] TIMING_STAGES={"queue_wait","cache_ready","source_verify","prefetch","fetch","activate","supplement","supplement_queue"};
+    private static final String[] BATCH_STAGES={"joined","requested","prepared"};
+    private static final int LATENCY_RESERVE=48;
+    private static final int[] latencyWindows=new int[14];
+    private static final Set<String> latencyEvents=set("CONTENT_VISIBLE_TIMING","CONTENT_VISIBLE_BATCH","CONTENT_SOURCE_AWAIT","CONTENT_SOURCE_READ","CONTENT_CACHE_RESTORED");
     private static final String FAILURE_EVENT = "CONTENT_TRACE_FAILURE";
     private static final int CRITICAL_LIMIT = 16, CRITICAL_QUEUE_LIMIT = 16;
     // Failures retain their own wall-time budget even when a new policy/job
@@ -44,9 +53,23 @@ final class ContentLanguageTrace {
     private static final Set<String> languages = set("language","requested_language","negotiated_language","actual_language","prior_language","final_language","lyrics_language","script_language");
     private static final Set<String> refs = set("request","resource","job_ref","cursor","model");
     private static long revision=-1,epoch,displayEpoch,windowStart=System.nanoTime(),seen,emitted,suppressed;
-    private static int windowEmitted;
+    private static int windowEmitted,ordinaryWindowEmitted;
     private static String selectedLanguage="original",job="none";
     private static String injectedBuild="unknown",injectedCommit="unknown";
+    private static final Pattern eventName=Pattern.compile("CONTENT_[A-Z0-9_]{1,48}"),
+        refKind=Pattern.compile("[A-Za-z_]{1,24}"),buildId=Pattern.compile("[a-f0-9]{64}"),commitId=Pattern.compile("[a-f0-9]{40}"),
+        className=Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*){0,15}"),
+        storefront=Pattern.compile("[a-z]{2}"),routeStorefront=Pattern.compile("[a-zA-Z]{2}"),
+        number=Pattern.compile("-?[0-9]{1,20}"),token=Pattern.compile("[A-Za-z0-9_.-]{1,96}"),
+        reference=Pattern.compile("[a-f0-9]{24}|none|unavailable"),stack=Pattern.compile("[A-Za-z0-9_.$:<>-]+"),
+        languageTag=Pattern.compile("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,5}"),
+        storefrontPath=Pattern.compile("/v1/storefronts(?:/[a-zA-Z]{2})?"),
+        catalogPath=Pattern.compile("/v1/(?:catalog/\\{storefront\\}|me/library|storefronts)(?:/(?:songs|albums|artists|playlists|search|charts|recommendations|tracks|equivalents|syllable-lyrics|lyrics|\\{resource\\}|\\{storefront\\}))*"),
+        editorialPath=Pattern.compile("/v1/editorial/\\{storefront\\}/(?:groupings(?:/\\{resource\\})?|editorial-items|(?:rooms|multirooms|multiplex)/\\{resource\\})");
+    private static final Set<String> resourceRoutes=set("songs","albums","artists","playlists"),
+        relationshipRoutes=set("tracks","albums","artists","songs","equivalents","syllable-lyrics","lyrics"),
+        catalogRoutes=set("search","charts","recommendations"),editorialCollections=set("groupings","editorial-items"),
+        editorialResources=set("groupings","rooms","multirooms","multiplex");
     private static final Pattern credentialShape=Pattern.compile(
         "(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}|"
         +"eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+|"
@@ -58,6 +81,9 @@ final class ContentLanguageTrace {
     static {
         SecureRandom random=new SecureRandom();random.nextBytes(key);
         byte[] nonce=new byte[8];random.nextBytes(nonce);session=hex(nonce,nonce.length);
+        // Keep the reserved types reachable even if unrelated types fill the
+        // bounded process-lifetime event map before a late request completes.
+        for(String name:latencyEvents)counters.put(name,new Counter());
     }
     private ContentLanguageTrace() {}
     private static Set<String> set(String... values){return Collections.unmodifiableSet(new HashSet<>(Arrays.asList(values)));}
@@ -67,7 +93,7 @@ final class ContentLanguageTrace {
     static void bindInjectedBuild(String build,String commit){
         synchronized(lock){
             if(!injectedBuild.equals("unknown"))return;
-            if(build==null||commit==null||!build.matches("[a-f0-9]{64}")||!commit.matches("[a-f0-9]{40}"))return;
+            if(build==null||commit==null||!buildId.matcher(build).matches()||!commitId.matcher(commit).matches())return;
             injectedBuild=build;injectedCommit=commit;
         }
     }
@@ -81,9 +107,19 @@ final class ContentLanguageTrace {
 
     /** Unknown fields are discarded. Invalid values become fixed markers. */
     static void event(String name,String... fields){
+        event(name,fields,null);
+    }
+    /** Display getters need not construct IDs or hashes for a suppressed event.
+     * The supplier runs synchronously only after admission, never on the sink
+     * thread; its result still passes the identical privacy filter. */
+    static void lazy(String name,Supplier<String[]> fields){
+        event(name,null,fields);
+    }
+    private static void event(String name,String[] fields,Supplier<String[]> deferredFields){
         try{
-            if(name==null||!name.matches("CONTENT_[A-Z0-9_]{1,48}"))return;
-            String detail;boolean critical=FAILURE_EVENT.equals(name);
+            if(name==null||!eventName.matcher(name).matches())return;
+            String context;boolean critical=FAILURE_EVENT.equals(name);
+            int latency=latencySlot(name,fields);
             synchronized(lock){
                 startTimer();long now=System.nanoTime();if(now-windowStart>=WINDOW)resetWindow(now);
                 Counter c;
@@ -95,20 +131,41 @@ final class ContentLanguageTrace {
                     if(c==null){if(counters.size()>=MAX_EVENTS){suppressed++;return;}c=new Counter();counters.put(name,c);}
                 }
                 c.seen++;seen++;
-                if(critical?c.window>=CRITICAL_LIMIT:c.window>=EVENT_LIMIT||windowEmitted>=GLOBAL_LIMIT){c.suppressed++;c.pending++;suppressed++;return;}
-                c.window++;c.emitted++;emitted++;if(!critical)windowEmitted++;
-                StringBuilder text=new StringBuilder(prefix());
-                for(int i=0;fields!=null&&i+1<fields.length&&i<48;i+=2){
-                    String value=field(fields[i],fields[i+1]);
-                    if(value!=null){
-                        if(text.length()+fields[i].length()+value.length()+2>2048){text.append(" fields_truncated=true");break;}
-                        text.append(' ').append(fields[i]).append('=').append(value);
-                    }
-                }
-                detail=text.toString();
+                boolean limited=critical?c.window>=CRITICAL_LIMIT:windowEmitted>=GLOBAL_LIMIT
+                    ||(latency>=0?latencyWindows[latency]>=(latency<TIMING_STAGES.length?3:4)
+                        :c.window>=EVENT_LIMIT||ordinaryWindowEmitted>=GLOBAL_LIMIT-LATENCY_RESERVE);
+                if(limited){c.suppressed++;c.pending++;suppressed++;return;}
+                c.window++;c.emitted++;emitted++;
+                if(!critical){windowEmitted++;if(latency>=0)latencyWindows[latency]++;else ordinaryWindowEmitted++;}
+                context=prefix();
             }
-            publish(name,detail);
+            // Formatting and optional HMAC reference construction cannot hold
+            // the budget/reference monitor while another getter waits for it.
+            if(deferredFields!=null)fields=deferredFields.get();
+            StringBuilder text=new StringBuilder(context);
+            for(int i=0;fields!=null&&i+1<fields.length&&i<48;i+=2){
+                String value=field(fields[i],fields[i+1]);
+                if(value!=null){
+                    if(text.length()+fields[i].length()+value.length()+2>2048){text.append(" fields_truncated=true");break;}
+                    text.append(' ').append(fields[i]).append('=').append(value);
+                }
+            }
+            publish(name,text.toString());
         }catch(Exception ignored){/* Logging never changes a host operation. */}
+    }
+    private static int latencySlot(String name,String[] fields){
+        if(!latencyEvents.contains(name))return -1;
+        if(name.equals("CONTENT_CACHE_RESTORED"))return 13;
+        String stage=null;
+        for(int i=0;fields!=null&&i+1<fields.length&&i<48;i+=2)if("stage".equals(fields[i])){stage=fields[i+1];break;}
+        if(stage==null)return -1;
+        if(name.equals("CONTENT_VISIBLE_TIMING")){
+            for(int i=0;i<TIMING_STAGES.length;i++)if(TIMING_STAGES[i].equals(stage))return i;
+        }else if(name.equals("CONTENT_VISIBLE_BATCH")){
+            for(int i=0;i<BATCH_STAGES.length;i++)if(BATCH_STAGES[i].equals(stage))return TIMING_STAGES.length+i;
+        }else if(name.equals("CONTENT_SOURCE_AWAIT")&&stage.equals("completed"))return 11;
+        else if(name.equals("CONTENT_SOURCE_READ")&&stage.equals("response_chars"))return 12;
+        return -1;
     }
     static void failure(String stage,Throwable error,String... fields){
         try {
@@ -139,7 +196,7 @@ final class ContentLanguageTrace {
     static String ref(String kind,String identity){
         if(identity==null||identity.isEmpty())return "none";
         try{
-            if(kind==null||!kind.matches("[A-Za-z_]{1,24}")||identity.length()>4096)return "unavailable";
+            if(kind==null||!refKind.matcher(kind).matches()||identity.length()>4096)return "unavailable";
             String input=kind+"\n"+identity;
             synchronized(lock){String cached=references.get(input);if(cached!=null)return cached;}
             Mac mac=Mac.getInstance("HmacSHA256");mac.init(new SecretKeySpec(key,"HmacSHA256"));
@@ -154,24 +211,24 @@ final class ContentLanguageTrace {
             if(rawUrl==null||rawUrl.length()>8192)return "unknown";
             String p=new URI(rawUrl).getRawPath();if(p==null)return "unknown";
             if(p.equals("/v1/me/storefront"))return p;
-            if(p.matches("/v1/storefronts(?:/[a-zA-Z]{2})?"))return "/v1/storefronts/{storefront}";
+            if(storefrontPath.matcher(p).matches())return "/v1/storefronts/{storefront}";
             String[] parts=p.split("/");
-            if(parts.length>=5&&parts[1].equals("v1")&&parts[2].equals("catalog")&&parts[3].matches("[a-zA-Z]{2}")){
+            if(parts.length>=5&&parts[1].equals("v1")&&parts[2].equals("catalog")&&routeStorefront.matcher(parts[3]).matches()){
                 String type=parts[4];
-                if(set("songs","albums","artists","playlists").contains(type)){
+                if(resourceRoutes.contains(type)){
                     if(parts.length==5)return "/v1/catalog/{storefront}/"+type;
                     if(parts.length==6)return "/v1/catalog/{storefront}/"+type+"/{resource}";
-                    if(parts.length==7&&set("tracks","albums","artists","songs","equivalents","syllable-lyrics","lyrics").contains(parts[6]))
+                    if(parts.length==7&&relationshipRoutes.contains(parts[6]))
                         return "/v1/catalog/{storefront}/"+type+"/{resource}/"+parts[6];
                 }
-                if(parts.length==5&&set("search","charts","recommendations").contains(type))return "/v1/catalog/{storefront}/"+type;
+                if(parts.length==5&&catalogRoutes.contains(type))return "/v1/catalog/{storefront}/"+type;
             }
-            if(parts.length>=5&&parts[1].equals("v1")&&parts[2].equals("editorial")&&parts[3].matches("[a-zA-Z]{2}")){
+            if(parts.length>=5&&parts[1].equals("v1")&&parts[2].equals("editorial")&&routeStorefront.matcher(parts[3]).matches()){
                 String type=parts[4];
-                if(parts.length==5&&set("groupings","editorial-items").contains(type))return "/v1/editorial/{storefront}/"+type;
-                if(parts.length==6&&set("groupings","rooms","multirooms","multiplex").contains(type))return "/v1/editorial/{storefront}/"+type+"/{resource}";
+                if(parts.length==5&&editorialCollections.contains(type))return "/v1/editorial/{storefront}/"+type;
+                if(parts.length==6&&editorialResources.contains(type))return "/v1/editorial/{storefront}/"+type+"/{resource}";
             }
-            if(parts.length>=5&&parts[1].equals("v1")&&parts[2].equals("me")&&parts[3].equals("library")&&set("songs","albums","artists","playlists").contains(parts[4])){
+            if(parts.length>=5&&parts[1].equals("v1")&&parts[2].equals("me")&&parts[3].equals("library")&&resourceRoutes.contains(parts[4])){
                 if(parts.length==5)return "/v1/me/library/"+parts[4];
                 if(parts.length==6)return "/v1/me/library/"+parts[4]+"/{resource}";
                 if(parts.length==7&&parts[6].equals("tracks"))return "/v1/me/library/"+parts[4]+"/{resource}/tracks";
@@ -180,7 +237,7 @@ final class ContentLanguageTrace {
         return "unknown";
     }
     static String currentJobRef(){synchronized(lock){return job;}}
-    static String snapshot(){synchronized(lock){return prefix()+" seen="+seen+" accepted="+emitted+" delivered="+delivered.get()+" suppressed="+suppressed+" queue_dropped="+queueDropped.get()+" sink_failures="+sinkFailures.get()+criticalCounts()+" queued="+output.size()+" critical_queued="+criticalOutput.size()+" event_types="+(counters.size()+(criticalCounter.seen==0?0:1));}}
+    static String snapshot(){synchronized(lock){int types=criticalCounter.seen==0?0:1;for(Counter c:counters.values())if(c.seen!=0)types++;return prefix()+" seen="+seen+" accepted="+emitted+" delivered="+delivered.get()+" suppressed="+suppressed+" queue_dropped="+queueDropped.get()+" sink_failures="+sinkFailures.get()+criticalCounts()+" queued="+output.size()+" critical_queued="+criticalOutput.size()+" event_types="+types;}}
     /** Caller holds lock; these counters span policies/jobs for this process. */
     private static String criticalCounts(){return " critical_seen="+criticalCounter.seen+" critical_accepted="+criticalCounter.emitted
         +" critical_delivered="+criticalDelivered.get()+" critical_suppressed="+criticalCounter.suppressed
@@ -247,18 +304,18 @@ final class ContentLanguageTrace {
         },"AMEnhancer-language-trace");
         writer.setDaemon(true);writer.start();
     }
-    private static void resetWindow(long now){windowStart=now;windowEmitted=0;for(Counter c:counters.values())c.window=0;}
+    private static void resetWindow(long now){windowStart=now;windowEmitted=0;ordinaryWindowEmitted=0;Arrays.fill(latencyWindows,0);for(Counter c:counters.values())c.window=0;}
     private static String prefix(){return "session="+session+" build="+injectedBuild+" commit="+injectedCommit+" revision="+revision+" policy_epoch="+epoch+" display_epoch="+displayEpoch+" job="+job+" selected_language="+selectedLanguage;}
     private static String field(String name,String value){
         if(name==null)return null;String text=value==null?"":value;
         if(text.length()>600)return "redacted";
         if(name.equals("cause_class")||name.equals("root_cause_class"))
-            return text.length()<=160&&text.matches("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*){0,15}")
+            return text.length()<=160&&className.matcher(text).matches()
                 &&!credentialShape.matcher(text).find()?text:"redacted";
-        if(name.equals("source_storefront")||name.equals("display_storefront")||name.equals("actual_storefront"))return text.isEmpty()?"unavailable":text.matches("[a-z]{2}")?text:"redacted";
-        if(numbers.contains(name))return text.matches("-?[0-9]{1,20}")?text:"invalid";
+        if(name.equals("source_storefront")||name.equals("display_storefront")||name.equals("actual_storefront"))return text.isEmpty()?"unavailable":storefront.matcher(text).matches()?text:"redacted";
+        if(numbers.contains(name))return number.matcher(text).matches()?text:"invalid";
         if(flags.contains(name))return text.equals("true")||text.equals("false")?text:"invalid";
-        if(tokens.contains(name))return text.matches("[A-Za-z0-9_.-]{1,96}")?text:"redacted";
+        if(tokens.contains(name))return token.matcher(text).matches()?text:"redacted";
         if(name.equals("lyrics_language")||name.equals("script_language"))return tags(text);
         if(text.isEmpty()) {
             if(name.equals("actual_language"))return "unknown";
@@ -267,9 +324,9 @@ final class ContentLanguageTrace {
             if(name.equals("requested_language"))return "unspecified";
         }
         if(languages.contains(name))return tag(text);
-        if(refs.contains(name))return text.matches("[a-f0-9]{24}|none|unavailable")?text:"redacted";
-        if(name.equals("path"))return text.equals("unknown")||text.equals("/v1/me/storefront")||text.matches("/v1/(?:catalog/\\{storefront\\}|me/library|storefronts)(?:/(?:songs|albums|artists|playlists|search|charts|recommendations|tracks|equivalents|syllable-lyrics|lyrics|\\{resource\\}|\\{storefront\\}))*")||text.matches("/v1/editorial/\\{storefront\\}/(?:groupings(?:/\\{resource\\})?|editorial-items|(?:rooms|multirooms|multiplex)/\\{resource\\})")?text:"redacted";
-        if(name.equals("at"))return text.length()<=600&&text.matches("[A-Za-z0-9_.$:<>-]+")?text:"redacted";
+        if(refs.contains(name))return reference.matcher(text).matches()?text:"redacted";
+        if(name.equals("path"))return text.equals("unknown")||text.equals("/v1/me/storefront")||catalogPath.matcher(text).matches()||editorialPath.matcher(text).matches()?text:"redacted";
+        if(name.equals("at"))return text.length()<=600&&stack.matcher(text).matches()?text:"redacted";
         return null;
     }
     private static String tags(String value){
@@ -279,7 +336,7 @@ final class ContentLanguageTrace {
     private static String tag(String value){
         if(value==null||value.isEmpty())return "original";
         if(value.equals("lyrics-only"))return value;
-        return value.length()<=48&&value.matches("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,5}")?value:"invalid";
+        return value.length()<=48&&languageTag.matcher(value).matches()?value:"invalid";
     }
     private static String hex(byte[] data,int bytes){
         char[] digits="0123456789abcdef".toCharArray(),out=new char[bytes*2];

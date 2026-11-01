@@ -7,6 +7,19 @@ public final class ContentLanguageSourcePolicyTests {
     private static int checks;
     private static void check(boolean value,String name) { checks++; if(!value)throw new AssertionError(name); }
     public static void main(String[] args) {
+        for(String type:Arrays.asList("albums","artists")){
+            String path="/v1/me/library/"+type+"?ids=l.synthetic1,l.synthetic2&include=catalog";
+            check(ContentLanguageSourcePolicy.rawReadUrl(path).endsWith(path),"exact bounded native association batch "+type);
+            for(String query:Arrays.asList("ids=l.synthetic1","ids=l.synthetic1,l.synthetic1&include=catalog","ids=l.synthetic1&include=catalog&limit=8",
+                    "ids=l.a,l.b,l.c,l.d,l.e,l.f,l.g,l.h,l.i&include=catalog","ids=l.a,,l.b&include=catalog","ids=l.a/unsafe&include=catalog","ids=l.a&include=tracks")){
+                boolean refused=false;try{ContentLanguageSourcePolicy.rawReadUrl("/v1/me/library/"+type+"?"+query);}catch(IllegalArgumentException expected){refused=true;}
+                check(refused,"native association batch requires only unique bounded identities and catalog include");
+            }
+        }
+        for(String type:Arrays.asList("songs","playlists")){
+            boolean refused=false;try{ContentLanguageSourcePolicy.rawReadUrl("/v1/me/library/"+type+"?ids=l.a&include=catalog");}catch(IllegalArgumentException expected){refused=true;}
+            check(refused,"association batch does not widen unrelated library endpoints");
+        }
         check("ja".equals(ContentLanguageSourcePolicy.negotiate("ja-JP",Arrays.asList("ja","en-US"))),"Japan supported bare language");
         check("en-US".equals(ContentLanguageSourcePolicy.negotiate("en-US",Arrays.asList("ja","en-US"))),"exact before reduction");
         check("".equals(ContentLanguageSourcePolicy.negotiate("en-GB",Arrays.asList("en-US"))),"do not invent a supported region");

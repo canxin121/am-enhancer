@@ -36,6 +36,14 @@ final class ContentLanguageRenderHooks {
     private static final List<Controller> controllers=new ArrayList<>();
     private static final List<RecyclerObservation> views=new ArrayList<>();
     private static final AtomicBoolean posted=new AtomicBoolean();
+    private static final Object scheduleLock=new Object();
+    private static final Runnable refreshAction=ContentLanguageRenderHooks::refreshAttached;
+    private static Handler refreshHandler;
+    private static boolean delayedHostRetry;
+    // Main-thread state only. Settled frames never scan controller records;
+    // only owners deferred by the current refresh are eligible for recovery.
+    private static long deferredFrameSerial=-1;
+    private static List<Controller> deferredFrames=new ArrayList<>();
     private static final AtomicLong refreshSerial=new AtomicLong(),passes=new AtomicLong(),refreshes=new AtomicLong();
     private static volatile Method recyclerAdapter, childPosition, childCount, childAt, itemCount;
     private static long retrySerial=-1;
@@ -267,6 +275,7 @@ final class ContentLanguageRenderHooks {
             long current=refreshSerial.get();
             if(!visible){visible=true;requestRefresh();scheduledSerial=refreshSerial.get();}
             else if(scheduledSerial!=current){scheduledSerial=current;schedule();}
+            else resumeDeferredFrame(view,current);
             return true;
         }
     }
@@ -289,10 +298,29 @@ final class ContentLanguageRenderHooks {
     static void requestRefresh(){refreshSerial.incrementAndGet();schedule();}
     private static void schedule(){schedule(false);}
     private static void schedule(boolean hostPending){
-        if(recyclerAdapter==null||Looper.getMainLooper()==null||!posted.compareAndSet(false,true))return;
-        // Fresh results coalesce for approximately one frame. A pending host
-        // differ keeps its separate bounded retry cadence rather than spinning.
-        if(!new Handler(Looper.getMainLooper()).postDelayed(ContentLanguageRenderHooks::refreshAttached,hostPending?180:16))posted.set(false);
+        synchronized(scheduleLock){
+            if(recyclerAdapter==null||Looper.getMainLooper()==null)return;
+            if(posted.get()){
+                if(hostPending||!delayedHostRetry)return;
+                // A ready cache result or a host-ready frame need not wait out
+                // an older 180 ms fallback. Keep exactly one queued callback.
+                refreshHandler.removeCallbacks(refreshAction);
+            }else posted.set(true);
+            if(refreshHandler==null)refreshHandler=new Handler(Looper.getMainLooper());
+            delayedHostRetry=hostPending;
+            if(!refreshHandler.postDelayed(refreshAction,hostPending?180:16))posted.set(false);
+        }
+    }
+    private static void resumeDeferredFrame(View view,long serial){
+        if(deferredFrameSerial!=serial||deferredFrames.isEmpty())return;
+        try{
+            Object adapter=recyclerAdapter.invoke(view);
+            for(Controller item:deferredFrames){
+                Object owner=item.owner.get();
+                if(owner==null||item.completedSerial==serial||item.profile.adapter.invoke(owner)!=adapter)continue;
+                if(!Boolean.TRUE.equals(item.profile.pending.invoke(owner))){schedule();return;}
+            }
+        }catch(Throwable e){failure("deferred_frame",e);}
     }
     private static boolean attachedTo(List<View> visible,Object adapter)throws Exception{
         for(View view:visible)if(visible(view)&&recyclerAdapter.invoke(view)==adapter)return true;
@@ -300,6 +328,14 @@ final class ContentLanguageRenderHooks {
     }
     private static void refreshAttached(){
         long serial=refreshSerial.get();boolean deferred=false;
+        List<Controller> frameWaiters=new ArrayList<>();
+        synchronized(scheduleLock){
+            // The main looper may already have dequeued an old fallback while
+            // a producer replaces it. Consume any replacement of this same
+            // action here; a newer serial is still rescheduled in finally.
+            if(refreshHandler!=null)refreshHandler.removeCallbacks(refreshAction);
+            delayedHostRetry=false;
+        }
         try{
             if(!profileReady||Looper.myLooper()!=Looper.getMainLooper())return;
             // The independently audited Compose UI may subscribe before Runtime
@@ -331,7 +367,7 @@ final class ContentLanguageRenderHooks {
                     // The supported Epoxy API owns its observer guard. Direct
                     // RecyclerView.notifyDataSetChanged throws on real 6.5.3.
                     // A pending differ must not be canceled by notifyModelChanged.
-                    if(Boolean.TRUE.equals(item.profile.pending.invoke(owner))){deferred=true;continue;}
+                    if(Boolean.TRUE.equals(item.profile.pending.invoke(owner))){deferred=true;frameWaiters.add(item);continue;}
                     boolean complete=true;int notified=0;
                     if(item.profile.mode==Mode.REBIND){
                         LinkedHashSet<Integer> positions=new LinkedHashSet<>();
@@ -347,7 +383,7 @@ final class ContentLanguageRenderHooks {
                         for(int position:positions){
                             if(serial!=refreshSerial.get()||!ContentLanguageRuntime.isAuditedHost()
                                     ||item.profile.adapter.invoke(owner)!=adapter||!attachedTo(visible,adapter)){complete=false;break;}
-                            if(Boolean.TRUE.equals(item.profile.pending.invoke(owner))){complete=false;deferred=true;break;}
+                            if(Boolean.TRUE.equals(item.profile.pending.invoke(owner))){complete=false;deferred=true;frameWaiters.add(item);break;}
                             if(position>=(Integer)itemCount.invoke(adapter))continue;
                             item.profile.refresh.invoke(owner,position);notified++;
                         }
@@ -361,7 +397,8 @@ final class ContentLanguageRenderHooks {
             }
         }catch(Throwable e){failure("attached_refresh",e);}
         finally{
-            posted.set(false);
+            deferredFrames=frameWaiters;deferredFrameSerial=frameWaiters.isEmpty()?-1:serial;
+            synchronized(scheduleLock){posted.set(false);}
             if(serial!=refreshSerial.get()){retrySerial=-1;retryCount=0;schedule();}
             else if(deferred){
                 if(retrySerial!=serial){retrySerial=serial;retryCount=0;}

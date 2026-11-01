@@ -167,13 +167,20 @@ final class ContentLanguageHostSource implements Source {
             result.title,result.artist,result.album,result.provenance,result.resourceType,result.displayStorefront,pending);
         Result complete=new Result(result.outcome,result.catalogId,result.storefront,result.requestedLanguage,result.actualLanguage,
             result.title,"related-"+item.catalogId,result.album,result.provenance,result.resourceType,result.displayStorefront,result.extra);
+        Result configured=completedResults.get(item.catalogId);if(configured!=null)complete=configured;
         Runnable action=afterVisibleOwner.remove(item.catalogId);if(action!=null)action.run();
         return new VisibleFetch(partial,complete,gate);
     }
     Result completeVisibleFetch(VisibleFetch pending,java.util.function.BooleanSupplier allowed)throws Exception{
+        return completeVisibleFetch(pending,allowed,null);
+    }
+    static final Map<String,Result> progressResults=new ConcurrentHashMap<>(),completedResults=new ConcurrentHashMap<>();
+    static final List<String> supplementOrder=new CopyOnWriteArrayList<>();
+    Result completeVisibleFetch(VisibleFetch pending,java.util.function.BooleanSupplier allowed,java.util.function.Consumer<Result> progress)throws Exception{
         if(!Thread.currentThread().getName().equals("AMEnhancer-content-visible-fields"))throw new AssertionError("supplement reused primary source worker");
         if(!pending.current()||!allowed.getAsBoolean())throw new CancellationException();
-        pending.supplement.guard=allowed;pending.supplement.entered.countDown();
+        pending.supplement.guard=allowed;pending.supplement.entered.countDown();supplementOrder.add(pending.result.catalogId);
+        Result partial=progressResults.get(pending.result.catalogId);if(progress!=null&&partial!=null)progress.accept(partial);
         if(!pending.supplement.release.await(10,TimeUnit.SECONDS))throw new TimeoutException();
         if(!pending.current()||!allowed.getAsBoolean())throw new CancellationException();
         return pending.completed;
@@ -1522,11 +1529,133 @@ public final class ContentLanguageRuntimeFixtureTests {
             selected("zh-Hans");barrier();
         }
     }
+    static Map<?,?> supplementTasks(){
+        try{return (Map<?,?>)field("visibleSupplements");}catch(Exception failure){throw new AssertionError(failure);}
+    }
+    static ContentLanguageHostSource.FetchGate heldSupplement(String id,List<ContentLanguageHostSource.FetchGate> gates){
+        ContentLanguageHostSource.FetchGate gate=new ContentLanguageHostSource.FetchGate();gates.add(gate);
+        ContentLanguageHostSource.heldSupplements.put(id,gate);return gate;
+    }
+    static void releaseSupplements(List<ContentLanguageHostSource.FetchGate> gates)throws Exception{
+        for(ContentLanguageHostSource.FetchGate gate:gates)gate.release.countDown();
+        until(()->supplementTasks().isEmpty(),"supplement queue settles");
+        ContentLanguageHostSource.heldSupplements.clear();ContentLanguageHostSource.progressResults.clear();ContentLanguageHostSource.completedResults.clear();
+        ContentLanguageHostSource.afterVisibleOwner.clear();barrier();
+    }
+    static void supplementScheduling()throws Exception{
+        selected("zh-Hans");until(()->"READY".equals(state()),"supplement scheduling prepared");barrier();
+        String[] raw={"original","artist","album"};List<ContentLanguageHostSource.FetchGate> gates=new ArrayList<>();final List<ContentLanguageHostSource.FetchGate> priorityGates=gates;
+        try{
+            for(int n=0;n<8;n++){String id=String.valueOf(897200+n);heldSupplement(id,gates);renderedVisible(id,raw);}
+            check(within(()->priorityGates.stream().allMatch(g->g.entered.getCount()==0),3000),"eight active supplements own their unchanged lifetimes");
+            ContentLanguageHostSource.FetchGate first=heldSupplement("897220",gates);renderedVisible("897220",raw);
+            until(()->supplementTasks().containsKey("897220"),"oldest queued supplement admitted");
+            ContentLanguageHostSource.FetchGate rebound=heldSupplement("897221",gates);renderedVisible("897221",raw);
+            until(()->supplementTasks().containsKey("897221"),"rebound candidate admitted");
+            ContentLanguageHostSource.FetchGate newest=heldSupplement("897222",gates);renderedVisible("897222",raw);
+            until(()->supplementTasks().containsKey("897222"),"newest queued supplement admitted");barrier();
+            int requests=ContentLanguageHostSource.fetches.get();renderedVisible("897221",raw);barrier();
+            equal(requests,ContentLanguageHostSource.fetches.get(),"rebinding a pending row reprioritizes without repeating owner HTTP");
+            gates.get(0).release.countDown();
+            check(rebound.entered.await(3,TimeUnit.SECONDS),"a newly rebound row passes older offscreen supplemental work");
+            check(first.entered.getCount()==1&&newest.entered.getCount()==1,"only the promoted continuation starts in the released slot");
+            gates.get(1).release.countDown();check(newest.entered.await(3,TimeUnit.SECONDS),"next newest visible supplement outranks older queued page");
+            check(first.entered.getCount()==1,"FIFO backlog no longer precedes newer page demand");
+            for(int n=2;n<8;n++)check(gates.get(n).guard.getAsBoolean(),"promotion preserves already running supplement permission");
+        }finally{releaseSupplements(gates);}
+        gates=new ArrayList<>();final List<ContentLanguageHostSource.FetchGate> capacityGates=gates;
+        try{
+            for(int n=0;n<8;n++){String id=String.valueOf(897300+n);heldSupplement(id,gates);renderedVisible(id,raw);}
+            check(within(()->capacityGates.stream().allMatch(g->g.entered.getCount()==0),3000),"capacity fixture holds all eight active continuations");
+            for(int start=8;start<64;start+=8){
+                int target=Math.min(64,start+8);
+                for(int n=start;n<target;n++){String id=String.valueOf(897300+n);heldSupplement(id,gates);renderedVisible(id,raw);}
+                until(()->ContentLanguageRuntime.status().getInt("visibleQueued",0)==0&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"capacity owners finish in bounded waves");
+                equal(target,supplementTasks().size(),"supplement ownership remains exactly bounded during concurrent admission");
+            }
+            ThreadPoolExecutor executor=(ThreadPoolExecutor)field("visibleSupplementWorker");
+            equal(56,executor.getQueue().size(),"64 total owners include eight running and 56 queued");
+            ContentLanguageHostSource.FetchGate deferred=heldSupplement("897390",gates);
+            ContentLanguageRuntime.observeVisible("songs","897390",null,raw);barrier();
+            equal(64,supplementTasks().size(),"full supplement queue rejects speculative overflow without expanding");
+            check(!supplementTasks().containsKey("897390"),"speculative overflow has no hidden queued task");
+            int requests=ContentLanguageHostSource.fetches.get();
+            for(int n=0;n<8;n++)ContentLanguageRuntime.observeVisible("songs","897390",null,raw);barrier();
+            equal(requests,ContentLanguageHostSource.fetches.get(),"getters retain normal backoff after capacity deferral");
+            renderedVisible("897390",raw);
+            check(within(()->supplementTasks().containsKey("897390"),3000),"an exact real render retries capacity deferral before the 30-second network backoff");
+            equal(64,supplementTasks().size(),"new visible demand atomically replaces one queued owner at capacity");
+            equal(56,executor.getQueue().size(),"priority queue stays bounded after replacement");
+            check(!supplementTasks().containsKey("897308"),"the oldest queued observation yields capacity");
+            equal("target-897308-us",ContentLanguageRuntime.lookupResource("songs","897308","title",raw[0]),"replaced continuation leaves its ready cached name intact");
+            for(int n=0;n<8;n++)check(gates.get(n).guard.getAsBoolean(),"capacity replacement never cancels active HTTP");
+            gates.get(0).release.countDown();check(deferred.entered.await(3,TimeUnit.SECONDS),"current deferred row starts before old queued supplements");
+            requests=ContentLanguageHostSource.fetches.get();ContentLanguageRuntime.observeVisible("songs","897308",null,raw);barrier();
+            equal(requests,ContentLanguageHostSource.fetches.get(),"evicted offscreen getter cannot restart owner-name polling");
+            renderedVisible("897308",raw);
+            check(within(()->supplementTasks().containsKey("897308"),3000),"a newly visible evicted row can use available supplemental capacity immediately");
+            check(supplementTasks().size()<=64&&executor.getQueue().size()<=56,"eviction recovery preserves strict bounds");
+        }finally{releaseSupplements(gates);}
+        capacityBackoffIdentity();supplementFieldProgress();
+    }
+    static void capacityBackoffIdentity(){
+        ContentLanguageVisibleQueue queue=new ContentLanguageVisibleQueue();
+        Item original=new Item("catalog:songs:897400","897400","",false,false,"Aa","artist","album");
+        Item collision=new Item("catalog:songs:897400","897400","",false,false,"BB","artist","album");
+        equal(Arrays.hashCode(new String[]{original.originalTitle,"artist","album"}),Arrays.hashCode(new String[]{collision.originalTitle,"artist","album"}),"fixture uses an actual original-tuple hash collision");
+        queue.offer(1,original,0,true,91);ContentLanguageVisibleQueue.Task task=queue.poll(1);queue.finish(task,1,true);queue.deferForCapacity(task);
+        equal(ContentLanguageVisibleQueue.Admission.BACKOFF,queue.offer(1,original,2,false,91,true),"capacity retry requires a real render");
+        equal(ContentLanguageVisibleQueue.Admission.BACKOFF,queue.offer(1,original,2,true,91,false),"capacity retry requires current available capacity");
+        equal(ContentLanguageVisibleQueue.Admission.BACKOFF,queue.offer(1,collision,2,true,91,true),"hash collision does not authorize another original tuple");
+        equal(ContentLanguageVisibleQueue.Admission.ADDED,queue.offer(1,original,2,true,91,true),"only exact rendered observation bypasses capacity delay");
+        task=queue.poll(1);queue.finish(task,3,true);
+        equal(ContentLanguageVisibleQueue.Admission.BACKOFF,queue.offer(1,original,4,true,91,true),"actual network failure keeps 30-second backoff after recovery");
+    }
+    static void supplementFieldProgress()throws Exception{
+        String[] raw={"original","artist","album"};List<ContentLanguageHostSource.FetchGate> gates=new ArrayList<>();
+        try{
+            String id="897410";ContentLanguageHostSource.FetchGate gate=heldSupplement(id,gates);
+            ContentLanguageHostSource.progressResults.put(id,new Result(Outcome.VERIFIED,id,"us","zh-Hans","zh-Hans","target-"+id+"-us","early-artist",raw[2],"fixture-progress","songs","us",
+                new Extra(Extra.VERSION,true,"",Collections.emptySet(),"LINKED_OFFICIAL_RESPONSE","PENDING","NOT_APPLICABLE")));
+            ContentLanguageHostSource.completedResults.put(id,new Result(Outcome.VERIFIED,id,"us","zh-Hans","zh-Hans","target-"+id+"-us",raw[1],"completed-album","fixture-final","songs","us",
+                new Extra(Extra.VERSION,true,"",Collections.emptySet(),"FAILED","LINKED_OFFICIAL_RESPONSE","NOT_APPLICABLE")));
+            renderedVisible(id,raw);
+            check(within(()->"early-artist".equals(ContentLanguageRuntime.lookupResource("songs",id,"artist",raw[1])),3000),"ready artist publishes while album continuation is still held");
+            check(gate.release.getCount()==1,"partial field display does not finish the remaining HTTP lifetime");
+            Entry partial=work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(id));
+            check(partial.extra.retryable&&"PENDING".equals(partial.extra.albumState),"partial fields persist with truthful retryable pending state");
+            gate.release.countDown();until(()->!supplementTasks().containsKey(id),"partial field continuation completes");
+            Entry completed=work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(id));
+            equal("early-artist",completed.artist,"final artist request failure cannot erase previously published Chinese-capable field");
+            equal("completed-album",completed.album,"independently completed album publishes alongside retained artist");
+            check(completed.extra.retryable&&"FAILED_RETAINED".equals(completed.extra.artistState),"real failure remains retryable through the Store retain-failed-fields path");
+
+            String retainedId="897411";ContentLanguageHostSource.FetchGate retainedGate=heldSupplement(retainedId,gates);
+            ContentLanguageHostSource.progressResults.put(retainedId,new Result(Outcome.VERIFIED,retainedId,"us","zh-Hans","zh-Hans","target-"+retainedId+"-us","new-artist",raw[2],"fixture-progress","songs","us",
+                new Extra(Extra.VERSION,true,"",Collections.emptySet(),"LINKED_OFFICIAL_RESPONSE","PENDING","NOT_APPLICABLE")));
+            ContentLanguageHostSource.afterVisibleOwner.put(retainedId,()->{
+                try{
+                    Ticket ticket=new Ticket(ContentLanguageHostSource.currentNamespace(),"zh-Hans",revision,"partial-existing");
+                    Item item=new Item("catalog:songs:"+retainedId,retainedId,"",false,false,raw[0],raw[1],raw[2]);
+                    Result prior=new Result(Outcome.VERIFIED,retainedId,"us","zh-Hans","zh-Hans","target-"+retainedId+"-us",raw[1],"already-ready-album","fixture-existing","songs","us",
+                        new Extra(Extra.VERSION,true,"",Collections.emptySet(),"PENDING","LINKED_OFFICIAL_RESPONSE","NOT_APPLICABLE"));
+                    store().activate(new Job(ticket,"visible",false),item,prior,t->true);
+                }catch(Exception failure){throw new AssertionError(failure);}
+            });
+            renderedVisible(retainedId,raw);
+            check(within(()->"new-artist".equals(ContentLanguageRuntime.lookupResource("songs",retainedId,"artist",raw[1])),3000),"another completed relationship can join an existing partial record");
+            Entry merged=work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(retainedId));
+            equal("already-ready-album",merged.album,"incoming PENDING cannot roll an independently completed field back to original text");
+            equal("LINKED_OFFICIAL_RESPONSE",merged.extra.albumState,"PENDING merge retains the same-baseline field proof state");
+            retainedGate.release.countDown();
+        }finally{releaseSupplements(gates);}
+    }
+
     public static void main(String[]args)throws Exception{
         HostRuntime.context=new android.content.Context(Files.createTempDirectory("am-runtime-fixture-").toFile());
         ContentLanguageRuntime.install(ContentLanguageRuntimeFixtureTests.class.getClassLoader());
         if(args.length!=0&&"cache-isolation".equals(args[0])){cacheDisplayIsolation();System.out.println(checks+" cache display isolation assertions passed; synthetic host only");return;}
-        if(args.length!=0&&"supplement-isolation".equals(args[0])){supplementIsolation();System.out.println(checks+" supplement isolation assertions passed; synthetic host only");return;}
+        if(args.length!=0&&"supplement-isolation".equals(args[0])){supplementIsolation();supplementScheduling();System.out.println(checks+" supplement isolation assertions passed; synthetic host only");return;}
         selected("");barrier();
         check(ContentLanguageDisplayHooks.refreshes.get()>0,"initial original policy still requests its bounded initial binding");
         equal("ORIGINAL_DISPLAY",state(),"initial original state is prepared without a source");
@@ -1552,7 +1681,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         check(field("store")!=null && field("source")==null,"source failure leaves recoverable acquired store");
         repeatSelection("zh-Hans");until(()->"READY".equals(state()),"independent source retry");barrier();
         equal(2,ContentLanguageHostSource.constructors.get(),"source initialization retries after partial setup failure");
-        supplementIsolation();
+        supplementIsolation();supplementScheduling();
 
         seed("ja-JP","1","JA");seed("zh-Hans","1","ZH");
         CountDownLatch entered=new CountDownLatch(1);ContentLanguageHostSource.accountEntered=entered;ContentLanguageHostSource.accountRelease=new CountDownLatch(1);

@@ -220,6 +220,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         final Map<ReadKey,VisibleBatchFlight> pendingBatches=new HashMap<>();
         final Map<ReadKey,Integer> individualFetches=new HashMap<>();
         final Map<ReadKey,RelatedArtistBatch> relatedArtists=new HashMap<>();
+        final Map<ReadKey,AssociationBatch> nativeAssociations=new HashMap<>();
         int memoBytes;
         long nativeEvidenceGeneration;
         String proofScope="";
@@ -234,7 +235,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(bytes<=NAME_CACHE_BYTES*2){memo.put(key,new MemoValue(value,bytes,scope));memoBytes+=bytes;}
         }}
         void clearMaterials(){synchronized(lock){memo.clear();memoBytes=0;batches.clear();pendingBatches.clear();relatedArtists.clear();lock.notifyAll();}}
-        void clearEvidence(){synchronized(lock){nativeEvidenceGeneration++;nativeSeed=null;proofs.clear();proofScope="";}}
+        void clearEvidence(){synchronized(lock){nativeEvidenceGeneration++;nativeSeed=null;proofs.clear();proofScope="";nativeAssociations.clear();lock.notifyAll();}}
         Object proof(String scope,String key){synchronized(lock){return proofScope.equals(scope)?proofs.get(key):null;}}
         void proof(String scope,String key,Object value){synchronized(lock){
             if(!proofScope.equals(scope)){proofs.clear();proofScope=scope;}
@@ -270,6 +271,16 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         final long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(16);
         final LinkedHashMap<String,ReadFlight<CachedFields>> items=new LinkedHashMap<>();
         boolean sealed;
+    }
+    private static final class AssociationBatch {
+        final long deadline;
+        final LinkedHashMap<String,ReadFlight<CollectionAssociation>> items=new LinkedHashMap<>();
+        boolean sealed;
+        AssociationBatch(long now){deadline=now+TimeUnit.MILLISECONDS.toNanos(16);}
+    }
+    private static final class NativeRevision {
+        final int cloud,downloads;
+        NativeRevision(int cloud,int downloads){this.cloud=cloud;this.downloads=downloads;}
     }
     /** Only immutable material metadata is shared. Owners never wait while
      * holding a transport permit or occupying a document/material worker. */
@@ -856,18 +867,39 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private void verifyNativeTrustRevision(String account,long generation,long policy)throws Exception {
         // Native revision verification re-establishes trust after cold task recovery.
         // Nothing in the module's persistent inventory authorizes an imported item.
-        int cloud=nativeCloudRevision,downloads=nativeDownloadRevision;
+        int cloud=nativeCloudRevision,downloads=nativeDownloadRevision;final long evidence;
+        synchronized(shared.lock){evidence=shared.nativeEvidenceGeneration;}
+        ReadKey key=new ReadKey(account,generation,policy,readPreparation(),
+            "native_revision\n"+cloud+"\n"+downloads+"\n"+evidence,false,false);
         try {
-            scanNative("library","",1);checkCurrent(account,generation,policy);
-            if(cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision) {resetTrust(account);throw new InventoryChangedException();}
+            // Share only a currently executing freshness check. A later call
+            // always starts another genuine query; no completed result or TTL
+            // can authorize an old inventory revision.
+            NativeRevision current=joinRead(key,account,generation,policy,()->{
+                checkNativeEvidence(evidence);
+                scanNative("library","",1);checkCurrent(account,generation,policy);
+                checkNativeEvidence(evidence);
+                return new NativeRevision(nativeCloudRevision,nativeDownloadRevision);
+            });
+            checkNativeEvidence(evidence);
+            if(cloud!=current.cloud || downloads!=current.downloads
+                    ||cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision) {
+                resetTrust(account);throw new InventoryChangedException();
+            }
         }catch(InventoryChangedException changed){
+            resetTrust(account);
             synchronized(shared.lock){
-                shared.nativeEvidenceGeneration++;
-                if(shared.nativeSeed!=null&&shared.nativeSeed.matches(account,generation,policy))shared.nativeSeed=null;
-                shared.proofs.clear();shared.proofScope="";
+                if(shared.nativeEvidenceGeneration==evidence){
+                    shared.nativeEvidenceGeneration++;
+                    if(shared.nativeSeed!=null&&shared.nativeSeed.matches(account,generation,policy))shared.nativeSeed=null;
+                    shared.proofs.clear();shared.proofScope="";shared.nativeAssociations.clear();shared.lock.notifyAll();
+                }
             }
             throw changed;
         }
+    }
+    private void checkNativeEvidence(long expected)throws InventoryChangedException {
+        synchronized(shared.lock){if(expected!=shared.nativeEvidenceGeneration)throw new InventoryChangedException();}
     }
 
     /** Worker-only: visible library objects need the same raw native origin proof as a full rebuild. */
@@ -1870,19 +1902,129 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(row.cloud.isEmpty() || !ContentLanguageSourcePolicy.libraryId(row.cloud))return null;
         String key=proofKey(row.type,row.cloud);CollectionAssociation cached=collectionAssociations.get(key);
         if(cached!=null){traceAssociation(row,cached,true);return cached;}
-        // Apple single-library-resource endpoints accept include, not limit.
-        // Keep the exact native cloud ID and require one matching response below.
-        String path="/v1/me/library/"+row.type+"/"+row.cloud+"?include=catalog";
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
         CollectionAssociation value=sharedProof(proofScope(account,generation,policy),"association\n"+key,account,generation,policy,true,()->{
-            try {
-                JSONObject response=new JSONObject(readAuthorizedJson(path,2*1024*1024));checkJsonErrors(response);
-                JSONArray data=response.optJSONArray("data");
-                if(data==null || data.length()!=1 || !jsonString(response,"next").isEmpty())throw new IdentityMismatchException();
-                return association(data.getJSONObject(0),row.type,row.cloud);
-            }catch(ContentMissingException absent){return new CollectionAssociation("","","",false);}
+            if(visibleReader)return visibleAssociation(row,account,generation,policy);
+            return singleAssociation(row.type,row.cloud);
         });
         rememberAssociation(row.type,row.cloud,value);traceAssociation(row,value,false);return value;
+    }
+    private CollectionAssociation singleAssociation(String type,String cloud)throws Exception {
+        // Single-resource endpoints accept include, not a collection limit.
+        String path="/v1/me/library/"+type+"/"+cloud+"?include=catalog";
+        try {
+            JSONObject response=new JSONObject(readAuthorizedJson(path,2*1024*1024));checkJsonErrors(response);
+            JSONArray data=response.optJSONArray("data");
+            if(data==null || data.length()!=1 || !jsonString(response,"next").isEmpty())throw new IdentityMismatchException();
+            return association(data.getJSONObject(0),type,cloud);
+        }catch(ContentMissingException absent){return new CollectionAssociation("","","",false);}
+    }
+    /** Batch only exact native cloud identities, after the per-ID proof flight.
+     * This transports association evidence; native members, catalog agreement
+     * and the whole original field group are still checked by each owner. */
+    private CollectionAssociation visibleAssociation(CollectionRow row,String account,long generation,long policy)throws Exception {
+        if(!"albums".equals(row.type)&&!"artists".equals(row.type))throw new IdentityMismatchException();
+        final long evidence;synchronized(shared.lock){evidence=shared.nativeEvidenceGeneration;}
+        ReadKey group=new ReadKey(account,generation,policy,readPreparation(),
+            "native_associations\n"+proofScope(account,generation,policy)+"\n"+row.type+"\n"+evidence,false,true);
+        checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
+        final AssociationBatch batch;final ReadFlight<CollectionAssociation> result;final boolean owner;
+        synchronized(shared.lock){
+            AssociationBatch existing=shared.nativeAssociations.get(group);
+            if(existing==null||existing.sealed){
+                if(shared.nativeAssociations.size()>=32)throw new IOException("Native association batch capacity unavailable");
+                batch=new AssociationBatch(monotonicNanos.getAsLong());shared.nativeAssociations.put(group,batch);owner=true;
+            }else{batch=existing;owner=false;}
+            ReadFlight<CollectionAssociation> joined=batch.items.get(row.cloud);
+            if(joined==null){joined=new ReadFlight<>();batch.items.put(row.cloud,joined);}
+            result=joined;
+            if(batch.items.size()>=VISIBLE_BATCH_LIMIT){batch.sealed=true;shared.nativeAssociations.remove(group);}
+            shared.lock.notifyAll();
+        }
+        if(owner){
+            Throwable failure=null;Map<String,ReadFlight<CollectionAssociation>> items=null;long started=System.nanoTime();
+            try{
+                while(true){
+                    checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
+                    synchronized(shared.lock){
+                        long remaining=batch.deadline-monotonicNanos.getAsLong();
+                        if(batch.sealed||remaining<=0){
+                            batch.sealed=true;if(shared.nativeAssociations.get(group)==batch)shared.nativeAssociations.remove(group);
+                            items=new LinkedHashMap<>(batch.items);break;
+                        }
+                        TimeUnit.NANOSECONDS.timedWait(shared.lock,remaining);
+                    }
+                }
+                if(items.size()==1){
+                    CollectionAssociation value=singleAssociation(row.type,row.cloud);
+                    checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
+                    result.value=value;result.done.countDown();
+                }else readAssociationBatch(items,row.type,account,generation,policy,group,evidence);
+            }catch(Throwable problem){failure=problem;}
+            finally{
+                synchronized(shared.lock){
+                    batch.sealed=true;if(shared.nativeAssociations.get(group)==batch)shared.nativeAssociations.remove(group);
+                    if(items==null)items=new LinkedHashMap<>(batch.items);
+                }
+                int accepted=0;
+                for(ReadFlight<CollectionAssociation> item:items.values()){
+                    if(item.value!=null&&item.value.valid)accepted++;
+                    if(item.done.getCount()!=0){item.failure=failure==null?new ContentMissingException():failure;item.done.countDown();}
+                }
+                ContentLanguageTrace.event("CONTENT_VISIBLE_BATCH","stage","completed","source","native_association","type",row.type,
+                    "total",Integer.toString(items.size()),"count",Integer.toString(accepted),"gaps",Integer.toString(items.size()-accepted),
+                    "duration_ms",elapsed(started),"visual_verified","false");
+            }
+        }else{
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
+            while(!result.done.await(100,TimeUnit.MILLISECONDS)){
+                checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
+                if(System.nanoTime()>=deadline)throw new TimeoutException("Native association batch timed out");
+            }
+        }
+        checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
+        if(result.failure instanceof Error)throw (Error)result.failure;
+        if(result.failure!=null){
+            // One disappeared row must not revoke a still-current sibling.
+            // Its independent retry retains all existing per-ID proof checks.
+            if(!owner&&(result.failure instanceof CancellationException||result.failure instanceof InterruptedException)){
+                CollectionAssociation value=singleAssociation(row.type,row.cloud);
+                checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);return value;
+            }
+            throw cleanFailure(result.failure);
+        }
+        if(result.value==null)throw new ContentMissingException();return result.value;
+    }
+    private void readAssociationBatch(Map<String,ReadFlight<CollectionAssociation>> items,String type,String account,
+            long generation,long policy,ReadKey group,long evidence)throws Exception {
+        String path="/v1/me/library/"+type+"?ids="+String.join(",",items.keySet())+"&include=catalog";
+        ContentLanguageTrace.event("CONTENT_VISIBLE_BATCH","stage","requested","source","native_association","type",type,
+            "count",Integer.toString(items.size()),"visual_verified","false");
+        JSONObject response=new JSONObject(readAuthorizedJson(path,2*1024*1024));
+        checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
+        Object errors=response.opt("errors");
+        if(errors!=null&&!(errors instanceof JSONArray))throw new IOException("Invalid native association errors");
+        if(errors instanceof JSONArray)for(int i=0;i<((JSONArray)errors).length();i++){
+            try{checkStatus(((JSONArray)errors).getJSONObject(i).optInt("status",500));throw new IOException("Native association response contains errors");}
+            catch(ContentMissingException absent){/* A missing ID cannot discard another exact resource. */}
+        }
+        JSONArray data=response.optJSONArray("data");Object next=response.opt("next");
+        if(data==null||data.length()>items.size()||next!=null&&(!(next instanceof String)||!((String)next).isEmpty()))
+            throw new IdentityMismatchException();
+        Map<String,CollectionAssociation> values=new LinkedHashMap<>();
+        for(int i=0;i<data.length();i++){
+            JSONObject row=data.getJSONObject(i);String id=jsonString(row,"id");
+            if(!("library-"+type).equals(jsonString(row,"type"))||!items.containsKey(id)||values.containsKey(id))
+                throw new IdentityMismatchException();
+            values.put(id,association(row,type,id));
+        }
+        // Validate the complete envelope before any member becomes reusable.
+        checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
+        for(Map.Entry<String,ReadFlight<CollectionAssociation>> item:items.entrySet()){
+            CollectionAssociation value=values.get(item.getKey());
+            item.getValue().value=value==null?new CollectionAssociation("","","",false):value;
+            item.getValue().done.countDown();
+        }
     }
     private static void traceAssociation(CollectionRow row,CollectionAssociation value,boolean cached) {
         ContentLanguageTrace.event("CONTENT_INVENTORY_VALIDATION","source","native_collection_catalog","type",row.type,
@@ -2521,9 +2663,13 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         }
     }
     ContentLanguageCache.Result completeVisibleFetch(VisibleFetch pending,java.util.function.BooleanSupplier allowed)throws Exception {
+        return completeVisibleFetch(pending,allowed,null);
+    }
+    ContentLanguageCache.Result completeVisibleFetch(VisibleFetch pending,java.util.function.BooleanSupplier allowed,
+            java.util.function.Consumer<ContentLanguageCache.Result> progress)throws Exception {
         if(pending==null||pending.deferred==null)throw new IllegalArgumentException("Missing deferred fields");
         DeferredFields fields=pending.deferred;
-        return withReadPermission(allowed,()->{
+        try{return withReadPermission(allowed,()->{
             checkDeferredFields(fields);
             // Preserve the primary's bounded exact official responses across
             // the handoff, without retaining its permit or mutable reuse map.
@@ -2532,20 +2678,31 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             rawReadReuse.set(reuse);
             try{
                 ContentLanguageFieldResolver.Selection selected=supplementFields(fields.item,fields.original,fields.selected,
-                    fields.force,fields.account,fields.generation,fields.policy);
+                    fields.force,fields.account,fields.generation,fields.policy,progress==null?null:partial->{
+                        checkDeferredFields(fields);
+                        try{progress.accept(supplementedResult(pending,partial));}
+                        catch(RuntimeException failure){throw new VisibleProgressFailure(failure);}
+                    });
                 checkDeferredFields(fields);
-                ContentLanguageCache.Extra extra=new ContentLanguageCache.Extra(ContentLanguageCache.Extra.VERSION,selected.retryable,
-                    selected.biography,selected.biographyBaselines,selected.artistState,selected.albumState,selected.biographyState,
-                    selected.editorial,selected.editorialBaselines,selected.editorialState);
-                ContentLanguageCache.Result owner=pending.result;
-                return new ContentLanguageCache.Result(owner.outcome,owner.catalogId,owner.storefront,owner.requestedLanguage,
-                    owner.actualLanguage,owner.title,selected.artist,selected.album,owner.provenance,owner.resourceType,owner.displayStorefront,extra);
+                return supplementedResult(pending,selected);
             }finally{
                 ContentLanguageTrace.event("CONTENT_FETCH_READS","resource",traceResource(fields.item),"source","deferred_official_fields",
                     "responses",Integer.toString(reuse.reads),"count",Integer.toString(reuse.hits),"bytes",Integer.toString(reuse.bytes));
                 reuse.responses.clear();if(previous==null)rawReadReuse.remove();else rawReadReuse.set(previous);
             }
-        });
+        });}catch(VisibleProgressFailure failure){throw failure.original;}
+    }
+    private static final class VisibleProgressFailure extends RuntimeException {
+        final RuntimeException original;
+        VisibleProgressFailure(RuntimeException original){this.original=original;}
+    }
+    private static ContentLanguageCache.Result supplementedResult(VisibleFetch pending,ContentLanguageFieldResolver.Selection selected){
+        ContentLanguageCache.Extra extra=new ContentLanguageCache.Extra(ContentLanguageCache.Extra.VERSION,selected.retryable,
+            selected.biography,selected.biographyBaselines,selected.artistState,selected.albumState,selected.biographyState,
+            selected.editorial,selected.editorialBaselines,selected.editorialState);
+        ContentLanguageCache.Result owner=pending.result;
+        return new ContentLanguageCache.Result(owner.outcome,owner.catalogId,owner.storefront,owner.requestedLanguage,
+            owner.actualLanguage,owner.title,selected.artist,selected.album,owner.provenance,owner.resourceType,owner.displayStorefront,extra);
     }
     private void checkDeferredFields(DeferredFields fields)throws Exception {
         if(fields.shared!=shared||!fields.current())throw new CancellationException();
@@ -2801,6 +2958,12 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
 
     private ContentLanguageFieldResolver.Selection supplementFields(ContentLanguageCache.Item item,Names original,Names selected,
             boolean force,String account,long generation,long policy)throws Exception {
+        return supplementFields(item,original,selected,force,account,generation,policy,null);
+    }
+    private interface FieldProgress {void accept(ContentLanguageFieldResolver.Selection value)throws Exception;}
+    private interface MaterialProgress {void accept(Map<String,MaterialResult> values)throws Exception;}
+    private ContentLanguageFieldResolver.Selection supplementFields(ContentLanguageCache.Item item,Names original,Names selected,
+            boolean force,String account,long generation,long policy,FieldProgress progress)throws Exception {
         try {
             boolean biography=item.resourceType.equals("artists");
             ContentLanguageFieldResolver.Resource source,target;
@@ -2815,16 +2978,21 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             // or stitch its baseline from different responses.
             if(!source.names(original.title,original.artist,original.album)||!target.names(selected.title,selected.artist,selected.album))
                 throw new IdentityMismatchException();
-            Map<String,MaterialResult> prepared=prepareRelatedMaterials(source,target,original,selected,force,account,generation,policy);
-            return ContentLanguageFieldResolver.resolve(source,target,(type,id,isTarget)->{
-                Names origin=isTarget?selected:original;
-                MaterialResult material=prepared.get(fieldKey(account,policy,origin.storefront,type,id,origin.language,false));
-                if(material==null)throw new IOException("Unplanned official relation read");
-                return material.get();
-            },(field,failure)->supplementFailure(item,field,failure),()->checkCurrent(account,generation,policy),
-                (field,state,changed)->ContentLanguageTrace.event("CONTENT_FIELD_RESULT","resource",traceResource(item),"field",field,
-                    "state",state,"changed",Boolean.toString(changed),"visual_verified","false"));
+            List<ContentLanguageFieldResolver.ReadNeed> requirements=ContentLanguageFieldResolver.relatedReads(source,target);
+            final int[] published={0};
+            Map<String,MaterialResult> prepared=prepareRelatedMaterials(source,target,original,selected,force,account,generation,policy,
+                progress==null||!"songs".equals(item.resourceType)?null:available->{
+                    boolean artistReady=relatedPairReady("artists",requirements,available,original,selected,account,policy);
+                    boolean albumReady=relatedPairReady("albums",requirements,available,original,selected,account,policy);
+                    int ready=(artistReady?1:0)|(albumReady?2:0);
+                    if(ready==0||ready==3||ready==published[0])return;
+                    ContentLanguageFieldResolver.Selection partial=resolveRelatedFields(item,source,target,original,selected,
+                        available,account,generation,policy,artistReady,albumReady);
+                    checkCurrent(account,generation,policy);progress.accept(partial);published[0]=ready;
+                });
+            return resolveRelatedFields(item,source,target,original,selected,prepared,account,generation,policy,true,true);
         }catch(Exception failure){
+            if(failure instanceof VisibleProgressFailure)throw failure;
             supplementFailure(item,"owner",failure);
             ContentLanguageFieldResolver.Selection preserved=new ContentLanguageFieldResolver.Selection(
                 new ContentLanguageFieldResolver.Resource(selected.resourceType,selected.catalogId,selected.title,selected.artist,selected.album,"",null,null));
@@ -2836,6 +3004,26 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             checkCurrent(account,generation,policy);return preserved;
         }
     }
+    private static boolean relatedPairReady(String type,List<ContentLanguageFieldResolver.ReadNeed> requirements,
+            Map<String,MaterialResult> available,Names original,Names selected,String account,long policy){
+        for(ContentLanguageFieldResolver.ReadNeed need:requirements)if(type.equals(need.type)){
+            Names origin=need.target?selected:original;
+            if(!available.containsKey(fieldKey(account,policy,origin.storefront,need.type,need.id,origin.language,false)))return false;
+        }
+        return true;
+    }
+    private ContentLanguageFieldResolver.Selection resolveRelatedFields(ContentLanguageCache.Item item,
+            ContentLanguageFieldResolver.Resource source,ContentLanguageFieldResolver.Resource target,Names original,Names selected,
+            Map<String,MaterialResult> prepared,String account,long generation,long policy,boolean artistReady,boolean albumReady)throws Exception {
+            return ContentLanguageFieldResolver.resolveAvailable(source,target,(type,id,isTarget)->{
+                Names origin=isTarget?selected:original;
+                MaterialResult material=prepared.get(fieldKey(account,policy,origin.storefront,type,id,origin.language,false));
+                if(material==null)throw new IOException("Unplanned official relation read");
+                return material.get();
+            },(field,failure)->supplementFailure(item,field,failure),()->checkCurrent(account,generation,policy),
+                (field,state,changed)->ContentLanguageTrace.event("CONTENT_FIELD_RESULT","resource",traceResource(item),"field",field,
+                    "state",state,"changed",Boolean.toString(changed),"visual_verified","false"),artistReady,albumReady);
+    }
     private void supplementFailure(ContentLanguageCache.Item item,String field,Exception failure)throws Exception {
         ContentLanguageTrace.failure("official_field",failure,"resource",traceResource(item),"field",field);
         if(failure instanceof AuthorizationRequiredException || failure instanceof AccountChangedException
@@ -2844,7 +3032,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             throw failure;
     }
     private Map<String,MaterialResult> prepareRelatedMaterials(ContentLanguageFieldResolver.Resource source,ContentLanguageFieldResolver.Resource target,
-            Names original,Names selected,boolean force,String account,long generation,long policy)throws Exception {
+            Names original,Names selected,boolean force,String account,long generation,long policy,MaterialProgress progress)throws Exception {
         LinkedHashMap<String,ContentLanguageFieldResolver.ReadNeed> needed=new LinkedHashMap<>();
         Map<String,MaterialResult> results=new HashMap<>();
         Map<String,Names> origins=new HashMap<>();long now=monotonicNanos.getAsLong();
@@ -2862,12 +3050,14 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         MemoScope scope=new MemoScope(permit.client,permit.profile,permit.generation,permit.policy,permit.capability,permit.preparation);
         ThreadPoolExecutor readers=visibleReader?visibleMaterialIo:materialIo;
         LinkedHashMap<String,Future<MaterialResult>> pending=new LinkedHashMap<>();
+        LinkedBlockingQueue<Future<MaterialResult>> completed=new LinkedBlockingQueue<>();
+        Map<Future<MaterialResult>,String> remaining=new IdentityHashMap<>();
         final int cachedCount=results.size();long started=System.nanoTime();
         try {
             for(Map.Entry<String,ContentLanguageFieldResolver.ReadNeed> entry:needed.entrySet()) {
                 permit.check();final ContentLanguageFieldResolver.ReadNeed need=entry.getValue();final Names origin=origins.get(entry.getKey());
                 try {
-                    pending.put(entry.getKey(),readers.submit(()->{
+                    FutureTask<MaterialResult> task=new FutureTask<MaterialResult>(()->{
                         MaterialRead read=new MaterialRead(permit);materialRead.set(read);
                         try {
                             permit.check();
@@ -2877,22 +3067,29 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                             if(materialFatal(failure)){permit.terminal.compareAndSet(null,failure);permit.open.set(false);}
                             return new MaterialResult(null,failure,read.reads);
                         }finally{materialRead.remove();}
-                    }));
+                    }){@Override protected void done(){completed.add(this);}};
+                    readers.execute(task);pending.put(entry.getKey(),task);remaining.put(task,entry.getKey());
                 }catch(RejectedExecutionException saturated){results.put(entry.getKey(),new MaterialResult(null,new IOException("Official material worker capacity unavailable"),0));}
             }
+            if(progress!=null)progress.accept(results);
             long deadline=started+TimeUnit.SECONDS.toNanos(45);
-            for(Map.Entry<String,Future<MaterialResult>> entry:pending.entrySet()) {
-                MaterialResult result;
-                while(true) {
-                    permit.check();
-                    if(!entry.getValue().isDone()&&System.nanoTime()>=deadline){
-                        result=new MaterialResult(null,new TimeoutException("Official material batch timed out"),0);break;
-                    }
-                    try{result=entry.getValue().get(100,TimeUnit.MILLISECONDS);break;}
-                    catch(TimeoutException waiting){/* Bounded guard polling; no new requests. */}
-                    catch(ExecutionException failure){throw cleanFailure(failure.getCause());}
+            while(!remaining.isEmpty()) {
+                permit.check();
+                long wait=deadline-System.nanoTime();
+                if(wait<=0){
+                    for(String key:remaining.values())results.put(key,new MaterialResult(null,new TimeoutException("Official material batch timed out"),0));
+                    break;
                 }
-                results.put(entry.getKey(),result);
+                // Completion wakes the owner immediately, independent of map
+                // order. The timeout only bounds permission/expiry checks.
+                Future<MaterialResult> done=completed.poll(Math.min(wait,TimeUnit.MILLISECONDS.toNanos(100)),TimeUnit.NANOSECONDS);
+                if(done==null)continue;
+                String key=remaining.remove(done);if(key==null)throw new IOException("Unknown official material completion");
+                MaterialResult result;
+                try{result=done.get();}catch(ExecutionException failure){throw cleanFailure(failure.getCause());}
+                permit.check();results.put(key,result);
+                if(result.value!=null){permit.check();rememberFields(key,result.cached);}
+                if(progress!=null)progress.accept(results);
             }
             permit.check();
             for(Map.Entry<String,MaterialResult> entry:results.entrySet())if(needed.containsKey(entry.getKey())&&entry.getValue().value!=null){

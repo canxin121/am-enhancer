@@ -237,6 +237,7 @@ final class ContentLanguageSourcePolicy {
         boolean lyrics=catalog && parts.length==6 && "syllable-lyrics".equals(parts[5]);
         boolean singleResource=(library || catalog) && parts.length==5;
         Map<String,String> query=query(uri.getRawQuery());
+        boolean libraryBatch=library&&parts.length==4&&(parts[3].equals("albums")||parts[3].equals("artists"))&&query.containsKey("ids");
         for(Map.Entry<String,String> parameter:query.entrySet()) {
             String key=parameter.getKey(),value=parameter.getValue();
             boolean allowed=!singleResource && !catalogBatch && key.equals("limit") && value.matches("[1-9][0-9]{0,2}") && Integer.parseInt(value)<=100;
@@ -244,6 +245,7 @@ final class ContentLanguageSourcePolicy {
             allowed|=key.equals("include") && value.equals("catalog") && library;
             allowed|=catalogBatch && !artistBatch && key.equals("include") && value.equals(batchInclude);
             allowed|=catalogBatch && key.equals("ids") && visibleSongIds(value);
+            allowed|=libraryBatch && key.equals("ids") && visibleLibraryIds(value);
             allowed|=key.equals("l") && !library && !tag(value).isEmpty();
             allowed|=lyrics && key.equals("extend") && value.equals("ttmlLocalizations");
             allowed|=catalog && parts.length==5 && parts[3].equals("artists") && key.equals("extend") && value.equals("artistBio");
@@ -253,7 +255,17 @@ final class ContentLanguageSourcePolicy {
         if(catalogBatch && (query.size()!=(artistBatch?2:3) || !visibleSongIds(query.get("ids"))
                 || tag(query.get("l")).isEmpty() || !artistBatch&&!batchInclude.equals(query.get("include"))))
             throw new IllegalArgumentException("Incomplete visible catalog batch");
+        if(libraryBatch&&(query.size()!=2||!visibleLibraryIds(query.get("ids"))||!"catalog".equals(query.get("include"))))
+            throw new IllegalArgumentException("Incomplete visible library association batch");
         return uri.toASCIIString();
+    }
+
+    private static boolean visibleLibraryIds(String value) {
+        if(value==null)return false;
+        String[] ids=value.split(",",-1);if(ids.length<1||ids.length>8)return false;
+        Set<String> unique=new HashSet<>();
+        for(String id:ids)if(!libraryId(id)||!unique.add(id))return false;
+        return true;
     }
 
     private static boolean visibleSongIds(String value) {

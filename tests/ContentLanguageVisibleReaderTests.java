@@ -417,10 +417,162 @@ public final class ContentLanguageVisibleReaderTests {
         }finally{for(Runnable completion:completions)completion.run();}
         Result value=background.get();Server.onRawInvoke=null;check(value.hasDisplay()&&!value.extra.retryable,"background batch retains its own successful lifecycle");
     }
+    private static void simultaneousNativeRevision()throws Exception{
+        for(String boundary:new String[]{"same","changed","cancel"}){
+            ContentLanguageHostSource parent=fresh(1,null),first=parent.forkVisibleReader(0),second=parent.forkVisibleReader(1);
+            NativeInventory.songs.add(new Song(11,"101","Song","Artist","Album","i.song",false));
+            Item observed=new Item("library:11","101","",false,false,"Song","Artist","Album");
+            check(first.verifiedVisibleItem(observed)!=null&&second.verifiedVisibleItem(observed)!=null,"both readers own a complete native seed");
+            int reads=NativeInventory.reads;Object shared=field(first,"shared");long evidence=(Long)field(shared,"nativeEvidenceGeneration");
+            CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);AtomicBoolean allowed=new AtomicBoolean(true);
+            NativeInventory.onRead=()->{entered.countDown();try{if(!release.await(3,TimeUnit.SECONDS))throw new AssertionError("revision probe held");}catch(InterruptedException e){throw new AssertionError(e);}};
+            Task<Item> a=new Task<>(()->first.verifiedVisibleItem(observed,allowed::get),"synthetic-revision-owner");
+            check(entered.await(2,TimeUnit.SECONDS),"one genuine revision query is in flight");
+            Task<Item> b=new Task<>(()->second.verifiedVisibleItem(observed),"synthetic-revision-follower");
+            try{
+                waiting(b.thread);check(NativeInventory.reads-reads==1,"same-scope concurrent freshness uses one native query");
+                if(boundary.equals("changed"))NativeInventory.cloud++;
+                if(boundary.equals("cancel"))allowed.set(false);
+            }finally{release.countDown();}
+            if(boundary.equals("changed")){
+                a.failed(ContentLanguageHostSource.InventoryChangedException.class);b.failed(ContentLanguageHostSource.InventoryChangedException.class);
+                check((Long)field(shared,"nativeEvidenceGeneration")==evidence+1,"one failed shared revision invalidates evidence once");
+                check(second.verifiedVisibleItem(observed)!=null,"next owner rebuilds the changed native proof");
+            }else{
+                if(boundary.equals("cancel"))a.failed(CancellationException.class);else check(a.get()!=null,"fresh owner result remains valid");
+                check(b.get()!=null,"current follower survives an unrelated row cancellation");
+                int completedReads=NativeInventory.reads;
+                check(second.verifiedVisibleItem(observed)!=null&&NativeInventory.reads==completedReads+1,"completed freshness is never replayed as a cache hit");
+            }
+            NativeInventory.ready=false;
+            try{second.verifiedVisibleItem(observed);throw new AssertionError("native not-ready accepted");}
+            catch(ContentLanguageHostSource.HostNotReadyException expected){checks++;}finally{NativeInventory.ready=true;}
+        }
+    }
+    private static Object invoke(Object owner,String name,Class<?>[] types,Object...args)throws Exception{
+        Method method=owner.getClass().getDeclaredMethod(name,types);method.setAccessible(true);
+        try{return method.invoke(owner,args);}catch(InvocationTargetException failure){
+            Throwable cause=failure.getCause();if(cause instanceof Exception)throw (Exception)cause;if(cause instanceof Error)throw (Error)cause;throw failure;
+        }
+    }
+    private static JSONObject associationEntity(String type,String cloud,String catalog,String title){
+        JSONObject row=entity("library-"+type,cloud,title,type.equals("albums")?"Artist":"","");
+        row.put("relationships",new JSONObject().put("catalog",new JSONObject().put("data",array(entity(type,catalog,title,"Artist","")))));return row;
+    }
+    private static void sourceAssociationBatch()throws Exception{
+        for(String type:new String[]{"albums","artists"})for(String boundary:new String[]{"same","missing","duplicate","extra","wrong_type","cancel","preparation"}){
+            fresh(1,null);
+            // Hold the existing injected monotonic clock while all eight
+            // source owners join. The eighth real ID seals immediately; no
+            // assertion depends on fitting thread scheduling inside 16 ms.
+            ContentLanguageHostSource parent=new ContentLanguageHostSource(ContentLanguageVisibleReaderTests.class.getClassLoader(),
+                "synthetic-association-clock",null,()->1L);int count=8;
+            Map<String,JSONObject> rows=new LinkedHashMap<>();
+            for(int i=0;i<count;i++){
+                String cloud="l.synthetic"+i,catalog=Integer.toString(9001+i),title="Collection "+i;
+                if(type.equals("albums"))NativeInventory.albums.add(new com.apple.android.music.model.Album(500+i,catalog,cloud,title,"Artist",false));
+                else NativeInventory.artists.add(new com.apple.android.music.model.ArtistCollectionItem(500+i,catalog,cloud,title,"",false));
+                JSONObject row=associationEntity(type,cloud,catalog,title);rows.put(cloud,row);
+                raw("/v1/me/library/"+type+"/"+cloud+"?include=catalog",response(row));
+            }
+            ContentLanguageHostSource[] readers=new ContentLanguageHostSource[count];Object[] nativeRows=new Object[count];
+            for(int i=0;i<count;i++){
+                readers[i]=parent.forkVisibleReader(i);
+                Object index=invoke(readers[i],"ensureCollectionIndex",new Class<?>[]{String.class},type);
+                nativeRows[i]=((Map<?,?>)field(index,"byCloud")).get("l.synthetic"+i);
+                check(nativeRows[i]!=null,"batch requests use exact indexed native cloud identities");
+            }
+            AtomicInteger batches=new AtomicInteger(),singletons=new AtomicInteger();AtomicBoolean allowed=new AtomicBoolean(true);
+            CountDownLatch batchStarted=new CountDownLatch(1);
+            AtomicReference<Thread> owner=new AtomicReference<>();
+            Server.onRaw=url->{
+                if(!url.contains("/v1/me/library/"+type))return;
+                if(!url.contains("?ids=")){singletons.incrementAndGet();return;}
+                batches.incrementAndGet();owner.set(Thread.currentThread());
+                batchStarted.countDown();
+                String ids=url.substring(url.indexOf("?ids=")+5,url.indexOf("&include="));String[] requested=ids.split(",");
+                check(requested.length<=8,"source association transport remains eight-ID bounded");
+                JSONArray data=new JSONArray();for(String id:requested)if(!boundary.equals("missing")||!id.equals("l.synthetic0"))data.put(rows.get(id));
+                if(boundary.equals("duplicate"))data=new JSONArray().put(rows.get(requested[0])).put(rows.get(requested[0]));
+                if(boundary.equals("extra"))data=new JSONArray().put(associationEntity(type,"l.extra","99999","Unexpected"));
+                if(boundary.equals("wrong_type"))data=new JSONArray().put(entity("library-songs",requested[0],"Wrong","",""));
+                raw(url,new JSONObject().put("data",data));
+                if(boundary.equals("cancel"))allowed.set(false);
+                if(boundary.equals("preparation"))ContentLanguageRuntime.preparation++;
+            };
+            CountDownLatch go=new CountDownLatch(1);List<Task<Object>> tasks=new ArrayList<>();
+            CountDownLatch ready=new CountDownLatch(count);
+            for(int i=0;i<count;i++){
+                final int slot=i;
+                tasks.add(new Task<>(()->{
+                    ready.countDown();go.await();
+                    java.util.function.BooleanSupplier guard=()->allowed.get()||Thread.currentThread()!=owner.get();
+                    Callable<Object> read=()->invoke(readers[slot],"readAssociation",new Class<?>[]{nativeRows[slot].getClass()},nativeRows[slot]);
+                    return invoke(readers[slot],"withReadPermission",new Class<?>[]{java.util.function.BooleanSupplier.class,Callable.class},guard,read);
+                },"synthetic-native-association-"+i));
+            }
+            check(ready.await(2,TimeUnit.SECONDS),"all source readers start the same visible proof wave");go.countDown();
+            try{
+                check(batchStarted.await(2,TimeUnit.SECONDS),"concurrent native identities use a bounded official association batch");
+                for(int i=0;i<count;i++){
+                    Task<Object> task=tasks.get(i);
+                    if(boundary.equals("duplicate")||boundary.equals("extra")||boundary.equals("wrong_type"))task.failed(ContentLanguageHostSource.IdentityMismatchException.class);
+                    else if(boundary.equals("preparation")||boundary.equals("cancel")&&task.thread==owner.get())task.failed(CancellationException.class);
+                    else{
+                        Object value=task.get();boolean valid=(Boolean)field(value,"valid");
+                        check(valid==(!boundary.equals("missing")||i!=0),"one absent identity does not discard a complete sibling proof");
+                        if(valid)check(field(value,"catalog").equals(Integer.toString(9001+i)),"association preserves the exact native-to-catalog identity");
+                    }
+                }
+                check(batches.get()==1,"eight native association reads become one official batch");
+                check(singletons.get()==(boundary.equals("cancel")?7:0),"only current followers of a canceled owner retry their own single identity");
+            }finally{Server.onRaw=null;}
+        }
+    }
+    private static void visibleFieldProgress()throws Exception{
+        for(String boundary:new String[]{"same","preparation","callback_failure"}){
+            ContentLanguageHostSource parent=fresh(0,null),reader=parent.forkVisibleReader(0),continuation=parent.forkVisibleReader(1);
+            ContentLanguageInventoryFixtureTests.capability("us","en-US","en-US","zh-Hans");
+            Item observed=songMaterials("901","11","21");
+            ContentLanguageHostSource.VisibleFetch primary=reader.fetchVisible(observed,"zh-Hans",false,()->true);
+            check(primary.pending()&&primary.result.hasDisplay(),"primary whole-name proof is already independently complete");
+            CountDownLatch held=new CountDownLatch(1),published=new CountDownLatch(1);AtomicReference<Runnable> release=new AtomicReference<>();
+            AtomicReference<Result> partial=new AtomicReference<>();AtomicReference<Thread> owner=new AtomicReference<>();
+            Server.onRawInvoke=(url,callback,response)->{
+                if(url.contains("/albums/21?")&&url.endsWith("l=en-US")){
+                    release.set(()->((kotlin.coroutines.Continuation)callback).resumeWith(response));held.countDown();return zg.a.COROUTINE_SUSPENDED;
+                }return response;
+            };
+            java.util.function.Consumer<Result> progress=value->{
+                check(Thread.currentThread()==owner.get(),"partial fields publish on the continuation owner thread");partial.set(value);published.countDown();
+                if(boundary.equals("callback_failure"))throw new java.io.UncheckedIOException(new java.io.IOException("synthetic store unavailable"));
+            };
+            Task<Result> pending=new Task<>(()->{
+                owner.set(Thread.currentThread());
+                try{return (Result)invoke(continuation,"completeVisibleFetch",new Class<?>[]{ContentLanguageHostSource.VisibleFetch.class,java.util.function.BooleanSupplier.class,java.util.function.Consumer.class},primary,(java.util.function.BooleanSupplier)()->true,progress);}
+                catch(NoSuchMethodException old){return continuation.completeVisibleFetch(primary,()->true);}
+            },"synthetic-partial-fields");
+            try{
+                check(held.await(2,TimeUnit.SECONDS),"album source document is independently stalled");
+                check(published.await(2,TimeUnit.SECONDS),"completed artist pair publishes without the stalled album pair");
+                Result value=partial.get();
+                check(value.artist.equals("中文艺人 11")&&value.album.equals("Album 21"),"partial result contains only independently verified completed fields");
+                check(value.extra.retryable&&value.extra.artistState.equals("LINKED_OFFICIAL_RESPONSE")&&value.extra.albumState.equals("PENDING"),"unfinished album remains pending and never becomes a permanent missing result");
+                if(boundary.equals("callback_failure"))pending.failed(java.io.UncheckedIOException.class);
+                else{check(pending.thread.isAlive(),"partial completion does not finish or release the owner early");if(boundary.equals("preparation"))ContentLanguageRuntime.preparation++;}
+            }finally{if(release.get()!=null)release.get().run();Server.onRawInvoke=null;}
+            if(boundary.equals("same")){Result result=pending.get();check(result.artist.equals("中文艺人 11")&&result.album.equals("中文专辑 21")&&!result.extra.retryable,"final completion accumulates both pairs without reverting an earlier field");}
+            else if(boundary.equals("preparation"))pending.failed(CancellationException.class);
+        }
+    }
     public static void main(String[]args)throws Exception{
+        if(args.length>0&&args[0].equals("native_revision")){simultaneousNativeRevision();System.out.println("native revision scoped overlap: "+checks);return;}
+        if(args.length>0&&args[0].equals("association_batch")){sourceAssociationBatch();System.out.println("native association batch: "+checks);return;}
+        if(args.length>0&&args[0].equals("field_progress")){visibleFieldProgress();System.out.println("independent field progress: "+checks);return;}
         factoryAndEvidence();revokedNativeOwner();cancelledNativeWait();parsedMemoAndOverlap();boundedMaterialOwners();stalledBackgroundRead();stalledBackgroundMaterials();
         cancelledFlightOwner();sameReaderMemoBoundaries();memoPublishRace();warmCancellationIsolation();representativeProofs();representativeRevocation();
         for(String boundary:new String[]{"same","language","policy","account","capability","preparation"})rawFlight(boundary);
+        simultaneousNativeRevision();sourceAssociationBatch();visibleFieldProgress();
         System.out.println("Content visible reader lanes: "+checks+" production source assertions; synthetic I/O only; no device timing acceptance");
     }
 }

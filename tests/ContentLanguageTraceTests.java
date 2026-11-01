@@ -29,6 +29,8 @@ public final class ContentLanguageTraceTests {
             if(args[0].equals("ref")){System.out.println(ContentLanguageTrace.ref("resource","songs:fixture-catalog-101"));return;}
             if(args[0].equals("critical-budget"))criticalBudget();
             else if(args[0].equals("critical-queue"))criticalQueue();
+            else if(args[0].equals("latency-budget"))latencyBudget();
+            else if(args[0].equals("lazy-fields"))lazyFields();
             else throw new AssertionError("Unknown isolated trace test");
             System.out.println("CRITICAL_TRACE_CHECKS="+checks);return;
         }
@@ -124,7 +126,7 @@ public final class ContentLanguageTraceTests {
         check(HostRuntime.text().contains("queue_dropped="),"queue loss is observable");
         for(String thread:HostRuntime.threads())check(thread.equals("AMEnhancer-language-trace"),"only trace writer calls the real sink");
         check(ContentLanguageTrace.currentJobRef().matches("[a-f0-9]{24}"),"capturable job reference is already hashed");
-        isolated("critical-budget");isolated("critical-queue");
+        isolated("critical-budget");isolated("critical-queue");isolated("latency-budget");isolated("lazy-fields");
         System.out.println("Content-language trace: "+checks+" assertions passed; production logger, synthetic sink, no host validation");
     }
     private static void awaitText(String text)throws Exception{
@@ -173,6 +175,64 @@ public final class ContentLanguageTraceTests {
         ContentLanguageTrace.flush();awaitDrain();marker("CONTENT_CRITICAL_BUDGET_DONE");awaitText("critical_suppressed=85");
         check(HostRuntime.count("CONTENT_TRACE_FAILURE ")==16,"only the bounded accepted frames reach the sink");
         for(String thread:HostRuntime.threads())check(thread.equals("AMEnhancer-language-trace"),"critical frames and summaries are written only by the asynchronous sink worker");
+    }
+    private static void latencyBudget()throws Exception{
+        ContentLanguageTrace.job("latency-budget",1);
+        // Source begins and getter noise arrive before network completions.
+        for(int i=0;i<40;i++)ContentLanguageTrace.event("CONTENT_SOURCE_AWAIT","stage","begin");
+        for(int i=0;i<40;i++)ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","begin");
+        for(int type=0;type<6;type++)for(int i=0;i<40;i++)ContentLanguageTrace.event("CONTENT_DISPLAY_NOISE_"+type,"count",Integer.toString(i));
+        // Exhaust the bounded event-type table too. Late stages must not need
+        // a new dynamic type slot to reach their reserved, bounded samples.
+        for(int i=0;i<100;i++)ContentLanguageTrace.event("CONTENT_NOISE_TYPE_"+i,"count","1");
+        long before=number(ContentLanguageTrace.snapshot(),"accepted");
+        String[] stages={"queue_wait","cache_ready","source_verify","prefetch","fetch","activate","supplement","supplement_queue"};
+        for(String stage:stages)for(int i=0;i<40;i++)ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage",stage,"duration_ms","7");
+        for(String stage:new String[]{"joined","requested","prepared"})for(int i=0;i<40;i++)ContentLanguageTrace.event("CONTENT_VISIBLE_BATCH","stage",stage,"count","8");
+        for(int i=0;i<40;i++){
+            ContentLanguageTrace.event("CONTENT_SOURCE_AWAIT","stage","completed","duration_ms","9");
+            ContentLanguageTrace.event("CONTENT_SOURCE_READ","stage","response_chars","duration_ms","9");
+            ContentLanguageTrace.event("CONTENT_CACHE_RESTORED","duration_ms","9");
+        }
+        check(number(ContentLanguageTrace.snapshot(),"accepted")-before==48,"late latency stages retain their 48 reserved slots after display and source-begin noise");
+        check(number(ContentLanguageTrace.snapshot(),"accepted")==160,"reserved latency slots remain inside the original 160 ordinary-record total");
+        ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","untrusted_stage");
+        check(number(ContentLanguageTrace.snapshot(),"accepted")==160,"unknown stages cannot obtain another reserved slot");
+        awaitDrain();
+        for(String stage:stages){
+            int count=0;for(String line:HostRuntime.lines())if(line.startsWith("CONTENT_VISIBLE_TIMING ")&&line.contains(" stage="+stage+" "))count++;
+            check(count==3,"each timing phase keeps three samples even after earlier phase floods: "+stage);
+        }
+        for(String stage:new String[]{"joined","requested","prepared"}){
+            int count=0;for(String line:HostRuntime.lines())if(line.startsWith("CONTENT_VISIBLE_BATCH ")&&line.contains(" stage="+stage+" "))count++;
+            check(count==4,"each visible batch phase retains its own four samples: "+stage);
+        }
+        ContentLanguageTrace.failure("LATENCY_RESERVE_FAILURE",new IllegalStateException("PRIVATE_RESERVE_DETAIL"));
+        awaitText("stage=LATENCY_RESERVE_FAILURE");check(number(ContentLanguageTrace.snapshot(),"critical_accepted")==1,"latency samples do not consume the independent failure budget");
+    }
+    private static void lazyFields()throws Exception{
+        ContentLanguageTrace.job("lazy-fields",1);
+        java.lang.reflect.Method lazy=ContentLanguageTrace.class.getDeclaredMethod("lazy",String.class,java.util.function.Supplier.class);
+        java.util.concurrent.atomic.AtomicInteger built=new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.Supplier<String[]> fields=()->{built.incrementAndGet();return new String[]{"resource",ContentLanguageTrace.ref("resource","PRIVATE_LAZY_ID"),"request","PRIVATE_RAW_ID","stage","LAZY_PRIVACY"};};
+        long beforeSeen=number(ContentLanguageTrace.snapshot(),"seen"),beforeAccepted=number(ContentLanguageTrace.snapshot(),"accepted");
+        for(int i=0;i<100;i++)lazy.invoke(null,"CONTENT_LAZY_DISPLAY",fields);
+        check(built.get()==32,"suppressed getter events never construct fields or reference hashes");
+        check(number(ContentLanguageTrace.snapshot(),"seen")-beforeSeen==100,"lazy admission counts every attempted event exactly once");
+        check(number(ContentLanguageTrace.snapshot(),"accepted")-beforeAccepted==32,"lazy admission cannot double-charge or exceed its per-event budget");
+        lazy.invoke(null,"invalid",fields);check(built.get()==32,"invalid event names cannot invoke field producers");
+        awaitText("stage=LAZY_PRIVACY");check(!HostRuntime.text().contains("PRIVATE_LAZY_ID")&&!HostRuntime.text().contains("PRIVATE_RAW_ID"),"lazy fields retain HMAC and typed privacy filtering");
+        CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+        Thread caller=new Thread(()->{try{lazy.invoke(null,"CONTENT_LAZY_SLOW",(java.util.function.Supplier<String[]>)(()->{
+            entered.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+            return new String[]{"stage","FIELDS_RELEASED"};}));}catch(Exception e){throw new AssertionError(e);}});
+        caller.start();check(entered.await(2,TimeUnit.SECONDS),"admitted lazy producer starts synchronously on its caller");
+        CountDownLatch independent=new CountDownLatch(1);
+        Thread other=new Thread(()->{ContentLanguageTrace.event("CONTENT_LAZY_INDEPENDENT","stage","MONITOR_FREE");independent.countDown();});
+        other.start();
+        try{check(independent.await(2,TimeUnit.SECONDS),"another producer returns while the first field producer remains blocked");awaitText("stage=MONITOR_FREE");}
+        finally{release.countDown();caller.join(3000);other.join(3000);}
+        check(!caller.isAlive(),"slow field producer cannot retain the trace budget/reference monitor");
     }
     private static void criticalQueue()throws Exception{
         HostRuntime.entered=new CountDownLatch(1);HostRuntime.block=new CountDownLatch(1);

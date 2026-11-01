@@ -110,16 +110,24 @@ final class ContentLanguageFieldResolver {
     /** Both owner documents have already been identity- and whole-name-verified by
      * the caller. A failed related read never discards the other valid fields. */
     static Selection resolve(Resource source,Resource target,Related related,Failure failures,Current current,Audit audit)throws Exception {
+        return resolveAvailable(source,target,related,failures,current,audit,true,true);
+    }
+    /** A visible continuation may publish a completed independent relation pair.
+     * Pending pairs retain owner credits and never become a missing-field verdict. */
+    static Selection resolveAvailable(Resource source,Resource target,Related related,Failure failures,Current current,Audit audit,
+            boolean artistReady,boolean albumReady)throws Exception {
         if(!source.type.equals(target.type)||!source.id.equals(target.id))throw new IllegalArgumentException("Owner identity changed");
         current.check();Selection out=new Selection(target);
-        if(source.type.equals("songs")||source.type.equals("albums")) {
+        if((source.type.equals("songs")||source.type.equals("albums"))&&!artistReady){out.artistState="PENDING";out.retryable=true;}
+        if((source.type.equals("songs")||source.type.equals("albums"))&&artistReady) {
             try {out.artist=linkedName(source.artists,target.artists,"artists",source.artist,target.artist,related,current);
                 out.artistState=out.artist.equals(target.artist)?"PRESERVED_OFFICIAL_CREDIT":"LINKED_OFFICIAL_RESPONSE";}
             catch(Rejected unavailable){out.artistState=unavailable.reason;}
             catch(Exception failure){failures.report("artist",failure);out.artistState="FAILED";out.retryable=true;}
             current.check();audit.field("artist",out.artistState,!out.artist.equals(target.artist));
         }
-        if(source.type.equals("songs")) {
+        if(source.type.equals("songs")&&!albumReady){out.albumState="PENDING";out.retryable=true;}
+        if(source.type.equals("songs")&&albumReady) {
             try {out.album=linkedName(source.albums,target.albums,"albums",source.album,target.album,related,current);
                 out.albumState=out.album.equals(target.album)?"PRESERVED_OFFICIAL_CREDIT":"LINKED_OFFICIAL_RESPONSE";}
             catch(Rejected unavailable){out.albumState=unavailable.reason;}
