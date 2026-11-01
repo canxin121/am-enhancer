@@ -1,16 +1,20 @@
-> **2026-11-01 最新：资料库合辑遗漏已修复并安装，等待宿主暂停后重载。**
-> 延续用户最新范围：保持联网，不执行断网；用户负责页面验收，不新增批量页面扫描或测试框架。媒体音量操作前后读回 0，不播放、切歌、改路由，不结束播放中的宿主。
+> **2026-11-01 最新：最终包已签名、安装并确认实际注入；资料库张国荣合辑定点验收通过。**
+> 用户最新范围：保持联网，不执行断网；用户负责广泛页面验收。本轮仅继续当前合辑问题与正常连接/重启的定点核验，不新增批量页面扫描。媒体音量操作前后读回 0，宿主均为暂停；不播放、切歌、改输出路由，不清数据或卸载。
 >
-> 生产提交 `d239a7c8863b68183acc70fdc65c34df72b769d4`。对照 6.5.3 实际 DEX，修复三处合辑漏接：H5 专辑查询在默认 ALBUM 掩码上加入 COMPILATION；显示模型与来源模型接受经审计的专辑类型 5。索引与 offset 重读使用相同查询；精确类、PID/catalog、完整成员来源及署名保护保留。16 个可见资源通道、32 个前台许可、主线程 UI 写入均未改变。
-> 仅在既有 NativeCollections suite 补最小回归：旧 HEAD 的 HostSource 在可见合辑 PID 查找处失败，修复版 230 项断言通过，导入/自定义成员和多艺人署名保护仍通过。完整隔离模块构建、原有构建门禁、测试 APK 构建和 capsule 封装完成；这些不是新包页面验收。
+> 生产提交 `c8c5244a2543ae25704f2c45ae951f3edb51725c`，包含 `d239a7c` 的三处合辑修复：原生专辑查询加入 COMPILATION，显示与来源模型接受经审计的类型 5；精确类、PID/catalog、成员来源及署名保护保留。新增的生产差异只有 `ModuleAccess`：持久授权须精确 URI READ 权限读回才确认；临时失败后每 30 秒最多重试一次；正常发起连接可重置尝试，CAS 防止旧尝试覆盖新状态。未修改 provider/UID 校验、音频或网络调度。
+> 原有完整隔离构建门禁、模块构建、测试 APK 构建及受保护封装已完成。仅新增 3 个直接编译生产类的小回归：旧版在失败后重试、领取后读回两项确实失败，修复版三项全部通过；这些合成检查不替代页面证据。
 >
-> 已签名 APK：`build/device-live/session-20261030-autonomous/AM-Enhancer-0.1.0-d239a7c-signed.apk`；SHA-256 `59f82cd564e0fd31a2635fc0e03cec206ebd883cf267fa366b8cf288bdc6c1c6`。
-> 新包 BuildStamp `c74462f65d896ad4e56aee3a44c9df269da17b91cbed562b3b84f9bc86485ee1`。使用现装兼容的本地开发证书 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999` 正常签名；独立 v2/v3、16 KiB ZIP/ELF、32 项包条目、30 项受保护载荷和 17 项红色图标均通过。包名及 0.1.0/4008 不变；私钥和口令未导出。
-> 正常 `adb install -r` 成功，手机回拉 APK 的 SHA 与签名包一致；未卸载或清数据。更新后通过宿主原生“音乐内容语言”入口恢复正常配置连接，无 Root provider 诊断已恢复 COMPLETE；曲库简体中文、歌词译文简体中文、推荐中国大陆保持原值。
+> 已签名 APK：`build/device-live/session-20261030-autonomous/AM-Enhancer-0.1.0-c8c5244-signed.apk`；SHA-256 `ac9011c2b27ba73c59af858c35ef1f7aff03ab89b388381cf844cbed711a30d8`。
+> BuildStamp `5597e26917246638cf52724007479827f5add653165cec738c37b46272056046`。证书与现装匹配：`eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`。独立 v2/v3、16 KiB ZIP/ELF、32 个条目、30 项受保护载荷、17 项红色图标全部通过；native/bridge 和更新信任资产未变，包名及 0.1.0/4008 保持不变。
+> 正常 `adb install -r` 成功，手机回拉 SHA 与上述签名包一致。更新后经原生“音乐内容语言”正常恢复连接，随后在确认暂停后正常冷启动：PID 19357 的 `HOOK_LOADED` 实际提交与 BuildStamp 均匹配新包，持久授权读回及 revision=11 自动恢复，启动加载 3275 条缓存。最终无 Root provider 诊断采集 COMPLETE；不是仅凭安装版本号判断注入。
 >
-> **实际宿主仍为旧代码，不能标记本修复已注入或页面 PASS。** 最后读回媒体音量 0、播放状态 3、PID 3341 不变。新采集的 `RUNTIME_RELOAD_REQUIRED` 明确给出 loaded=`991df72975e811b4cf5f443ab80b9325843fd7d3a84300b6692af73188493c43`、installed=`c74462f65d896ad4e56aee3a44c9df269da17b91cbed562b3b84f9bc86485ee1`；旧宿主提交仍为 `a59c7b97ec9030a259a9e204aaf66f71e85f8b18`。因为仍在播放，没有强制停止或重载宿主。
-> 下一步仅在重新读回宿主暂停后正常重载，核对实际新 BuildStamp，再由用户验证资料库合辑卡片和页头的艺人名称。新包页面、冷/热加载耗时、缓存与并发实测、R01–R18 均未重新验收；不把旧进程计数、合成回归或安装成功当作通过。离线测试按用户要求不执行。
-> 本地凭据：`build/device-live/isolated-d239a7c8863b/receipt.json`、`build/device-live/compilation-source-regression-20261031/result.json`，以及上述 session 目录内的 `signed-d239a7c-independent-verification.json`、`install-d239a7c8863b.json`、`d239a7c-connected-readback.json`。设备诊断与 DEX 审计材料仅保留本地，不提交。
+> **最终包页面 PASS（仅此定点范围）：** 资料库《I Am What I Am》卡片艺人和专辑页头艺人均为“张国荣”；未点歌曲或播放。冷启动后列表第一次 ADB UI 采样在过滤操作后 4514 ms 已为中文，详情第一次采样在点击专辑标题后 4198 ms 已为中文；均包含采样开销，只是观察上界，不是精确首字渲染时间或全冷缓存性能。
+> 列表热缓存窗口 source_requests 62→62、HTTP 91→91、projection_hits 303→340；打开详情另有 2 个补充请求，最终 HTTP 93/93、active=0、source_requests=64、projection_hits=703、name_cache_hits=2、loaded_records=3288、runtime_error=false。最终包实测 HTTP/前台许可峰值 20，采样时可见任务同时运行 16；16 通道/32 许可上限保留。此前中间包 d239 实测峰值 32 属于另一进程，不混作最终包峰值。
+> 最终进程的 visible_failures=8 已对应 8 次启动期间 HostNotReadyException/WAITING_HOST，按每任务就绪退避处理，不是 8 次 HTTP 失败。此前 d239 另有一个非目标资源官方 404/不可用，不能声称全库已完全本地化。最终详情读回稳定为“张国荣”，媒体音量 0、暂停。
+>
+> **剩余范围：** R01–R18 全矩阵本轮逐项 NOT_RUN，广泛页面由用户验收；离线按用户要求 NOT_RUN。主页推荐、广播全部入口、陈奕迅专辑全部行、资料库艺人全列表等不能继承旧包结果为最终包 PASS。宇多田光同 ID 18756224 的中国大陆官方网页标题仍为 Utada；该次实际 Music API 的 name/targetTitle 尚未独立重采，未硬编码中文别名，也不计作已修复。
+> **历史异常须保留：** 旧 a59/PID 3341 曾在 ADB 媒体控制尝试期间因媒体按键回调 `packageName should be nonempty` 异常退出；不是成功受控暂停或正常重载，也未证明是新包回归。后续不要再用 `cmd media_session monitor/dispatch` 控制宿主；本轮最终包重载均使用先读回暂停再正常启动的路径。
+> 本地凭据：`build/device-live/isolated-c8c5244a2543/receipt.json`、`build/device-live/module-access-regression-20261101/result.json`；上述 session 下的 `c8c5244-delivery-state.json`、`signed-c8c5244-independent-verification.json`、`install-c8c5244a2543.json`、`c8c5244-cold-start-20261101T024157Z.json`、`c8c5244-leslie-final-20261101T024310Z.json`、`c8c5244-final-readback-20261101T024433Z.json`、`c8c5244-provider-final/`。原始/脱敏设备日志、Apple DEX 与签名材料均仅留本地，不提交。
 
 > **2026-10-31 历史范围：四处定点修复已安装，用户负责页面验收。**
 > 用户最新要求：“你别写这么多测试用的东西了。我来测试吧”。停止批量页面扫描、全分页补矩阵和额外测试工具研发；继续保持联网，不执行断网或 Wi-Fi 关闭/重连。下文较早的接手指令与验收结果均为历史记录，以本段范围、产物和状态为准，不能把旧包页面结果记作本包 PASS。
