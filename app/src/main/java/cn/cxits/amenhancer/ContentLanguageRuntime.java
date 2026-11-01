@@ -7,6 +7,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Host-process coordinator; display getters only consult a published in-memory snapshot. */
 final class ContentLanguageRuntime {
@@ -42,6 +43,33 @@ final class ContentLanguageRuntime {
     private static final ThreadPoolExecutor visibleSupplementWorker=createVisibleSupplementWorker();
     private static final AtomicBoolean visibleScheduled=new AtomicBoolean();
     private static final AtomicLong visibleFetches=new AtomicLong(),visibleActivations=new AtomicLong(),visibleFailures=new AtomicLong();
+    private static final AtomicLong visibleHostWaits=new AtomicLong();
+    // Automatic library completion has its own scanner and fixed reader owners.
+    // A published display snapshot never waits for this work or its checkpoints.
+    private static final int AUTOMATIC_LIBRARY_LANES=8;
+    private static final String AUTOMATIC_LIBRARY_PROFILE="autolibrary_v2";
+    private static final ScheduledExecutorService automaticLibraryCoordinator=Executors.newSingleThreadScheduledExecutor(r->{
+        Thread t=new Thread(r,"AMEnhancer-content-library-scan");t.setDaemon(true);return t;
+    });
+    private static final Object automaticLibraryGate=new Object();
+    private static final AtomicBoolean automaticLibraryQueued=new AtomicBoolean();
+    private static final AtomicLong automaticLibraryRequests=new AtomicLong(),automaticLibraryGeneration=new AtomicLong();
+    private static final AtomicLong automaticProbeRequests=new AtomicLong();
+    private static final long AUTOMATIC_REVISION_CHECK_MS=30_000L;
+    private static final AtomicLong automaticScanned=new AtomicLong(),automaticPages=new AtomicLong(),automaticFetches=new AtomicLong(),automaticCacheHits=new AtomicLong();
+    private static final AtomicLong automaticAliases=new AtomicLong(),automaticActivations=new AtomicLong(),automaticFailures=new AtomicLong(),automaticHostWaits=new AtomicLong();
+    private static final AtomicInteger automaticActive=new AtomicInteger(),automaticForegroundWaiters=new AtomicInteger();
+    private static final AutomaticLibraryLane[] automaticLibraryLanes=createAutomaticLibraryLanes();
+    private static volatile AutomaticLibraryRun automaticLibraryRun;
+    private static volatile boolean automaticLibraryRunning,automaticLibraryComplete;
+    private static volatile String automaticLibraryState="IDLE";
+    // Scanner-owner references only; all display readers retain their own owners.
+    private static ContentLanguageHostSource automaticScannerParent,automaticScanner;
+    private static volatile AutomaticLibraryCheckpoint automaticCheckpoint;
+    private static volatile long automaticPausedEpoch=-1;
+    private static VisibleContext automaticProbedContext;
+    private static long automaticProbedGeneration=-1,automaticProbedRequest,automaticProbeAfter,automaticWakeAt;
+    private static ScheduledFuture<?> automaticWakeTimer;
     // An existing host configuration poll wakes current owners after reconnect.
     private static volatile long visibleNetworkWaitEpoch=-1;
     private static volatile long editorialRunningEpoch=-1;
@@ -72,7 +100,7 @@ final class ContentLanguageRuntime {
     static boolean isAuditedHost() { return auditedHost; }
     static long sourceGeneration() { return policyEpoch; }
     static long sourcePreparationGeneration() { return preparationGeneration; }
-    static boolean sourceGenerationCurrent(long value) { return value == policyEpoch && auditedHost && (permitted || visiblePermitCurrent(value) || editorialRunningEpoch == value || visibleLyricsRunningEpoch == value); }
+    static boolean sourceGenerationCurrent(long value) { return value == policyEpoch && auditedHost && (permitted || visiblePermitCurrent(value) || automaticPermitCurrent(value) || editorialRunningEpoch == value || visibleLyricsRunningEpoch == value); }
     private static volatile ContentLanguageCache.Job job;
     private static volatile ConcurrentMap<String, ContentLanguageCache.Entry> active = new ConcurrentHashMap<>();
     // Guarded by the Runtime monitor. Built from already-authorized persistent
@@ -265,7 +293,7 @@ final class ContentLanguageRuntime {
             work.open.set(false);visibleSupplements.remove(work.key,work);
             // Pending records remain retryable after rejection/failure; normal
             // observation and existing backoff can request them again.
-            if(!finalRefresh&&work.context.current())refreshViews();
+            if(!finalRefresh&&work.context.current())refreshViews();wakeAutomaticLibrary();
         }
     }
     private static boolean publishVisibleSupplement(VisibleSupplementWork work,ContentLanguageCache.Result result)throws IOException{
@@ -298,6 +326,286 @@ final class ContentLanguageRuntime {
             artist?previous.artist:result.artist,album?previous.album:result.album,result.provenance,result.resourceType,result.displayStorefront,retained);
     }
     private static boolean completedField(String state){return !"PENDING".equals(state)&&!"NOT_REQUESTED".equals(state)&&!"FAILED".equals(state);}
+    private static final class AutomaticLibraryLane {
+        final int index;final ExecutorService worker;
+        ContentLanguageHostSource parent,reader;
+        AutomaticLibraryLane(int index){
+            this.index=index;ThreadPoolExecutor executor=new ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(1),r->{
+                Thread t=new Thread(r,"AMEnhancer-content-library-"+index);t.setDaemon(true);return t;
+            });executor.allowCoreThreadTimeOut(true);worker=executor;
+        }
+    }
+    private static AutomaticLibraryLane[] createAutomaticLibraryLanes(){
+        AutomaticLibraryLane[] result=new AutomaticLibraryLane[AUTOMATIC_LIBRARY_LANES];
+        for(int n=0;n<result.length;n++)result[n]=new AutomaticLibraryLane(n);return result;
+    }
+    private static final class AutomaticLibraryRun {
+        final VisibleContext context;final long generation=automaticLibraryGeneration.get();
+        final AtomicBoolean open=new AtomicBoolean(true);
+        final ContentLanguageCache.Job job;
+        AutomaticLibraryRun(VisibleContext context){
+            this.context=context;job=new ContentLanguageCache.Job(new ContentLanguageCache.Ticket(context.account,context.language,context.revision,
+                "automatic-library-"+UUID.randomUUID()),"library",false);job.wifiOnly=false;
+        }
+        boolean current(){return open.get()&&automaticLibraryRun==this&&generation==automaticLibraryGeneration.get()&&context.current();}
+        boolean allowed(){return current()&&networkAllowed(job);}
+    }
+    private static final class AutomaticLibraryCheckpoint {
+        final ContentLanguageCache.Store store;final String account,language,revision,cursor,retryCursor;
+        final boolean complete,retryPending;final long retryAt;
+        AutomaticLibraryCheckpoint(VisibleContext context,String revision,String cursor,boolean complete,String retryCursor,long retryAt){
+            store=context.store;account=context.account;language=context.language;this.revision=revision;this.cursor=cursor;this.complete=complete;
+            retryPending=retryCursor!=null;this.retryCursor=retryCursor==null?"":retryCursor;this.retryAt=retryAt;
+        }
+        boolean namespace(VisibleContext context){return store==context.store&&account.equals(context.account)&&language.equals(context.language);}
+    }
+    private static final class AutomaticLibraryDone {
+        final AutomaticLibraryLane lane;final boolean retry;final Exception failure;
+        AutomaticLibraryDone(AutomaticLibraryLane lane,boolean retry,Exception failure){this.lane=lane;this.retry=retry;this.failure=failure;}
+    }
+    private static boolean automaticPermitCurrent(long epoch){
+        AutomaticLibraryRun run=automaticLibraryRun;return run!=null&&run.context.epoch==epoch&&run.current();
+    }
+    private static void wakeAutomaticLibrary(){synchronized(automaticLibraryGate){automaticLibraryGate.notifyAll();}}
+    /** Called only after a real native revision difference, outside Source locks. */
+    static void onLibraryRevisionChanged(){
+        automaticLibraryGeneration.incrementAndGet();automaticPausedEpoch=-1;automaticLibraryComplete=false;wakeAutomaticLibrary();scheduleAutomaticLibrary(true);
+    }
+    private static void scheduleAutomaticLibrary(){scheduleAutomaticLibrary(false);}
+    private static void scheduleAutomaticLibrary(boolean probe){
+        if(probe)automaticProbeRequests.incrementAndGet();
+        automaticLibraryRequests.incrementAndGet();wakeAutomaticLibrary();
+        if(!automaticLibraryQueued.compareAndSet(false,true))return;
+        automaticLibraryCoordinator.execute(()->{
+            long requested=automaticLibraryRequests.get();
+            try{maintainAutomaticLibrary();}
+            finally{
+                automaticLibraryQueued.set(false);
+                if(requested!=automaticLibraryRequests.get())scheduleAutomaticLibrary();
+            }
+        });
+    }
+    /** One scanner-owner timer is only a revision/retry fallback, not a UI poll. */
+    private static void scheduleAutomaticWake(long delay){
+        long now=android.os.SystemClock.elapsedRealtime(),at=now+Math.max(1,delay);
+        if(automaticWakeTimer!=null&&!automaticWakeTimer.isDone()&&automaticWakeAt<=at)return;
+        if(automaticWakeTimer!=null)automaticWakeTimer.cancel(false);
+        automaticWakeAt=at;automaticWakeTimer=automaticLibraryCoordinator.schedule(()->{
+            automaticWakeTimer=null;automaticWakeAt=0;scheduleAutomaticLibrary();
+        },Math.max(1,delay),TimeUnit.MILLISECONDS);
+    }
+    private static boolean foregroundPending(){
+        if(visibleQueue.size()!=0)return true;
+        for(VisibleLane lane:visibleLanes)if(lane.running!=null&&lane.running.current())return true;
+        for(VisibleSupplementWork work:visibleSupplements.values())if(work.current())return true;
+        return false;
+    }
+    private static void awaitAutomaticAdmission(AutomaticLibraryRun run)throws InterruptedException{
+        if(!foregroundPending())return;
+        automaticForegroundWaiters.incrementAndGet();
+        try{
+            synchronized(automaticLibraryGate){
+                while(run.current()&&foregroundPending())automaticLibraryGate.wait(250);
+            }
+        }finally{automaticForegroundWaiters.decrementAndGet();}
+    }
+    private static AutomaticLibraryCheckpoint readAutomaticCheckpoint(AutomaticLibraryRun run)throws IOException{
+        VisibleContext context=run.context;AutomaticLibraryCheckpoint known=automaticCheckpoint;
+        if(known!=null&&known.namespace(context))return known;
+        Map<String,String> saved=context.store.readProofArchive(context.account,AUTOMATIC_LIBRARY_PROFILE)
+            .get(ContentLanguageCache.digest("library\n"+context.language));
+        if(saved==null||!"1".equals(saved.get("version"))||!context.language.equals(saved.get("language")))return null;
+        String revision=saved.get("revision"),cursor=saved.get("cursor"),complete=saved.get("complete"),retry=saved.get("retryPending"),retryCursor=saved.get("retryCursor");
+        if(revision==null||revision.isEmpty()||revision.length()>256||cursor==null||cursor.length()>4096
+                ||!("true".equals(complete)||"false".equals(complete))||!("true".equals(retry)||"false".equals(retry))
+                ||retryCursor==null||retryCursor.length()>4096)return null;
+        long retryAt;try{retryAt=Long.parseLong(saved.get("retryAt"));}catch(RuntimeException invalid){return null;}
+        if(retryAt<0)return null;
+        // A clock correction cannot hold a valid library indefinitely.
+        retryAt=Math.min(retryAt,System.currentTimeMillis()+ContentLanguageVisibleQueue.RETRY_MS);
+        known=new AutomaticLibraryCheckpoint(context,revision,cursor,Boolean.parseBoolean(complete),Boolean.parseBoolean(retry)?retryCursor:null,retryAt);
+        if(run.current())automaticCheckpoint=known;return known;
+    }
+    private static boolean saveAutomaticCheckpoint(AutomaticLibraryRun run,String revision,String cursor,boolean complete,String retryCursor,long retryAt)throws IOException{
+        if(!run.current())return false;
+        AutomaticLibraryCheckpoint checkpoint=new AutomaticLibraryCheckpoint(run.context,revision,cursor,complete,retryCursor,retryAt);
+        Map<String,String> fields=new LinkedHashMap<>();fields.put("version","1");fields.put("language",checkpoint.language);
+        fields.put("revision",revision);fields.put("cursor",cursor);fields.put("complete",Boolean.toString(complete));
+        fields.put("retryPending",Boolean.toString(checkpoint.retryPending));fields.put("retryCursor",checkpoint.retryCursor);fields.put("retryAt",Long.toString(retryAt));
+        if(!run.context.store.updateProofArchive(run.context.account,AUTOMATIC_LIBRARY_PROFILE,
+                Collections.singletonMap(ContentLanguageCache.digest("library\n"+checkpoint.language),fields),Collections.emptySet(),run::current))return false;
+        if(!run.current())return false;automaticCheckpoint=checkpoint;return true;
+    }
+    private static void maintainAutomaticLibrary(){
+        VisibleContext context=visibleContext();if(context==null||permitted)return;
+        if(automaticPausedEpoch==context.epoch){automaticLibraryState="PAUSED_BY_CLEAR";return;}
+        AutomaticLibraryRun run=new AutomaticLibraryRun(context);automaticLibraryRun=run;automaticLibraryRunning=true;
+        String cursor="",revision="",retryCursor=null;long started=android.os.SystemClock.elapsedRealtime();
+        try{
+            if(!run.allowed()){automaticLibraryState="WAITING_NETWORK";return;}
+            AutomaticLibraryCheckpoint saved=readAutomaticCheckpoint(run);
+            long probeRequest=automaticProbeRequests.get();boolean forced=probeRequest!=automaticProbedRequest;
+            if(!forced&&saved!=null&&saved.retryAt>System.currentTimeMillis()){
+                automaticLibraryState="WAITING_RETRY";scheduleAutomaticWake(saved.retryAt-System.currentTimeMillis());return;
+            }
+            if(!forced&&saved!=null&&saved.complete&&automaticProbedContext!=null&&automaticProbedContext.current()
+                    &&automaticProbedGeneration==run.generation&&android.os.SystemClock.elapsedRealtime()<automaticProbeAfter){
+                automaticLibraryComplete=true;automaticLibraryState="COMPLETE";
+                scheduleAutomaticWake(automaticProbeAfter-android.os.SystemClock.elapsedRealtime());return;
+            }
+            if(automaticScannerParent!=context.source){automaticScanner=context.source.forkMaintenanceScanner();automaticScannerParent=context.source;}
+            // A single local range-one probe gates background admission. It does
+            // not put eight not-ready attempts beside a cold visible page.
+            revision=ContentLanguageDisplayHooks.withOriginalValues(()->automaticScanner.maintenanceRevision(run::allowed));
+            if(!run.current())return;
+            automaticProbedContext=context;automaticProbedGeneration=run.generation;automaticProbedRequest=probeRequest;
+            automaticProbeAfter=android.os.SystemClock.elapsedRealtime()+AUTOMATIC_REVISION_CHECK_MS;
+            boolean same=saved!=null&&saved.revision.equals(revision);
+            if(same&&saved.complete){automaticLibraryComplete=true;automaticLibraryState="COMPLETE";scheduleAutomaticWake(AUTOMATIC_REVISION_CHECK_MS);return;}
+            automaticLibraryComplete=false;
+            if(same&&!forced&&saved.retryAt>System.currentTimeMillis()){
+                automaticLibraryState="WAITING_RETRY";scheduleAutomaticWake(saved.retryAt-System.currentTimeMillis());return;
+            }
+            if(same){cursor=saved.cursor;retryCursor=saved.retryPending?saved.retryCursor:null;}
+            automaticLibraryState="SCANNING";
+            if(!saveAutomaticCheckpoint(run,revision,cursor,false,retryCursor,0))return;
+            while(run.current()){
+                awaitAutomaticAdmission(run);if(!run.allowed()){automaticLibraryState="WAITING_NETWORK";return;}
+                final String position=cursor;
+                ContentLanguageCache.Page page=ContentLanguageDisplayHooks.withOriginalValues(()->automaticScanner.scanMaintenance(position,ContentLanguageCache.PAGE_SIZE,run::allowed));
+                if(!run.current())return;
+                automaticScanned.addAndGet(page.items.size());automaticLibraryState="FILLING";
+                boolean retry=fillAutomaticPage(run,page);
+                if(!run.current())return;
+                if(retry&&retryCursor==null)retryCursor=cursor;
+                if(!page.complete&&page.nextCursor.equals(cursor))throw new IOException("Automatic library cursor did not advance");
+                String nextCursor=page.nextCursor;automaticPages.incrementAndGet();
+                if(page.complete){
+                    boolean complete=retryCursor==null;
+                    if(!saveAutomaticCheckpoint(run,revision,complete?nextCursor:retryCursor,complete,null,
+                            complete?0:System.currentTimeMillis()+ContentLanguageVisibleQueue.RETRY_MS))return;
+                    automaticLibraryComplete=complete;automaticLibraryState=complete?"COMPLETE":"WAITING_RETRY";
+                    scheduleAutomaticWake(complete?Math.max(1,automaticProbeAfter-android.os.SystemClock.elapsedRealtime()):ContentLanguageVisibleQueue.RETRY_MS);
+                    ContentLanguageTrace.event("CONTENT_LIBRARY_MAINTENANCE","stage","finished","state",automaticLibraryState,
+                        "count",Long.toString(automaticScanned.get()),"duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-started));return;
+                }
+                if(!saveAutomaticCheckpoint(run,revision,nextCursor,false,retryCursor,0))return;
+                cursor=nextCursor;
+                automaticLibraryState="SCANNING";
+            }
+        }catch(ContentLanguageHostSource.HostNotReadyException waiting){
+            if(run.current()){automaticHostWaits.incrementAndGet();automaticLibraryState="WAITING_HOST";
+                ContentLanguageTrace.event("CONTENT_LIBRARY_MAINTENANCE","stage","waiting","state","WAITING_HOST");}
+        }catch(Exception failure){
+            if(run.current()){
+                automaticFailures.incrementAndGet();automaticLibraryState="FAILED";
+                ContentLanguageTrace.failure("AUTOMATIC_LIBRARY",failure);
+                // Failed work never moves the last completed-page cursor. If
+                // checkpoint storage itself failed, its previous record remains.
+                if(!revision.isEmpty())try{saveAutomaticCheckpoint(run,revision,cursor,false,retryCursor,
+                    System.currentTimeMillis()+ContentLanguageVisibleQueue.RETRY_MS);}catch(IOException ignored){}
+                scheduleAutomaticWake(ContentLanguageVisibleQueue.RETRY_MS);
+            }
+        }finally{
+            run.open.set(false);if(automaticLibraryRun==run)automaticLibraryRun=null;automaticLibraryRunning=false;wakeAutomaticLibrary();
+        }
+    }
+    private static boolean fillAutomaticPage(AutomaticLibraryRun run,ContentLanguageCache.Page page)throws Exception{
+        ArrayDeque<AutomaticLibraryLane> idle=new ArrayDeque<>(Arrays.asList(automaticLibraryLanes));
+        BlockingQueue<AutomaticLibraryDone> completed=new ArrayBlockingQueue<>(AUTOMATIC_LIBRARY_LANES);
+        int next=0,running=0;boolean retry=false;Exception fatal=null;
+        while(run.current()&&(next<page.items.size()||running!=0)){
+            while(fatal==null&&next<page.items.size()&&!idle.isEmpty()&&run.current()){
+                awaitAutomaticAdmission(run);if(!run.allowed())throw new ContentLanguageCache.WaitingNetworkException();
+                final ContentLanguageCache.Item item=page.items.get(next++);final AutomaticLibraryLane lane=idle.removeFirst();
+                running++;
+                try{lane.worker.execute(()->{
+                    boolean again=false;Exception failure=null;
+                    try{again=fillAutomaticItem(run,lane,item);}catch(Exception problem){failure=problem;}
+                    finally{completed.offer(new AutomaticLibraryDone(lane,again,failure));}
+                });}catch(RejectedExecutionException busy){running--;idle.addLast(lane);throw busy;}
+            }
+            if(running==0)break;
+            AutomaticLibraryDone done=completed.poll(250,TimeUnit.MILLISECONDS);if(done==null)continue;
+            running--;idle.addLast(done.lane);retry|=done.retry;
+            if(done.failure!=null&&fatal==null)fatal=done.failure;
+            if(fatal!=null&&running==0)throw fatal;
+        }
+        return retry;
+    }
+    private static ContentLanguageCache.Item automaticKnownItem(ContentLanguageCache.Item item){
+        if(!item.catalogId.isEmpty())return item;
+        String catalog=resolveLibraryCatalog(item.resourceType,item.sourceId,item.originalTitle,item.originalArtist,item.originalAlbum);
+        return catalog.isEmpty()?item:new ContentLanguageCache.Item(item.sourceId,catalog,item.storefront,item.downloaded,item.preserveOriginal,
+            item.originalTitle,item.originalArtist,item.originalAlbum,item.resourceType);
+    }
+    private static ContentLanguageCache.Entry automaticCached(AutomaticLibraryRun run,ContentLanguageCache.Item item,boolean sourceRequired){
+        synchronized(ContentLanguageRuntime.class){
+            ContentLanguageCache.Entry entry=active.get(item.identityKey());
+            return representativeEntry(entry,item,run.context,sourceRequired)&&entry.extra.version==ContentLanguageCache.Extra.VERSION&&!entry.extra.retryable?entry:null;
+        }
+    }
+    private static boolean fillAutomaticItem(AutomaticLibraryRun run,AutomaticLibraryLane lane,ContentLanguageCache.Item observed)throws Exception{
+        if(!run.current()||observed.preserveOriginal)return false;
+        ContentLanguageCache.Item known=automaticKnownItem(observed);
+        boolean cacheHit=automaticCached(run,known,true)!=null;
+        if(cacheHit&&!"albums".equals(known.resourceType)){automaticCacheHits.incrementAndGet();return false;}
+        awaitAutomaticAdmission(run);if(!run.allowed())throw new ContentLanguageCache.WaitingNetworkException();
+        if(lane.parent!=run.context.source){lane.reader=run.context.source.forkMaintenanceReader(lane.index);lane.parent=run.context.source;}
+        ContentLanguageHostSource reader=lane.reader;automaticActive.incrementAndGet();
+        try{
+            ContentLanguageCache.Item item;ContentLanguageCache.Result result;boolean fromCache;
+            try{
+                if(cacheHit){
+                    // Names are already displayable. Persist the separately
+                    // proved count-one relationship before completing this page.
+                    ContentLanguageDisplayHooks.withOriginalValues(()->{reader.prepareMaintenanceRepresentative(known,run::allowed);return null;});
+                    if(run.current())automaticCacheHits.incrementAndGet();return false;
+                }
+                // Scan pages carry candidates. Missing aliases acquire exactly
+                // the same current native/official proof as a visible resource.
+                item=ContentLanguageDisplayHooks.withOriginalValues(()->known.catalogId.isEmpty()
+                    ?reader.resolveVisibleLibraryItem(known,run::allowed):reader.verifiedVisibleItem(known,run::allowed));
+                if(!run.current()||item==null||item.preserveOriginal)return false;
+                if("albums".equals(item.resourceType))
+                    ContentLanguageDisplayHooks.withOriginalValues(()->{reader.prepareMaintenanceRepresentative(item,run::allowed);return null;});
+                ContentLanguageCache.Entry cached=automaticCached(run,item,false);fromCache=cached!=null;
+                if(cached!=null)result=cachedResult(cached);
+                else{
+                    awaitAutomaticAdmission(run);if(!run.allowed())throw new ContentLanguageCache.WaitingNetworkException();
+                    automaticFetches.incrementAndGet();
+                    result=ContentLanguageDisplayHooks.withOriginalValues(()->reader.fetch(item,run.context.language,false,run::allowed));
+                    if(result==null)throw new IOException("Missing automatic library result");
+                }
+            }catch(ContentLanguageHostSource.HostNotReadyException waiting){throw waiting;}
+            catch(Exception failure){
+                if(!run.current())return false;
+                ContentLanguageCache.Outcome outcome=reader.itemFailure(known,"METADATA",failure);
+                automaticFailures.incrementAndGet();ContentLanguageTrace.failure("AUTOMATIC_LIBRARY_ITEM",failure,"resource",visibleResource(known));
+                return outcome==ContentLanguageCache.Outcome.FAILED||outcome==ContentLanguageCache.Outcome.WAITING_NETWORK
+                    ||outcome==ContentLanguageCache.Outcome.AUTH_REQUIRED||outcome==ContentLanguageCache.Outcome.BASELINE_UNVERIFIED;
+            }
+            if(!run.current())return false;
+            if(result.hasDisplay()){
+                ContentLanguageCache.Guard guard=t->run.current();boolean notify=false;
+                synchronized(run.context.store){
+                    if(!run.current())return false;
+                    ContentLanguageCache.Entry existing=findVisibleEntry(run.context.store,run.job.ticket,item,result.storefront);
+                    // A foreground completion wins while background HTTP is
+                    // outstanding; union only the newly proved source alias.
+                    if(existing!=null&&existing.acceptsItem(item)&&existing.extra.version==ContentLanguageCache.Extra.VERSION&&!existing.extra.retryable)result=cachedResult(existing);
+                    ContentLanguageCache.Entry entry=run.context.store.activate(run.job,item,result,guard);
+                    if(entry!=null&&guard.current(run.job.ticket)){
+                        if(activateVisibleEntry(entry,guard,run.job.ticket)){automaticActivations.incrementAndGet();notify=true;}
+                        if(fromCache&&(existing==null||!existing.allowsSource(item.sourceId)))automaticAliases.incrementAndGet();
+                    }
+                }
+                if(notify)refreshViews();
+            }
+            return transientResult(result);
+        }finally{automaticActive.decrementAndGet();}
+    }
+
     private static final class ReadinessWake {
         final VisibleContext context;final ContentLanguageVisibleQueue.Readiness retry;
         ReadinessWake(VisibleContext context,ContentLanguageVisibleQueue.Readiness retry){this.context=context;this.retry=retry;}
@@ -507,6 +815,7 @@ final class ContentLanguageRuntime {
                 "type",item.resourceType,"source",item.sourceId.startsWith("catalog:")?"catalog":"library","queued",Integer.toString(visibleQueue.size()),
                 "stage",rendered?"rendered":"getter","reason",admission.name());
             scheduleVisible();
+            if(!item.sourceId.startsWith("catalog:"))scheduleAutomaticLibrary(true);
         }
     }
     private static void scheduleVisible(){
@@ -665,7 +974,8 @@ final class ContentLanguageRuntime {
         }catch(Exception failure){
             hostNotReady=failure instanceof ContentLanguageHostSource.HostNotReadyException;
             visibleState=hostNotReady?"WAITING_HOST":failure instanceof ContentLanguageCache.SpaceException?"SPACE_EXHAUSTED":"FAILED";
-            visibleFailures.incrementAndGet();ContentLanguageTrace.failure("VISIBLE_RESOURCE",failure,"resource",resource,"state",visibleState);
+            if(hostNotReady){visibleHostWaits.incrementAndGet();ContentLanguageTrace.event("CONTENT_VISIBLE_WAIT","resource",resource,"state","WAITING_HOST");}
+            else{visibleFailures.incrementAndGet();ContentLanguageTrace.failure("VISIBLE_RESOURCE",failure,"resource",resource,"state",visibleState);}
         }finally{
             work.open.set(false);
             if(hostNotReady)synchronized(ContentLanguageRuntime.class){
@@ -678,7 +988,7 @@ final class ContentLanguageRuntime {
             if(retryable&&!hostNotReady&&epoch==policyEpoch)try{if(!networkAllowed(false))synchronized(ContentLanguageRuntime.class){if(epoch==policyEpoch)visibleNetworkWaitEpoch=epoch;}}
             catch(RuntimeException unavailable){ContentLanguageTrace.failure("VISIBLE_NETWORK_STATE",unavailable);}
             synchronized(visibleGate){if(work.lane.running==work)work.lane.running=null;}
-            scheduleVisible();
+            scheduleVisible();wakeAutomaticLibrary();
             if(!hostNotReady&&task.retired&&epoch==policyEpoch)refreshViews();
         }
     }
@@ -979,7 +1289,7 @@ final class ContentLanguageRuntime {
     /** Observed host initialization is a scheduling signal, never permission to
      * bypass the account/source checks or replay a no-longer-visible item. */
     static void onHostAvailable(){
-        scheduleMaintenance();
+        scheduleMaintenance();scheduleAutomaticLibrary(true);
         visibleCoordinator.execute(()->{
             synchronized(ContentLanguageRuntime.class){clearHostReadiness();}
             ContentLanguageRenderHooks.requestRefresh();
@@ -1034,6 +1344,7 @@ final class ContentLanguageRuntime {
         representatives.clear();
         active = new ConcurrentHashMap<>(); activeSources = new HashMap<>(); activeSourceGeneration = -1; conflicts = new HashSet<>();
         loadedEpoch = -1; loadedAccount = ""; loadedLanguage = "";
+        automaticLibraryComplete=false;wakeAutomaticLibrary();
     }
     private static void scheduleMaintenance() {
         maintenanceVersion.incrementAndGet();queueMaintenance();
@@ -1045,7 +1356,7 @@ final class ContentLanguageRuntime {
             final long startedEpoch = policyEpoch;
             try { if(prepare()){
                 scheduleVisible();resumeVisibleAfterNetwork();resumeVisibleAfterBackoff(startedEpoch);resumeVisibleLyricsAfterNetwork();
-                scheduleOptionalPreparation();
+                scheduleOptionalPreparation();scheduleAutomaticLibrary();
             } }
             catch (Exception failure) {
                 synchronized (ContentLanguageRuntime.class) {
@@ -1191,7 +1502,7 @@ final class ContentLanguageRuntime {
         traceStage = "CREATE_HOST_SOURCE";
         if (source == null) {
             String salt = store.installationSalt(); libraryIncarnation = store.libraryIncarnation();
-            source = new ContentLanguageHostSource(loader, salt, new File(storageRoot(), "inventory"));
+            source = new ContentLanguageHostSource(loader, salt, new File(storageRoot(), "inventory"),store);
         }
         if (resetPersistenceFailed) try {
             ContentLanguageCache.Store.markLibraryResetPending(storageRoot()); resetPersistenceFailed = false;
@@ -1514,6 +1825,14 @@ final class ContentLanguageRuntime {
         out.putLong("visible_running", running); out.putLong("visible_lanes", visibleLanes.length);
         out.putLong("visible_queued", visibleQueue.size()); out.putLong("visible_fetches", visibleFetches.get());
         out.putLong("visible_activations", visibleActivations.get()); out.putLong("visible_failures", visibleFailures.get());
+        out.putLong("visible_host_waits",visibleHostWaits.get());
+        out.putBoolean("auto_library_running",automaticLibraryRunning);out.putLong("auto_library_active",automaticActive.get());
+        out.putLong("auto_library_scanned",automaticScanned.get());out.putLong("auto_library_pages",automaticPages.get());
+        out.putLong("auto_library_fetches",automaticFetches.get());out.putLong("auto_library_cache_hits",automaticCacheHits.get());
+        out.putLong("auto_library_aliases",automaticAliases.get());out.putLong("auto_library_activations",automaticActivations.get());
+        out.putLong("auto_library_failures",automaticFailures.get());out.putLong("auto_library_host_waits",automaticHostWaits.get());
+        out.putBoolean("auto_library_complete",automaticLibraryComplete);out.putBoolean("auto_library_waiting_host","WAITING_HOST".equals(automaticLibraryState));
+        out.putBoolean("auto_library_waiting_foreground",automaticForegroundWaiters.get()!=0);
         out.putLong("visible_lyrics_queued", visibleLyricsQueue.size()); out.putLong("visible_lyrics_fetches", visibleLyricsFetches.get());
         out.putLong("visible_lyrics_failures", visibleLyricsFailures.get());
         out.putBoolean("audited", auditedHost); out.putBoolean("library_reset_pending", libraryResetPending.get());
@@ -1528,10 +1847,14 @@ final class ContentLanguageRuntime {
         Bundle sourceMetrics = ContentLanguageHostSource.diagnostics();
         String[] from = {"requests", "nameResponseCacheHits", "foregroundTransportLeases", "foregroundTransportPeak", "foregroundTransportLimit",
             "visibleResourceLimit", "captures", "pages", "capabilityResponses", "inventoryValidationPages", "nativeInventoryValidations",
-            "baselineProbes", "baselineIncomplete", "inventoryReclaimedDirectories"};
+            "baselineProbes", "baselineIncomplete", "inventoryReclaimedDirectories",
+            "sourceArchiveAssociationHits","sourceArchiveRepresentativeHits","sourceArchiveMisses","sourceArchiveRevisionRejects","sourceArchiveRowRejects",
+            "sourceArchiveWrites","sourceArchiveReadFailures","sourceArchiveWriteFailures","nativeRevisionProbes"};
         String[] to = {"source_requests", "name_cache_hits", "foreground_transport_leases", "foreground_transport_peak", "foreground_transport_limit",
             "visible_resource_limit", "source_captures", "source_pages", "capability_responses", "inventory_validation_pages", "native_inventory_validations",
-            "baseline_probes", "baseline_incomplete", "inventory_reclaimed_directories"};
+            "baseline_probes", "baseline_incomplete", "inventory_reclaimed_directories",
+            "source_archive_association_hits","source_archive_representative_hits","source_archive_misses","source_archive_revision_rejects","source_archive_row_rejects",
+            "source_archive_writes","source_archive_read_failures","source_archive_write_failures","native_revision_probes"};
         for (int i = 0; i < from.length; i++) {
             Object value = sourceMetrics.get(from[i]);
             if (value instanceof Long || value instanceof Integer) out.putLong(to[i], ((Number)value).longValue());
@@ -1582,6 +1905,11 @@ final class ContentLanguageRuntime {
         int visibleRunning=0;for(VisibleLane lane:visibleLanes)if(lane.running!=null)visibleRunning++;
         out.putInt("visibleRunning",visibleRunning);out.putInt("visibleLanes",visibleLanes.length);
         out.putInt("visibleQueued",visibleQueue.size());out.putLong("visibleFetches",visibleFetches.get());out.putLong("visibleActivations",visibleActivations.get());out.putLong("visibleFailures",visibleFailures.get());out.putString("visibleState",visibleState);
+        out.putLong("visibleHostWaits",visibleHostWaits.get());out.putString("automaticLibraryState",automaticLibraryState);
+        out.putBoolean("automaticLibraryComplete",automaticLibraryComplete);out.putInt("automaticLibraryActive",automaticActive.get());
+        out.putLong("automaticLibraryScanned",automaticScanned.get());out.putLong("automaticLibraryFetches",automaticFetches.get());
+        out.putLong("automaticLibraryCacheHits",automaticCacheHits.get());out.putLong("automaticLibraryAliases",automaticAliases.get());
+        out.putLong("automaticLibraryFailures",automaticFailures.get());out.putLong("automaticLibraryHostWaits",automaticHostWaits.get());
         ContentLanguageCache.Store disk = store;
         if (disk != null) { out.putLong("bytes", disk.bytes()); out.putLong("quota", disk.quota()); out.putString("storageWarning",disk.maintenanceWarning()); }
         ContentLanguageCache.Job j = job;
@@ -1602,6 +1930,9 @@ final class ContentLanguageRuntime {
             throw new IllegalArgumentException("Unknown language scope");
         if (!stopping && language.isEmpty() && !ContentLanguageLyricsHooks.enabled()) throw new IllegalStateException("请先保存一种音乐内容语言");
         final long epoch = ++policyEpoch;
+        if("clear".equals(action)){
+            automaticLibraryGeneration.incrementAndGet();automaticPausedEpoch=epoch;automaticLibraryComplete=false;wakeAutomaticLibrary();
+        }
         ContentLanguageTrace.policy(revision, epoch, displayEpoch, language);
         ContentLanguageTrace.event("CONTENT_COMMAND_RECEIVED", "action", action, "scope", traceScope(scope), "force", Boolean.toString(force), "wifi_only", Boolean.toString(wifiOnly));
         permitted = false;
@@ -1740,6 +2071,11 @@ final class ContentLanguageRuntime {
             clearSnapshot();job=null;permitted=true;runtimeState="CLEARING_CACHE";
         }
         refreshViews();
+        if(!"lyrics-only".equals(selectedLanguage)){
+            if(!store.updateProofArchive(selectedAccount,AUTOMATIC_LIBRARY_PROFILE,Collections.emptyMap(),
+                    Collections.singleton(ContentLanguageCache.digest("library\n"+selectedLanguage)),()->guard.current(ticket)))return;
+            automaticCheckpoint=null;
+        }
         store.clearSelected(ticket,guard);
         ContentLanguageLyricsHooks.clearSelected(storageRoot(),selectedAccount,epoch,guard,ticket);
         synchronized(ContentLanguageRuntime.class) {

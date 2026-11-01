@@ -7,13 +7,14 @@ Android, LSPosed or HTTP and does not count fixture success as host acceptance.
 from pathlib import Path
 import argparse
 import subprocess
+import tempfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--runtime", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageRuntime.java")
 parser.add_argument("--cache", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageCache.java")
 parser.add_argument("--policy", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguagePolicy.java")
 parser.add_argument("--build-dir", default="build/content-runtime-fixtures")
-parser.add_argument("--case", choices=("all", "cache-isolation", "supplement-isolation"), default="all")
+parser.add_argument("--case", choices=("all", "cache-isolation", "supplement-isolation", "automatic-library"), default="all")
 args = parser.parse_args()
 root = Path(args.build_dir)
 src = root / "src"
@@ -132,7 +133,7 @@ import static cn.cxits.amenhancer.ContentLanguageCache.*;
 final class ContentLanguageHostSource implements Source {
     static final AtomicInteger constructors=new AtomicInteger(),fetches=new AtomicInteger(),accountReads=new AtomicInteger();
     static final AtomicInteger readerForks=new AtomicInteger(),visibleActive=new AtomicInteger(),visiblePeak=new AtomicInteger();
-    final int visibleLane;
+    final int visibleLane;int maintenanceLane=-1;
     static final List<String> fetchOrder=new CopyOnWriteArrayList<>();
     static final List<String> fetchedSources=new CopyOnWriteArrayList<>();
     static volatile int constructorFailures;static volatile boolean signedOut;
@@ -143,6 +144,39 @@ final class ContentLanguageHostSource implements Source {
     static volatile List<Item> inventory=Collections.emptyList();
     ContentLanguageHostSource(ClassLoader loader,String salt,java.io.File inventoryRoot){visibleLane=-1;constructors.incrementAndGet();if(constructorFailures>0){constructorFailures--;throw new IllegalStateException("synthetic constructor failure");}}
     private ContentLanguageHostSource(int lane){visibleLane=lane;readerForks.incrementAndGet();}
+    ContentLanguageHostSource(ClassLoader loader,String salt,java.io.File inventoryRoot,Store store){this(loader,salt,inventoryRoot);}
+    private ContentLanguageHostSource(int lane,boolean maintenance){visibleLane=-1;maintenanceLane=lane;}
+    ContentLanguageHostSource forkMaintenanceScanner(){return new ContentLanguageHostSource(-2,true);}
+    ContentLanguageHostSource forkMaintenanceReader(int lane){if(lane<0||lane>=8)throw new AssertionError("unbounded automatic reader");return new ContentLanguageHostSource(lane,true);}
+    static volatile boolean automaticEnabled;
+    static volatile String automaticRevision="native-1";
+    static volatile List<Item> automaticInventory=Collections.emptyList();
+    static final AtomicInteger automaticScans=new AtomicInteger(),automaticProbes=new AtomicInteger(),automaticPeak=new AtomicInteger(),automaticActive=new AtomicInteger();
+    static final List<String> automaticCursors=new CopyOnWriteArrayList<>();
+    static final Map<String,FetchGate> heldMaintenanceRepresentatives=new ConcurrentHashMap<>();
+    static final Set<String> maintenanceRepresentativeCalls=ConcurrentHashMap.newKeySet();
+    void prepareMaintenanceRepresentative(Item item,java.util.function.BooleanSupplier allowed)throws Exception{
+        if(maintenanceLane<0||!Thread.currentThread().getName().equals("AMEnhancer-content-library-"+maintenanceLane))throw new AssertionError("representative preparation escaped its background lane");
+        if(!"albums".equals(item.resourceType))throw new AssertionError("non-album cache hit entered representative preparation");
+        if(!allowed.getAsBoolean())throw new CancellationException();
+        FetchGate held=heldMaintenanceRepresentatives.get(item.catalogId);
+        if(held!=null){held.guard=allowed;held.entered.countDown();if(!held.release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
+        if(!allowed.getAsBoolean())throw new CancellationException();maintenanceRepresentativeCalls.add(item.catalogId);
+    }
+    String maintenanceRevision(java.util.function.BooleanSupplier allowed)throws Exception{
+        if(!automaticEnabled)throw new HostNotReadyException();
+        if(!allowed.getAsBoolean())throw new CancellationException();automaticProbes.incrementAndGet();return automaticRevision;
+    }
+    Page scanMaintenance(String cursor,int limit,java.util.function.BooleanSupplier allowed)throws Exception{
+        if(maintenanceLane!=-2||!Thread.currentThread().getName().equals("AMEnhancer-content-library-scan"))throw new AssertionError("automatic scanner lost its fixed owner");
+        String revision=maintenanceRevision(allowed);automaticScans.incrementAndGet();automaticCursors.add(cursor);
+        int start=0;if(!cursor.isEmpty()){
+            String[] parts=cursor.split("\\|",-1);if(parts.length!=2||!revision.equals(parts[0]))throw new InventoryChangedException();start=Integer.parseInt(parts[1]);
+        }
+        List<Item> items=automaticInventory;int end=Math.min(items.size(),start+Math.min(limit,8));
+        if(!cursor.isEmpty()&&start>=items.size())throw new InventoryChangedException();return new Page(items.subList(start,end),revision+"|"+end,end==items.size());
+    }
+
     ContentLanguageHostSource forkVisibleReader(int lane){if(lane<0||lane>=ContentLanguageConcurrency.VISIBLE_RESOURCES)throw new AssertionError("unbounded visible reader");return new ContentLanguageHostSource(lane);}
     static final class FetchGate{final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);volatile java.util.function.BooleanSupplier guard;}
     static final Map<String,FetchGate> heldFetches=new ConcurrentHashMap<>();
@@ -231,7 +265,9 @@ final class ContentLanguageHostSource implements Source {
     Item verifiedVisibleItem(Item item,java.util.function.BooleanSupplier allowed)throws Exception{
         if(!allowed.getAsBoolean())throw new CancellationException();
         checkSourceReady(item);
-        Item verified=verifiedVisibleItem(item);if(!allowed.getAsBoolean())throw new CancellationException();return verified;
+        Item verified=verifiedVisibleItem(item);
+        if(maintenanceLane>=0){Item proof=aliasProofs.get(item.resourceType+"\n"+item.sourceId);if(proof!=null&&proof.catalogId.equals(item.catalogId)&&proof.originalTitle.equals(item.originalTitle)&&proof.originalArtist.equals(item.originalArtist)&&proof.originalAlbum.equals(item.originalAlbum))verified=proof;}
+        if(!allowed.getAsBoolean())throw new CancellationException();return verified;
     }
     static final AtomicInteger lyricBaselineCalls=new AtomicInteger();
     static volatile Outcome lyricBaseline=Outcome.VERIFIED;static volatile String lyricThread="";
@@ -320,8 +356,12 @@ final class ContentLanguageHostSource implements Source {
             if(!Thread.currentThread().getName().equals("AMEnhancer-content-visible-"+visibleLane))throw new AssertionError("mutable source escaped its fixed owner lane");
             visiblePeak.accumulateAndGet(visibleActive.incrementAndGet(),Math::max);
         }
+        if(maintenanceLane>=0){
+            if(!Thread.currentThread().getName().equals("AMEnhancer-content-library-"+maintenanceLane))throw new AssertionError("automatic source escaped its fixed owner lane");
+            automaticPeak.accumulateAndGet(automaticActive.incrementAndGet(),Math::max);
+        }
         try{Result result=fetch(i,lang,force);if(!allowed.getAsBoolean())throw new CancellationException();return result;}
-        finally{if(visibleLane>=0)visibleActive.decrementAndGet();}
+        finally{if(visibleLane>=0)visibleActive.decrementAndGet();if(maintenanceLane>=0)automaticActive.decrementAndGet();}
     }
     static final class AuthorizationRequiredException extends Exception{}static final class InventoryChangedException extends Exception{}
     static final class AccountChangedException extends Exception{}static final class HostNotReadyException extends Exception{}
@@ -1651,9 +1691,152 @@ public final class ContentLanguageRuntimeFixtureTests {
         }finally{releaseSupplements(gates);}
     }
 
+    static String automaticProfile(){
+        try{return (String)field("AUTOMATIC_LIBRARY_PROFILE");}catch(Exception failure){throw new AssertionError(failure);}
+    }
+    static final class FailAutomaticCompletionStore extends Store {
+        final java.util.concurrent.atomic.AtomicBoolean fail=new java.util.concurrent.atomic.AtomicBoolean(true);
+        final java.util.concurrent.atomic.AtomicInteger failures=new java.util.concurrent.atomic.AtomicInteger();
+        FailAutomaticCompletionStore(java.io.File root)throws java.io.IOException{super(root,DEFAULT_LIMIT);}
+        @Override synchronized boolean updateProofArchive(String account,String profile,Map<String,Map<String,String>> updates,Set<String> removals,BooleanSupplier current)throws java.io.IOException{
+            if(automaticProfile().equals(profile)&&updates.values().stream().anyMatch(v->"true".equals(v.get("complete")))&&fail.compareAndSet(true,false)){
+                failures.incrementAndGet();throw new java.io.IOException("injected final automatic checkpoint failure");
+            }
+            return super.updateProofArchive(account,profile,updates,removals,current);
+        }
+    }
+    static void automaticCheckpointAndClear()throws Exception{
+        ContentLanguageHostSource.automaticEnabled=false;
+        FailAutomaticCompletionStore failureStore=work(()->{
+            java.lang.reflect.Field root=Store.class.getDeclaredField("root");root.setAccessible(true);java.io.File directory=(java.io.File)root.get(store());
+            store().close();FailAutomaticCompletionStore value=new FailAutomaticCompletionStore(directory);setField("store",value);setField("source",null);return value;
+        });
+        ContentLanguageRuntime.invalidateAccount();until(()->"READY".equals(state()),"checkpoint failure store prepares");barrier();
+        ContentLanguageHostSource.automaticRevision="native-checkpoint";int fetched=ContentLanguageHostSource.fetches.get();
+        ContentLanguageHostSource.automaticEnabled=true;ContentLanguageRuntime.onHostAvailable();
+        until(()->failureStore.failures.get()==1&&!ContentLanguageRuntime.performanceCounters().getBoolean("auto_library_running"),"final checkpoint fails once and fallback save completes");
+        Map<String,String> failed=work(()->store().readProofArchive(ContentLanguageHostSource.currentNamespace(),automaticProfile()).get(digest("library\nzh-Hans")));
+        equal("false",failed.get("complete"),"failed final commit remains incomplete");
+        equal("native-checkpoint|16",failed.get("cursor"),"fallback retains the last resumable page start, never the terminal cursor");
+        ContentLanguageRuntime.onHostAvailable();until(()->ContentLanguageRuntime.performanceCounters().getBoolean("auto_library_complete"),"ready event recovers the failed final checkpoint");
+        equal(fetched,ContentLanguageHostSource.fetches.get(),"checkpoint recovery reuses already durable names with no HTTP refetch");
+
+        ContentLanguageHostSource.FetchGate held=new ContentLanguageHostSource.FetchGate();ContentLanguageHostSource.heldFetches.put("970017",held);
+        ContentLanguageHostSource.automaticInventory=automaticItems(18);ContentLanguageHostSource.automaticRevision="native-clear";automaticChanged();
+        check(held.entered.await(3,TimeUnit.SECONDS),"automatic write is held before explicit selected-cache clear");
+        ContentLanguageRuntime.command("clear","",false,true);check(!held.guard.getAsBoolean(),"explicit clear immediately cancels the old automatic generation");
+        until(()->"CACHE_CLEARED".equals(state()),"selected-cache clear also removes its automatic checkpoint");
+        held.release.countDown();until(()->ContentLanguageHostSource.automaticActive.get()==0,"old automatic write settles after clear");
+        fetched=ContentLanguageHostSource.fetches.get();repeatSelection("zh-Hans");barrier();ContentLanguageRuntime.onHostAvailable();barrier();
+        equal(fetched,ContentLanguageHostSource.fetches.get(),"ordinary equal config and host readiness do not silently refill an explicitly cleared cache");
+        check(work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").isEmpty()),"late automatic completion cannot restore cleared names");
+        check(work(()->!store().readProofArchive(ContentLanguageHostSource.currentNamespace(),automaticProfile()).containsKey(digest("library\nzh-Hans"))),"old COMPLETE checkpoint cannot survive explicit selected-language clear");
+        selected("zh-Hans");until(()->ContentLanguageRuntime.performanceCounters().getBoolean("auto_library_complete")&&"target-970000-us".equals(automaticName(0)),"a real new configuration permits automatic rebuild after explicit clear");
+        check(ContentLanguageHostSource.fetches.get()>fetched,"next authorized maintenance is not blocked by an obsolete COMPLETE checkpoint");
+    }
+
+    static List<Item> automaticItems(int count){
+        List<Item> items=new ArrayList<>();
+        for(int n=0;n<count;n++){
+            String id=Integer.toString(970000+n),type=n<8?"albums":"artists",artist=n<8?"Original artist":"";
+            Item proved=new Item("library:"+id,id,"us",false,false,"Original library "+id,artist,"",type);
+            ContentLanguageHostSource.aliasProofs.put(type+"\n"+proved.sourceId,proved);
+            items.add(new Item(proved.sourceId,"","",false,false,proved.originalTitle,proved.originalArtist,"",type));
+        }
+        return items;
+    }
+    static Item automaticProof(int number){String id=Integer.toString(970000+number);return ContentLanguageHostSource.aliasProofs.get((number<8?"albums":"artists")+"\nlibrary:"+id);}
+    static String automaticName(int number){
+        Item item=automaticProof(number);return ContentLanguageRuntime.lookupDisplayFields(item.resourceType,item.catalogId,item.sourceId,item.originalTitle,item.originalArtist,item.originalAlbum)[0];
+    }
+    static void automaticChanged()throws Exception{
+        try{ContentLanguageRuntime.class.getDeclaredMethod("onLibraryRevisionChanged").invoke(null);}
+        catch(NoSuchMethodException oldProduction){ContentLanguageRuntime.onHostAvailable();}
+    }
+    static void automaticLibraryProcess(boolean cold)throws Exception{
+        ContentLanguageHostSource.automaticInventory=automaticItems(16);
+        selected("zh-Hans");until(()->"READY".equals(state()),"automatic fixture prepared");barrier();
+        Extra complete=new Extra(Extra.VERSION,false,"",Collections.emptySet(),"PRESERVED_OFFICIAL_CREDIT","NOT_APPLICABLE","NOT_APPLICABLE");
+        if(!cold){
+            Item first=automaticProof(0),second=automaticProof(1);
+            representativeSeed(first,"已缓存专辑","已缓存艺人",complete);
+            representativeSeed(new Item("catalog:albums:"+second.catalogId,second.catalogId,"us",false,false,
+                second.originalTitle,second.originalArtist,second.originalAlbum,second.resourceType),"已有目录专辑","已缓存艺人",complete);
+        }else{
+            equal("已缓存专辑",automaticName(0),"a fresh JVM displays the persisted library tuple before starting automatic network work");
+            equal("已有目录专辑",automaticName(1),"the independently proved library alias survives process death");
+            for(int n=2;n<8;n++)equal("target-"+(970000+n)+"-us",automaticName(n),"all completed first-page names restore from actual disk");
+        }
+        List<ContentLanguageHostSource.FetchGate> held=new ArrayList<>();
+        for(int n=8;n<16;n++){
+            ContentLanguageHostSource.FetchGate gate=new ContentLanguageHostSource.FetchGate();held.add(gate);
+            ContentLanguageHostSource.heldFetches.put(Integer.toString(970000+n),gate);
+        }
+        ContentLanguageHostSource.FetchGate representativeGate=null;
+        if(!cold){representativeGate=new ContentLanguageHostSource.FetchGate();ContentLanguageHostSource.heldMaintenanceRepresentatives.put("970000",representativeGate);}
+        ContentLanguageHostSource.FetchGate foreground=null;
+        if(cold){
+            foreground=new ContentLanguageHostSource.FetchGate();ContentLanguageHostSource.heldFetches.put("979999",foreground);
+            renderedVisible("979999",new String[]{"original","artist","album"});
+            check(foreground.entered.await(3,TimeUnit.SECONDS),"foreground request owns its transport before maintenance is resumed");
+        }
+        ContentLanguageHostSource.automaticEnabled=true;ContentLanguageRuntime.onHostAvailable();
+        if(!cold){
+            check(representativeGate.entered.await(3,TimeUnit.SECONDS),"a complete cached album still prepares its durable native representative candidate");
+            equal("已缓存专辑",automaticName(0),"ready album names do not wait for background representative preparation");
+            Map<String,String> pending=work(()->store().readProofArchive(ContentLanguageHostSource.currentNamespace(),automaticProfile()).get(digest("library\nzh-Hans")));
+            equal("",pending.get("cursor"),"a page cannot advance its checkpoint before cached album candidate work finishes");
+            check(held.stream().allMatch(g->g.entered.getCount()==1),"next page cannot bypass held candidate preparation");
+            representativeGate.release.countDown();
+        }
+        if(cold){
+            check(within(()->ContentLanguageRuntime.performanceCounters().getBoolean("auto_library_waiting_foreground"),3000),"background scan admission yields to pending foreground work");
+            equal(0,ContentLanguageHostSource.automaticScans.get(),"foreground priority does not queue a background page ahead of the screen");
+            equal("已缓存专辑",automaticName(0),"ready cached names remain readable while foreground and automatic work are held");
+            foreground.release.countDown();
+        }
+        check(within(()->held.stream().allMatch(g->g.entered.getCount()==0),4000),"eight independent background owners start before any held second-page request completes");
+        equal(8,ContentLanguageHostSource.automaticPeak.get(),"automatic metadata work is concurrent and bounded to eight fixed owners");
+        check(ContentLanguageHostSource.fetchOrder.stream().noneMatch(id->id.equals("970000")||id.equals("970001")),"complete cached names never refetch for known or newly proved aliases");
+        Map<String,String> checkpoint=work(()->store().readProofArchive(ContentLanguageHostSource.currentNamespace(),automaticProfile())
+            .get(digest("library\nzh-Hans")));
+        equal("native-1|8",checkpoint.get("cursor"),"only the fully completed first page advances the durable cursor");
+        equal("false",checkpoint.get("complete"),"held second-page requests cannot mark the library complete");
+        if(!cold){
+            equal(8,ContentLanguageHostSource.maintenanceRepresentativeCalls.size(),"candidate coverage includes cached, alias-only and newly fetched albums");
+            check(ContentLanguageHostSource.maintenanceRepresentativeCalls.stream().allMatch(id->Integer.parseInt(id)<970008),"artists never enter album representative work");
+            equal("已有目录专辑",automaticName(1),"background source proof grants its alias without replacing the cached translation");
+            equal(1L,ContentLanguageRuntime.performanceCounters().getLong("auto_library_aliases",0),"only the missing proven source alias is counted");
+            equal(null,work(()->store().current()),"automatic checkpoints never create or replace the manual job pointer");
+            System.out.println(checks+" automatic library first-process persistence assertions passed; next JVM resumes held work");return;
+        }
+        equal("native-1|8",ContentLanguageHostSource.automaticCursors.get(0),"fresh process resumes the validated completed-page checkpoint");
+        check(ContentLanguageHostSource.fetchOrder.stream().noneMatch(id->{try{return Integer.parseInt(id)>=970000&&Integer.parseInt(id)<970008;}catch(NumberFormatException ignored){return false;}}),"cold resume does not redownload the completed page");
+        for(ContentLanguageHostSource.FetchGate gate:held)gate.release.countDown();
+        until(()->ContentLanguageRuntime.performanceCounters().getBoolean("auto_library_complete"),"automatic cold resume completes");
+        int probes=ContentLanguageHostSource.automaticProbes.get(),scans=ContentLanguageHostSource.automaticScans.get(),fetches=ContentLanguageHostSource.fetches.get();
+        repeatSelection("zh-Hans");barrier();repeatSelection("zh-Hans");barrier();
+        equal(scans,ContentLanguageHostSource.automaticScans.get(),"unchanged configuration does not restart a completed library scan");
+        equal(probes,ContentLanguageHostSource.automaticProbes.get(),"ordinary two-second configuration fallback does not repeat completed native revision probes");
+        equal(fetches,ContentLanguageHostSource.fetches.get(),"unchanged configuration does not refetch completed library names");
+        ContentLanguageHostSource.automaticInventory=automaticItems(17);ContentLanguageHostSource.automaticRevision="native-2";automaticChanged();
+        until(()->"target-970016-us".equals(automaticName(16))&&ContentLanguageRuntime.performanceCounters().getBoolean("auto_library_complete"),"native revision event fills newly added library resource without playback or manual scan");
+        equal(fetches+1,ContentLanguageHostSource.fetches.get(),"revision change fetches only the new library resource");
+        automaticCheckpointAndClear();
+        ContentLanguageHostSource.FetchGate stale=new ContentLanguageHostSource.FetchGate();ContentLanguageHostSource.heldFetches.put("970018",stale);
+        ContentLanguageHostSource.automaticInventory=automaticItems(19);ContentLanguageHostSource.automaticRevision="native-4";automaticChanged();
+        check(stale.entered.await(3,TimeUnit.SECONDS),"new automatic resource reaches its scoped asynchronous boundary");
+        ContentLanguageHostSource.automaticEnabled=false;selected("ja-JP");check(!stale.guard.getAsBoolean(),"language change immediately withdraws automatic source permission");
+        stale.release.countDown();until(()->ContentLanguageHostSource.automaticActive.get()==0,"withdrawn automatic work settles");barrier();
+        check(!work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").containsKey("artists:970018")),"late automatic result cannot persist in the obsolete language namespace");
+        System.out.println(checks+" automatic library fresh-process/resume/priority/scope assertions passed; synthetic host, actual Store");
+    }
+
     public static void main(String[]args)throws Exception{
-        HostRuntime.context=new android.content.Context(Files.createTempDirectory("am-runtime-fixture-").toFile());
+        boolean automatic=args.length>1&&args[0].startsWith("automatic-library-");
+        HostRuntime.context=new android.content.Context(automatic?new java.io.File(args[1]):Files.createTempDirectory("am-runtime-fixture-").toFile());
         ContentLanguageRuntime.install(ContentLanguageRuntimeFixtureTests.class.getClassLoader());
+        if(automatic){automaticLibraryProcess("automatic-library-cold".equals(args[0]));return;}
         if(args.length!=0&&"cache-isolation".equals(args[0])){cacheDisplayIsolation();System.out.println(checks+" cache display isolation assertions passed; synthetic host only");return;}
         if(args.length!=0&&"supplement-isolation".equals(args[0])){supplementIsolation();supplementScheduling();System.out.println(checks+" supplement isolation assertions passed; synthetic host only");return;}
         selected("");barrier();
@@ -1862,7 +2045,12 @@ for name, content in fixtures.items():
     path.write_text(content, encoding="utf-8")
     files.append(str(path))
 subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes), args.policy, args.cache, args.runtime, *files], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageRuntimeFixtureTests", *([] if args.case == "all" else [args.case])], check=True)
+if args.case != "automatic-library":
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageRuntimeFixtureTests", *([] if args.case == "all" else [args.case])], check=True)
+if args.case in ("all", "automatic-library"):
+    with tempfile.TemporaryDirectory(prefix="automatic-library-disk-", dir=root) as disk:
+        for stage in ("automatic-library-save", "automatic-library-cold"):
+            subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageRuntimeFixtureTests", stage, disk], check=True)
 if args.case == "all":
     for mode in ["parallel", "cache"]:
         subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageHighConcurrencyRuntimeTests", mode], check=True)

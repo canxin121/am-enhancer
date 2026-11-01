@@ -53,6 +53,10 @@ final class ContentLanguageRuntime {
  static final AtomicBoolean libraryResetPending=new AtomicBoolean();
  static final AtomicLong projectionHits=new AtomicLong(125),visibleFetches=new AtomicLong(51),visibleActivations=new AtomicLong(48),visibleFailures=new AtomicLong(2);
  static final AtomicLong visibleLyricsFetches=new AtomicLong(11),visibleLyricsFailures=new AtomicLong(1);
+ static final AtomicLong visibleHostWaits=new AtomicLong(3),automaticScanned=new AtomicLong(336),automaticPages=new AtomicLong(4),automaticFetches=new AtomicLong(8),automaticCacheHits=new AtomicLong(320),automaticAliases=new AtomicLong(8),automaticActivations=new AtomicLong(16),automaticFailures=new AtomicLong(0),automaticHostWaits=new AtomicLong(1);
+ static final AtomicInteger automaticActive=new AtomicInteger(2),automaticForegroundWaiters=new AtomicInteger(1);
+ static volatile boolean automaticLibraryRunning=true,automaticLibraryComplete;
+ static volatile String automaticLibraryState="WAITING_HOST";
  static final ArrayDeque<Object> visibleQueue=new ArrayDeque<>(),visibleLyricsQueue=new ArrayDeque<>();
  static final ConcurrentHashMap<String,Object> active=new ConcurrentHashMap<>();
  static final class VisibleLane {volatile Object running;}
@@ -85,6 +89,7 @@ final class ContentLanguageHostSource {
   b.putInt("visibleResourceLimit",16);b.putLong("captures",6);b.putLong("pages",3);b.putLong("capabilityResponses",2);
   b.putLong("inventoryValidationPages",1);b.putLong("nativeInventoryValidations",1);b.putLong("baselineProbes",2);
   b.putLong("baselineIncomplete",0);b.putLong("inventoryReclaimedDirectories",0);
+  for(String key:new String[]{"sourceArchiveAssociationHits","sourceArchiveRepresentativeHits","sourceArchiveMisses","sourceArchiveRevisionRejects","sourceArchiveRowRejects","sourceArchiveWrites","sourceArchiveReadFailures","sourceArchiveWriteFailures","nativeRevisionProbes"})b.putLong(key,5);
   b.putBoolean("apiCaptured",true);b.putBoolean("accountObserverReady",true);
   b.putString("token","PRIVATE_TOKEN");return b;
  }
@@ -175,13 +180,16 @@ public final class PerformanceRuntimeFixture {
   check(latest.contains("snapshot_seq=3 "),"Blocked writer retains only the latest cumulative frame");
   check(latest.contains("source_requests=4294967307 "),"64-bit source counter remains exact");
   check(latest.contains("name_cache_hits=23 "),"Cache-hit counter is exact");
+  check(latest.contains("visible_host_waits=3 ")&&latest.contains("auto_library_scanned=336 ")&&latest.contains("auto_library_cache_hits=320 "),"Cold-cache maintenance and host waits remain independently measurable");
+  check(latest.contains("source_archive_representative_hits=5 ")&&latest.contains("native_revision_probes=5 "),"Persisted proof hits stay distinct from native freshness probes");
+  check(latest.contains("auto_library_waiting_foreground=true")&&latest.contains("auto_library_complete=false"),"Trailing automatic maintenance flags survive the complete privacy schema");
    check(latest.contains("cache_snapshot_hits=4 ")&&latest.contains("cache_snapshot_fallbacks=2 ")&&latest.contains("cache_snapshot_builds=3 ")&&latest.contains("cache_restore_ms=17 "),"Fast restore counters remain exact without the Store monitor");
   check(latest.contains("foreground_transport_peak=17 "),"Continuation high-water mark remains distinct");
   check(latest.contains("http_peak=21 ")&&latest.contains("http_started=64 "),"Dispatcher/execute measurements are independent of continuation permits and legacy source reads");
   check(latest.contains("http_tracking_dropped=0 ")&&latest.contains("http_hook_errors=0 "),"Measurement coverage losses are exported");
   check(latest.contains("http_pool_size=8 ")&&latest.contains("http_client_pools=1 ")&&latest.contains("http_route_count=67 "),"Actual independent dispatcher routing is observable");
   String payload=latest.substring(ContentLanguagePerformance.EVENT.length()+1);
-  check(ContentLanguageAdbDiagnostics.cleanDetail("origin_elapsed_ms=5000 "+payload,ContentLanguagePerformance.EVENT).equals("origin_elapsed_ms=5000 "+payload),"Complete performance frame plus Provider origin fits the unchanged 64-field privacy boundary");
+  check(ContentLanguageAdbDiagnostics.cleanDetail("origin_elapsed_ms=5000 "+payload,ContentLanguagePerformance.EVENT).equals("origin_elapsed_ms=5000 "+payload),"Complete fixed-schema performance frame plus Provider origin fits its bounded 112-field window");
   check(latest.contains("sample_start_ms=5000 sample_end_ms=5000 "),"Sampling timestamps come from monotonic host clock");
   check(latest.contains("build="+BuildStamp.ID+" commit="+BuildStamp.COMMIT+" "),"Identity comes from executing DEX");
   check(latest.contains("visible_running=3 ")&&latest.contains("loaded_records=48 "),"Real production counter method reads live state");

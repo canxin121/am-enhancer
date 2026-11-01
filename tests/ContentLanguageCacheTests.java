@@ -36,6 +36,124 @@ public final class ContentLanguageCacheTests {
         boolean failed = false; try { r.run(); } catch (IOException | IllegalArgumentException expected) { failed = true; } ok(failed, why);
     }
     private interface Throwing { void run() throws Exception; }
+    private static final String PROOF_PROFILE="native-source-v1:u8.E",PROOF_ONE="assoc:albums:i.fixtureA",PROOF_TWO="assoc:artists:i.fixtureB";
+    private static Map<String,String> proofValue(String title){
+        Map<String,String> fields=new HashMap<>();fields.put("schema","1");fields.put("cloudRev","7");fields.put("downloadRev","9");fields.put("title",title);return fields;
+    }
+    private static File proofFile(File root,String account,String profile,String key){
+        int bucket=(key.hashCode()&Integer.MAX_VALUE)%32;
+        return new File(new File(new File(root,"proofs"),account),digest(profile)+"-"+Integer.toHexString(256+bucket).substring(1)+".proof");
+    }
+    private static boolean proofStage(File root){
+        File[] files=new File(new File(root,"proofs"),A).listFiles((dir,name)->name.endsWith(".stage"));return files!=null&&files.length!=0;
+    }
+    private static Process proofChild(String mode,File root)throws IOException {
+        return new ProcessBuilder(System.getProperty("java.home")+File.separator+"bin"+File.separator+"java","-cp",
+            System.getProperty("java.class.path"),ContentLanguageCacheTests.class.getName(),mode,root.getAbsolutePath()).redirectErrorStream(true).start();
+    }
+    private static void proofChild(String[] args)throws Exception {
+        File root=new File(args[1]);
+        try(Store store=new Store(root,DEFAULT_LIMIT)){
+            if(args[0].equals("proof-read")){
+                ok("已验证的专辑".equals(store.readProofArchive(A,PROOF_PROFILE).get(PROOF_ONE).get("title")),"fresh JVM restores committed scalar candidate");
+                System.out.println("PROOF_COLD_OK");return;
+            }
+            store.updateProofArchive(A,PROOF_PROFILE,Collections.singletonMap(PROOF_ONE,proofValue("uncommitted")),Collections.emptySet(),()->{
+                // Terminate after the real Store staged/fsynced its new bucket,
+                // before its final authority guard allows atomic publication.
+                if(proofStage(root))Runtime.getRuntime().halt(23);return true;
+            });
+            throw new AssertionError("crash fixture did not reach the staged boundary");
+        }
+    }
+    private static void proofArchives()throws Exception {
+        File dir=temp();Map<String,String> first=proofValue("已验证的专辑");Map<String,Map<String,String>> values=new HashMap<>();
+        values.put(PROOF_ONE,first);values.put(PROOF_TWO,proofValue("已验证的艺人"));long committedBytes;
+        Item name=item(905);Job nameJob=new Job(new Ticket(A,"ja-JP",1,"fixture"),"library",false);
+        try(Store store=new Store(dir,DEFAULT_LIMIT)){
+            store.activate(nameJob,name,result(name,"ja-JP",Outcome.VERIFIED,"名称保持"),t->true);
+            long before=store.bytes();ok(store.updateProofArchive(A,PROOF_PROFILE,values,Collections.emptySet(),()->true),"verified scalar candidates commit as a bounded batch");
+            committedBytes=proofFile(dir,A,PROOF_PROFILE,PROOF_ONE).length()+proofFile(dir,A,PROOF_PROFILE,PROOF_TWO).length();
+            ok(store.bytes()==before+committedBytes,"proof buckets are charged to the same Store quota");
+            first.put("title","caller mutation");ok("已验证的专辑".equals(store.readProofArchive(A,PROOF_PROFILE).get(PROOF_ONE).get("title")),"stored candidates defensively own caller maps");
+            boolean immutable=false;try{store.readProofArchive(A,PROOF_PROFILE).get(PROOF_ONE).put("title","changed");}catch(UnsupportedOperationException expected){immutable=true;}
+            ok(immutable,"restored candidate records are immutable");
+            ok(store.readProofArchive(B,PROOF_PROFILE).isEmpty()&&store.readProofArchive(A,"other-profile").isEmpty(),"candidate archive has exact account/profile scope");
+        }
+        Process cold=proofChild("proof-read",dir);ok(cold.waitFor(10,java.util.concurrent.TimeUnit.SECONDS)&&cold.exitValue()==0,"a genuinely new JVM restores committed proof candidates");
+        Process crash=proofChild("proof-crash",dir);ok(crash.waitFor(10,java.util.concurrent.TimeUnit.SECONDS)&&crash.exitValue()==23,"process dies at the real staged proof boundary");
+        ok(proofStage(dir),"abrupt process exit leaves its unpublished staging file");
+        try(Store store=new Store(dir,DEFAULT_LIMIT)){
+            ok(!proofStage(dir)&&"已验证的专辑".equals(store.readProofArchive(A,PROOF_PROFILE).get(PROOF_ONE).get("title")),"restart discards only interrupted staging and restores last committed record");
+            ok(store.load(A,"ja-JP").get(name.identityKey()).title.equals("名称保持"),"proof crash never changes the existing display-name format or contents");
+        }
+        File corrupt=proofFile(dir,A,PROOF_PROFILE,PROOF_ONE);byte[] data=Files.readAllBytes(corrupt.toPath());data[data.length-1]^=1;Files.write(corrupt.toPath(),data);
+        try(Store store=new Store(dir,DEFAULT_LIMIT)){
+            Map<String,Map<String,String>> restored=store.readProofArchive(A,PROOF_PROFILE);
+            ok(!restored.containsKey(PROOF_ONE)&&restored.containsKey(PROOF_TWO),"damaged bucket is rejected without dropping another intact bucket");
+            ok(store.maintenanceWarning().equals("PROOF_ARCHIVE_REJECTED"),"rejected candidate archive is observable without leaking scalar values");
+            ok(store.load(A,"ja-JP").containsKey(name.identityKey()),"damaged candidate material cannot clear committed display names");
+        }
+        File wrong=proofFile(dir,B,PROOF_PROFILE,PROOF_TWO);wrong.getParentFile().mkdirs();Files.copy(proofFile(dir,A,PROOF_PROFILE,PROOF_TWO).toPath(),wrong.toPath());
+        File wrongProfile=proofFile(dir,A,"other-profile",PROOF_TWO);Files.copy(proofFile(dir,A,PROOF_PROFILE,PROOF_TWO).toPath(),wrongProfile.toPath());
+        try(Store store=new Store(dir,DEFAULT_LIMIT)){
+            ok(store.readProofArchive(B,PROOF_PROFILE).isEmpty(),"copying a valid bucket to another account cannot grant candidate scope");
+            ok(store.readProofArchive(A,"other-profile").isEmpty(),"copying a valid bucket to another audited profile cannot grant candidate scope");
+            ok(store.updateProofArchive(A,PROOF_PROFILE,Collections.emptyMap(),Collections.singleton(PROOF_TWO),()->true),"obsolete candidate can be durably removed independently");
+        }
+        try(Store store=new Store(dir,DEFAULT_LIMIT)){ok(!store.readProofArchive(A,PROOF_PROFILE).containsKey(PROOF_TWO),"candidate removal survives a cold Store restore");}
+        proofReservation();
+        proofClose();
+    }
+    private static void proofReservation()throws Exception {
+        File probe=temp();Map<String,String> old=proofValue("old"),fresh=proofValue(String.join("",Collections.nCopies(3000,"x")));
+        Item name=item(906);Job job=new Job(new Ticket(A,"ja-JP",1,"quota"),"library",false);long oldSize,newSize,nameSize;
+        try(Store store=new Store(probe,DEFAULT_LIMIT)){
+            store.updateProofArchive(A,PROOF_PROFILE,Collections.singletonMap(PROOF_ONE,old),Collections.emptySet(),()->true);oldSize=store.bytes();
+            store.updateProofArchive(A,PROOF_PROFILE,Collections.singletonMap(PROOF_ONE,fresh),Collections.emptySet(),()->true);newSize=store.bytes();
+            long before=store.bytes();store.activate(job,name,result(name,"ja-JP",Outcome.VERIFIED,"quota-name"),t->true);nameSize=store.bytes()-before;
+        }
+        File dir=temp();try(Store store=new Store(dir,DEFAULT_LIMIT)){store.updateProofArchive(A,PROOF_PROFILE,Collections.singletonMap(PROOF_ONE,old),Collections.emptySet(),()->true);}
+        try(Store store=new Store(dir,oldSize+newSize+nameSize-1)){
+            java.util.concurrent.atomic.AtomicBoolean blocked=new java.util.concurrent.atomic.AtomicBoolean();
+            boolean committed=store.updateProofArchive(A,PROOF_PROFILE,Collections.singletonMap(PROOF_ONE,fresh),Collections.emptySet(),()->{
+                if(proofStage(dir)){
+                    try{store.activate(job,name,result(name,"ja-JP",Outcome.VERIFIED,"quota-name"),t->true);}
+                    catch(SpaceException expected){blocked.set(true);}
+                    catch(IOException failure){throw new UncheckedIOException(failure);}
+                    return false;
+                }return true;
+            });
+            ok(!committed&&blocked.get(),"a normal name write cannot spend the quota reserved by an in-flight proof bucket");
+            ok(!proofStage(dir)&&store.bytes()==oldSize&&store.readProofArchive(A,PROOF_PROFILE).get(PROOF_ONE).get("title").equals("old"),"cancelled proof stage leaves committed bytes and candidate unchanged");
+            ok(store.updateProofArchive(A,PROOF_PROFILE,Collections.singletonMap(PROOF_ONE,fresh),Collections.emptySet(),()->true),"cancellation returns reservation so the same real update can succeed");
+            boolean failed=false;
+            try{store.updateProofArchive(A,PROOF_PROFILE,Collections.singletonMap(PROOF_ONE,old),Collections.emptySet(),()->{
+                if(proofStage(dir))throw new IllegalStateException("fixture guard failure");return true;
+            });}catch(IllegalStateException expected){failed=true;}
+            ok(failed&&!proofStage(dir)&&store.bytes()==newSize,"exception after fsync also cleans its stage and returns reserved quota");
+            ok(store.activate(job,name,result(name,"ja-JP",Outcome.VERIFIED,"quota-name"),t->true)!=null,"normal durable names can use returned reservation after a proof exception");
+            Map<String,String> over=new HashMap<>();for(int i=0;i<65;i++)over.put("f"+i,"x");
+            mustReject(()->store.updateProofArchive(A,PROOF_PROFILE,Collections.singletonMap(PROOF_ONE,over),Collections.emptySet(),()->true),"oversized candidate field map is rejected before persistence");
+            mustReject(()->store.updateProofArchive(A,PROOF_PROFILE,Collections.singletonMap(PROOF_ONE,proofValue(String.join("",Collections.nCopies(6000,"字")))) ,Collections.emptySet(),()->true),"candidate scalar limit counts UTF-8 bytes rather than Java character count");
+        }
+    }
+    private static void proofClose()throws Exception {
+        File dir=temp();Store store=new Store(dir,DEFAULT_LIMIT);
+        store.updateProofArchive(A,PROOF_PROFILE,Collections.singletonMap(PROOF_ONE,proofValue("before close")),Collections.emptySet(),()->true);
+        java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure=new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean committed=new java.util.concurrent.atomic.AtomicBoolean(true);
+        Thread writer=new Thread(()->{try{committed.set(store.updateProofArchive(A,PROOF_PROFILE,
+            Collections.singletonMap(PROOF_ONE,proofValue("late closed writer")),Collections.emptySet(),()->{
+                entered.countDown();try{release.await(5,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException stopped){Thread.currentThread().interrupt();}return true;
+            }));}catch(Throwable problem){failure.set(problem);}});
+        writer.start();ok(entered.await(3,java.util.concurrent.TimeUnit.SECONDS),"in-flight proof owner reaches its memory-only permission boundary");
+        try{store.close();}finally{release.countDown();}writer.join(3000);
+        ok(!writer.isAlive()&&failure.get()==null&&!committed.get()&&!proofStage(dir),"closing an in-flight archive owner rejects its later publication without a leftover stage");
+        mustReject(()->store.readProofArchive(A,PROOF_PROFILE),"closed Store cannot return a stale source candidate snapshot");
+        try(Store next=new Store(dir,DEFAULT_LIMIT)){ok(next.readProofArchive(A,PROOF_PROFILE).get(PROOF_ONE).get("title").equals("before close"),"late closed owner cannot replace the last durable candidate");}
+    }
     private static File snapshotFile(File root,String name) {
         return new File(new File(new File(new File(root,"active"),A),"ja-JP"),name);
     }
@@ -146,6 +264,8 @@ public final class ContentLanguageCacheTests {
         }
     }
     public static void main(String[] args) throws Exception {
+        if(args.length!=0){proofChild(args);return;}
+        proofArchives();
         compactSnapshots();
         supplementalFailures();
         File dir = temp(); Fixture f = new Fixture(); for (int n = 0; n < 237; n++) f.inventory.add(item(n));

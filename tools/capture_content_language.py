@@ -70,7 +70,7 @@ STOREFRONTS = {"source_storefront", "display_storefront", "actual_storefront"}
 PERFORMANCE_NUMBERS = set("""snapshot_seq sample_start_ms sample_end_ms
 revision_end policy_epoch_end display_epoch_end projection_hits loaded_records
 visible_running visible_lanes visible_queued visible_fetches visible_activations
-visible_failures visible_lyrics_queued visible_lyrics_fetches visible_lyrics_failures
+visible_failures visible_host_waits auto_library_active auto_library_scanned auto_library_pages auto_library_fetches auto_library_cache_hits auto_library_aliases auto_library_activations auto_library_failures auto_library_host_waits source_archive_association_hits source_archive_representative_hits source_archive_misses source_archive_revision_rejects source_archive_row_rejects source_archive_writes source_archive_read_failures source_archive_write_failures native_revision_probes visible_lyrics_queued visible_lyrics_fetches visible_lyrics_failures
 cache_bytes cache_quota cache_snapshot_hits cache_snapshot_fallbacks cache_snapshot_builds cache_restore_ms source_requests name_cache_hits foreground_transport_leases
 foreground_transport_peak foreground_transport_limit visible_resource_limit
 source_captures source_pages capability_responses inventory_validation_pages
@@ -80,7 +80,7 @@ http_tracking_dropped http_hook_errors http_pool_size http_client_pools http_rou
 http_route_failures""".split())
 PERFORMANCE_FLAGS = set("""storage_available storage_warning runtime_error
 library_reset_pending reset_persistence_failed api_captured account_observer_ready
-scope_unchanged http_ready http_pool_ready""".split())
+scope_unchanged http_ready http_pool_ready auto_library_running auto_library_complete auto_library_waiting_host auto_library_waiting_foreground""".split())
 FIELDS = TOKENS | NUMBERS | FLAGS | LANGUAGES | REFS | BUILD_FIELDS | CLASSES | STOREFRONTS | PERFORMANCE_NUMBERS | PERFORMANCE_FLAGS | {
     "session", "path", "at", "process", "module", "suppressed_by_event", "counters"}
 PATH = re.compile(
@@ -205,7 +205,7 @@ def safe_detail(value, event=""):
             break
         kept.append(pair)
         size += len(pair) + bool(len(kept) > 1)
-        if len(kept) == 64:
+        if len(kept) == (112 if event == "CONTENT_PERFORMANCE_SNAPSHOT" else 64):
             break
     return " ".join(kept)
 

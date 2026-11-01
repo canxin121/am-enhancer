@@ -308,6 +308,19 @@ final class ContentLanguageCache {
         private final ConcurrentMap<String, SnapshotEpoch> snapshotEpochs = new ConcurrentHashMap<>();
         private final AtomicLong snapshotHits = new AtomicLong(), snapshotFallbacks = new AtomicLong(), snapshotBuilds = new AtomicLong();
         private final ScheduledThreadPoolExecutor snapshotWorker = snapshotWorker();
+        // Candidate source materials only; consumers revalidate their schema,
+        // account/native revisions and live original tuple before granting use.
+        private static final int PROOF_MAGIC=0x414d5031,PROOF_VERSION=1,PROOF_BUCKETS=32;
+        private static final int PROOF_MAX_RECORDS=8192,PROOF_MAX_FIELDS=64,PROOF_MAX_VALUE_BYTES=16*1024;
+        private static final long PROOF_MAX_BYTES=16L*1024*1024;
+        private static final Pattern PROOF_PROFILE=Pattern.compile("[A-Za-z0-9_.:-]{1,96}"),
+            PROOF_KEY=Pattern.compile("[A-Za-z0-9_.:-]{1,256}"),PROOF_FIELD=Pattern.compile("[A-Za-z0-9_.:-]{1,96}"),
+            PROOF_STAGE=Pattern.compile("[a-f0-9]{64}-[a-f0-9]{2}\\.proof\\.[a-f0-9]{32}\\.stage");
+        private final ConcurrentMap<String,FutureTask<ProofArchive>> proofArchives=new ConcurrentHashMap<>();
+        private final Object proofScopeGate=new Object();
+        // Staged proof writes run outside this monitor but still consume the
+        // shared quota until publication or cleanup. Guarded by this Store.
+        private long proofReservedBytes;
         private volatile boolean closed;
         private static final int CHECKPOINT_MAX_BYTES = 16 * 1024;
         private static final int CHECKPOINT_RESERVE_BYTES = 64 * 1024;
@@ -319,7 +332,7 @@ final class ContentLanguageCache {
             try { candidate = lockFile.getChannel().tryLock(); }
             catch (RuntimeException e) { lockFile.close(); throw new IOException("Language store already in use"); }
             if (candidate == null) { lockFile.close(); throw new IOException("Language store already in use"); }
-            lock = candidate; pruneSnapshotStages(); bytes = metadataSize(root);
+            lock = candidate; pruneSnapshotStages(); pruneProofStages(); bytes = metadataSize(root);
         }
         public synchronized void close() throws IOException {
             closed = true; snapshotWorker.shutdownNow();
@@ -331,6 +344,197 @@ final class ContentLanguageCache {
         long snapshotHits() { return snapshotHits.get(); }
         long snapshotFallbacks() { return snapshotFallbacks.get(); }
         long snapshotBuilds() { return snapshotBuilds.get(); }
+        private static final class ProofArchive {
+            final String account,profile;
+            final List<Map<String,Map<String,String>>> buckets=new ArrayList<>();
+            final long[] lengths=new long[PROOF_BUCKETS];
+            volatile Map<String,Map<String,String>> entries=Collections.emptyMap();
+            ProofArchive(String account,String profile){this.account=account;this.profile=profile;
+                for(int i=0;i<PROOF_BUCKETS;i++)buckets.add(Collections.emptyMap());}
+        }
+        /** One bounded disk restore per process/scope; subsequent reads return
+         * an immutable snapshot without taking the Store writer monitor. */
+        Map<String,Map<String,String>> readProofArchive(String account,String profile)throws IOException {
+            return proofArchive(account,profile).entries;
+        }
+        private ProofArchive proofArchive(String account,String profile)throws IOException {
+            if(account==null||!PROOF_HASH.matcher(account).matches()||profile==null||!PROOF_PROFILE.matcher(profile).matches())
+                throw new IllegalArgumentException("Invalid proof archive scope");
+            if(closed)throw new IOException("Language store closed");
+            String key=account+"\n"+profile;FutureTask<ProofArchive> future=proofArchives.get(key);
+            if(future==null)synchronized(proofScopeGate){
+                future=proofArchives.get(key);
+                if(future==null){
+                    if(proofArchives.size()>=16)throw new IOException("Proof scope capacity unavailable");
+                    future=new FutureTask<>(()->loadProofArchive(account,profile));proofArchives.put(key,future);
+                }
+            }
+            future.run();
+            try{ProofArchive value=future.get();if(closed)throw new IOException("Language store closed");return value;}
+            catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new InterruptedIOException("Proof restore interrupted");}
+            catch(ExecutionException failed){
+                Throwable cause=failed.getCause();if(cause instanceof IOException)throw (IOException)cause;
+                if(cause instanceof Error)throw (Error)cause;
+                throw new IOException("Proof archive unavailable",cause);
+            }
+        }
+        /** Each affected bucket is one atomic commit. A stale guard or storage
+         * failure may leave earlier buckets committed, never a partial record.
+         * The guard must only read frozen in-memory permission, never host/HTTP. */
+        boolean updateProofArchive(String account,String profile,Map<String,Map<String,String>> upserts,
+                Set<String> removals,java.util.function.BooleanSupplier current)throws IOException {
+            if(current==null||upserts==null||removals==null)throw new IllegalArgumentException("Missing proof update");
+            Map<String,Map<String,String>> additions=proofRecords(upserts);
+            Set<String> deleted=new HashSet<>();for(String key:removals){proofKey(key);deleted.add(key);}
+            ProofArchive archive=proofArchive(account,profile);
+            // Only this archive's writers serialize here. Display names and
+            // unrelated account/profile archives never acquire this monitor.
+            synchronized(archive){
+                if(closed||!current.getAsBoolean())return false;
+                Map<String,Map<String,String>> merged=new HashMap<>(archive.entries);
+                for(String key:deleted)merged.remove(key);merged.putAll(additions);
+                if(merged.size()>PROOF_MAX_RECORDS)throw new IOException("Proof record capacity unavailable");
+                if(merged.equals(archive.entries))return true;
+                Set<Integer> changed=new TreeSet<>();
+                for(String key:deleted)if(archive.entries.containsKey(key))changed.add(proofBucket(key));
+                for(Map.Entry<String,Map<String,String>> entry:additions.entrySet())
+                    if(!entry.getValue().equals(archive.entries.get(entry.getKey())))changed.add(proofBucket(entry.getKey()));
+                for(int bucket:changed){
+                    if(closed||!current.getAsBoolean())return false;
+                    Map<String,Map<String,String>> values=new HashMap<>(archive.buckets.get(bucket));
+                    for(String key:deleted)if(proofBucket(key)==bucket)values.remove(key);
+                    for(Map.Entry<String,Map<String,String>> entry:additions.entrySet())
+                        if(proofBucket(entry.getKey())==bucket)values.put(entry.getKey(),entry.getValue());
+                    values=Collections.unmodifiableMap(values);
+                    byte[] data=encodeProofBucket(account,profile,bucket,values);
+                    long total=data.length;for(int i=0;i<PROOF_BUCKETS;i++)if(i!=bucket)total+=archive.lengths[i];
+                    if(total>PROOF_MAX_BYTES)throw new IOException("Proof archive size unavailable");
+                    Map<String,Map<String,String>> next=new HashMap<>(archive.entries);
+                    for(String key:archive.buckets.get(bucket).keySet())next.remove(key);next.putAll(values);
+                    next=Collections.unmodifiableMap(next);
+                    File target=proofFile(account,profile,bucket),stage=new File(target.getParentFile(),
+                        target.getName()+"."+UUID.randomUUID().toString().replace("-","")+".stage");
+                    long reserved=0;
+                    try{
+                        synchronized(this){
+                            if(closed||!current.getAsBoolean())return false;
+                            checkProofPath(target,true);checkSpace(data.length);
+                            proofReservedBytes+=data.length;reserved=data.length;
+                        }
+                        // Encoding above and the large file fsync below cannot
+                        // occupy the active-name writer monitor.
+                        syncWrite(stage,data);
+                        synchronized(this){
+                            if(closed||!current.getAsBoolean())return false;
+                            checkProofPath(target,false);long old=target.length();
+                            Files.move(stage.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                            bytes+=data.length-old;proofReservedBytes-=reserved;reserved=0;
+                            syncDirectory(target.getParentFile());
+                        }
+                        archive.buckets.set(bucket,values);archive.lengths[bucket]=data.length;archive.entries=next;
+                    }finally{
+                        try{Files.deleteIfExists(stage.toPath());}
+                        finally{if(reserved!=0)synchronized(this){proofReservedBytes-=reserved;}}
+                    }
+                }
+                return true;
+            }
+        }
+        private ProofArchive loadProofArchive(String account,String profile)throws IOException {
+            ProofArchive archive=new ProofArchive(account,profile);Map<String,Map<String,String>> all=new HashMap<>();long total=0;
+            for(int bucket=0;bucket<PROOF_BUCKETS;bucket++){
+                File file=proofFile(account,profile,bucket);if(!file.exists())continue;
+                archive.lengths[bucket]=file.length();
+                try{
+                    checkProofPath(file,false);
+                    Map<String,Map<String,String>> values=decodeProofBucket(file,account,profile,bucket);
+                    if(all.size()+values.size()>PROOF_MAX_RECORDS||total+file.length()>PROOF_MAX_BYTES)throw new IOException("Proof archive limit");
+                    archive.buckets.set(bucket,values);all.putAll(values);total+=file.length();
+                }catch(IOException|RuntimeException damaged){maintenanceWarning="PROOF_ARCHIVE_REJECTED";}
+            }
+            archive.entries=Collections.unmodifiableMap(all);return archive;
+        }
+        private File proofFile(String account,String profile,int bucket){
+            return new File(new File(new File(root,"proofs"),account),digest(profile)+"-"+Integer.toHexString(256+bucket).substring(1)+".proof");
+        }
+        private void checkProofPath(File file,boolean create)throws IOException {
+            File dir=file.getParentFile(),parent=dir.getParentFile();
+            if(Files.isSymbolicLink(parent.toPath())||Files.isSymbolicLink(dir.toPath())||Files.isSymbolicLink(file.toPath()))
+                throw new IOException("Invalid proof archive path");
+            if(create&&!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create proof archive");
+            if((parent.exists()&&!parent.isDirectory())||(dir.exists()&&!dir.isDirectory())||(file.exists()&&!file.isFile()))
+                throw new IOException("Invalid proof archive file");
+        }
+        private static void proofKey(String key){
+            if(key==null||!PROOF_KEY.matcher(key).matches())throw new IllegalArgumentException("Invalid proof record key");
+        }
+        private static Map<String,Map<String,String>> proofRecords(Map<String,Map<String,String>> records){
+            if(records.size()>PROOF_MAX_RECORDS)throw new IllegalArgumentException("Too many proof records");
+            Map<String,Map<String,String>> copy=new HashMap<>();
+            for(Map.Entry<String,Map<String,String>> record:records.entrySet()){
+                proofKey(record.getKey());Map<String,String> fields=record.getValue();
+                if(fields==null||fields.isEmpty()||fields.size()>PROOF_MAX_FIELDS)throw new IllegalArgumentException("Invalid proof fields");
+                Map<String,String> owned=new HashMap<>();
+                for(Map.Entry<String,String> field:fields.entrySet()){
+                    String key=field.getKey(),value=field.getValue();
+                    if(key==null||!PROOF_FIELD.matcher(key).matches()||value==null||value.indexOf('\0')>=0
+                            ||value.length()>PROOF_MAX_VALUE_BYTES||value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>PROOF_MAX_VALUE_BYTES)
+                        throw new IllegalArgumentException("Invalid proof scalar");
+                    owned.put(key,value);
+                }
+                copy.put(record.getKey(),Collections.unmodifiableMap(owned));
+            }
+            return Collections.unmodifiableMap(copy);
+        }
+        private static int proofBucket(String key){return (key.hashCode()&Integer.MAX_VALUE)%PROOF_BUCKETS;}
+        private static byte[] proofChecksum(byte[] data,int length)throws IOException {
+            try{MessageDigest digest=MessageDigest.getInstance("SHA-256");digest.update(data,0,length);return digest.digest();}
+            catch(java.security.NoSuchAlgorithmException impossible){throw new IOException("Proof checksum unavailable",impossible);}
+        }
+        private static byte[] encodeProofBucket(String account,String profile,int bucket,Map<String,Map<String,String>> records)throws IOException {
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            try(DataOutputStream out=new DataOutputStream(bytes)){
+                out.writeInt(PROOF_MAGIC);out.writeInt(PROOF_VERSION);out.writeUTF(account);out.writeUTF(profile);out.writeInt(bucket);out.writeInt(records.size());
+                for(String key:new TreeSet<>(records.keySet())){
+                    Map<String,String> fields=records.get(key);out.writeUTF(key);out.writeInt(fields.size());
+                    for(String field:new TreeSet<>(fields.keySet())){out.writeUTF(field);out.writeUTF(fields.get(field));}
+                    if(bytes.size()>PROOF_MAX_BYTES-36)throw new IOException("Proof bucket too large");
+                }
+                out.writeInt(PROOF_MAGIC);out.flush();byte[] body=bytes.toByteArray();
+                out.write(proofChecksum(body,body.length));out.flush();return bytes.toByteArray();
+            }
+        }
+        private static Map<String,Map<String,String>> decodeProofBucket(File file,String account,String profile,int bucket)throws IOException {
+            if(file.length()<48||file.length()>PROOF_MAX_BYTES)throw new IOException("Invalid proof archive size");
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[16*1024];
+            try(InputStream in=new FileInputStream(file)){int count;while((count=in.read(buffer))!=-1){
+                if(bytes.size()+count>PROOF_MAX_BYTES)throw new IOException("Proof bucket too large");bytes.write(buffer,0,count);}}
+            byte[] data=bytes.toByteArray();int length=data.length-32;
+            if(length<16||!MessageDigest.isEqual(proofChecksum(data,length),Arrays.copyOfRange(data,length,data.length)))throw new IOException("Proof checksum mismatch");
+            Map<String,Map<String,String>> records=new HashMap<>();
+            try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(data,0,length))){
+                if(in.readInt()!=PROOF_MAGIC||in.readInt()!=PROOF_VERSION||!account.equals(in.readUTF())||!profile.equals(in.readUTF())||bucket!=in.readInt())
+                    throw new IOException("Proof scope mismatch");
+                int count=in.readInt();if(count<0||count>PROOF_MAX_RECORDS)throw new IOException("Invalid proof count");
+                for(int n=0;n<count;n++){
+                    String key=in.readUTF();proofKey(key);if(proofBucket(key)!=bucket||records.containsKey(key))throw new IOException("Invalid proof key");
+                    int size=in.readInt();if(size<1||size>PROOF_MAX_FIELDS)throw new IOException("Invalid proof field count");
+                    Map<String,String> fields=new HashMap<>();
+                    for(int f=0;f<size;f++){String field=in.readUTF(),value=in.readUTF();if(fields.put(field,value)!=null)throw new IOException("Duplicate proof field");}
+                    records.put(key,fields);
+                }
+                if(in.readInt()!=PROOF_MAGIC||in.read()!=-1)throw new IOException("Incomplete proof archive");
+            }
+            return proofRecords(records);
+        }
+        private void pruneProofStages(){
+            File proofs=new File(root,"proofs");if(Files.isSymbolicLink(proofs.toPath()))return;
+            File[] accounts=proofs.listFiles();if(accounts==null)return;
+            for(File account:accounts)if(PROOF_HASH.matcher(account.getName()).matches()&&account.isDirectory()&&!Files.isSymbolicLink(account.toPath())){
+                File[] files=account.listFiles();if(files!=null)for(File file:files)
+                    if(PROOF_STAGE.matcher(file.getName()).matches()&&file.isFile()&&!Files.isSymbolicLink(file.toPath()))file.delete();
+            }
+        }
         /** Explicit user cache management only; never traverses Apple data or other selections. */
         synchronized int clearSelected(Ticket ticket, Guard guard) throws IOException {
             if (!guard.current(ticket)) throw new IOException("Cache clear superseded");
@@ -878,7 +1082,7 @@ final class ContentLanguageCache {
                 if(!manifestMatches(dir,records))return false;
                 synchronized(this) {
                     if(closed||state.generation.get()!=generation
-                            ||bytes+stage.length()+32>quota)return false;
+                            ||bytes+proofReservedBytes+stage.length()+32>quota)return false;
                     invalidateSnapshot(dir);
                     if(!new File(dir,SNAPSHOT_STATE).exists())snapshotToken(dir,"");
                     File target=new File(dir,SNAPSHOT_NAME);long length=stage.length();
@@ -912,8 +1116,8 @@ final class ContentLanguageCache {
         }
         private void checkSpace(int length) throws IOException {
             // Staging needs headroom. No eviction of offline records to make a new write succeed.
-            if(bytes+length>quota||root.getUsableSpace()<length+1024L*1024)discardSnapshots();
-            if (bytes + length > quota || root.getUsableSpace() < length + 1024L * 1024) throw new SpaceException();
+            if(bytes+proofReservedBytes+length>quota||root.getUsableSpace()<length+1024L*1024)discardSnapshots();
+            if (bytes + proofReservedBytes + length > quota || root.getUsableSpace() < length + 1024L * 1024) throw new SpaceException();
         }
         private void write(File f, Properties p) throws IOException {
             write(f, p, false);
@@ -924,9 +1128,9 @@ final class ContentLanguageCache {
         private void write(File f, Properties p, boolean checkpoint) throws IOException {
             byte[] data = encode(p);
             if (checkpoint && data.length <= CHECKPOINT_MAX_BYTES) {
-                if(bytes+data.length>quota+CHECKPOINT_RESERVE_BYTES
+                if(bytes+proofReservedBytes+data.length>quota+CHECKPOINT_RESERVE_BYTES
                         ||root.getUsableSpace()<data.length+1024L*1024)discardSnapshots();
-                if (bytes + data.length > quota + CHECKPOINT_RESERVE_BYTES
+                if (bytes + proofReservedBytes + data.length > quota + CHECKPOINT_RESERVE_BYTES
                     || root.getUsableSpace() < data.length + 1024L * 1024) throw new SpaceException();
             } else checkSpace(data.length);
             ensureParent(f);
@@ -958,6 +1162,7 @@ final class ContentLanguageCache {
         }
         private static long size(File f) {
             String name=f.getName();
+            if(PROOF_STAGE.matcher(name).matches())return 0;
             if(name.startsWith(SNAPSHOT_NAME+".")&&name.matches("display-snapshot-v1\\.gz\\.[a-f0-9]{32}\\.stage"))return 0;
             if (f.isFile()) return f.length();
             long sum = 0; File[] files = f.listFiles(); if (files != null) for (File child : files) sum += size(child); return sum;

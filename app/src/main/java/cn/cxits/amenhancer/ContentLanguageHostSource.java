@@ -31,6 +31,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static final AtomicInteger accountMutations = new AtomicInteger();
     private static final AtomicLong captures=new AtomicLong(),pages=new AtomicLong(),requests=new AtomicLong(),capabilityReads=new AtomicLong(),validationPages=new AtomicLong(),nativeValidations=new AtomicLong();
     private static final AtomicLong baselineProbes=new AtomicLong(),nameCacheHits=new AtomicLong(),baselineIncomplete=new AtomicLong(),baselineObservations=new AtomicLong(),inventoryReclaimed=new AtomicLong();
+    private static final AtomicLong sourceArchiveAssociationHits=new AtomicLong(),sourceArchiveRepresentativeHits=new AtomicLong(),sourceArchiveMisses=new AtomicLong(),sourceArchiveRevisionRejects=new AtomicLong(),sourceArchiveRowRejects=new AtomicLong(),sourceArchiveWrites=new AtomicLong(),sourceArchiveReadFailures=new AtomicLong(),sourceArchiveWriteFailures=new AtomicLong(),nativeRevisionProbes=new AtomicLong();
     private static volatile String baselineState="NOT_RUN";
     private static volatile int baselineChecked,baselineTotal;
     private static final long BASELINE_BUDGET_NANOS=TimeUnit.SECONDS.toNanos(90),NAME_CACHE_TTL_NANOS=TimeUnit.MINUTES.toNanos(10);
@@ -42,6 +43,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private final String salt;
     private final SharedReads shared;
     private final boolean visibleReader;
+    private final boolean maintenanceReader;
     private final Map<String,Capability> capabilities = new HashMap<>();
     private final LinkedHashMap<String,CachedNames> nameResponses=new LinkedHashMap<>(16,0.75f,true);
     private final LinkedHashMap<String,CachedFields> fieldResponses=new LinkedHashMap<>(16,0.75f,true);
@@ -212,6 +214,9 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     /** No host DTO, query, pointer, request Scope or display authority enters
      * this shared state. Locks cover map operations only, never host I/O. */
     private static final class SharedReads {
+        final ContentLanguageCache.Store archive;
+        SharedReads(){this(null);}
+        SharedReads(ContentLanguageCache.Store archive){this.archive=archive;}
         final Object lock=new Object();
         final Map<Object,ReadFlight<?>> flights=new HashMap<>();
         final LinkedHashMap<String,MemoValue> memo=new LinkedHashMap<>(16,0.75f,true);
@@ -222,7 +227,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         final Map<ReadKey,RelatedArtistBatch> relatedArtists=new HashMap<>();
         final Map<ReadKey,AssociationBatch> nativeAssociations=new HashMap<>();
         int memoBytes;
-        long nativeEvidenceGeneration;
+        volatile long nativeEvidenceGeneration;
         String proofScope="";
         NativeSeed nativeSeed;
         Object memo(String key){synchronized(lock){MemoValue value=memo.get(key);return value==null||!value.current()?null:value.value;}}
@@ -275,6 +280,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static final class AssociationBatch {
         final long deadline;
         final LinkedHashMap<String,ReadFlight<CollectionAssociation>> items=new LinkedHashMap<>();
+        final Map<String,CollectionRow> rows=new LinkedHashMap<>();
         boolean sealed;
         AssociationBatch(long now){deadline=now+TimeUnit.MILLISECONDS.toNanos(16);}
     }
@@ -432,9 +438,15 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     ContentLanguageHostSource(ClassLoader loader,String installationSalt,File inventoryRoot,LongSupplier monotonicNanos) {
         this(loader,installationSalt,inventoryRoot,monotonicNanos,new SharedReads(),false);
     }
+    ContentLanguageHostSource(ClassLoader loader,String installationSalt,File inventoryRoot,ContentLanguageCache.Store archive) {
+        this(loader,installationSalt,inventoryRoot,System::nanoTime,new SharedReads(archive),false);
+    }
     private ContentLanguageHostSource(ClassLoader loader,String installationSalt,File inventoryRoot,LongSupplier monotonicNanos,SharedReads shared,boolean visibleReader) {
+        this(loader,installationSalt,inventoryRoot,monotonicNanos,shared,visibleReader,false);
+    }
+    private ContentLanguageHostSource(ClassLoader loader,String installationSalt,File inventoryRoot,LongSupplier monotonicNanos,SharedReads shared,boolean visibleReader,boolean maintenanceReader) {
         this.loader=Objects.requireNonNull(loader);this.salt=Objects.requireNonNull(installationSalt);this.inventoryRoot=inventoryRoot;
-        this.monotonicNanos=Objects.requireNonNull(monotonicNanos);this.shared=shared;this.visibleReader=visibleReader;
+        this.monotonicNanos=Objects.requireNonNull(monotonicNanos);this.shared=shared;this.visibleReader=visibleReader;this.maintenanceReader=maintenanceReader;
         inventoryIndex=new ContentLanguageInventoryIndex(inventoryRoot);
     }
 
@@ -443,6 +455,14 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     ContentLanguageHostSource forkVisibleReader(int lane) {
         if(lane<0||lane>=ContentLanguageConcurrency.VISIBLE_RESOURCES)throw new IllegalArgumentException("Invalid visible reader lane");
         return new ContentLanguageHostSource(loader,salt,inventoryRoot==null?null:new File(inventoryRoot,"visible-"+lane),monotonicNanos,shared,true);
+    }
+    ContentLanguageHostSource forkMaintenanceScanner(){return maintenanceReader("maintenance-scan");}
+    ContentLanguageHostSource forkMaintenanceReader(int lane){
+        if(lane<0||lane>=8)throw new IllegalArgumentException("Invalid maintenance reader lane");
+        return maintenanceReader("maintenance-"+lane);
+    }
+    private ContentLanguageHostSource maintenanceReader(String directory){
+        return new ContentLanguageHostSource(loader,salt,inventoryRoot==null?null:new File(inventoryRoot,directory),monotonicNanos,shared,false,true);
     }
     private long readPreparation(){
         Long prepared=materialPreparation.get();if(prepared!=null)return prepared;
@@ -576,6 +596,15 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         result.putInt("foregroundTransportLimit",ContentLanguageConcurrency.VISIBLE_TRANSPORTS);
         result.putInt("foregroundTransportLeases",ContentLanguageConcurrency.VISIBLE_TRANSPORTS-visibleTransports.availablePermits());
         result.putInt("foregroundTransportPeak",foregroundLeasePeak.get());
+        result.putLong("sourceArchiveAssociationHits",sourceArchiveAssociationHits.get());
+        result.putLong("sourceArchiveRepresentativeHits",sourceArchiveRepresentativeHits.get());
+        result.putLong("sourceArchiveMisses",sourceArchiveMisses.get());
+        result.putLong("sourceArchiveRevisionRejects",sourceArchiveRevisionRejects.get());
+        result.putLong("sourceArchiveRowRejects",sourceArchiveRowRejects.get());
+        result.putLong("sourceArchiveWrites",sourceArchiveWrites.get());
+        result.putLong("sourceArchiveReadFailures",sourceArchiveReadFailures.get());
+        result.putLong("sourceArchiveWriteFailures",sourceArchiveWriteFailures.get());
+        result.putLong("nativeRevisionProbes",nativeRevisionProbes.get());
         result.putLong("inventoryReclaimedDirectories",inventoryReclaimed.get());return result;
     }
 
@@ -865,12 +894,19 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         verifyNativeTrustRevision(account,generation,policy);
     }
     private void verifyNativeTrustRevision(String account,long generation,long policy)throws Exception {
+        probeNativeRevision(account,generation,policy);
+    }
+    /** A real one-item revision query can validate a durable completed proof
+     * without first rebuilding the whole native inventory. */
+    private NativeRevision probeNativeRevision(String account,long generation,long policy)throws Exception {
         // Native revision verification re-establishes trust after cold task recovery.
         // Nothing in the module's persistent inventory authorizes an imported item.
-        int cloud=nativeCloudRevision,downloads=nativeDownloadRevision;final long evidence;
+        if(!account.equals(trustAccount))resetTrust(account);
+        boolean known=trustRevisionReady;
+        int cloud=known?nativeCloudRevision:0,downloads=known?nativeDownloadRevision:0;final long evidence;
         synchronized(shared.lock){evidence=shared.nativeEvidenceGeneration;}
         ReadKey key=new ReadKey(account,generation,policy,readPreparation(),
-            "native_revision\n"+cloud+"\n"+downloads+"\n"+evidence,false,false);
+            "native_revision\n"+known+"\n"+cloud+"\n"+downloads+"\n"+evidence,false,false);
         try {
             // Share only a currently executing freshness check. A later call
             // always starts another genuine query; no completed result or TTL
@@ -882,24 +918,104 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 return new NativeRevision(nativeCloudRevision,nativeDownloadRevision);
             });
             checkNativeEvidence(evidence);
-            if(cloud!=current.cloud || downloads!=current.downloads
-                    ||cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision) {
+            if(known&&(cloud!=current.cloud || downloads!=current.downloads
+                    ||cloud!=nativeCloudRevision || downloads!=nativeDownloadRevision)) {
                 resetTrust(account);throw new InventoryChangedException();
             }
+            nativeCloudRevision=current.cloud;nativeDownloadRevision=current.downloads;trustRevisionReady=true;
+            return current;
         }catch(InventoryChangedException changed){
-            resetTrust(account);
+            resetTrust(account);boolean advanced=false;
             synchronized(shared.lock){
                 if(shared.nativeEvidenceGeneration==evidence){
                     shared.nativeEvidenceGeneration++;
                     if(shared.nativeSeed!=null&&shared.nativeSeed.matches(account,generation,policy))shared.nativeSeed=null;
                     shared.proofs.clear();shared.proofScope="";shared.nativeAssociations.clear();shared.lock.notifyAll();
+                    advanced=true;
                 }
             }
+            if(advanced)ContentLanguageRuntime.onLibraryRevisionChanged();
             throw changed;
         }
     }
     private void checkNativeEvidence(long expected)throws InventoryChangedException {
         synchronized(shared.lock){if(expected!=shared.nativeEvidenceGeneration)throw new InventoryChangedException();}
+    }
+    String maintenanceRevision(java.util.function.BooleanSupplier allowed)throws Exception {
+        return withReadPermission(allowed,()->{
+            String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+            NativeRevision revision=probeNativeRevision(account,generation,policy);
+            checkCurrent(account,generation,policy);return archiveProfile()+":"+revision.cloud+":"+revision.downloads;
+        });
+    }
+    /** Native candidates only, not activated source authority. Maintenance
+     * workers must resolve/verify each missing alias before using or fetching it.
+     * Association HTTP and full member audits therefore run on the worker lanes,
+     * never serially in this page producer. */
+    ContentLanguageCache.Page scanMaintenance(String cursor,int limit,java.util.function.BooleanSupplier allowed)throws Exception {
+        if(!maintenanceReader||limit<1||limit>ContentLanguageCache.PAGE_SIZE)throw new IllegalArgumentException("Invalid maintenance scan");
+        return withReadPermission(allowed,()->{
+            String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+            ContentLanguageSourcePolicy.ScanCursor checkpoint=new ContentLanguageSourcePolicy.ScanCursor(cursor);
+            if(checkpoint.phase<0||checkpoint.phase>2)throw new UnsupportedScopeException();
+            probeNativeRevision(account,generation,policy);verifyNativeCheckpoint(checkpoint);
+            List<ContentLanguageCache.Item> items;String next;boolean complete;
+            if(checkpoint.phase==0){
+                ContentLanguageCache.Page page=scanNative("library",checkpoint.inner,limit);
+                items=page.items;next=page.nextCursor;complete=page.complete;
+            }else{
+                CollectionPage page=readNativeCollections(checkpoint.phase==1?"albums":"artists",false,checkpoint.inner,limit);
+                items=new ArrayList<>();for(CollectionRow row:page.rows)
+                    items.add(row.item("library:"+row.persistent,row.catalog,row.malformed||!row.supported,row.downloaded));
+                next=page.next;complete=page.complete;
+            }
+            checkCurrent(account,generation,policy);verifyNativeCheckpoint(checkpoint);
+            return new ContentLanguageCache.Page(items,ContentLanguageSourcePolicy.ScanCursor.nextNative(
+                complete?checkpoint.phase+1:checkpoint.phase,complete?"":next,nativeCloudRevision,nativeDownloadRevision),
+                complete&&checkpoint.phase==2);
+        });
+    }
+    /** Fill source evidence even when both translated entries were already on
+     * disk. This never fetches names or invents a future observed UI tuple. */
+    void prepareMaintenanceRepresentative(ContentLanguageCache.Item canonical,java.util.function.BooleanSupplier allowed)throws Exception {
+        if(!maintenanceReader)throw new IllegalStateException("Maintenance source owner required");
+        if(canonical==null||!"albums".equals(canonical.resourceType)||canonical.preserveOriginal
+                ||!ContentLanguageSourcePolicy.visibleLibraryAlias("albums",canonical.sourceId)||!"u8.E".equals(requireProfile().api))return;
+        withReadPermission(allowed,()->{
+            MemoScope authority=new MemoScope(readPreparation());long evidence=shared.nativeEvidenceGeneration;
+            String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+            Map<String,String> saved=archiveRecord(account,nativeRepresentativeArchiveKey(canonical.sourceId),generation,policy);
+            if(saved!=null){
+                RepresentativeCandidate candidate=null;
+                try{candidate=archivedRepresentativeCandidate(saved);}catch(IOException malformed){sourceArchiveRowRejects.incrementAndGet();}
+                if(candidate!=null&&candidateMatchesCanonical(candidate,canonical)){
+                    NativeRevision revision=probeNativeRevision(account,generation,policy);
+                    if(revision.cloud==archiveInt(saved,"cloud_revision")&&revision.downloads==archiveInt(saved,"download_revision")){
+                        Object filter=null;try{filter=openCollectionFilter(candidate.row);if(filter==null)throw new HostBoundaryUnavailableException();}
+                        finally{if(filter!=null)call(filter,"d");}
+                        authority.check();checkNativeEvidence(evidence);
+                        // A prior multi-bucket write may have persisted only
+                        // one alias; completing this step requires both keys.
+                        requireCandidateWrite(account,candidateRecords(candidate.row,saved),generation,policy,authority,evidence);
+                        return null;
+                    }
+                }
+            }
+            probeNativeRevision(account,generation,policy);
+            // Collection shape/count can reject unsupported or non-single
+            // candidates before the whole song/download seed is needed.
+            CollectionIndex index=collectionIndexAtCurrentRevision("albums",account,generation,policy);
+            CollectionRow row=collectionAlias(index,canonical.sourceId);
+            if(!representativeRow(row)||!ContentLanguageSourcePolicy.baselineMatches(canonical.originalTitle,canonical.originalArtist,canonical.originalAlbum,row.title,row.artist,""))return null;
+            if(!canonical.catalogId.isEmpty()&&!row.catalog.isEmpty()&&!canonical.catalogId.equals(row.catalog))return null;
+            ensureNativeTrust(account);
+            CollectionAssociation association=readAssociation(row);String catalog=collectionCatalog(row,association);
+            if(!ContentLanguageSourcePolicy.catalogId(catalog)||!canonical.catalogId.isEmpty()&&!canonical.catalogId.equals(catalog))return null;
+            if(canonical.sourceId.startsWith("cloud:")&&(association==null||!association.matches(row,catalog)))return null;
+            CollectionAudit audit=auditCollection(row,catalog);checkCurrent(account,generation,policy);
+            persistNativeRepresentative(row,catalog,audit,account,generation,policy,authority,evidence,true);
+            return null;
+        });
     }
 
     /** Worker-only: visible library objects need the same raw native origin proof as a full rebuild. */
@@ -958,6 +1074,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 ||!observed.originalAlbum.isEmpty()||!ContentLanguageSourcePolicy.visibleLibraryAlias("albums",observed.sourceId)
                 ||!"u8.E".equals(requireProfile().api))return null;
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        RepresentativeProof restored=restoreRepresentative(observed,expectedRepresentativeId,expectedLibraryCount,account,generation,policy);
+        if(restored!=null)return restored;
         MemoScope authority=new MemoScope(readPreparation());long evidenceGeneration;
         synchronized(shared.lock){evidenceGeneration=shared.nativeEvidenceGeneration;}
         CollectionIndex index=ensureCollectionIndex("albums");CollectionRow row=null;
@@ -990,6 +1108,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         ContentLanguageCache.Item collection=row.item(observed.sourceId,catalog,false,audit.downloaded);
         RepresentativeProof proof=new RepresentativeProof(observed,collection,song,expectedRepresentativeId,shared,authority,evidenceGeneration);
         checkCurrent(account,generation,policy);if(!proof.current())throw new CancellationException();
+        persistRepresentative(proof,row,account,generation,policy);
+        persistNativeRepresentative(row,catalog,audit,account,generation,policy,authority,evidenceGeneration,false);
         ContentLanguageTrace.event("CONTENT_VISIBLE_REPRESENTATIVE_PROOF","resource",traceResource(collection),"type","albums",
             "source",observed.sourceId.startsWith("cloud:")?"cloud_library":"native_library","reason","SINGLE_NATIVE_MEMBER_VERIFIED",
             "model",ContentLanguageTrace.ref("resource","songs:"+song.catalogId),"count","1","identity_match","true","baseline_mask","6","visual_verified","false");
@@ -1182,6 +1302,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
 
     private ContentLanguageCache.Item verifiedCollectionVisible(ContentLanguageCache.Item observed,boolean missingCatalog) throws Exception {
+        MemoScope authority=new MemoScope(readPreparation());long evidence=shared.nativeEvidenceGeneration;
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
         CollectionIndex index=ensureCollectionIndex(observed.resourceType);CollectionRow row=null;
         if(observed.sourceId.startsWith("library:")) {
@@ -1207,6 +1328,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         }
         CollectionAudit audit=auditCollection(row,catalog);checkCurrent(account,generation,policy);
         ContentLanguageCache.Item verified=row.item(observed.sourceId,catalog,!audit.qualified,audit.downloaded);
+        persistNativeRepresentative(row,catalog,audit,account,generation,policy,authority,evidence,false);
         if(!verified.preserveOriginal)shared.proof(proofScope(account,generation,policy),
             "visible_collection\n"+proofKey(verified.resourceType,verified.sourceId),verified);
         return verified;
@@ -1541,6 +1663,259 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         ContentLanguageCache.Item nativeItem(){return row.item("library:"+row.persistent,catalog,!qualified,downloaded);}
     }
 
+    private String archiveProfile()throws Exception {
+        Profile p=requireProfile();
+        return "native-source-v1:"+p.api+":"+p.query+":"+p.inventoryMethod+":"+p.albumInventoryMethod+":"+p.artistInventoryMethod
+            +":"+p.albumMembersMethod+":"+p.artistMembersMethod+":"+p.collectionFilter;
+    }
+    private static String associationArchiveKey(String type,String cloud){return "assoc:"+type+":"+cloud;}
+    private static String representativeArchiveKey(String alias){return "representative:albums:"+alias;}
+    private static String nativeRepresentativeArchiveKey(String alias){return "native-representative:albums:"+alias;}
+    private Map<String,String> archiveRecord(String account,String key,long generation,long policy)throws Exception {
+        if(shared.archive==null)return null;
+        checkCurrent(account,generation,policy);
+        try {
+            Map<String,String> value=shared.archive.readProofArchive(account,archiveProfile()).get(key);
+            checkCurrent(account,generation,policy);
+            if(value==null)sourceArchiveMisses.incrementAndGet();return value;
+        }catch(IOException damaged){
+            sourceArchiveReadFailures.incrementAndGet();ContentLanguageTrace.failure("source_archive_read",damaged);return null;
+        }
+    }
+    private boolean writeArchive(String account,Map<String,Map<String,String>> values,long generation,long policy,MemoScope scope,long evidence)throws Exception {
+        if(shared.archive==null)return false;if(values.isEmpty())return true;
+        // The reader/proof supplies the scope captured before acquisition.
+        // Disk publication cannot renew authority for an old completed read.
+        scope.check();checkNativeEvidence(evidence);checkCurrent(account,generation,policy);
+        try {
+            String profile=archiveProfile();Map<String,Map<String,String>> previous=shared.archive.readProofArchive(account,profile);
+            Map<String,Map<String,String>> changed=new LinkedHashMap<>();
+            for(Map.Entry<String,Map<String,String>> entry:values.entrySet())if(!entry.getValue().equals(previous.get(entry.getKey())))changed.put(entry.getKey(),entry.getValue());
+            if(changed.isEmpty()){checkCurrent(account,generation,policy);scope.check();checkNativeEvidence(evidence);return true;}
+            // Only frozen in-memory authority enters the Store commit guard.
+            // Its disk writer never calls a host API, a network check or UI code.
+            boolean committed=shared.archive.updateProofArchive(account,profile,changed,Collections.emptySet(),
+                ()->scope.current()&&evidence==shared.nativeEvidenceGeneration);
+            checkCurrent(account,generation,policy);scope.check();checkNativeEvidence(evidence);
+            if(committed){sourceArchiveWrites.addAndGet(changed.size());ContentLanguageTrace.event("CONTENT_SOURCE_ARCHIVE",
+                "stage","write","count",Integer.toString(changed.size()),"cache_hit","false");}
+            return committed;
+        }catch(IOException unavailable){
+            sourceArchiveWriteFailures.incrementAndGet();ContentLanguageTrace.failure("source_archive_write",unavailable);
+            return false;
+        }
+    }
+    private Map<String,String> archiveBase(String kind,CollectionRow row){
+        Map<String,String> values=new LinkedHashMap<>();values.put("schema","1");values.put("kind",kind);
+        values.put("cloud_revision",Integer.toString(nativeCloudRevision));values.put("download_revision",Integer.toString(nativeDownloadRevision));
+        values.put("row.type",row.type);values.put("row.persistent",Long.toString(row.persistent));values.put("row.offset",Integer.toString(row.offset));
+        values.put("row.catalog",row.catalog);values.put("row.cloud",row.cloud);values.put("row.title",row.title);values.put("row.artist",row.artist);
+        values.put("row.content_type",Integer.toString(row.contentType));values.put("row.album_media_type",Integer.toString(row.albumMediaType));
+        values.put("row.malformed",Boolean.toString(row.malformed));values.put("row.supported",Boolean.toString(row.supported));values.put("row.downloaded",Boolean.toString(row.downloaded));
+        values.put("row.non_representative_title",row.nonRepresentativeTitle);values.put("row.representative",Long.toString(row.representativeId));
+        values.put("row.library_count",Integer.toString(row.libraryCount));values.put("row.representative_contract",Boolean.toString(row.representativeContract));
+        return values;
+    }
+    private static void archiveItem(Map<String,String> values,String prefix,ContentLanguageCache.Item item){
+        values.put(prefix+"type",item.resourceType);values.put(prefix+"source",item.sourceId);values.put(prefix+"catalog",item.catalogId);
+        values.put(prefix+"storefront",item.storefront);values.put(prefix+"title",item.originalTitle);values.put(prefix+"artist",item.originalArtist);values.put(prefix+"album",item.originalAlbum);
+        values.put(prefix+"downloaded",Boolean.toString(item.downloaded));values.put(prefix+"preserve",Boolean.toString(item.preserveOriginal));
+    }
+    private static String archiveText(Map<String,String> values,String key,int maximum)throws IOException {
+        String value=values.get(key);if(value==null||value.length()>maximum||value.indexOf('\0')>=0)throw new IOException("Invalid source archive field");return value;
+    }
+    private static long archiveLong(Map<String,String> values,String key)throws IOException {
+        String value=archiveText(values,key,24);
+        try{long parsed=Long.parseLong(value);if(!Long.toString(parsed).equals(value))throw new NumberFormatException();return parsed;}
+        catch(NumberFormatException invalid){throw new IOException("Invalid source archive number");}
+    }
+    private static int archiveInt(Map<String,String> values,String key)throws IOException {
+        long value=archiveLong(values,key);if(value<Integer.MIN_VALUE||value>Integer.MAX_VALUE)throw new IOException("Invalid source archive revision");return (int)value;
+    }
+    private static boolean archiveFlag(Map<String,String> values,String key)throws IOException {
+        String value=archiveText(values,key,5);if("true".equals(value))return true;if("false".equals(value))return false;
+        throw new IOException("Invalid source archive flag");
+    }
+    private static CollectionRow archivedRow(Map<String,String> values,String kind)throws IOException {
+        if(!"1".equals(archiveText(values,"schema",8))||!kind.equals(archiveText(values,"kind",32)))throw new IOException("Invalid source archive schema");
+        String type=archiveText(values,"row.type",16),catalog=archiveText(values,"row.catalog",64),cloud=archiveText(values,"row.cloud",192);
+        long persistent=archiveLong(values,"row.persistent");int offset=archiveInt(values,"row.offset");
+        if(!("albums".equals(type)||"artists".equals(type))||persistent==0||offset<0||offset>=100000
+                ||!catalog.isEmpty()&&!ContentLanguageSourcePolicy.catalogId(catalog)||!cloud.isEmpty()&&!ContentLanguageSourcePolicy.libraryId(cloud))
+            throw new IOException("Invalid source archive identity");
+        CollectionRow row=new CollectionRow(type,persistent,offset,catalog,cloud,archiveText(values,"row.title",4096),archiveText(values,"row.artist",4096),
+            archiveInt(values,"row.content_type"),archiveInt(values,"row.album_media_type"),archiveFlag(values,"row.malformed"),archiveFlag(values,"row.supported"),archiveFlag(values,"row.downloaded"),
+            archiveText(values,"row.non_representative_title",4096),archiveLong(values,"row.representative"),archiveInt(values,"row.library_count"),archiveFlag(values,"row.representative_contract"));
+        if(row.malformed||!row.supported||row.title.isEmpty())throw new IOException("Unqualified source archive row");return row;
+    }
+    private static ContentLanguageCache.Item archivedItem(Map<String,String> values,String prefix)throws IOException {
+        String type=archiveText(values,prefix+"type",16),source=archiveText(values,prefix+"source",256),catalog=archiveText(values,prefix+"catalog",64),sf=archiveText(values,prefix+"storefront",2);
+        if(!Arrays.asList("songs","albums","artists").contains(type)||!ContentLanguageSourcePolicy.visibleLibraryAlias(type,source)
+                ||!catalog.isEmpty()&&!ContentLanguageSourcePolicy.catalogId(catalog)||!sf.isEmpty()&&!sf.matches("[a-z]{2}"))
+            throw new IOException("Invalid archived source item");
+        return new ContentLanguageCache.Item(source,catalog,sf,archiveFlag(values,prefix+"downloaded"),archiveFlag(values,prefix+"preserve"),
+            archiveText(values,prefix+"title",4096),archiveText(values,prefix+"artist",4096),archiveText(values,prefix+"album",4096),type);
+    }
+    private static boolean sameArchivedItem(ContentLanguageCache.Item first,ContentLanguageCache.Item second){
+        return first.sourceId.equals(second.sourceId)&&first.resourceType.equals(second.resourceType)&&first.catalogId.equals(second.catalogId)
+            &&first.storefront.equals(second.storefront)&&first.downloaded==second.downloaded&&first.preserveOriginal==second.preserveOriginal
+            &&ContentLanguageSourcePolicy.baselineMatches(first.originalTitle,first.originalArtist,first.originalAlbum,second.originalTitle,second.originalArtist,second.originalAlbum);
+    }
+    private static CollectionAssociation archivedAssociation(Map<String,String> values)throws IOException {
+        String catalog=archiveText(values,"association.catalog",64),title=archiveText(values,"association.title",4096),artist=archiveText(values,"association.artist",4096);
+        if(!ContentLanguageSourcePolicy.catalogId(catalog)||title.isEmpty())throw new IOException("Invalid archived association");
+        return new CollectionAssociation(catalog,title,artist,true);
+    }
+    private static void archiveAssociation(Map<String,String> record,CollectionAssociation value){
+        record.put("association.catalog",value.catalog);record.put("association.title",value.title);record.put("association.artist",value.artist);
+    }
+    private CollectionAssociation restoredAssociation(CollectionRow row,String account,long generation,long policy)throws Exception {
+        Map<String,String> values=archiveRecord(account,associationArchiveKey(row.type,row.cloud),generation,policy);if(values==null)return null;
+        try {
+            CollectionRow saved=archivedRow(values,"association");CollectionAssociation value=archivedAssociation(values);
+            if(!row.same(saved)||!value.matches(row,value.catalog))return null;
+            boolean sameRevision=archiveInt(values,"cloud_revision")==nativeCloudRevision&&archiveInt(values,"download_revision")==nativeDownloadRevision;
+            // A changed library can still reuse this pure association material
+            // when the exact current native row independently names the same
+            // catalog ID. Its current full member/source audit is not skipped.
+            if(!sameRevision&&(!ContentLanguageSourcePolicy.catalogId(row.catalog)||!row.catalog.equals(value.catalog)))return null;
+            if(!row.catalog.isEmpty()&&!row.catalog.equals(value.catalog))return null;
+            checkCurrent(account,generation,policy);sourceArchiveAssociationHits.incrementAndGet();
+            ContentLanguageTrace.event("CONTENT_SOURCE_ARCHIVE","stage","association","reason",sameRevision?"SAME_NATIVE_REVISION":"EXACT_NATIVE_ROW",
+                "cache_hit","true","count","1");return value;
+        }catch(IOException damaged){sourceArchiveRowRejects.incrementAndGet();return null;}
+    }
+    private void persistAssociations(Map<String,CollectionRow> rows,Map<String,CollectionAssociation> values,String account,long generation,long policy,
+            MemoScope authority,long evidence)throws Exception {
+        if(shared.archive==null)return;Map<String,Map<String,String>> updates=new LinkedHashMap<>();
+        for(Map.Entry<String,CollectionAssociation> entry:values.entrySet()){
+            CollectionRow row=rows.get(entry.getKey());CollectionAssociation value=entry.getValue();
+            if(row==null||row.malformed||!row.supported||!value.valid||!value.matches(row,value.catalog)
+                    ||!row.catalog.isEmpty()&&!row.catalog.equals(value.catalog))continue;
+            Map<String,String> record=archiveBase("association",row);archiveAssociation(record,value);
+            updates.put(associationArchiveKey(row.type,row.cloud),record);
+        }
+        writeArchive(account,updates,generation,policy,authority,evidence);
+    }
+    private void persistRepresentative(RepresentativeProof proof,CollectionRow row,String account,long generation,long policy)throws Exception {
+        if(shared.archive==null||!proof.current())return;
+        Map<String,String> values=archiveBase("representative",row);
+        archiveItem(values,"observed.",proof.observed);archiveItem(values,"collection.",proof.collection);archiveItem(values,"song.",proof.song);
+        writeArchive(account,Collections.singletonMap(representativeArchiveKey(proof.observed.sourceId),values),generation,policy,proof.authority,proof.nativeEvidenceGeneration);
+    }
+    /** Native facts are candidates until a later real typed UI observation is
+     * checked. They contain no synthesized observed fields or restored scope. */
+    private static final class RepresentativeCandidate {
+        final CollectionRow row;final ContentLanguageCache.Item collection,song;
+        RepresentativeCandidate(CollectionRow row,ContentLanguageCache.Item collection,ContentLanguageCache.Item song){this.row=row;this.collection=collection;this.song=song;}
+    }
+    private static boolean representativeRow(CollectionRow row){
+        return row!=null&&"albums".equals(row.type)&&row.supported&&!row.malformed&&row.representativeContract&&row.libraryCount==1
+            &&row.representativeId!=0&&!row.nonRepresentativeTitle.isEmpty()&&row.title.equals(row.nonRepresentativeTitle);
+    }
+    private static boolean rowAlias(CollectionRow row,String alias){
+        return alias.equals("library:"+row.persistent)||!row.cloud.isEmpty()&&alias.equals("cloud:"+row.cloud);
+    }
+    private static RepresentativeCandidate archivedRepresentativeCandidate(Map<String,String> values)throws IOException {
+        CollectionRow row=archivedRow(values,"native-representative");
+        ContentLanguageCache.Item collection=archivedItem(values,"collection."),song=archivedItem(values,"song.");
+        archiveInt(values,"cloud_revision");archiveInt(values,"download_revision");
+        if(!representativeRow(row)||collection.preserveOriginal||song.preserveOriginal||!"albums".equals(collection.resourceType)||!"songs".equals(song.resourceType)
+                ||!ContentLanguageSourcePolicy.catalogId(collection.catalogId)||!ContentLanguageSourcePolicy.catalogId(song.catalogId)
+                ||!sameArchivedItem(collection,row.item("library:"+row.persistent,collection.catalogId,false,collection.downloaded))
+                ||!row.catalog.isEmpty()&&!row.catalog.equals(collection.catalogId)||!song.sourceId.equals("library:"+row.representativeId)
+                ||song.originalTitle.isEmpty()||song.originalTitle.equals(row.title))throw new IOException("Invalid native representative candidate");
+        return new RepresentativeCandidate(row,collection,song);
+    }
+    private static boolean candidateMatchesCanonical(RepresentativeCandidate candidate,ContentLanguageCache.Item item){
+        return rowAlias(candidate.row,item.sourceId)&&(item.catalogId.isEmpty()||item.catalogId.equals(candidate.collection.catalogId))
+            &&ContentLanguageSourcePolicy.baselineMatches(item.originalTitle,item.originalArtist,item.originalAlbum,
+                candidate.row.title,candidate.row.artist,"");
+    }
+    private static Map<String,Map<String,String>> candidateRecords(CollectionRow row,Map<String,String> record){
+        Map<String,Map<String,String>> records=new LinkedHashMap<>();
+        records.put(nativeRepresentativeArchiveKey("library:"+row.persistent),record);
+        if(!row.cloud.isEmpty())records.put(nativeRepresentativeArchiveKey("cloud:"+row.cloud),record);return records;
+    }
+    private void requireCandidateWrite(String account,Map<String,Map<String,String>> records,long generation,long policy,MemoScope authority,long evidence)throws Exception {
+        if(!writeArchive(account,records,generation,policy,authority,evidence))throw new IOException("Native representative candidate was not persisted");
+    }
+    private void persistNativeRepresentative(CollectionRow row,String catalog,CollectionAudit audit,String account,long generation,long policy,
+            MemoScope authority,long evidence,boolean required)throws Exception {
+        if(shared.archive==null&&!required)return;
+        if(!representativeRow(row)||!audit.qualified||audit.members!=1||!audit.row.same(row)||!audit.catalog.equals(catalog)
+                ||!ContentLanguageSourcePolicy.catalogId(catalog))return;
+        ContentLanguageCache.Item song=audit.singleMember;
+        if(song==null||song.preserveOriginal||!"songs".equals(song.resourceType)||!ContentLanguageSourcePolicy.catalogId(song.catalogId)
+                ||!song.sourceId.equals("library:"+row.representativeId)||song.originalTitle.isEmpty()||song.originalTitle.equals(row.title))return;
+        authority.check();checkNativeEvidence(evidence);
+        Object filter=null;try{filter=openCollectionFilter(row);if(filter==null)throw new HostBoundaryUnavailableException();}
+        finally{if(filter!=null)call(filter,"d");}
+        authority.check();checkNativeEvidence(evidence);checkCurrent(account,generation,policy);
+        Map<String,String> record=archiveBase("native-representative",row);
+        archiveItem(record,"collection.",row.item("library:"+row.persistent,catalog,false,audit.downloaded));archiveItem(record,"song.",song);
+        Map<String,Map<String,String>> records=candidateRecords(row,record);
+        if(required)requireCandidateWrite(account,records,generation,policy,authority,evidence);
+        else writeArchive(account,records,generation,policy,authority,evidence);
+    }
+    private RepresentativeProof restoreRepresentative(ContentLanguageCache.Item observed,long representative,int count,
+            String account,long generation,long policy)throws Exception {
+        // Freeze authority before reading the archive or touching any host DTO.
+        // A completed old read must never acquire a newer client/capability or
+        // preparation generation when its candidate is published.
+        MemoScope scope=new MemoScope(readPreparation());long evidence=shared.nativeEvidenceGeneration;
+        Map<String,String> values=archiveRecord(account,nativeRepresentativeArchiveKey(observed.sourceId),generation,policy);boolean nativeCandidate=values!=null;
+        if(values==null)values=archiveRecord(account,representativeArchiveKey(observed.sourceId),generation,policy);if(values==null)return null;
+        long started=System.nanoTime();
+        try {
+            CollectionRow row;ContentLanguageCache.Item original,collection,song;
+            if(nativeCandidate){
+                RepresentativeCandidate candidate=archivedRepresentativeCandidate(values);row=candidate.row;song=candidate.song;original=observed;
+                // Bind this newly observed alias only after its current native
+                // PID/cloud relationship and whole actual UI group are checked.
+                collection=row.item(observed.sourceId,candidate.collection.catalogId,false,candidate.collection.downloaded);
+            }else{
+                row=archivedRow(values,"representative");original=archivedItem(values,"observed.");
+                collection=archivedItem(values,"collection.");song=archivedItem(values,"song.");
+                if(!sameArchivedItem(observed,original))throw new IOException("Archived UI observation changed");
+            }
+            if(!"albums".equals(row.type)||!"albums".equals(collection.resourceType)
+                    ||!"songs".equals(song.resourceType)||collection.preserveOriginal||song.preserveOriginal||original.preserveOriginal
+                    ||!collection.sourceId.equals(original.sourceId)||!ContentLanguageSourcePolicy.catalogId(collection.catalogId)
+                    ||!ContentLanguageSourcePolicy.catalogId(song.catalogId)||!row.representativeContract||count!=1||row.libraryCount!=1
+                    ||row.representativeId!=representative||representative==0||!song.sourceId.equals("library:"+representative)
+                    ||row.nonRepresentativeTitle.isEmpty()||!row.title.equals(row.nonRepresentativeTitle)
+                    ||!sameArchivedItem(collection,row.item(original.sourceId,collection.catalogId,false,collection.downloaded))
+                    ||!row.catalog.isEmpty()&&!row.catalog.equals(collection.catalogId)
+                    ||!(original.sourceId.equals("library:"+row.persistent)||!row.cloud.isEmpty()&&original.sourceId.equals("cloud:"+row.cloud))
+                    ||!original.catalogId.isEmpty()&&!original.catalogId.equals(collection.catalogId)
+                    ||!original.originalAlbum.isEmpty()||original.originalTitle.equals(row.title)||!original.originalTitle.equals(song.originalTitle)
+                    ||!original.originalArtist.equals(row.artist))throw new IOException("Archived representative relation refused");
+            NativeRevision revision=probeNativeRevision(account,generation,policy);
+            if(revision.cloud!=archiveInt(values,"cloud_revision")||revision.downloads!=archiveInt(values,"download_revision")){
+                sourceArchiveRevisionRejects.incrementAndGet();ContentLanguageTrace.event("CONTENT_SOURCE_ARCHIVE","stage","cold_restore",
+                    "reason","NATIVE_REVISION_CHANGED","cache_hit","false","count","1","duration_ms",elapsed(started));return null;
+            }
+            // Re-read the real current collection DTO at the saved position;
+            // every scalar, representative contract and native revision must
+            // still agree. No borrowed DTO/filter crosses this validation.
+            Object filter=null;try{filter=openCollectionFilter(row);if(filter==null)throw new HostBoundaryUnavailableException();}
+            finally{if(filter!=null)call(filter,"d");}
+            scope.check();checkNativeEvidence(evidence);
+            RepresentativeProof proof=new RepresentativeProof(observed,collection,song,representative,shared,scope,evidence);
+            checkCurrent(account,generation,policy);if(!proof.current())throw new CancellationException();
+            sourceArchiveRepresentativeHits.incrementAndGet();ContentLanguageTrace.event("CONTENT_SOURCE_ARCHIVE","stage","cold_restore",
+                "reason",nativeCandidate?"UNOBSERVED_NATIVE_CANDIDATE":"EXACT_NATIVE_SNAPSHOT","cache_hit","true","count","1","duration_ms",elapsed(started));return proof;
+        }catch(InventoryChangedException changed){
+            checkCurrent(account,generation,policy);sourceArchiveRowRejects.incrementAndGet();
+            ContentLanguageTrace.event("CONTENT_SOURCE_ARCHIVE","stage","cold_restore","reason","CURRENT_NATIVE_ROW_CHANGED",
+                "cache_hit","false","count","1","duration_ms",elapsed(started));return null;
+        }catch(IOException malformed){
+            sourceArchiveRowRejects.incrementAndGet();ContentLanguageTrace.event("CONTENT_SOURCE_ARCHIVE","stage","cold_restore",
+                "reason","ROW_OR_RECORD_REJECTED","cache_hit","false","count","1","duration_ms",elapsed(started));return null;
+        }
+    }
+
     private Object nativeQuery(Profile p,String resource,boolean downloads,int offset,int limit) throws Exception {
         // The shared Java g parameter masks distinct native query parameter types.
         // Passing item parameters to the album API can crash before Rx emits an error.
@@ -1659,8 +2034,13 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
 
     /** Stores bounded scalar evidence and offsets; never retains host models. */
     private CollectionIndex ensureCollectionIndex(String resource) throws Exception {
-        ensureNativeTrust(accountNamespace());CollectionIndex known=collectionIndices.get(resource);if(known!=null)return known;
+        ensureNativeTrust(accountNamespace());
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        return collectionIndexAtCurrentRevision(resource,account,generation,policy);
+    }
+    private CollectionIndex collectionIndexAtCurrentRevision(String resource,String account,long generation,long policy)throws Exception {
+        if(!trustRevisionReady)throw new HostNotReadyException();
+        CollectionIndex known=collectionIndices.get(resource);if(known!=null)return known;
         CollectionIndex index=sharedProof(proofScope(account,generation,policy),"index\n"+resource,account,generation,policy,false,()->{
             CollectionIndex value=new CollectionIndex();String cursor="";
             do {
@@ -1670,6 +2050,11 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             value.sealed=true;return value;
         });
         checkCurrent(account,generation,policy);collectionIndices.put(resource,index);return index;
+    }
+    private static CollectionRow collectionAlias(CollectionIndex index,String source){
+        if(source.startsWith("cloud:"))return index.byCloud.get(source.substring("cloud:".length()));
+        if(source.startsWith("library:"))try{return index.byPersistent.get(Long.parseLong(source.substring("library:".length())));}
+        catch(NumberFormatException malformed){return null;}return null;
     }
     /** Create the native filter while the rechecked real DTO's result is live.
      * No host model or result-borrowed pointer escapes this method. */
@@ -1900,13 +2285,16 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
     private CollectionAssociation readAssociation(CollectionRow row) throws Exception {
         if(row.cloud.isEmpty() || !ContentLanguageSourcePolicy.libraryId(row.cloud))return null;
-        String key=proofKey(row.type,row.cloud);CollectionAssociation cached=collectionAssociations.get(key);
-        if(cached!=null){traceAssociation(row,cached,true);return cached;}
+        MemoScope authority=new MemoScope(readPreparation());long evidence=shared.nativeEvidenceGeneration;
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        String key=proofKey(row.type,row.cloud);CollectionAssociation cached=collectionAssociations.get(key);
+        if(cached!=null){persistAssociations(Collections.singletonMap(row.cloud,row),Collections.singletonMap(row.cloud,cached),account,generation,policy,authority,evidence);traceAssociation(row,cached,true);return cached;}
         CollectionAssociation value=sharedProof(proofScope(account,generation,policy),"association\n"+key,account,generation,policy,true,()->{
-            if(visibleReader)return visibleAssociation(row,account,generation,policy);
+            CollectionAssociation restored=restoredAssociation(row,account,generation,policy);if(restored!=null)return restored;
+            if(visibleReader||maintenanceReader)return visibleAssociation(row,account,generation,policy);
             return singleAssociation(row.type,row.cloud);
         });
+        persistAssociations(Collections.singletonMap(row.cloud,row),Collections.singletonMap(row.cloud,value),account,generation,policy,authority,evidence);
         rememberAssociation(row.type,row.cloud,value);traceAssociation(row,value,false);return value;
     }
     private CollectionAssociation singleAssociation(String type,String cloud)throws Exception {
@@ -1926,7 +2314,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(!"albums".equals(row.type)&&!"artists".equals(row.type))throw new IdentityMismatchException();
         final long evidence;synchronized(shared.lock){evidence=shared.nativeEvidenceGeneration;}
         ReadKey group=new ReadKey(account,generation,policy,readPreparation(),
-            "native_associations\n"+proofScope(account,generation,policy)+"\n"+row.type+"\n"+evidence,false,true);
+            "native_associations\n"+proofScope(account,generation,policy)+"\n"+row.type+"\n"+evidence,false,visibleReader);
         checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
         final AssociationBatch batch;final ReadFlight<CollectionAssociation> result;final boolean owner;
         synchronized(shared.lock){
@@ -1936,7 +2324,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 batch=new AssociationBatch(monotonicNanos.getAsLong());shared.nativeAssociations.put(group,batch);owner=true;
             }else{batch=existing;owner=false;}
             ReadFlight<CollectionAssociation> joined=batch.items.get(row.cloud);
-            if(joined==null){joined=new ReadFlight<>();batch.items.put(row.cloud,joined);}
+            if(joined==null){joined=new ReadFlight<>();batch.items.put(row.cloud,joined);batch.rows.put(row.cloud,row);}
             result=joined;
             if(batch.items.size()>=VISIBLE_BATCH_LIMIT){batch.sealed=true;shared.nativeAssociations.remove(group);}
             shared.lock.notifyAll();
@@ -1959,7 +2347,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                     CollectionAssociation value=singleAssociation(row.type,row.cloud);
                     checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
                     result.value=value;result.done.countDown();
-                }else readAssociationBatch(items,row.type,account,generation,policy,group,evidence);
+                }else readAssociationBatch(items,batch.rows,row.type,account,generation,policy,group,evidence);
             }catch(Throwable problem){failure=problem;}
             finally{
                 synchronized(shared.lock){
@@ -1995,7 +2383,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         }
         if(result.value==null)throw new ContentMissingException();return result.value;
     }
-    private void readAssociationBatch(Map<String,ReadFlight<CollectionAssociation>> items,String type,String account,
+    private void readAssociationBatch(Map<String,ReadFlight<CollectionAssociation>> items,Map<String,CollectionRow> rows,String type,String account,
             long generation,long policy,ReadKey group,long evidence)throws Exception {
         String path="/v1/me/library/"+type+"?ids="+String.join(",",items.keySet())+"&include=catalog";
         ContentLanguageTrace.event("CONTENT_VISIBLE_BATCH","stage","requested","source","native_association","type",type,
@@ -2019,6 +2407,9 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             values.put(id,association(row,type,id));
         }
         // Validate the complete envelope before any member becomes reusable.
+        checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
+        persistAssociations(rows,values,account,generation,policy,
+            new MemoScope(group.client,group.profile,group.generation,group.policy,group.capability,group.preparation),evidence);
         checkJoinedRead(group,account,generation,policy,group.preparation);checkNativeEvidence(evidence);
         for(Map.Entry<String,ReadFlight<CollectionAssociation>> item:items.entrySet()){
             CollectionAssociation value=values.get(item.getKey());
@@ -2123,6 +2514,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         Profile p=requireProfile();
         Object library=type(LIBRARY).getDeclaredMethod("W").invoke(null);
         if(library==null || !Boolean.TRUE.equals(call(library,"isReady"))) throw new HostNotReadyException();
+        if(limit==1&&(cursor==null||cursor.isEmpty()))nativeRevisionProbes.incrementAndGet();
         ContentLanguageSourcePolicy.Cursor checkpoint=new ContentLanguageSourcePolicy.Cursor(cursor);
         Object builder=type(p.query+".f$a").getDeclaredConstructor().newInstance();
         Class<?> mediaType=type(p.query+".g$c");
@@ -2716,6 +3108,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     VisibleFetch fetchVisible(ContentLanguageCache.Item item,String language,boolean force,
             java.util.function.BooleanSupplier allowed)throws Exception {
         return withReadPermission(allowed,()->{
+            // A restored display binding may use a single verified revision
+            // without rebuilding the whole seed. New network acquisition still
+            // establishes the existing complete deferred-field source boundary.
+            if(!item.sourceId.startsWith("catalog:")&&(!nativeLibraryComplete||!nativeDownloadsComplete))ensureNativeTrust(accountNamespace());
             DeferredFields[] deferred=new DeferredFields[1];
             ContentLanguageCache.Result result=fetchInternalObserved(item,language,force,deferred);
             return new VisibleFetch(result,deferred[0]);

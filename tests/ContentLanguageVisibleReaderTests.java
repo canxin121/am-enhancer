@@ -565,14 +565,188 @@ public final class ContentLanguageVisibleReaderTests {
             else if(boundary.equals("preparation"))pending.failed(CancellationException.class);
         }
     }
+    private static ContentLanguageHostSource archivedSource(File inventory,Store store)throws Exception{
+        try{
+            Constructor<ContentLanguageHostSource> factory=ContentLanguageHostSource.class.getDeclaredConstructor(ClassLoader.class,String.class,File.class,Store.class);
+            factory.setAccessible(true);return factory.newInstance(ContentLanguageVisibleReaderTests.class.getClassLoader(),"synthetic-visible-reader-salt",inventory,store);
+        }catch(NoSuchMethodException previous){
+            // Run the same cold-process assertions against the previous source,
+            // rather than failing merely because its constructor did not exist.
+            return new ContentLanguageHostSource(ContentLanguageVisibleReaderTests.class.getClassLoader(),"synthetic-visible-reader-salt",inventory);
+        }
+    }
+    private static void persistentSourceProofs()throws Exception{
+        for(String boundary:new String[]{"same","ready","revision","preparation","client","capability","member","raw","imported","account","incarnation"}){
+            File root=Files.createTempDirectory("durable-source-"+boundary+"-").toFile(),inventory=new File(root,"inventory"),disk=new File(root,"cache");
+            ContentLanguageRuntime.incarnation="fixture-library";fresh(1,inventory);com.apple.android.music.model.AlbumCollectionItem row=representativeAlbum();
+            String account;
+            try(Store store=new Store(disk,64L*1024*1024)){
+                ContentLanguageHostSource source=archivedSource(inventory,store);
+                ContentLanguageHostSource.RepresentativeProof proof=representative(source);
+                check(proof!=null&&proof.current(),"durable candidate is created only after complete native member and official association proof");
+                account=source.accountNamespace();
+                String profile;
+                try{profile=(String)invoke(source,"archiveProfile",new Class<?>[]{});}catch(NoSuchMethodException previous){profile="native-source-v1:u8.E:H5:v:L:B:E:z:G5.d";}
+                Map<String,Map<String,String>> archive=store.readProofArchive(account,profile);
+                check(archive.size()==4&&archive.get("representative:albums:library:500").size()<=64
+                        &&archive.get("native-representative:albums:library:500").size()==38,
+                    "source association and representative scalar records are durable in the shared Store, within its field limit");
+            }
+            int requests=Server.requests,members=NativeInventory.memberReads,reads=NativeInventory.reads;
+            NativeInventory.operations.clear();ContentLanguageRuntime.generation++;ContentLanguageRuntime.preparation++;
+            if(boundary.equals("revision"))NativeInventory.cloud++;
+            if(boundary.equals("member"))row.representative=12;
+            if(boundary.equals("raw"))row.artist="Edited Album Artist";
+            if(boundary.equals("imported")){NativeInventory.songs.get(0).uploaded=true;NativeInventory.cloud++;}
+            if(boundary.equals("account"))com.apple.android.music.storeapi.model.Account.dsid++;
+            if(boundary.equals("incarnation"))ContentLanguageRuntime.incarnation="another-library";
+            try(Store store=new Store(disk,64L*1024*1024)){
+                ContentLanguageHostSource source=archivedSource(inventory,store);
+                if(boundary.equals("ready")){
+                    NativeInventory.ready=false;
+                    try{representative(source);throw new AssertionError("native not-ready trusted a persisted proof");}
+                    catch(ContentLanguageHostSource.HostNotReadyException expected){checks++;}
+                    check(NativeInventory.reads==reads&&Server.requests==requests,"not-ready neither replays stale authority nor starts HTTP");NativeInventory.ready=true;
+                }
+                if(boundary.equals("preparation")||boundary.equals("client")||boundary.equals("capability")){
+                    NativeInventory.onRead=()->{
+                        if(boundary.equals("preparation"))ContentLanguageRuntime.preparation++;
+                        else if(boundary.equals("capability"))ContentLanguageRequestHooks.invalidateCapabilities();
+                        else try{set("api",new u8.E());}catch(Exception failed){throw new AssertionError(failed);}
+                    };
+                    try{representative(source);throw new AssertionError("cold candidate acquired new authority after an old native read");}
+                    catch(CancellationException expected){checks++;}
+                    check(Server.requests==requests&&NativeInventory.memberReads==members,"revoked cold restoration cannot fall back to HTTP or a full member audit");
+                    continue;
+                }
+                ContentLanguageHostSource.RepresentativeProof proof=representative(source);
+                if(boundary.equals("member")||boundary.equals("raw")||boundary.equals("imported")){
+                    check(proof==null,"a changed representative, whole raw group or imported member cannot revive a persistent display binding");continue;
+                }
+                check(proof!=null&&proof.current()&&proof.collection.originalTitle.equals("Album")&&proof.song.originalArtist.equals("Recording Artist"),
+                    "cold proof retains independent album and song complete original groups under a new current scope");
+                if(boundary.equals("account")||boundary.equals("incarnation")){
+                    check(!account.equals(source.accountNamespace())&&Server.requests==requests+1&&NativeInventory.memberReads==members+1,
+                        "another account or native-library incarnation must obtain its own official and native proof");
+                }else if(boundary.equals("revision")){
+                    check(Server.requests==requests&&NativeInventory.memberReads==members+1,
+                        "changed revision reaudits native members but exact current native catalog reuses the persisted association without HTTP");
+                }else{
+                    check(Server.requests==requests&&NativeInventory.memberReads==members&&NativeInventory.reads-reads==2,
+                        "unchanged cold native snapshot restores with only one revision probe and one exact collection reread, without full seed, member or HTTP reads");
+                    check(NativeInventory.operations.equals(Arrays.asList("songs:0:1:false","albums:0:1:false")),
+                        "persistent representative restoration never traverses whole native library or downloads before a cached display can publish");
+                }
+                ContentLanguageRuntime.preparation++;check(!proof.current(),"a cold-restored proof remains revocable after publication");
+            }finally{NativeInventory.onRead=null;ContentLanguageRuntime.incarnation="fixture-library";}
+        }
+    }
+    private static void maintenanceCandidates()throws Exception{
+        File root=Files.createTempDirectory("native-maintenance-").toFile();fresh(1,root);nativeAlbum();
+        NativeInventory.artists.add(new com.apple.android.music.model.ArtistCollectionItem(700,"7001","l.artist","Album Artist","",false));
+        ContentLanguageHostSource parent=new ContentLanguageHostSource(ContentLanguageVisibleReaderTests.class.getClassLoader(),"synthetic-visible-reader-salt",root);
+        ContentLanguageHostSource scanner=(ContentLanguageHostSource)invoke(parent,"forkMaintenanceScanner",new Class<?>[]{});
+        ContentLanguageHostSource reader=(ContentLanguageHostSource)invoke(parent,"forkMaintenanceReader",new Class<?>[]{int.class},0);
+        check(scanner!=reader&&field(scanner,"shared")==field(reader,"shared")&&!field(scanner,"inventoryRoot").equals(field(reader,"inventoryRoot")),
+            "maintenance scanner and lanes have independent mutable owners but share material and archive authority");
+        check(!(Boolean)field(scanner,"visibleReader")&&!(Boolean)field(reader,"visibleReader")&&NativeInventory.reads==0&&Server.requests==0,
+            "background reader construction performs no I/O and cannot consume a foreground transport identity");
+        java.util.function.BooleanSupplier current=()->true;Class<?> permission=java.util.function.BooleanSupplier.class;
+        String revision=(String)invoke(scanner,"maintenanceRevision",new Class<?>[]{permission},current);
+        check(revision.startsWith("native-source-v1:u8.E:H5:")&&revision.endsWith(":7:8"),"maintenance fingerprint binds the audited host ABI and both real native revisions");
+        String cursor="",firstCheckpoint="";List<Item> all=new ArrayList<>();Page page;
+        do{
+            page=(Page)invoke(scanner,"scanMaintenance",new Class<?>[]{String.class,int.class,permission},cursor,PAGE_SIZE,current);
+            all.addAll(page.items);cursor=page.nextCursor;if(firstCheckpoint.isEmpty())firstCheckpoint=cursor;
+        }while(!page.complete);
+        check(all.size()==3&&all.get(0).resourceType.equals("songs")&&all.get(1).resourceType.equals("albums")&&all.get(2).resourceType.equals("artists"),
+            "native maintenance streams each source type without waiting for complete catalog materialization");
+        check(Server.requests==0&&NativeInventory.memberReads==0,"page producer never serializes association HTTP or member audits ahead of the eight maintenance lanes");
+        NativeInventory.songs.get(0).uploaded=true;
+        Item checked=reader.verifiedVisibleItem(all.get(1));
+        check(checked!=null&&checked.preserveOriginal,"a raw maintenance album candidate cannot activate before its independently audited member protects imported content");
+        NativeInventory.cloud++;
+        try{invoke(scanner,"scanMaintenance",new Class<?>[]{String.class,int.class,permission},firstCheckpoint,PAGE_SIZE,current);throw new AssertionError("changed maintenance checkpoint accepted");}
+        catch(ContentLanguageHostSource.InventoryChangedException expected){checks++;}
+    }
+    private static void prepareUnseen(ContentLanguageHostSource reader,Item item)throws Exception{
+        try{invoke(reader,"prepareMaintenanceRepresentative",new Class<?>[]{Item.class,java.util.function.BooleanSupplier.class},item,(java.util.function.BooleanSupplier)()->true);}
+        catch(NoSuchMethodException previous){/* Previous maintenance skips an already complete album name cache. */}
+    }
+    private static void unseenRepresentativeCandidates()throws Exception{
+        for(String shape:new String[]{"single","multiple","unsupported"}){
+            File root=Files.createTempDirectory("unseen-native-"+shape+"-").toFile(),disk=new File(root,"cache");
+            fresh(1,root);com.apple.android.music.model.AlbumCollectionItem row=representativeAlbum();
+            if(shape.equals("multiple"))row.libraryCount=2;if(shape.equals("unsupported"))row.libraryCount=-1;
+            String account,profile;
+            try(Store store=new Store(disk,64L*1024*1024)){
+                ContentLanguageHostSource source=archivedSource(root,store);
+                ContentLanguageHostSource reader=(ContentLanguageHostSource)invoke(source,"forkMaintenanceReader",new Class<?>[]{int.class},0);
+                account=reader.accountNamespace();profile=(String)invoke(reader,"archiveProfile",new Class<?>[]{});
+                prepareUnseen(reader,observedAlbum("library:500"));
+                Map<String,Map<String,String>> archive=store.readProofArchive(account,profile);
+                if(!shape.equals("single")){
+                    check(archive.isEmpty()&&Server.requests==0&&NativeInventory.memberReads==0,
+                        "unsupported or non-single native collections do not fetch names, associations or members for a representative candidate");
+                    check(!NativeInventory.operations.contains("songs:0:"+PAGE_SIZE+":false")&&!NativeInventory.operations.contains("songs:0:"+PAGE_SIZE+":true"),
+                        "collection shape rejects irrelevant candidates before a full library or downloads seed");continue;
+                }
+                Map<String,String> nativeRecord=archive.get("native-representative:albums:library:500");
+                check(nativeRecord!=null&&nativeRecord.size()==38&&archive.get("native-representative:albums:cloud:l.album").equals(nativeRecord),
+                    "unseen canonical maintenance durably prepares both exact native and cloud aliases");
+                check(!archive.containsKey("representative:albums:library:500")&&nativeRecord.keySet().stream().noneMatch(key->key.startsWith("observed.")),
+                    "automatic candidate contains no invented observed UI and never calls the visible representative resolver");
+                check(Server.requests==1&&Server.typedRequests==0&&NativeInventory.memberReads==1,
+                    "only exact association and complete native source membership are acquired; cached names are never fetched");
+                int reads=NativeInventory.reads,requests=Server.requests,members=NativeInventory.memberReads;long bytes=store.bytes();
+                prepareUnseen(reader,observedAlbum("library:500"));
+                check(NativeInventory.reads==reads+2&&Server.requests==requests&&NativeInventory.memberReads==members&&store.bytes()==bytes,
+                    "an existing durable candidate uses just revision and exact-row reads without duplicate members, HTTP or disk writes");
+            }
+            ContentLanguageRuntime.generation++;ContentLanguageRuntime.preparation++;
+            try(Store store=new Store(disk,64L*1024*1024)){
+                ContentLanguageHostSource cold=archivedSource(root,store);int reads=NativeInventory.reads,requests=Server.requests,members=NativeInventory.memberReads;
+                Item actual=new Item("cloud:l.album","","",false,false,"Song","Album Artist","","albums");
+                ContentLanguageHostSource.RepresentativeProof proof=cold.resolveVisibleCollectionRepresentative(actual,11,1,()->true);
+                check(proof!=null&&proof.current()&&proof.collection.sourceId.equals("cloud:l.album")&&proof.collection.catalogId.equals("9001")
+                        &&proof.song.originalArtist.equals("Recording Artist"),
+                    "the first ever real typed card binds its own alias and fields to independently proved native album/song candidates");
+                check(NativeInventory.reads==reads+2&&Server.requests==requests&&NativeInventory.memberReads==members,
+                    "first unseen cold display needs no full seed, association HTTP or member traversal after automatic preparation");
+                check(cold.resolveVisibleCollectionRepresentative(represented("cloud:l.album","Song","Edited Artist"),11,1,()->true)==null,
+                    "an unobserved candidate cannot authorize any edited current UI field");
+                check(cold.resolveVisibleCollectionRepresentative(actual,12,1,()->true)==null&&cold.resolveVisibleCollectionRepresentative(actual,11,2,()->true)==null,
+                    "current DTO representative PID and count remain required despite persisted native candidate facts");
+            }
+        }
+        File root=Files.createTempDirectory("unseen-disk-failure-").toFile();fresh(1,root);representativeAlbum();AtomicBoolean fail=new AtomicBoolean(true);
+        try(Store store=new Store(new File(root,"cache"),64L*1024*1024){
+            @Override boolean updateProofArchive(String account,String profile,Map<String,Map<String,String>> upserts,Set<String> removals,java.util.function.BooleanSupplier current)throws java.io.IOException{
+                if(fail.get()&&upserts.keySet().stream().anyMatch(key->key.startsWith("native-representative:")))throw new java.io.IOException("synthetic candidate disk failure");
+                return super.updateProofArchive(account,profile,upserts,removals,current);
+            }
+        }){
+            ContentLanguageHostSource source=archivedSource(root,store);
+            ContentLanguageHostSource reader=(ContentLanguageHostSource)invoke(source,"forkMaintenanceReader",new Class<?>[]{int.class},0);
+            try{prepareUnseen(reader,observedAlbum("library:500"));throw new AssertionError("candidate failure allowed automatic page completion");}
+            catch(java.io.IOException expected){checks++;}
+            int requests=Server.requests,members=NativeInventory.memberReads;fail.set(false);prepareUnseen(reader,observedAlbum("library:500"));
+            Map<String,Map<String,String>> archive=store.readProofArchive(reader.accountNamespace(),(String)invoke(reader,"archiveProfile",new Class<?>[]{}));
+            check(archive.containsKey("native-representative:albums:library:500")&&archive.containsKey("native-representative:albums:cloud:l.album"),
+                "candidate persistence can retry before automatic cursor completion");
+            check(Server.requests==requests&&NativeInventory.memberReads==members,"disk-only retry does not repeat names, association HTTP or current complete membership");
+        }
+    }
     public static void main(String[]args)throws Exception{
+        if(args.length>0&&args[0].equals("unseen_representative")){unseenRepresentativeCandidates();System.out.println("unseen native representative: "+checks);return;}
+        if(args.length>0&&args[0].equals("persistent_source")){persistentSourceProofs();maintenanceCandidates();System.out.println("persistent native source: "+checks);return;}
         if(args.length>0&&args[0].equals("native_revision")){simultaneousNativeRevision();System.out.println("native revision scoped overlap: "+checks);return;}
         if(args.length>0&&args[0].equals("association_batch")){sourceAssociationBatch();System.out.println("native association batch: "+checks);return;}
         if(args.length>0&&args[0].equals("field_progress")){visibleFieldProgress();System.out.println("independent field progress: "+checks);return;}
         factoryAndEvidence();revokedNativeOwner();cancelledNativeWait();parsedMemoAndOverlap();boundedMaterialOwners();stalledBackgroundRead();stalledBackgroundMaterials();
         cancelledFlightOwner();sameReaderMemoBoundaries();memoPublishRace();warmCancellationIsolation();representativeProofs();representativeRevocation();
         for(String boundary:new String[]{"same","language","policy","account","capability","preparation"})rawFlight(boundary);
-        simultaneousNativeRevision();sourceAssociationBatch();visibleFieldProgress();
+        simultaneousNativeRevision();sourceAssociationBatch();visibleFieldProgress();persistentSourceProofs();maintenanceCandidates();unseenRepresentativeCandidates();
         System.out.println("Content visible reader lanes: "+checks+" production source assertions; synthetic I/O only; no device timing acceptance");
     }
 }
