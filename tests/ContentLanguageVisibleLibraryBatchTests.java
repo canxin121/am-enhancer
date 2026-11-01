@@ -4,7 +4,9 @@ import java.lang.reflect.*;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import fixture.*;
 import org.json.*;
 import com.apple.android.music.model.Song;
@@ -75,6 +77,13 @@ public final class ContentLanguageVisibleLibraryBatchTests {
             method.setAccessible(true);method.invoke(source,rows,"zh-Hans",allowed);
         }catch(InvocationTargetException wrapper){Throwable failure=wrapper.getCause();if(failure instanceof Exception)throw (Exception)failure;throw wrapper;}
     }
+    private static void prefetchDynamic(ContentLanguageHostSource source,Supplier<List<Item>> rows,BooleanSupplier allowed)throws Exception {
+        Method method;
+        try{method=ContentLanguageHostSource.class.getDeclaredMethod("prefetchVisibleObserved",Supplier.class,String.class,BooleanSupplier.class);}
+        catch(NoSuchMethodException old){prefetch(source,rows.get(),allowed);return;}
+        try{method.setAccessible(true);method.invoke(source,rows,"zh-Hans",allowed);}
+        catch(InvocationTargetException wrapper){Throwable failure=wrapper.getCause();if(failure instanceof Exception)throw (Exception)failure;throw wrapper;}
+    }
     private static int memoSize(ContentLanguageHostSource source)throws Exception {
         Field field=ContentLanguageHostSource.class.getDeclaredField("visibleNativeProof");field.setAccessible(true);return ((Map<?,?>)field.get(source)).size();
     }
@@ -90,7 +99,7 @@ public final class ContentLanguageVisibleLibraryBatchTests {
         check(prepared(source,"1001")&&prepared(source,"1003")&&!prepared(source,"1002"),"refused candidate never seeds official material");
         check(NativeVisibleLookup.reads==0,"prefetch cannot issue per-candidate PID lookups for missing proof");
     }
-    private static void libraryAlbums()throws Exception {
+    private static void libraryAlbums(int dynamicMode)throws Exception {
         ContentLanguageNativeCollectionsTests.reset();Server.onRaw=null;Server.onRawInvoke=null;
         com.apple.android.music.storeapi.model.Account.sf="us";
         ContentLanguageInventoryFixtureTests.capability("us","en-US","en-US");
@@ -119,7 +128,24 @@ public final class ContentLanguageVisibleLibraryBatchTests {
         for(int i=0;i<observations.size();i++)proved.add(lanes[i%2].resolveVisibleLibraryItem(observations.get(i)));
         for(int i=0;i<8;i++)check(proved.get(i)!=null&&!proved.get(i).preserveOriginal,"each library album has its own complete native member audit");
         check(proved.get(8)!=null&&proved.get(8).preserveOriginal,"uploaded member still protects its whole album");
-        prefetch(lanes[0],observations,()->true);
+        if(dynamicMode==0)prefetch(lanes[0],observations,()->true);
+        else {
+            Field sharedField=ContentLanguageHostSource.class.getDeclaredField("shared");sharedField.setAccessible(true);
+            Object shared=sharedField.get(lanes[0]);Field lockField=shared.getClass().getDeclaredField("lock");lockField.setAccessible(true);
+            Object lock=lockField.get(shared);AtomicInteger snapshots=new AtomicInteger();
+            prefetchDynamic(lanes[0],()->{
+                check(!Thread.holdsLock(lock),"dynamic observations are read outside the shared source lock");
+                int read=snapshots.incrementAndGet();
+                if(dynamicMode==2&&read>1)return Collections.emptyList();
+                return read<=2?Collections.singletonList(observations.get(0)):observations;
+            },()->{
+                check(!Thread.holdsLock(lock),"dynamic caller guard is checked outside the shared source lock");return true;
+            });
+            if(dynamicMode==2){
+                check(snapshots.get()==2&&Server.requests==2,"withdrawn observations stop aggregation before source or target batch HTTP");return;
+            }
+            check(snapshots.get()>=3,"one-row initial dispatch admits later visible siblings within its single bounded window");
+        }
         check(Server.requests==4&&Server.typedRequests==0,"source-only library albums use two capabilities and two eight-ID batches across separate source lanes");
         for(int i=0;i<8;i++){
             Result result=lanes[i%2].fetch(proved.get(i),"zh-Hans",false);
@@ -130,8 +156,21 @@ public final class ContentLanguageVisibleLibraryBatchTests {
         check(Server.requests==4&&Server.typedRequests==0,"all album fetches reuse complete shared batch materials without singleton HTTP");
         prefetch(lanes[1],observations,()->true);check(Server.requests==4,"warm albums never wait for a fresh batch read");
     }
+    private static void dynamicSongs(boolean catalog)throws Exception {
+        ContentLanguageHostSource source=setup(!catalog);List<Item> rows=new ArrayList<>();
+        Item first=observed(1),third=observed(3);
+        rows.add(catalog?change(first,"catalog:songs:1001","1001",first.originalTitle,"Artist","Album"):source.resolveVisibleLibraryItem(first));
+        rows.add(catalog?observed(2):change(observed(2),"library:7002","","Edited title","Artist","Album"));
+        rows.add(catalog?change(third,"catalog:songs:1003","1003",third.originalTitle,"Artist","Album"):third);
+        responses("1001","1003");AtomicInteger snapshots=new AtomicInteger();
+        prefetchDynamic(source,()->snapshots.incrementAndGet()<=2?Collections.singletonList(rows.get(0)):rows,()->true);
+        check(snapshots.get()>=3&&Server.requests==4,"late visible songs join two exact batches after an initial one-item observation");
+        check(prepared(source,"1001")&&prepared(source,"1003")&&!prepared(source,"1002"),"late song candidates retain exact source and original-group guards");
+        if(catalog)check(NativeInventory.reads==0,"catalog aggregation never speculates a native inventory read for a late library candidate");
+    }
     public static void main(String[] args)throws Exception {
-        libraryAlbums();
+        libraryAlbums(0);libraryAlbums(1);libraryAlbums(2);
+        dynamicSongs(false);dynamicSongs(true);
         ContentLanguageHostSource source=setup(true);List<Item> rows=page();
         rows.set(0,source.resolveVisibleLibraryItem(rows.get(0)));int nativeBefore=NativeInventory.reads,memoBefore=memoSize(source);
         prefetch(source,rows,()->true);

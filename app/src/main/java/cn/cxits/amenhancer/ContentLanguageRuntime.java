@@ -143,7 +143,7 @@ final class ContentLanguageRuntime {
         }
         ContentLanguageTrace.event("CONTENT_VISIBLE_RETRY","stage","host_not_ready","resource",visibleResource(retry.task.item),
             "type",retry.task.item.resourceType,"attempt",Integer.toString(retry.attempt),
-            "duration_ms",Long.toString(retry.attempt<=ContentLanguageVisibleQueue.HOST_RETRY_LIMIT?ContentLanguageVisibleQueue.HOST_RETRY_MS:ContentLanguageVisibleQueue.RETRY_MS),
+            "duration_ms",Long.toString(ContentLanguageVisibleQueue.hostRetryDelay(retry.attempt)),
             "observed",Boolean.toString(retry.task.rendered),"visual_verified","false");
     }
     /** Caller holds readinessGate. No host reflection, disk or source read. */
@@ -335,16 +335,14 @@ final class ContentLanguageRuntime {
         }
     }
     private static void scheduleVisible(){
-        scheduleVisible(true);
-    }
-    private static void scheduleVisible(boolean coalesce){
         if(visibleQueue.size()==0)return;
         if(!visibleScheduled.compareAndSet(false,true))return;
-        // One bounded first-frame window lets the same page's getters form a
-        // batch. Already queued work continues immediately, without UI sleeps.
-        visibleCoordinator.schedule(()->{
+        // Queue one immediate dispatcher; the current queue and running lanes
+        // still form the batch snapshot. Proof publication keeps its separate
+        // bounded collection window, without delaying every newly visible row.
+        visibleCoordinator.execute(()->{
             visibleScheduled.set(false);dispatchVisible();
-        },coalesce?32:0,TimeUnit.MILLISECONDS);
+        });
     }
     private static void dispatchVisible(){
         visibleQueue.advance(policyEpoch);if(visibleQueue.size()==0)return;
@@ -360,6 +358,7 @@ final class ContentLanguageRuntime {
         }
     }
     private static List<ContentLanguageCache.Item> visibleBatch(VisibleWork work,ContentLanguageCache.Item verified){
+        if(!work.current()||visibleCached(verified,work.context))return Collections.emptyList();
         List<ContentLanguageCache.Item> candidates=new ArrayList<>();
         synchronized(visibleGate){
             for(VisibleLane lane:visibleLanes){
@@ -374,7 +373,8 @@ final class ContentLanguageRuntime {
         // while holding the scheduling gate used by the other visible lanes.
         for(ContentLanguageCache.Item candidate:candidates)
             if(batch.size()<ContentLanguageVisibleQueue.LIMIT&&verified.resourceType.equals(candidate.resourceType)&&!visibleCached(candidate,work.context))batch.add(candidate);
-        return Collections.unmodifiableList(batch);
+        return work.current()&&!visibleCached(verified,work.context)
+            ?Collections.unmodifiableList(batch):Collections.emptyList();
     }
     /** Each source is confined to one lane. Durable Store methods serialize
      * writes; a short Runtime monitor publishes each result as soon as it lands. */
@@ -438,7 +438,10 @@ final class ContentLanguageRuntime {
                 visibleState="CACHE_READY";retryable=false;return;
             }
             work.verifiedItem=item;
-            List<ContentLanguageCache.Item> batch=visibleBatch(work,item);
+            // The bounded proof collector may revisit current demand while its
+            // first window is open. Each call checks ownership and filters warm
+            // rows outside the source's shared lock.
+            java.util.function.Supplier<List<ContentLanguageCache.Item>> batch=()->visibleBatch(work,item);
             stageStarted=android.os.SystemClock.elapsedRealtime();
             ContentLanguageDisplayHooks.withOriginalValues(()->{
                 reader.prefetchVisibleObserved(batch,expectedLanguage,()->current.current(ticket)&&networkAllowed(visible));return null;
@@ -491,7 +494,7 @@ final class ContentLanguageRuntime {
             if(retryable&&!hostNotReady&&epoch==policyEpoch)try{if(!networkAllowed(false))synchronized(ContentLanguageRuntime.class){if(epoch==policyEpoch)visibleNetworkWaitEpoch=epoch;}}
             catch(RuntimeException unavailable){ContentLanguageTrace.failure("VISIBLE_NETWORK_STATE",unavailable);}
             synchronized(visibleGate){if(work.lane.running==work)work.lane.running=null;}
-            scheduleVisible(false);
+            scheduleVisible();
             if(!hostNotReady&&task.retired&&epoch==policyEpoch)refreshViews();
         }
     }
@@ -796,7 +799,7 @@ final class ContentLanguageRuntime {
         visibleCoordinator.execute(()->{
             synchronized(ContentLanguageRuntime.class){clearHostReadiness();}
             ContentLanguageRenderHooks.requestRefresh();
-            scheduleVisible(false);
+            scheduleVisible();
         });
     }
     /** Called synchronously at verified account-change boundaries, before any new display read. */
@@ -857,7 +860,7 @@ final class ContentLanguageRuntime {
             final long requested=maintenanceVersion.get();
             final long startedEpoch = policyEpoch;
             try { if(prepare()){
-                scheduleVisible(false);resumeVisibleAfterNetwork();resumeVisibleAfterBackoff(startedEpoch);resumeVisibleLyricsAfterNetwork();
+                scheduleVisible();resumeVisibleAfterNetwork();resumeVisibleAfterBackoff(startedEpoch);resumeVisibleLyricsAfterNetwork();
                 scheduleOptionalPreparation();
             } }
             catch (Exception failure) {
@@ -1641,7 +1644,7 @@ final class ContentLanguageRuntime {
                 try {
                 // Visible readers have independent, bounded source owners;
                 // the bulk worker never runs their network work inline.
-                if(current(running.ticket,expectedEpoch))scheduleVisible(false);
+                if(current(running.ticket,expectedEpoch))scheduleVisible();
                 boolean baselineUnverified = metadata.outcome == ContentLanguageCache.Outcome.BASELINE_UNVERIFIED;
                 ContentLanguageCache.Item lyricItem = metadata.outcome == ContentLanguageCache.Outcome.UNMATCHED
                     || metadata.outcome == ContentLanguageCache.Outcome.CUSTOM_PRESERVED
@@ -1660,7 +1663,7 @@ final class ContentLanguageRuntime {
                     ContentLanguageTrace.failure("AFTER_ITEM_LYRICS", failure, "job_ref", traceJobRef, "scope_revision", traceRevision,
                         "resource", ContentLanguageTrace.ref("resource", item == null ? null : item.resourceType + ":" + item.catalogId));
                     throw failure;
-                } finally { scheduleVisible(false); }
+                } finally { scheduleVisible(); }
             }
         };
     }

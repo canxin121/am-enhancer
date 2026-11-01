@@ -4,8 +4,15 @@ import java.util.*;
 final class ContentLanguageVisibleQueue {
     static final int LIMIT=32, RECENT_LIMIT=512;
     static final long RETRY_MS=30_000L, NEGATIVE_MS=600_000L;
-    static final long HOST_RETRY_MS=750L;
+    static final long HOST_RETRY_MS=100L, HOST_RETRY_MAX_MS=750L;
     static final int HOST_RETRY_LIMIT=8;
+    /** Early host startup gets a quick retry; repeated failures stay bounded.
+     * Real host-ready events can still release the exact current observations. */
+    static long hostRetryDelay(int attempt){
+        if(attempt<1)throw new IllegalArgumentException("Invalid readiness attempt");
+        return attempt>HOST_RETRY_LIMIT?RETRY_MS:
+            Math.min(HOST_RETRY_MAX_MS,HOST_RETRY_MS<<(attempt-1));
+    }
     enum Admission { ADDED, PROMOTED, REPLACED, COALESCED, BACKOFF, FULL, STALE }
     static final class Task {
         final long epoch,enqueuedAtMs,priority,representativeId; final String key; final ContentLanguageCache.Item item; final boolean rendered;
@@ -99,7 +106,7 @@ final class ContentLanguageVisibleQueue {
         Recent prior=recent.get(task.key);
         int attempt=prior!=null&&prior.readiness!=null&&prior.readiness.preparation==preparation
             ?Math.min(HOST_RETRY_LIMIT+1,prior.readiness.attempt+1):1;
-        Readiness value=new Readiness(task,now+(attempt<=HOST_RETRY_LIMIT?HOST_RETRY_MS:RETRY_MS),preparation,attempt);
+        Readiness value=new Readiness(task,now+hostRetryDelay(attempt),preparation,attempt);
         recent.put(task.key,new Recent(value.until,true,task.priority,value));trimRecent();return value;
     }
     /** A withdrawn task completes without adding an obsolete cooldown. */

@@ -105,9 +105,11 @@ public final class ContentLanguageVisibleQueueTests {
  static void hostReadiness(){
   ContentLanguageVisibleQueue q=new ContentLanguageVisibleQueue();ContentLanguageCache.Item card=item(801,"library:801","raw");
   q.offer(40,card,100,false);Task task=q.poll(40);long now=100;
+  long[] delays={100,200,400,750,750,750,750,750,30_000};
+  check(delays.length==HOST_RETRY_LIMIT+1,"readiness budget keeps exactly eight bounded startup retries");
   for(int attempt=1;attempt<=HOST_RETRY_LIMIT+1;attempt++){
-   Readiness retry=q.finishHostNotReady(task,now,7);long delay=attempt<=HOST_RETRY_LIMIT?HOST_RETRY_MS:RETRY_MS;
-   check(retry.attempt==attempt&&retry.until==now+delay,"same demand has exactly eight short host-readiness retries then ordinary thirty-second backoff");
+   Readiness retry=q.finishHostNotReady(task,now,7);long delay=delays[attempt-1];
+   check(retry.attempt==attempt&&retry.until==now+delay,"host startup retries quickly, doubles to its cap, then retains ordinary thirty-second backoff");
    check(q.offer(40,card,retry.until-1,true)==Admission.BACKOFF,"becoming rendered cannot bypass even the short readiness delay");
    check(!q.releaseReadiness(retry,retry.until-1),"not-ready completion cannot notify early");
    check(q.retryAfterNetwork(40)==0&&q.retryReady(40,retry.until)==0,"ordinary maintenance cannot clear readiness budget or accelerate its cadence");

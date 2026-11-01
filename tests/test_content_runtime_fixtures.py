@@ -243,6 +243,9 @@ final class ContentLanguageHostSource implements Source {
     static volatile java.util.function.Consumer<java.util.List<Item>> onObservedPrefetch;
     static volatile java.util.function.BooleanSupplier lastBatchGuard;
     static volatile Runnable onPrefetch;
+    void prefetchVisibleObserved(java.util.function.Supplier<java.util.List<Item>> items,String language,java.util.function.BooleanSupplier allowed){
+        if(allowed.getAsBoolean())prefetchVisibleObserved(items.get(),language,allowed);
+    }
     void prefetchVisibleObserved(java.util.List<Item> items,String language,java.util.function.BooleanSupplier allowed){
         observedBatchCalls.incrementAndGet();java.util.List<Item> copy=new java.util.ArrayList<>(items);lastObservedBatch=copy;
         java.util.function.Consumer<java.util.List<Item>> action;synchronized(ContentLanguageHostSource.class){action=onObservedPrefetch;onObservedPrefetch=null;}
