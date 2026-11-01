@@ -18,7 +18,8 @@ def frame(seq=1, session="1234567890abcdef", build=BUILD):
     return (f"session={session} build={build} commit={COMMIT} counters=process_total "
             f"snapshot_seq={seq} sample_start_ms=1000 sample_end_ms=1002 "
             "source_requests=4294967301 name_cache_hits=23 foreground_transport_peak=17 "
-            "foreground_transport_leases=4 foreground_transport_limit=32 visible_running=3 "
+            "foreground_transport_leases=4 foreground_transport_limit=32 shared_transport_leases=4 "
+            "shared_transport_peak=17 shared_transport_limit=32 visible_running=3 "
             "visible_lanes=16 visible_queued=7 visible_fetches=51 visible_activations=48 "
             "visible_failures=2 loaded_records=48 projection_hits=125 cache_bytes=8192 "
             "cache_quota=1048576 storage_available=true storage_warning=false runtime_error=false "
@@ -35,6 +36,7 @@ class PerformanceCaptureTests(unittest.TestCase):
         detail = CAPTURE.safe_detail(frame() + " title=PRIVATE_TITLE account=PRIVATE_ACCOUNT resource_id=12345 token=PRIVATE_TOKEN lyrics=PRIVATE_LYRICS", EVENT)
         self.assertEqual(frame(), detail)
         self.assertEqual("source_requests=redacted", CAPTURE.safe_detail("source_requests=9223372036854775808", EVENT))
+        self.assertEqual("shared_transport_peak=redacted", CAPTURE.safe_detail("shared_transport_peak=PRIVATE_VALUE", EVENT))
         self.assertEqual("storage_warning=redacted", CAPTURE.safe_detail("storage_warning=PRIVATE_PATH", EVENT))
 
     def test_logcat_overlap_preserves_process_build_and_sample_identity(self):

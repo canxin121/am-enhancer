@@ -737,7 +737,49 @@ public final class ContentLanguageVisibleReaderTests {
             check(Server.requests==requests&&NativeInventory.memberReads==members,"disk-only retry does not repeat names, association HTTP or current complete membership");
         }
     }
+    private static ContentLanguageHostSource.RepresentativeProof restoreOnly(ContentLanguageHostSource source,Item observed,java.util.function.BooleanSupplier allowed)throws Exception{
+        try{return (ContentLanguageHostSource.RepresentativeProof)invoke(source,"restoreVisibleCollectionRepresentative",
+            new Class<?>[]{Item.class,long.class,int.class,java.util.function.BooleanSupplier.class},observed,11L,1,allowed);}
+        catch(NoSuchMethodException previous){return null;}
+    }
+    private static void restoreBeforeOrdinaryInventory()throws Exception{
+        for(String boundary:new String[]{"same","not_ready","revision","row","preparation","cancel"}){
+            File root=Files.createTempDirectory("representative-first-"+boundary+"-").toFile(),disk=new File(root,"cache");
+            fresh(1,root);com.apple.android.music.model.AlbumCollectionItem row=representativeAlbum();
+            try(Store store=new Store(disk,64L*1024*1024)){
+                ContentLanguageHostSource source=archivedSource(root,store);
+                check(restoreOnly(source,represented(),()->true)==null&&NativeInventory.reads==0&&Server.requests==0,
+                    "restore-only archive miss does not start an ordinary full inventory or association lookup");
+                ContentLanguageHostSource maintenance=(ContentLanguageHostSource)invoke(source,"forkMaintenanceReader",new Class<?>[]{int.class},0);
+                prepareUnseen(maintenance,observedAlbum("library:500"));
+            }
+            ContentLanguageRuntime.generation++;ContentLanguageRuntime.preparation++;
+            try(Store store=new Store(disk,64L*1024*1024)){
+                ContentLanguageHostSource cold=archivedSource(root,store);int reads=NativeInventory.reads,members=NativeInventory.memberReads,requests=Server.requests;
+                NativeInventory.operations.clear();
+                if(boundary.equals("not_ready"))NativeInventory.ready=false;
+                if(boundary.equals("revision"))NativeInventory.cloud++;
+                if(boundary.equals("row"))row.artist="Changed native artist";
+                if(boundary.equals("preparation"))NativeInventory.onRead=()->ContentLanguageRuntime.preparation++;
+                if(boundary.equals("not_ready")||boundary.equals("preparation")||boundary.equals("cancel")){
+                    try{restoreOnly(cold,represented(),()->!boundary.equals("cancel"));throw new AssertionError("restore-only swallowed host readiness or revoked authority");}
+                    catch(ContentLanguageHostSource.HostNotReadyException expected){check(boundary.equals("not_ready"),"only not-ready propagates HostNotReady");}
+                    catch(CancellationException expected){check(!boundary.equals("not_ready"),"stale permission/preparation propagates cancellation");}
+                }else{
+                    ContentLanguageHostSource.RepresentativeProof proof=restoreOnly(cold,represented(),()->true);
+                    if(boundary.equals("same"))check(proof!=null&&proof.current()&&NativeInventory.reads==reads+2,
+                        "durable representative is available before calling any ordinary album verifier");
+                    else check(proof==null&&NativeInventory.reads==reads+(boundary.equals("revision")?1:2),
+                        "stale persisted evidence returns a bounded miss and leaves complete fallback to the caller");
+                }
+                check(Server.requests==requests&&NativeInventory.memberReads==members
+                        &&!NativeInventory.operations.contains("songs:0:"+PAGE_SIZE+":false")&&!NativeInventory.operations.contains("songs:0:"+PAGE_SIZE+":true"),
+                    "restore-only success, miss and failure never perform full seed, member audit or association HTTP");
+            }finally{NativeInventory.ready=true;NativeInventory.onRead=null;}
+        }
+    }
     public static void main(String[]args)throws Exception{
+        if(args.length>0&&args[0].equals("representative_first")){restoreBeforeOrdinaryInventory();System.out.println("representative restore before ordinary inventory: "+checks);return;}
         if(args.length>0&&args[0].equals("unseen_representative")){unseenRepresentativeCandidates();System.out.println("unseen native representative: "+checks);return;}
         if(args.length>0&&args[0].equals("persistent_source")){persistentSourceProofs();maintenanceCandidates();System.out.println("persistent native source: "+checks);return;}
         if(args.length>0&&args[0].equals("native_revision")){simultaneousNativeRevision();System.out.println("native revision scoped overlap: "+checks);return;}
@@ -746,7 +788,7 @@ public final class ContentLanguageVisibleReaderTests {
         factoryAndEvidence();revokedNativeOwner();cancelledNativeWait();parsedMemoAndOverlap();boundedMaterialOwners();stalledBackgroundRead();stalledBackgroundMaterials();
         cancelledFlightOwner();sameReaderMemoBoundaries();memoPublishRace();warmCancellationIsolation();representativeProofs();representativeRevocation();
         for(String boundary:new String[]{"same","language","policy","account","capability","preparation"})rawFlight(boundary);
-        simultaneousNativeRevision();sourceAssociationBatch();visibleFieldProgress();persistentSourceProofs();maintenanceCandidates();unseenRepresentativeCandidates();
+        simultaneousNativeRevision();sourceAssociationBatch();visibleFieldProgress();persistentSourceProofs();maintenanceCandidates();unseenRepresentativeCandidates();restoreBeforeOrdinaryInventory();
         System.out.println("Content visible reader lanes: "+checks+" production source assertions; synthetic I/O only; no device timing acceptance");
     }
 }

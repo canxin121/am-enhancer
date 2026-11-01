@@ -73,6 +73,9 @@ final class ContentLanguageFieldResolver {
         final String type,id;final boolean target;
         ReadNeed(String type,String id,boolean target){this.type=type;this.id=id;this.target=target;}
     }
+    /** Only the adapter's explicitly classified HTTP 404 may supply this
+     * terminal absence. Incomplete documents and transient failures cannot. */
+    static final class OfficialNotFound extends Exception {}
     /** Exactly the canonical reads the resolver can request; no new relationship or display authority. */
     static List<ReadNeed> relatedReads(Resource source,Resource target) {
         if(!source.type.equals(target.type)||!source.id.equals(target.id))throw new IllegalArgumentException("Owner identity changed");
@@ -123,6 +126,7 @@ final class ContentLanguageFieldResolver {
             try {out.artist=linkedName(source.artists,target.artists,"artists",source.artist,target.artist,related,current);
                 out.artistState=out.artist.equals(target.artist)?"PRESERVED_OFFICIAL_CREDIT":"LINKED_OFFICIAL_RESPONSE";}
             catch(Rejected unavailable){out.artistState=unavailable.reason;}
+            catch(OfficialNotFound unavailable){out.artistState="OFFICIAL_NOT_FOUND";}
             catch(Exception failure){failures.report("artist",failure);out.artistState="FAILED";out.retryable=true;}
             current.check();audit.field("artist",out.artistState,!out.artist.equals(target.artist));
         }
@@ -131,6 +135,7 @@ final class ContentLanguageFieldResolver {
             try {out.album=linkedName(source.albums,target.albums,"albums",source.album,target.album,related,current);
                 out.albumState=out.album.equals(target.album)?"PRESERVED_OFFICIAL_CREDIT":"LINKED_OFFICIAL_RESPONSE";}
             catch(Rejected unavailable){out.albumState=unavailable.reason;}
+            catch(OfficialNotFound unavailable){out.albumState="OFFICIAL_NOT_FOUND";}
             catch(Exception failure){failures.report("album",failure);out.albumState="FAILED";out.retryable=true;}
             current.check();audit.field("album",out.albumState,!out.album.equals(target.album));
         }

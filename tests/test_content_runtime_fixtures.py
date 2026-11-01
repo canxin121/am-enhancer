@@ -228,7 +228,8 @@ final class ContentLanguageHostSource implements Source {
         readinessChecks.incrementAndGet();if(remaining.getAndUpdate(n->Math.max(0,n-1))>0)throw new HostNotReadyException();
     }
     static final AtomicLong representativeGeneration=new AtomicLong();
-    static final AtomicInteger representativeReads=new AtomicInteger();
+    static final AtomicInteger representativeReads=new AtomicInteger(),representativeRestores=new AtomicInteger(),ordinaryRepresentativeChecks=new AtomicInteger();
+    static final Set<String> restorableRepresentativeSources=ConcurrentHashMap.newKeySet();
     static final Map<String,RepresentativeProof> representativeProofs=new ConcurrentHashMap<>();
     static final class RepresentativeProof {
         final Item observed,collection,song;final long representativeId;final int libraryCount;
@@ -238,8 +239,17 @@ final class ContentLanguageHostSource implements Source {
         boolean current(){return generation==representativeGeneration.get()&&policy==ContentLanguageRuntime.sourceGeneration()
             &&preparation==ContentLanguageRuntime.sourcePreparationGeneration()&&account.equals(currentNamespace());}
     }
+    RepresentativeProof restoreVisibleCollectionRepresentative(Item observed,long member,int count,java.util.function.BooleanSupplier allowed)throws Exception{
+        if(!allowed.getAsBoolean())throw new CancellationException();
+        if(!restorableRepresentativeSources.contains(observed.sourceId))return null;
+        representativeRestores.incrementAndGet();checkSourceReady(observed);
+        return representativeProof(observed,member,count);
+    }
     RepresentativeProof resolveVisibleCollectionRepresentative(Item observed,long member,int count,java.util.function.BooleanSupplier allowed){
         if(!allowed.getAsBoolean())throw new CancellationException();representativeReads.incrementAndGet();
+        return representativeProof(observed,member,count);
+    }
+    private RepresentativeProof representativeProof(Item observed,long member,int count){
         RepresentativeProof seed=representativeProofs.get(observed.sourceId);
         if(seed==null||member!=seed.representativeId||count!=seed.libraryCount)return null;
         if(!seed.observed.originalTitle.equals(observed.originalTitle)||!seed.observed.originalArtist.equals(observed.originalArtist)
@@ -264,6 +274,7 @@ final class ContentLanguageHostSource implements Source {
     Item verifiedVisibleItem(Item item){return item.sourceId.startsWith("catalog:") ? item : null;}
     Item verifiedVisibleItem(Item item,java.util.function.BooleanSupplier allowed)throws Exception{
         if(!allowed.getAsBoolean())throw new CancellationException();
+        if(restorableRepresentativeSources.contains(item.sourceId))ordinaryRepresentativeChecks.incrementAndGet();
         checkSourceReady(item);
         Item verified=verifiedVisibleItem(item);
         if(maintenanceLane>=0){Item proof=aliasProofs.get(item.resourceType+"\n"+item.sourceId);if(proof!=null&&proof.catalogId.equals(item.catalogId)&&proof.originalTitle.equals(item.originalTitle)&&proof.originalArtist.equals(item.originalArtist)&&proof.originalAlbum.equals(item.originalAlbum))verified=proof;}
@@ -295,6 +306,7 @@ final class ContentLanguageHostSource implements Source {
     }
     Item resolveVisibleLibraryItem(Item item,java.util.function.BooleanSupplier allowed)throws Exception{
         if(!allowed.getAsBoolean())throw new CancellationException();
+        if(restorableRepresentativeSources.contains(item.sourceId))ordinaryRepresentativeChecks.incrementAndGet();
         checkSourceReady(item);
         Item resolved=resolveVisibleLibraryItem(item);if(!allowed.getAsBoolean())throw new CancellationException();
         if(resolved!=null)completedAliasProofs.put(item.resourceType+"\n"+item.sourceId,resolved);
@@ -1087,8 +1099,14 @@ public final class ContentLanguageRuntimeFixtureTests {
         representativeSeed(songCatalog,"代表歌曲","歌曲嘉宾",incomplete);
         List<String> raw=Arrays.asList(observed.originalTitle,observed.originalArtist,observed.originalAlbum);
         int fetched=ContentLanguageHostSource.fetches.get(),batches=ContentLanguageHostSource.observedBatchCalls.get();
+        ContentLanguageHostSource.restorableRepresentativeSources.add(observed.sourceId);
+        int ordinary=ContentLanguageHostSource.ordinaryRepresentativeChecks.get(),restored=ContentLanguageHostSource.representativeRestores.get(),full=ContentLanguageHostSource.representativeReads.get();
         observeRepresentative(observed,proof.representativeId);
         until(()->"代表歌曲".equals(represented(observed,proof.representativeId)[0]),"exact native representative proof composes two already cached name groups");barrier();
+        equal(ordinary,ContentLanguageHostSource.ordinaryRepresentativeChecks.get(),"durable representative restore runs before ordinary source verification");
+        equal(restored+1,ContentLanguageHostSource.representativeRestores.get(),"current observed hint reaches the restore-only source entry point");
+        equal(full,ContentLanguageHostSource.representativeReads.get(),"successful restore does not enter full representative resolution");
+        ContentLanguageHostSource.restorableRepresentativeSources.remove(observed.sourceId);
         equal(Arrays.asList("代表歌曲","专辑艺人",""),Arrays.asList(represented(observed,proof.representativeId)),"representative card uses song title and album artist, leaving its absent album field unchanged");
         equal(fetched,ContentLanguageHostSource.fetches.get(),"valid names do not wait for old or retryable supplemental fields and require zero HTTP fetches");
         equal(batches,ContentLanguageHostSource.observedBatchCalls.get(),"warm representative publication does not launch a prefetch batch");

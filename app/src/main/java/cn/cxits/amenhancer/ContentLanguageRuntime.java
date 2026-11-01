@@ -892,6 +892,18 @@ final class ContentLanguageRuntime {
             long stageStarted=android.os.SystemClock.elapsedRealtime();
             if(!expectedAccount.equals(reader.accountNamespace())){visibleState="ACCOUNT_CHANGED";return;}
             visibleState="VERIFYING_SOURCE";
+            if("albums".equals(task.item.resourceType)&&task.representativeId!=0){
+                // A persisted count-one proof needs only current native revision
+                // and row checks; ordinary source verification may scan the library.
+                ContentLanguageHostSource.RepresentativeProof restored=ContentLanguageDisplayHooks.withOriginalValues(()->
+                    reader.restoreVisibleCollectionRepresentative(task.item,task.representativeId,1,()->current.current(ticket)&&networkAllowed(visible)));
+                if(!current.current(ticket))return;
+                if(validRepresentativeProof(work,restored)){
+                    ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","source_verify","resource",resource,
+                        "type","albums","duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-stageStarted));
+                    retryable=drainRepresentative(work,reader,visible,restored,start);return;
+                }
+            }
             ContentLanguageCache.Item item=ContentLanguageDisplayHooks.withOriginalValues(()->task.item.catalogId.isEmpty()
                 ?reader.resolveVisibleLibraryItem(task.item,()->current.current(ticket)&&networkAllowed(visible))
                 :reader.verifiedVisibleItem(task.item,()->current.current(ticket)&&networkAllowed(visible)));
@@ -1846,11 +1858,13 @@ final class ContentLanguageRuntime {
         }
         Bundle sourceMetrics = ContentLanguageHostSource.diagnostics();
         String[] from = {"requests", "nameResponseCacheHits", "foregroundTransportLeases", "foregroundTransportPeak", "foregroundTransportLimit",
+            "sharedTransportLeases", "sharedTransportPeak", "sharedTransportLimit",
             "visibleResourceLimit", "captures", "pages", "capabilityResponses", "inventoryValidationPages", "nativeInventoryValidations",
             "baselineProbes", "baselineIncomplete", "inventoryReclaimedDirectories",
             "sourceArchiveAssociationHits","sourceArchiveRepresentativeHits","sourceArchiveMisses","sourceArchiveRevisionRejects","sourceArchiveRowRejects",
             "sourceArchiveWrites","sourceArchiveReadFailures","sourceArchiveWriteFailures","nativeRevisionProbes"};
         String[] to = {"source_requests", "name_cache_hits", "foreground_transport_leases", "foreground_transport_peak", "foreground_transport_limit",
+            "shared_transport_leases", "shared_transport_peak", "shared_transport_limit",
             "visible_resource_limit", "source_captures", "source_pages", "capability_responses", "inventory_validation_pages", "native_inventory_validations",
             "baseline_probes", "baseline_incomplete", "inventory_reclaimed_directories",
             "source_archive_association_hits","source_archive_representative_hits","source_archive_misses","source_archive_revision_rejects","source_archive_row_rejects",

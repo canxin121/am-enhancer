@@ -231,9 +231,118 @@ public final class ContentLanguageMaterialConcurrencyTests {
         check(result.hasDisplay()&&result.artist.equals(ARTIST)&&result.album.equals(TARGET_ALBUM),"changed relationship identity preserves artist independently of album");
         check(artistReads.get()==0,"planner never requests an unrelated artist before resolver rejection");
     }
+    private static ThreadPoolExecutor maintenancePool()throws Exception {
+        Field field;
+        try{field=ContentLanguageHostSource.class.getDeclaredField("maintenanceMaterialIo");}
+        catch(NoSuchFieldException oldProduction){field=ContentLanguageHostSource.class.getDeclaredField("materialIo");}
+        field.setAccessible(true);return (ThreadPoolExecutor)field.get(null);
+    }
+    private static Semaphore sharedTransports()throws Exception {
+        Field field=ContentLanguageHostSource.class.getDeclaredField("visibleTransports");field.setAccessible(true);return (Semaphore)field.get(null);
+    }
+    private static boolean within(BooleanSupplier condition,long millis)throws Exception {
+        long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(millis);
+        while(!condition.getAsBoolean()&&System.nanoTime()<deadline)Thread.sleep(5);
+        return condition.getAsBoolean();
+    }
+    private static void release(Queue<Runnable> completions){Runnable completion;while((completion=completions.poll())!=null)completion.run();}
+    private static void maintenanceOwners(boolean cancel)throws Exception {
+        fresh();ThreadPoolExecutor pool=maintenancePool();long before=pool.getTaskCount();Semaphore transports=sharedTransports();
+        check(transports.availablePermits()==32,"previous physical shared requests have completed before maintenance starts");
+        ContentLanguageHostSource[] readers=new ContentLanguageHostSource[8];Thread[] owners=new Thread[8];
+        Result[] results=new Result[8];Throwable[] failures=new Throwable[8];AtomicBoolean allowed=new AtomicBoolean(true);
+        Queue<Runnable> background=new ConcurrentLinkedQueue<>(),foreground=new ConcurrentLinkedQueue<>();
+        AtomicInteger backgroundReads=new AtomicInteger(),foregroundReads=new AtomicInteger(),documents=new AtomicInteger();
+        AtomicBoolean budgeted=new AtomicBoolean(true);CountDownLatch start=new CountDownLatch(1);
+        Server.onTyped=key->{
+            if(transports.availablePermits()==32)budgeted.set(false);
+            if(Thread.currentThread().getName().equals("AMEnhancer-content-maintenance-document"))documents.incrementAndGet();
+        };
+        Server.onRawInvoke=(url,callback,response)->{
+            if(!related(url))return response;
+            ContentLanguageRequestHooks.Scope scope=ContentLanguageRequestHooks.activeMaterialScope.get();
+            if(scope==null||scope.closed||scope.owner!=Thread.currentThread()||!scope.p.equals(url))throw new AssertionError("maintenance request lost its exact scope");
+            boolean visible=Thread.currentThread().getName().equals("AMEnhancer-content-visible-read");
+            (visible?foregroundReads:backgroundReads).incrementAndGet();
+            (visible?foreground:background).add(()->((kotlin.coroutines.Continuation)callback).resumeWith(response));
+            return zg.a.COROUTINE_SUSPENDED;
+        };
+        for(int n=0;n<8;n++){
+            // Independent material sets exercise the maximum four documents per
+            // owner; successful request deduplication can only reduce this load.
+            readers[n]=new ContentLanguageHostSource(ContentLanguageMaterialConcurrencyTests.class.getClassLoader(),"synthetic-maintenance-"+n,null).forkMaintenanceReader(n);
+            final int index=n;owners[n]=new Thread(()->{try{start.await();results[index]=guardedFetch(readers[index],allowed::get);}
+                catch(Throwable failure){failures[index]=failure;}},"synthetic-maintenance-owner-"+n);
+            owners[n].setDaemon(true);owners[n].start();
+        }
+        Thread visibleOwner=null;
+        try{
+            start.countDown();
+            boolean admitted=within(()->pool.getTaskCount()-before==32,3000);
+            check(admitted,"eight maintenance owners admit all 32 related tasks; accepted="+(pool.getTaskCount()-before)+" instead of local capacity field failures");
+            check(within(()->backgroundReads.get()==16,3000),"maintenance makes sixteen actual related requests before any held response completes");
+            check(pool.getQueue().size()==16,"the other sixteen frozen materials remain in the bounded maintenance queue");
+            check(documents.get()==8&&budgeted.get(),"maintenance target documents and owner calls share the same physical 32 permits");
+            if(cancel){
+                allowed.set(false);for(Thread owner:owners)owner.join(3000);
+                for(int n=0;n<8;n++)check(!owners[n].isAlive()&&results[n]==null&&failures[n] instanceof CancellationException,
+                    "scope withdrawal cancels each waiting maintenance owner without a partial display result");
+                check(within(()->pool.getQueue().isEmpty(),3000),"withdrawal purges every not-started maintenance material");
+                check(backgroundReads.get()==16&&transports.availablePermits()==16,"cancelled waits retain physical leases until all sixteen real responses arrive");
+                for(ContentLanguageHostSource reader:readers)noLateFields(reader);
+            }else{
+                ContentLanguageHostSource visible=new ContentLanguageHostSource(ContentLanguageMaterialConcurrencyTests.class.getClassLoader(),"synthetic-priority",null).forkVisibleReader(0);
+                AtomicReference<Result> visibleResult=new AtomicReference<>();AtomicReference<Throwable> visibleFailure=new AtomicReference<>();
+                visibleOwner=new Thread(()->{try{visibleResult.set(visible.fetch(ITEM,"zh-Hans",false));}catch(Throwable failure){visibleFailure.set(failure);}},"synthetic-foreground-owner");
+                visibleOwner.setDaemon(true);visibleOwner.start();
+                check(within(()->foregroundReads.get()==4,3000),"independent foreground workers start while all maintenance materials remain held");
+                check(transports.availablePermits()==12,"foreground and maintenance account for their twenty actual requests in one shared budget");
+                release(foreground);visibleOwner.join(3000);
+                check(!visibleOwner.isAlive()&&visibleFailure.get()==null,"foreground completion does not wait for the maintenance queue");correct(visibleResult.get());
+                long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+                while(Arrays.stream(owners).anyMatch(Thread::isAlive)&&System.nanoTime()<end){release(background);Thread.sleep(5);}
+                for(int n=0;n<8;n++){check(!owners[n].isAlive()&&failures[n]==null,"every accepted maintenance batch completes without local rejection");correct(results[n]);}
+                check(backgroundReads.get()==32,"all four related documents for all eight owners complete exactly once");
+            }
+        }finally{
+            allowed.set(false);start.countDown();
+            for(Thread owner:owners)if(owner.isAlive())owner.interrupt();
+            if(visibleOwner!=null&&visibleOwner.isAlive())visibleOwner.interrupt();
+            release(background);release(foreground);for(Thread owner:owners)owner.join(3000);
+            if(visibleOwner!=null)visibleOwner.join(3000);
+            release(background);release(foreground);Server.onRawInvoke=null;Server.onTyped=null;
+            check(within(()->transports.availablePermits()==32,3000),"only actual host completion returns every shared transport permit");
+        }
+        if(cancel)for(ContentLanguageHostSource reader:readers)noLateFields(reader);
+    }
+    private static void maintenanceAdmissionCancellation()throws Exception {
+        ContentLanguageHostSource reader=fresh().forkMaintenanceReader(0);ThreadPoolExecutor pool=maintenancePool();
+        CountDownLatch occupied=new CountDownLatch(pool.getCorePoolSize()),release=new CountDownLatch(1);
+        List<Future<?>> blockers=new ArrayList<>();Runnable block=()->{occupied.countDown();try{release.await(8,TimeUnit.SECONDS);}catch(InterruptedException ignored){Thread.currentThread().interrupt();}};
+        for(int n=0;n<pool.getCorePoolSize();n++)blockers.add(pool.submit(block));
+        check(occupied.await(3,TimeUnit.SECONDS),"hold maintenance workers at the owner handover boundary");
+        int capacity=pool.getQueue().remainingCapacity();for(int n=0;n<capacity;n++)blockers.add(pool.submit(block));
+        AtomicBoolean allowed=new AtomicBoolean(true);AtomicReference<Throwable> failure=new AtomicReference<>();AtomicReference<Result> result=new AtomicReference<>();
+        Thread owner=new Thread(()->{try{result.set(guardedFetch(reader,allowed::get));}catch(Throwable problem){failure.set(problem);}},"synthetic-admission-owner");owner.setDaemon(true);
+        try{
+            owner.start();
+            check(within(()->Arrays.stream(owner.getStackTrace()).anyMatch(frame->frame.getMethodName().equals("executeRead")),3000),"full bounded maintenance queue waits on the owner instead of failing an official field");
+            allowed.set(false);owner.join(3000);
+            check(!owner.isAlive()&&result.get()==null&&failure.get() instanceof CancellationException,"scope withdrawal cancels capacity admission before dispatch");
+            check(pool.getQueue().size()==capacity,"cancelled admission leaves no queued task behind");noLateFields(reader);
+        }finally{
+            allowed.set(false);release.countDown();if(owner.isAlive())owner.interrupt();owner.join(3000);
+            for(Future<?> blocker:blockers)blocker.get(3,TimeUnit.SECONDS);
+        }
+    }
     public static void main(String[]args)throws Exception {
+        if(args.length!=0&&args[0].equals("maintenance")){
+            maintenanceOwners(false);maintenanceOwners(true);maintenanceAdmissionCancellation();
+            System.out.println("Content maintenance capacity: "+checks+" production assertions; eight owners, actual scoped continuations, no device acceptance");return;
+        }
         networkBeforeRelated();warmExecutorBatch();parallelAndMemo();cachedMaterialSurvivesSiblingWait();isolatedFailure();relationRejection();
         for(String boundary:new String[]{"policy","account","capability","network","interrupt"})lateBoundary(boundary);
+        maintenanceOwners(false);maintenanceOwners(true);maintenanceAdmissionCancellation();
         System.out.println("Content material concurrency: "+checks+" production assertions; synthetic scoped HTTP; no latency or device acceptance");
     }
 }

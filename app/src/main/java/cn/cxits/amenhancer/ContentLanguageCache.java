@@ -183,16 +183,18 @@ final class ContentLanguageCache {
         }
         boolean hasDisplay() { return outcome == Outcome.VERIFIED || outcome == Outcome.SUPPORTED_RESPONSE; }
         Result retainFailedFields(Entry previous){
-            if(previous==null||extra.version==0||!extra.retryable)return this;
-            boolean artistFailed=extra.artistState.equals("FAILED"),albumFailed=extra.albumState.equals("FAILED"),bioFailed=extra.biographyState.equals("FAILED"),editorialFailed=extra.editorialState.equals("FAILED");
-            Extra retained=new Extra(extra.version,true,bioFailed?previous.extra.biography:extra.biography,
+            if(previous==null||extra.version==0)return this;
+            boolean artistFailed=retainUnavailable(extra.artistState),albumFailed=retainUnavailable(extra.albumState),bioFailed=retainUnavailable(extra.biographyState),editorialFailed=retainUnavailable(extra.editorialState);
+            if(!artistFailed&&!albumFailed&&!bioFailed&&!editorialFailed)return this;
+            Extra retained=new Extra(extra.version,extra.retryable,bioFailed?previous.extra.biography:extra.biography,
                 bioFailed?previous.extra.biographyBaselines:extra.biographyBaselines,
-                artistFailed?"FAILED_RETAINED":extra.artistState,albumFailed?"FAILED_RETAINED":extra.albumState,bioFailed?"FAILED_RETAINED":extra.biographyState,
+                artistFailed?extra.artistState+"_RETAINED":extra.artistState,albumFailed?extra.albumState+"_RETAINED":extra.albumState,bioFailed?extra.biographyState+"_RETAINED":extra.biographyState,
                 editorialFailed?previous.extra.editorial:extra.editorial,editorialFailed?previous.extra.editorialBaselines:extra.editorialBaselines,
-                editorialFailed?"FAILED_RETAINED":extra.editorialState);
+                editorialFailed?extra.editorialState+"_RETAINED":extra.editorialState);
             return new Result(outcome,catalogId,storefront,requestedLanguage,actualLanguage,title,
                 artistFailed?previous.artist:artist,albumFailed?previous.album:album,provenance,resourceType,displayStorefront,retained);
         }
+        private static boolean retainUnavailable(String state){return state.equals("FAILED")||state.equals("OFFICIAL_NOT_FOUND");}
     }
     static final class Ticket {
         final String account, language, jobId;

@@ -65,14 +65,16 @@ BUILD_FIELDS = {"installed", "build", "commit"}
 CLASSES = {"cause_class", "root_cause_class"}
 STOREFRONTS = {"source_storefront", "display_storefront", "actual_storefront"}
 # Exact cumulative host observations. source_requests is the existing legacy
-# source counter; foreground_transport_peak counts retained host continuations,
-# not HTTP sockets. A process/build change starts a different measurement.
+# source counter; shared_transport_peak counts retained host continuations shared
+# by visible and automatic maintenance reads, not HTTP sockets. Historical
+# foreground_transport_* fields remain aliases. A process/build change starts a
+# different measurement.
 PERFORMANCE_NUMBERS = set("""snapshot_seq sample_start_ms sample_end_ms
 revision_end policy_epoch_end display_epoch_end projection_hits loaded_records
 visible_running visible_lanes visible_queued visible_fetches visible_activations
 visible_failures visible_host_waits auto_library_active auto_library_scanned auto_library_pages auto_library_fetches auto_library_cache_hits auto_library_aliases auto_library_activations auto_library_failures auto_library_host_waits source_archive_association_hits source_archive_representative_hits source_archive_misses source_archive_revision_rejects source_archive_row_rejects source_archive_writes source_archive_read_failures source_archive_write_failures native_revision_probes visible_lyrics_queued visible_lyrics_fetches visible_lyrics_failures
 cache_bytes cache_quota cache_snapshot_hits cache_snapshot_fallbacks cache_snapshot_builds cache_restore_ms source_requests name_cache_hits foreground_transport_leases
-foreground_transport_peak foreground_transport_limit visible_resource_limit
+foreground_transport_peak foreground_transport_limit shared_transport_leases shared_transport_peak shared_transport_limit visible_resource_limit
 source_captures source_pages capability_responses inventory_validation_pages
 native_inventory_validations baseline_probes baseline_incomplete inventory_reclaimed_directories
 http_created http_enqueued http_queued http_created_pending http_started http_completed http_active http_peak http_async_started http_sync_started

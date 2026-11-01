@@ -21,7 +21,90 @@ public final class ContentLanguageFieldIntegrationTests {
         ContentLanguageInventoryFixtureTests.raw("/v1/catalog/us/"+type+"/"+id+"?l="+language+(biography?"&extend=artistBio":""),new JSONObject().put("data",new JSONArray().put(entity)));
     }
     static ContentLanguageHostSource source(){return new ContentLanguageHostSource(ContentLanguageFieldIntegrationTests.class.getClassLoader(),"synthetic-field-salt");}
+    static Result withExtra(Result value,Extra extra){return new Result(value.outcome,value.catalogId,value.storefront,value.requestedLanguage,value.actualLanguage,
+        value.title,value.artist,value.album,value.provenance,value.resourceType,value.displayStorefront,extra);}
+    static void definitiveMissing()throws Exception{
+        Class<?> owner=ContentLanguageHostSource.class;Field profiles=owner.getDeclaredField("PROFILES");profiles.setAccessible(true);
+        set(owner,"profile",((Object[])profiles.get(null))[0]);set(owner,"api",new s8.F());set(owner,"accountHooksReady",true);
+        ContentLanguageInventoryFixtureTests.capability("us","en-US","en-US","zh-Hans");
+        for(String language:new String[]{"en-US","zh-Hans"}){
+            Server.typed.put("songs/100:"+language,new Response(new Response.Entity("songs","100","Only English Title","Li Ronghao","English Album")));
+            raw("songs","100",language,song("1"));
+            raw("artists","1",language,entity("artists","1",language.equals("en-US")?"Li Ronghao":"中文艺人","",""));
+            raw("albums","2",language,entity("albums","2",language.equals("en-US")?"English Album":"中文专辑","Li Ronghao",""));
+        }
+        Item item=new Item("catalog:songs:100","100","us",false,false,"Only English Title","Li Ronghao","English Album");
+        Result complete=source().fetch(item,"zh-Hans",false);
+        check(complete.artist.equals("中文艺人")&&complete.album.equals("中文专辑")&&!complete.extra.retryable,"initial complete related names are independently reliable");
+        String noData=ContentLanguageInventoryFixtureTests.document(new JSONObject().put("data",new JSONArray()));
+        String noName=ContentLanguageInventoryFixtureTests.document(new JSONObject().put("data",new JSONArray().put(new JSONObject().put("type","artists").put("id","1").put("attributes",new JSONObject()))));
+        for(String mode:new String[]{"artist404","album404","artist404_album500","album404_artist500","owner404","missing_data","missing_name"}){
+            Server.onRawInvoke=(url,callback,response)->{
+                if(!url.contains("l=zh-Hans"))return response;
+                if(url.contains("/songs/100?")&&mode.equals("owner404"))return new A8.b(404,"PRIVATE_BODY_NOT_LOGGED");
+                if(url.contains("/artists/1?")){
+                    if(mode.startsWith("artist404"))return new A8.b(404,"PRIVATE_BODY_NOT_LOGGED");
+                    if(mode.equals("album404_artist500"))return new A8.b(500,"PRIVATE_BODY_NOT_LOGGED");
+                    if(mode.equals("missing_data"))return noData;if(mode.equals("missing_name"))return noName;
+                }
+                if(url.contains("/albums/2?")){
+                    if(mode.startsWith("album404"))return new A8.b(404,"PRIVATE_BODY_NOT_LOGGED");
+                    if(mode.equals("artist404_album500"))return new A8.b(500,"PRIVATE_BODY_NOT_LOGGED");
+                }
+                return response;
+            };
+            Result missing;try{missing=source().fetch(item,"zh-Hans",false);}finally{Server.onRawInvoke=null;}
+            boolean retry=mode.contains("500")||mode.startsWith("missing_");
+            boolean artistAbsent=mode.startsWith("artist404")||mode.equals("owner404"),albumAbsent=mode.startsWith("album404")||mode.equals("owner404");
+            check(missing.hasDisplay()&&missing.extra.retryable==retry,"only classified 404 ends optional retries; other failures remain retryable: "+mode);
+            if(artistAbsent)check(missing.extra.artistState.equals("OFFICIAL_NOT_FOUND"),"explicit related/owner artist absence has a distinct terminal state");
+            if(albumAbsent)check(missing.extra.albumState.equals("OFFICIAL_NOT_FOUND"),"explicit related/owner album absence has a distinct terminal state");
+            java.io.File directory=java.nio.file.Files.createTempDirectory("terminal-fields-"+mode+"-").toFile();String account=ContentLanguageCache.digest("terminal-fields-"+mode);
+            try(Store store=new Store(directory,ContentLanguageCache.DEFAULT_LIMIT)){
+                Job job=store.begin(account,"zh-Hans",1,"selected:songs:100",false);store.activate(job,item,complete,t->true);
+                // Previously reliable values may live in an overall partial
+                // entry; this exercises the actual Store retention boundary.
+                Extra partial=new Extra(Extra.VERSION,true,"",java.util.Collections.emptySet(),"LINKED_OFFICIAL_RESPONSE","FAILED","NOT_APPLICABLE");
+                store.activate(job,item,withExtra(complete,partial),t->true);store.activate(job,item,missing,t->true);
+            }
+            try(Store store=new Store(directory,ContentLanguageCache.DEFAULT_LIMIT)){
+                Entry cold=store.load(account,"zh-Hans").get(item.identityKey());
+                check(cold!=null&&cold.acceptsItem(item)&&cold.allowsSource(item.sourceId)&&cold.field("artist",item.originalArtist).equals("中文艺人")&&cold.field("album",item.originalAlbum).equals("中文专辑"),
+                    "cold guarded field projection retains both reliable Chinese values across mixed failures: "+mode);
+                check(cold.extra.retryable==retry&&source().needsRefresh(cold)==retry,"terminal retention does not restart retries, while the independent transient field still does: "+mode);
+                if(artistAbsent)check(cold.extra.artistState.equals("OFFICIAL_NOT_FOUND_RETAINED"),"retained artist preserves explicit absence rather than transient failure");
+                if(albumAbsent)check(cold.extra.albumState.equals("OFFICIAL_NOT_FOUND_RETAINED"),"retained album preserves explicit absence rather than transient failure");
+            }
+        }
+        for(String type:new String[]{"artists","albums"}){
+            String id=type.equals("artists")?"9":"8",original="Original "+type,target="中文"+type,oldText="<p>Original text</p>",translated="<p>官方中文介绍</p>";
+            for(String language:new String[]{"en-US","zh-Hans"}){
+                String title=language.equals("en-US")?original:target,text=language.equals("en-US")?oldText:translated;
+                Server.typed.put(type+"/"+id+":"+language,new Response(new Response.Entity(type,id,title,"","")));
+                JSONObject doc=entity(type,id,title,"","");
+                if(type.equals("artists"))doc.getJSONObject("attributes").put("artistBio",text);
+                else doc.getJSONObject("attributes").put("editorialNotes",new JSONObject().put("standard",text));
+                raw(type,id,language,doc,type.equals("artists"));
+            }
+            Item ownerItem=new Item("catalog:"+type+":"+id,id,"us",false,false,original,"","",type);Result prior=source().fetch(ownerItem,"zh-Hans",false);
+            Server.onRawInvoke=(url,callback,response)->url.contains("/"+type+"/"+id+"?")&&url.contains("l=zh-Hans")?new A8.b(404,"PRIVATE_BODY_NOT_LOGGED"):response;
+            Result missing;try{missing=source().fetch(ownerItem,"zh-Hans",false);}finally{Server.onRawInvoke=null;}
+            check(missing.hasDisplay()&&!missing.extra.retryable,"an explicitly missing optional owner document retains its independently verified primary name");
+            java.io.File directory=java.nio.file.Files.createTempDirectory("terminal-text-").toFile();String account=ContentLanguageCache.digest("terminal-text-"+type);
+            try(Store store=new Store(directory,ContentLanguageCache.DEFAULT_LIMIT)){
+                Job job=store.begin(account,"zh-Hans",1,"selected:"+type+":"+id,false);store.activate(job,ownerItem,prior,t->true);store.activate(job,ownerItem,missing,t->true);
+            }
+            try(Store store=new Store(directory,ContentLanguageCache.DEFAULT_LIMIT)){
+                Entry cold=store.load(account,"zh-Hans").get(ownerItem.identityKey());
+                String actual=type.equals("artists")?cold.extra.projectBiography(oldText):cold.extra.projectEditorial(oldText);
+                String unrelated=type.equals("artists")?cold.extra.projectBiography("Other text"):cold.extra.projectEditorial("Other text");
+                check(actual.equals(translated)&&unrelated.equals("Other text")&&!cold.extra.retryable,
+                    "cold optional text projection retains both the verified text and its exact baseline hashes without broadening authority");
+            }
+        }
+    }
     public static void main(String[] args)throws Exception {
+        if(args.length>0&&args[0].equals("definitive_missing")){definitiveMissing();System.out.println("Explicit HTTP 404 optional fields: "+checks+" source/store/projection assertions");return;}
         Class<?> owner=ContentLanguageHostSource.class;Field profiles=owner.getDeclaredField("PROFILES");profiles.setAccessible(true);
         set(owner,"profile",((Object[])profiles.get(null))[0]);set(owner,"api",new s8.F());set(owner,"accountHooksReady",true);
         ContentLanguageInventoryFixtureTests.capability("us","en-US","en-US","zh-Hans");
@@ -104,6 +187,7 @@ public final class ContentLanguageFieldIntegrationTests {
             "playlist fetch cannot silently erase a nonempty observed artist to pass original-group checks");
         Server.typed.put("playlists/pl.field:zh-Hans",new Response(new Response.Entity("playlists","pl.other","Wrong Playlist","Curator","")));
         check(source().fetch(playlist,"zh-Hans",false).outcome==Outcome.UNMATCHED,"playlist response must still have the exact requested resource identity");
+        definitiveMissing();
         System.out.println("Content field production integration: "+checks+" assertions; synthetic responses only; no device acceptance");
     }
 }

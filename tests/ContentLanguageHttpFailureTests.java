@@ -58,7 +58,9 @@ public final class ContentLanguageHttpFailureTests {
     public static void main(String[] args) throws Exception {
         classification(401, ContentLanguageHostSource.AuthorizationRequiredException.class);
         classification(403, ContentLanguageHostSource.AuthorizationRequiredException.class);
-        classification(404, ContentLanguageHostSource.ContentMissingException.class);
+        classification(404, ContentLanguageHostSource.HttpNotFoundException.class);
+        check(!(new ContentLanguageHostSource.ContentMissingException() instanceof ContentLanguageHostSource.HttpNotFoundException),
+            "incomplete documents cannot acquire the explicit HTTP 404 marker");
         for (int status : new int[]{400, 408, 410, 429, 500, 503, 599}) classification(status, IOException.class);
         for (int status : new int[]{-1, 0, 200, 399, 600, 999}) {
             A8.b unknown = new A8.b(status, PRIVATE_BODY);

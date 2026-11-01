@@ -56,13 +56,18 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static final Semaphore materialTransports=new Semaphore(2,true);
     private static final Semaphore visibleTransports=new Semaphore(ContentLanguageConcurrency.VISIBLE_TRANSPORTS,true);
     private static final AtomicInteger foregroundLeasePeak=new AtomicInteger();
-    // One real foreground budget, not a multiplicative per-resource limit.
+    // Visible and automatic maintenance work share one real transport budget.
+    // Their worker pools remain independent; no per-resource multiplier.
     private static final Semaphore visibleMaterialTransports=visibleTransports;
     private static final Semaphore backgroundDocumentTransports=new Semaphore(ContentLanguageConcurrency.BACKGROUND_DOCUMENT_THREADS,true);
     private static final ThreadPoolExecutor materialIo=newReadExecutor(2,MATERIAL_BATCH_LIMIT,"AMEnhancer-content-read");
     private static final ThreadPoolExecutor visibleMaterialIo=newReadExecutor(ContentLanguageConcurrency.RELATED_THREADS,ContentLanguageConcurrency.RELATED_QUEUE,"AMEnhancer-content-visible-read");
     private static final ThreadPoolExecutor documentIo=newReadExecutor(ContentLanguageConcurrency.BACKGROUND_DOCUMENT_THREADS,16,"AMEnhancer-content-document");
     private static final ThreadPoolExecutor visibleDocumentIo=newReadExecutor(ContentLanguageConcurrency.DOCUMENT_THREADS,ContentLanguageConcurrency.DOCUMENT_QUEUE,"AMEnhancer-content-visible-document");
+    // Eight maintenance owners may each freeze four related reads. The queue
+    // also admits that full batch while completed workers are still returning.
+    private static final ThreadPoolExecutor maintenanceMaterialIo=newReadExecutor(ContentLanguageConcurrency.MAINTENANCE_RELATED_THREADS,ContentLanguageConcurrency.MAINTENANCE_RELATED_QUEUE,"AMEnhancer-content-maintenance-read");
+    private static final ThreadPoolExecutor maintenanceDocumentIo=newReadExecutor(ContentLanguageConcurrency.MAINTENANCE_DOCUMENT_THREADS,ContentLanguageConcurrency.MAINTENANCE_DOCUMENT_QUEUE,"AMEnhancer-content-maintenance-document");
     private final ThreadLocal<MaterialRead> materialRead=new ThreadLocal<>();
     private final ThreadLocal<java.util.function.BooleanSupplier> materialAllowed=new ThreadLocal<>();
     private final ThreadLocal<Long> materialPreparation=new ThreadLocal<>();
@@ -75,6 +80,30 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             Thread thread=new Thread(r,name);thread.setDaemon(true);return thread;
         },new ThreadPoolExecutor.AbortPolicy());
         executor.allowCoreThreadTimeOut(true);return executor;
+    }
+    private static final class ReadAdmissionException extends IOException {
+        ReadAdmissionException(String message){super(message);}
+    }
+    /** Only a maintenance owner waits here. No source map, Store or UI lock is
+     * held, and expiry/withdrawal is checked while the bounded queue is full. */
+    private void executeRead(ThreadPoolExecutor executor,FutureTask<?> task,MaterialPermit permit,long deadline)throws Exception {
+        permit.check();
+        try{executor.execute(task);return;}
+        catch(RejectedExecutionException full){if(!maintenanceReader)throw full;}
+        // A rejected live pool already has all workers running. offer wakes as
+        // soon as one queue slot opens; the 100 ms bound is only a guard check.
+        while(true){
+            permit.check();
+            if(executor.isShutdown())throw new ReadAdmissionException("Maintenance reader unavailable");
+            long remaining=deadline-System.nanoTime();
+            if(remaining<=0)throw new ReadAdmissionException("Maintenance read admission timed out");
+            if(!executor.getQueue().offer(task,Math.min(remaining,TimeUnit.MILLISECONDS.toNanos(100)),TimeUnit.NANOSECONDS))continue;
+            try{
+                permit.check();
+                if(executor.isShutdown()&&executor.remove(task))throw new ReadAdmissionException("Maintenance reader unavailable");
+                return;
+            }catch(Exception failure){task.cancel(false);executor.remove(task);throw failure;}
+        }
     }
     /** Frozen read authority. Mutable source/cache/native state stays on the caller's owner worker. */
     private final class MaterialPermit {
@@ -101,7 +130,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private final class MaterialRead {
         final MaterialPermit permit;final Semaphore transports;final boolean countRequest;
         final AtomicBoolean leased=new AtomicBoolean();int reads;
-        MaterialRead(MaterialPermit permit){this(permit,visibleReader?visibleMaterialTransports:materialTransports,true);}
+        MaterialRead(MaterialPermit permit){this(permit,visibleReader||maintenanceReader?visibleMaterialTransports:materialTransports,true);}
         MaterialRead(MaterialPermit permit,Semaphore transports,boolean countRequest){this.permit=permit;this.transports=transports;this.countRequest=countRequest;}
         void start()throws Exception {
             permit.check();long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
@@ -114,7 +143,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 do{previous=foregroundLeasePeak.get();if(active<=previous)break;}
                 while(!foregroundLeasePeak.compareAndSet(previous,active));
                 if(active>previous)ContentLanguageTrace.event("CONTENT_NETWORK_CONCURRENCY","stage","peak",
-                    "source","foreground_transport","count",Integer.toString(active),
+                    "source","shared_transport","count",Integer.toString(active),
                     "limit",Integer.toString(ContentLanguageConcurrency.VISIBLE_TRANSPORTS),"visual_verified","false");
             }
             try{permit.check();}catch(Exception failure){completed();throw failure;}
@@ -141,7 +170,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         final MaterialPermit permit;final Future<DocumentReply<T>> future;final ThreadPoolExecutor executor;
         final long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
         DocumentTask(String account,long generation,long policy,DocumentRead<T> read)throws Exception {
-            permit=new MaterialPermit(account,generation,policy);executor=visibleReader?visibleDocumentIo:documentIo;
+            permit=new MaterialPermit(account,generation,policy);executor=visibleReader?visibleDocumentIo:maintenanceReader?maintenanceDocumentIo:documentIo;
             MemoScope scope=new MemoScope(permit.client,permit.profile,permit.generation,permit.policy,permit.capability,permit.preparation);
             RawReadReuse parent=rawReadReuse.get();Map<String,String> seed=parent==null?Collections.emptyMap():new LinkedHashMap<>(parent.responses);
             // The owner may retain valid capabilities across an inventory-only
@@ -153,16 +182,19 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             // document at the strict result-merge check below.
             for(Map.Entry<String,Capability> entry:capabilities.entrySet())
                 if(entry.getValue().scope.current())capabilitySeed.put(entry.getKey(),entry.getValue());
-            try {future=executor.submit(()->{
-                ContentLanguageHostSource isolated=new ContentLanguageHostSource(loader,salt,null,monotonicNanos,shared,visibleReader);
+            FutureTask<DocumentReply<T>> task=new FutureTask<>(()->{
+                ContentLanguageHostSource isolated=new ContentLanguageHostSource(loader,salt,null,monotonicNanos,shared,visibleReader,maintenanceReader);
                 isolated.capabilities.putAll(capabilitySeed);
                 RawReadReuse reuse=new RawReadReuse(permit.force);for(Map.Entry<String,String> entry:seed.entrySet())reuse.put(entry.getKey(),entry.getValue());
                 isolated.rawReadReuse.set(reuse);isolated.materialPreparation.set(permit.preparation);isolated.materialScope.set(scope);
                 isolated.materialAllowed.set(()->permit.open.get()&&permit.allowed.getAsBoolean());
-                isolated.materialRead.set(new MaterialRead(permit,visibleReader?visibleTransports:backgroundDocumentTransports,false));
+                isolated.materialRead.set(new MaterialRead(permit,visibleReader||maintenanceReader?visibleTransports:backgroundDocumentTransports,false));
                 try {permit.check();T result=read.read(isolated);permit.check();scope.check();return new DocumentReply<>(result,reuse,isolated.capabilities);}
                 finally {isolated.materialRead.remove();isolated.materialAllowed.remove();isolated.materialScope.remove();isolated.materialPreparation.remove();isolated.rawReadReuse.remove();reuse.responses.clear();}
-            });}catch(RejectedExecutionException saturated){permit.open.set(false);throw new IOException("Official document capacity unavailable",saturated);}
+            });future=task;
+            try{executeRead(executor,task,permit,deadline);}
+            catch(RejectedExecutionException saturated){permit.open.set(false);task.cancel(false);throw new IOException("Official document capacity unavailable",saturated);}
+            catch(Exception failure){permit.open.set(false);task.cancel(false);executor.remove(task);throw failure;}
         }
         T get()throws Exception {
             while(true){
@@ -596,6 +628,11 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         result.putInt("foregroundTransportLimit",ContentLanguageConcurrency.VISIBLE_TRANSPORTS);
         result.putInt("foregroundTransportLeases",ContentLanguageConcurrency.VISIBLE_TRANSPORTS-visibleTransports.availablePermits());
         result.putInt("foregroundTransportPeak",foregroundLeasePeak.get());
+        // Historical foreground keys remain diagnostic aliases after automatic
+        // maintenance joined this same physical, completion-owned budget.
+        result.putInt("sharedTransportLimit",ContentLanguageConcurrency.VISIBLE_TRANSPORTS);
+        result.putInt("sharedTransportLeases",ContentLanguageConcurrency.VISIBLE_TRANSPORTS-visibleTransports.availablePermits());
+        result.putInt("sharedTransportPeak",foregroundLeasePeak.get());
         result.putLong("sourceArchiveAssociationHits",sourceArchiveAssociationHits.get());
         result.putLong("sourceArchiveRepresentativeHits",sourceArchiveRepresentativeHits.get());
         result.putLong("sourceArchiveMisses",sourceArchiveMisses.get());
@@ -1067,6 +1104,19 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     RepresentativeProof resolveVisibleCollectionRepresentative(ContentLanguageCache.Item observed,long expectedRepresentativeId,
             int expectedLibraryCount,java.util.function.BooleanSupplier allowed)throws Exception {
         return withReadPermission(allowed,()->resolveVisibleCollectionRepresentativeInternal(observed,expectedRepresentativeId,expectedLibraryCount));
+    }
+    /** Try durable evidence before ordinary album verification rebuilds its
+     * native seed. A miss performs no full inventory/member or HTTP read; the
+     * caller retains the ordinary verification and complete-proof fallback. */
+    RepresentativeProof restoreVisibleCollectionRepresentative(ContentLanguageCache.Item observed,long expectedRepresentativeId,
+            int expectedLibraryCount,java.util.function.BooleanSupplier allowed)throws Exception {
+        return withReadPermission(allowed,()->{
+            if(observed==null||!"albums".equals(observed.resourceType)||observed.preserveOriginal||expectedLibraryCount!=1||expectedRepresentativeId==0
+                    ||!observed.originalAlbum.isEmpty()||!ContentLanguageSourcePolicy.visibleLibraryAlias("albums",observed.sourceId)
+                    ||!"u8.E".equals(requireProfile().api))return null;
+            String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+            return restoreRepresentative(observed,expectedRepresentativeId,expectedLibraryCount,account,generation,policy);
+        });
     }
     private RepresentativeProof resolveVisibleCollectionRepresentativeInternal(ContentLanguageCache.Item observed,long expectedRepresentativeId,
             int expectedLibraryCount)throws Exception {
@@ -3388,15 +3438,16 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 });
             return resolveRelatedFields(item,source,target,original,selected,prepared,account,generation,policy,true,true);
         }catch(Exception failure){
-            if(failure instanceof VisibleProgressFailure)throw failure;
+            if(failure instanceof VisibleProgressFailure||failure instanceof ReadAdmissionException)throw failure;
             supplementFailure(item,"owner",failure);
             ContentLanguageFieldResolver.Selection preserved=new ContentLanguageFieldResolver.Selection(
                 new ContentLanguageFieldResolver.Resource(selected.resourceType,selected.catalogId,selected.title,selected.artist,selected.album,"",null,null));
-            preserved.retryable=true;
-            if(!item.resourceType.equals("artists"))preserved.artistState="FAILED";
-            if(item.resourceType.equals("songs"))preserved.albumState="FAILED";
-            if(item.resourceType.equals("artists"))preserved.biographyState="FAILED";
-            if(item.resourceType.equals("albums"))preserved.editorialState="FAILED";
+            boolean missing=failure instanceof HttpNotFoundException;String state=missing?"OFFICIAL_NOT_FOUND":"FAILED";
+            preserved.retryable=!missing;
+            if(!item.resourceType.equals("artists"))preserved.artistState=state;
+            if(item.resourceType.equals("songs"))preserved.albumState=state;
+            if(item.resourceType.equals("artists"))preserved.biographyState=state;
+            if(item.resourceType.equals("albums"))preserved.editorialState=state;
             checkCurrent(account,generation,policy);return preserved;
         }
     }
@@ -3415,7 +3466,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 Names origin=isTarget?selected:original;
                 MaterialResult material=prepared.get(fieldKey(account,policy,origin.storefront,type,id,origin.language,false));
                 if(material==null)throw new IOException("Unplanned official relation read");
-                return material.get();
+                try{return material.get();}
+                catch(HttpNotFoundException absent){throw new ContentLanguageFieldResolver.OfficialNotFound();}
             },(field,failure)->supplementFailure(item,field,failure),()->checkCurrent(account,generation,policy),
                 (field,state,changed)->ContentLanguageTrace.event("CONTENT_FIELD_RESULT","resource",traceResource(item),"field",field,
                     "state",state,"changed",Boolean.toString(changed),"visual_verified","false"),artistReady,albumReady);
@@ -3444,11 +3496,11 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(needed.size()>MATERIAL_BATCH_LIMIT)throw new IOException("Unbounded official relation reads");
         MaterialPermit permit=new MaterialPermit(account,generation,policy);
         MemoScope scope=new MemoScope(permit.client,permit.profile,permit.generation,permit.policy,permit.capability,permit.preparation);
-        ThreadPoolExecutor readers=visibleReader?visibleMaterialIo:materialIo;
+        ThreadPoolExecutor readers=visibleReader?visibleMaterialIo:maintenanceReader?maintenanceMaterialIo:materialIo;
         LinkedHashMap<String,Future<MaterialResult>> pending=new LinkedHashMap<>();
         LinkedBlockingQueue<Future<MaterialResult>> completed=new LinkedBlockingQueue<>();
         Map<Future<MaterialResult>,String> remaining=new IdentityHashMap<>();
-        final int cachedCount=results.size();long started=System.nanoTime();
+        final int cachedCount=results.size();long started=System.nanoTime(),deadline=started+TimeUnit.SECONDS.toNanos(45);
         try {
             for(Map.Entry<String,ContentLanguageFieldResolver.ReadNeed> entry:needed.entrySet()) {
                 permit.check();final ContentLanguageFieldResolver.ReadNeed need=entry.getValue();final Names origin=origins.get(entry.getKey());
@@ -3464,11 +3516,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                             return new MaterialResult(null,failure,read.reads);
                         }finally{materialRead.remove();}
                     }){@Override protected void done(){completed.add(this);}};
-                    readers.execute(task);pending.put(entry.getKey(),task);remaining.put(task,entry.getKey());
+                    executeRead(readers,task,permit,deadline);pending.put(entry.getKey(),task);remaining.put(task,entry.getKey());
                 }catch(RejectedExecutionException saturated){results.put(entry.getKey(),new MaterialResult(null,new IOException("Official material worker capacity unavailable"),0));}
             }
             if(progress!=null)progress.accept(results);
-            long deadline=started+TimeUnit.SECONDS.toNanos(45);
             while(!remaining.isEmpty()) {
                 permit.check();
                 long wait=deadline-System.nanoTime();
@@ -3888,7 +3939,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
 
     private Object await(Object receiver,String method,Class<?>[] prefix,Object[] arguments,boolean erasedContinuationParameter) throws Exception {
-        MaterialRead supplied=materialRead.get();final boolean automatic=supplied==null&&visibleReader;
+        MaterialRead supplied=materialRead.get();final boolean automatic=supplied==null&&(visibleReader||maintenanceReader);
         final MaterialRead material=automatic?new MaterialRead(new MaterialPermit(accountNamespace(),accountGeneration.get(),ContentLanguageRuntime.sourceGeneration()),visibleTransports,false):supplied;
         try {
         Profile p=material==null?requireProfile():material.permit.profile; Class<?> continuation=type(CONTINUATION);
@@ -4065,7 +4116,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                         ContentLanguageTrace.event("CONTENT_HTTP_STATUS","http_status",Integer.toString(status),
                             "source","host_http_exception","profile","A8.b");
                         if(status==401 || status==403) return new AuthorizationRequiredException();
-                        if(status==404) return new ContentMissingException();
+                        if(status==404) return new HttpNotFoundException();
                         return new IOException("Host HTTP response unavailable");
                     }
                 }
@@ -4080,7 +4131,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                     int status=((Number)code).intValue();
                     ContentLanguageTrace.event("CONTENT_HTTP_STATUS","http_status",Integer.toString(status),"source","host_exception");
                     if(status==401 || status==403) return new AuthorizationRequiredException();
-                    if(status==404) return new ContentMissingException();
+                    if(status==404) return new HttpNotFoundException();
                 }
             } catch(Exception ignored) {}
             return new IOException("Host catalog request failed");
@@ -4090,7 +4141,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static void checkStatus(int status) throws Exception {
         ContentLanguageTrace.event("CONTENT_HTTP_STATUS","http_status",Integer.toString(status));
         if(status==401 || status==403) throw new AuthorizationRequiredException();
-        if(status==404) throw new ContentMissingException();
+        if(status==404) throw new HttpNotFoundException();
         if(status>=400) throw new IOException("Host HTTP response unavailable");
     }
     private static void checkJsonErrors(JSONObject response) throws Exception {
@@ -4118,7 +4169,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     static final class HostBoundaryUnavailableException extends Exception {}
     static final class CapabilityUnavailableException extends Exception {}
     static final class AuthorizationRequiredException extends Exception {}
-    static final class ContentMissingException extends Exception {}
+    static class ContentMissingException extends Exception {}
+    /** Only an audited HTTP status may establish terminal supplemental absence.
+     * Missing data/name or an incomplete batch remains ordinary retryable lack. */
+    static final class HttpNotFoundException extends ContentMissingException {}
     static final class IdentityMismatchException extends Exception {}
     static final class AccountChangedException extends Exception {}
     static final class InventoryChangedException extends Exception {}

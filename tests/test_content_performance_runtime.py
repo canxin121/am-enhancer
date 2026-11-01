@@ -86,6 +86,7 @@ final class ContentLanguageHostSource {
   reads.incrementAndGet();if(fail)throw new IllegalStateException("PRIVATE_SOURCE_ERROR");
   Bundle b=new Bundle();b.putLong("requests",sourceRequests.get());b.putLong("nameResponseCacheHits",23);
   b.putInt("foregroundTransportLeases",4);b.putInt("foregroundTransportPeak",17);b.putInt("foregroundTransportLimit",32);
+  b.putInt("sharedTransportLeases",4);b.putInt("sharedTransportPeak",17);b.putInt("sharedTransportLimit",32);
   b.putInt("visibleResourceLimit",16);b.putLong("captures",6);b.putLong("pages",3);b.putLong("capabilityResponses",2);
   b.putLong("inventoryValidationPages",1);b.putLong("nativeInventoryValidations",1);b.putLong("baselineProbes",2);
   b.putLong("baselineIncomplete",0);b.putLong("inventoryReclaimedDirectories",0);
@@ -184,7 +185,8 @@ public final class PerformanceRuntimeFixture {
   check(latest.contains("source_archive_representative_hits=5 ")&&latest.contains("native_revision_probes=5 "),"Persisted proof hits stay distinct from native freshness probes");
   check(latest.contains("auto_library_waiting_foreground=true")&&latest.contains("auto_library_complete=false"),"Trailing automatic maintenance flags survive the complete privacy schema");
    check(latest.contains("cache_snapshot_hits=4 ")&&latest.contains("cache_snapshot_fallbacks=2 ")&&latest.contains("cache_snapshot_builds=3 ")&&latest.contains("cache_restore_ms=17 "),"Fast restore counters remain exact without the Store monitor");
-  check(latest.contains("foreground_transport_peak=17 "),"Continuation high-water mark remains distinct");
+  check(latest.contains("foreground_transport_peak=17 "),"Historical continuation counter remains compatible");
+  check(latest.contains("shared_transport_leases=4 ")&&latest.contains("shared_transport_peak=17 ")&&latest.contains("shared_transport_limit=32 "),"Shared transport aliases preserve physical leases and limits across visible and maintenance work");
   check(latest.contains("http_peak=21 ")&&latest.contains("http_started=64 "),"Dispatcher/execute measurements are independent of continuation permits and legacy source reads");
   check(latest.contains("http_tracking_dropped=0 ")&&latest.contains("http_hook_errors=0 "),"Measurement coverage losses are exported");
   check(latest.contains("http_pool_size=8 ")&&latest.contains("http_client_pools=1 ")&&latest.contains("http_route_count=67 "),"Actual independent dispatcher routing is observable");
@@ -198,6 +200,7 @@ public final class PerformanceRuntimeFixture {
   check(!latest.contains("PRIVATE")&&!latest.contains("token="),"No source names, IDs, token or error payload leaked");
   check(latest.contains("http_created=74 http_enqueued=70 http_queued=6 http_created_pending=4 "),"Creation, dispatcher queue and running counters stay distinct through the real formatter");
   check(latest.length()<ContentLanguagePerformance.MAX_CHARS+ContentLanguagePerformance.EVENT.length()+2,"Frame bound is respected");
+  System.out.println("PERFORMANCE_FRAME_CHARS="+payload.length()+" PERFORMANCE_FIELDS_WITH_ORIGIN="+(payload.split(" ").length+1));
   int index=HostRuntime.lines.indexOf(latest);
   check(HostRuntime.threads.get(index).equals("AMEnhancer-language-trace"),"Existing asynchronous trace writer owns log I/O");
   check(ContentLanguageTrace.snapshot().contains("suppressed="),"Ordinary trace counters remain available");
