@@ -1,3 +1,26 @@
+> **2026-11-01 追加：缓存隔离、事件刷新与专辑批量实现已签名安装；冷热缓存定点检查已完成。**
+> 用户最新范围：只保持联网，广泛页面由用户验收；本轮限于资料库缓存与请求性能，不扩展全矩阵。所有设备操作前后媒体音量读回 0、状态 2（暂停），未播放、切歌、切路由、清数据或卸载。
+>
+> APK 源码提交 `018ba01cc175243de0415c5bb2d7026d22cc2fc8`，原私有分支 `fix/content-language-device-validation` 已独立读回匹配。生产改动在 `137017c` 与 `427b941`；`7c3eccd`、`018ba01` 更新原有回归的诊断契约和独立来源证明断言。
+> 已缓存展示只读取已验证内存结果；本地快照准备与可选网络工作分离，同账号/同曲库语言的无关配置更新保留有效展示。持久缓存新增完整、可校验的派生快照；写入先使旧快照失效，完整性与来源冲突检查闭合后才发布。解压后缓冲、单次文件属性读取和预编译校验正则降低冷恢复成本。
+> 正常更新由结果/宿主就绪事件触发，UI 以 16 ms 调度合并，宿主控件忙碌时保留有界 180 ms 重试。16 条资源通道、32 个前台传输许可保留。真正的 albums 多 ID 入口每批最多 8 项：命中缓存先排除，每行独立完成身份校验，冷项聚合预算最多 16 ms，原语言/目标语言文档并行，批次与单项请求共享在途所有权。16 ms 是调度/聚合预算，不是实测 UI 完成时间。
+>
+> 已签名 APK：`build/device-live/cache-first-20261101/AM-Enhancer-0.1.0-018ba01-signed.apk`；SHA-256 `325001405bcccdf0e8d8bf65c6c21a7acc21c3239740fbf7c923e24b37c73aa2`。
+> BuildStamp `48cb1954ba1ca503e9f7475176d26c8b591228ee690751f3ba8335e6ddb21a88`；证书 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`。独立 v2/v3、16 KiB ZIP/ELF、32 条目、30 项保护载荷和 17 项红色图标核验通过，包名及 0.1.0/4008 固定，native/bridge/更新信任资产未改。
+> 正常同证书 `adb install -r` 成功，手机回拉 SHA 与签名包相同。通过 Apple Music 原生“音乐内容语言”入口恢复已有授权，仍为简体中文/中国大陆、revision=11。最终 PID 25969 的实际 `HOOK_LOADED` 与 performance 帧均匹配上述提交和 BuildStamp，已返回资料库且保持暂停。
+>
+> **冷恢复实测：** 同样 3314 条记录，中间包 `7c3eccd` 冷启动为 2217 ms；本包正常冷启动 `cache_restore_ms=512`，整个 prepare 516 ms，snapshot_hits=1、fallbacks=0。首次恢复原生授权后的读回为 368 ms。均为实测单次样本，不能冒充精确首屏文字耗时。
+> **热缓存实测：** 返回相同最近添加卡片，projection_hits 239→263，visible_fetches 2→2、source_requests 17→17、HTTP 22→22；实际卡片艺人文字为“李荣浩”。ADB 返回后 3582 ms 采样读到中文，包含 UIAutomator 开销，只是观察上界。精确首项中文/整屏完成时间未测得。
+> **一个新缺失项：** 同一专辑列表滚动时，3314→3315 条、visible_fetches 2→3，自动取得并激活；采到 source_verify=1126 ms、prefetch=53 ms、fetch=664 ms、activate=16 ms。最终进程 source_requests=21、HTTP=27/27、active=0、projection_hits=431、running/queued=0；HTTP/前台许可实测峰值 11，上限仍为 16/32，不能把中间包的峰值当成本包峰值。
+> **真实多 ID 批量：NOT_RUN / 未观察到。** 三个 rootless provider 窗口均 COMPLETE、无读失败或超时；可见页主要为已有缓存，只遇到一个新增缺失项，未取得 `CONTENT_VISIBLE_BATCH prepared count>=2` 的实机证据。原有 albums 批量/独立证明/去重回归通过，不替代真实批量页面验收。
+> 最终 visible_failures=11，对应冷启动记录中 11 次 HostNotReadyException/WAITING_HOST；最终队列为空、runtime_error=false。另外两次官方专辑材料读取报告 ContentMissingException，不能算作目标材料成功，也未据此强行替换名称。
+>
+> **R01–R18 本轮逐项 NOT_RUN**（逐项原因见本地 delivery-state JSON），本轮定点冷热缓存 PASS 单列。离线按用户要求 NOT_RUN。主页推荐、广播所有入口、陈奕迅整张专辑、资料库艺人全列表、队列/历史稳定性、歌词、USB 播放等完整场景由用户验收；宇多田光目标 Music API name 尚未独立重采，不能写成全部完成。
+> 完整隔离构建最终 receipt 为 COMPLETE_UNSIGNED；初次未跟踪构建进程退出而无退出码、随后复用合成歌词缓存导致回归失败，均保留原证据。最终使用正式后台任务、空合成 fixture 目录重跑全部门禁得到退出码 0，源码工作树始终保持同一提交；手机缓存未参与这些合成测试。
+> 本地证据：`build/device-live/isolated-018ba01cc175/receipt.json`，本目录中的 `018ba01-delivery-state.json`、`signed-018ba01-independent-verification.json`、`018ba01-snapshot-cold-start.json`、`018ba01-hot-return.json`、`018ba01-albums-scroll.json`、`018ba01-final-device-readback.json` 和三个 provider 采集目录（均在 `build/device-live/cache-first-20261101/`）。初次 provider 启动因 interval=0.7 不符合参数范围而未采集；冷启动证据来自限定标签的无 Root logcat，之后 provider 使用 interval=1 正常完成。设备日志、Apple DEX、签名材料均仅留本地，不提交。
+>
+> **以下为先前交付历史，不继承其页面 PASS 为本包 PASS。**
+
 > **2026-11-01 最新：最终包已签名、安装并确认实际注入；资料库张国荣合辑定点验收通过。**
 > 用户最新范围：保持联网，不执行断网；用户负责广泛页面验收。本轮仅继续当前合辑问题与正常连接/重启的定点核验，不新增批量页面扫描。媒体音量操作前后读回 0，宿主均为暂停；不播放、切歌、改输出路由，不清数据或卸载。
 >
