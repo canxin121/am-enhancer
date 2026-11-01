@@ -1,3 +1,29 @@
+> **2026-11-01 23:33 UTC+8 追加：资料库冷启动持久缓存修复已完成最终构建、签名、同证书覆盖安装和三次新进程定点读回。**
+>
+> 用户范围继续为联网、用户负责广泛页面验收。本轮只围绕最近添加、资料库名称持久化和并发独立性；所有设备操作前后媒体音量0、speaker、状态2（暂停）。未播放、切歌、切路由、断网、清数据或卸载。
+>
+> 持久化与自动补齐基础提交 `25c8a0eaf70b525234e14380a8a43ec00a03a6ef`；最终APK源码提交 `cd58314a27fb599e27934fe1e8665cac9c213ad7`。名称、原生资料库到官方目录关联、代表歌曲型专辑卡片的当前行候选与补齐检查点保存在宿主 files/am-enhancer-content-language-v1，按账号/profile/语言及原文隔离。已有名称先发布；8条自动维护lane覆盖songs/albums/artists，完整项重用，完成检查点跨进程恢复。候选在新进程仍经过真实native修订和精确当前行验证，不恢复旧权限对象。
+>
+> 最终增量修复三个实机慢因：带代表hint的专辑先尝试持久恢复，再进入普通验证，避免该命中路径先整库seed；自动维护不再挤旧2worker/4queue，使用独立related16/queue32、document8/queue16，并与前台共用32个真实完成后释放的传输许可；只有明确HTTP404变为终止缺失，畸形/不完整响应和临时网络错误保留重试，同完整原文组已有中文及正文证明在404时保留。缓存getter不进入这些队列等待。
+>
+> 已签名APK：`build/device-live/persistent-library-cold-20261101/AM-Enhancer-0.1.0-cd58314-signed.apk`；SHA-256 `8c3521c143a630e1c99d04ab61ce28193f8b4d6efc105f5798afed55d0e2f5e9`。BuildStamp `0efa82e0c83ef968a786d7f0134c3cc29a2d9cf31404298e5b94756ef1111cc7`；证书 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`。固定包名、0.1.0/4008、v2/v3、16KiB ZIP/ELF、32条目、30项受保护载荷、17项红色图标均独立核验通过，native/bridge及更新信任资产保持不变。正常adb install -r成功，回拉APK SHA一致；安装后PID16719→9624，简体中文/中国大陆/revision11保留。
+>
+> **最终包持久冷读定点PASS：** 不进入设置、不重新授权、不清缓存，PID9624→15677→20157；两次均从盘恢复3450条名称，耗时497/477ms，快照命中1、回退0、快照重建0。两进程持久代表关系命中均5，持久关联命中24/23，归档miss/read failure/write failure均0。auto_library_complete=true、running=false、scanned=0，说明恢复了已有完成检查点，没有在最终进程重新跑全库补齐；不能据此宣称新全库场景已重测。source_verify保留样本1–59ms。
+>
+> **最终包缓存与未完成请求并行定点PASS：** 第三次暂停冷启动PID20157→25039，盘恢复3450条/487ms。读取中文最近添加卡片前后HTTP active=23→11，projection_hits=96→519；实际页面含资料库、最近添加、李荣浩（两张卡片）及Apple Music，其他私人条目仅记录字符统计/哈希。该进程最终loaded_records=3462（包含本次新增记录），source_requests=42，HTTP started/completed=67/67、active=0，HTTP峰值和shared_transport_peak均23；配置32不冒充实测32。归档代表命中5、关联命中8，归档错误0，visible_failures=0、runtime_error=false。旧foreground_transport字段现为共享预算兼容别名，使用新增shared_transport三字段解读。
+>
+> **实际剩余及时间边界：** 两次主冷启动仍有visible_host_waits=64/35、auto_host_waits=50/31；最后进程visible_host_waits=39。这是宿主未就绪等待，不是网络失败，也不等于缓存恢复耗时。其他来源仍出现native_index limit100的全库读取样本，不能宣称整个宿主已无扫描。主冷启动保留的其他fetch样本仍有7.760–10.702秒，且有明确HTTP404；缓存投影不以这些请求全部结束为前提，但未缓存/缺失内容仍不能保证中文或瞬时完成。
+>
+> **UI证据限制：** 两次主冷启动的同一最近添加文字在两次读回中保持一致；am start TotalTime1394/1386ms是宿主启动，不是中文完成时间。首次卡片读回10046/10281ms、第二次12534/12786ms包含先取树、主动滚动露出卡片和UIAutomator开销，不是文字一直等10秒的证据，也不是严格首字/整屏绘制指标。第三窗口取树同时有真实未完成请求；不将有限读回写成全页面零闪烁、队列/历史稳定验收。
+>
+> **回归与证据：** 最终隔离receipt=COMPLETE_UNSIGNED，主模块、测试APK和规范封装成功；FieldIntegration62、HttpFailure59、MaterialConcurrency178、VisibleReader695及既有Runtime/磁盘/并发门禁通过。旧生产在恢复调用顺序、32关联任务仅接纳6个、404无休止补充重试的定点行为反例明确失败；新生产通过。均不替代新包实机页面验证。最终rootless采集180/90/45秒均COMPLETE、读失败/超时0。
+>
+> **R01–R18本轮逐项NOT_RUN**，逐项原因写入delivery-state.json；专项冷持久化、完成检查点恢复、缓存并行显示另列PASS，未继承旧包全矩阵PASS。离线按用户要求NOT_RUN。精确首项/整屏绘制、32满载实机并发和全页面验收未完成，交由用户广泛测试。
+>
+> 本地证据：`build/device-live/persistent-library-cold-20261101/` 下 `final-signed-verification.json`、`delivery-state.json`、`final-process-summaries.json`、`final-cold-one-ui.json`、`final-cold-two-ui.json`、`final-cached-network-overlap.json` 和三个final采集目录；安装回执 `build/device-live/session-20261030-autonomous/install-cd58314a27fb.json`；构建回执 `build/device-live/isolated-cd58314a27fb/receipt.json`。代码和本说明推送原私有分支；APK、设备日志、Apple实现和签名秘密不入Git、不发布Release。
+>
+> **以下均为历史记录，最终包与最后PID25039的证据以上述新段为准。**
+
 > **2026-11-01 21:40 UTC+8 追加：第三轮慢路径检查已完成修复、签名、正常覆盖安装及实际注入核验。**
 > 用户范围继续为联网、用户负责广泛页面验收；本轮只做资料库定点性能读回。全部设备操作前后读回媒体音量 0、speaker、状态 2（暂停）；未播放、切歌、切路由、断网、清数据或卸载。
 >
