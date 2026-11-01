@@ -4,8 +4,10 @@ import java.io.*;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
@@ -15,6 +17,10 @@ import java.util.zip.GZIPOutputStream;
 final class ContentLanguageCache {
     static final int SCHEMA = 1, PAGE_SIZE = 100;
     private static final int MAX_RECORD_BYTES = 256 * 1024, MAX_SOURCE_ALIASES = 128;
+    private static final Pattern PROOF_HASH=Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern FIELD_STATE=Pattern.compile("[A-Z][A-Z_]{0,63}");
+    private static final Pattern NUMERIC_CATALOG_ID=Pattern.compile("[1-9][0-9]{0,19}");
+    private static final Pattern PLAYLIST_CATALOG_ID=Pattern.compile("pl\\.[A-Za-z0-9_-]{1,125}");
     static final long DEFAULT_LIMIT = 64L * 1024 * 1024;
     enum Outcome { VERIFIED, SUPPORTED_RESPONSE, FALLBACK, OFFICIAL_UNAVAILABLE, UNMATCHED,
         CUSTOM_PRESERVED, WAITING_NETWORK, AUTH_REQUIRED, FAILED, NOT_REQUESTED, BASELINE_UNVERIFIED }
@@ -89,7 +95,7 @@ final class ContentLanguageCache {
             this.artistState=state(artistState);this.albumState=state(albumState);this.biographyState=state(biographyState);
             if(baselines==null||baselines.size()>2)throw new IllegalArgumentException("Invalid biography baseline count");
             LinkedHashSet<String> proofs=new LinkedHashSet<>();
-            for(String proof:baselines)if(proof==null||!proof.matches("[0-9a-f]{64}")||!proofs.add(proof))throw new IllegalArgumentException("Invalid biography baseline");
+            for(String proof:baselines)if(proof==null||!PROOF_HASH.matcher(proof).matches()||!proofs.add(proof))throw new IllegalArgumentException("Invalid biography baseline");
             if(!this.biography.isEmpty()&&(version==0||proofs.isEmpty()))throw new IllegalArgumentException("Unproven biography");
             if(this.biography.isEmpty()&&!proofs.isEmpty())throw new IllegalArgumentException("Unexpected biography proofs");
             if(version==0&&(retryable||!this.biography.isEmpty()||!"NOT_REQUESTED".equals(this.artistState)||!"NOT_REQUESTED".equals(this.albumState)||!"NOT_REQUESTED".equals(this.biographyState)))throw new IllegalArgumentException("Mixed legacy supplemental schema");
@@ -97,13 +103,13 @@ final class ContentLanguageCache {
             this.editorial=bounded(editorial,MAX_EDITORIAL);this.editorialState=state(editorialState);
             if(editorialBaselines==null||editorialBaselines.size()>2)throw new IllegalArgumentException("Invalid editorial proof count");
             LinkedHashSet<String> editorialProofs=new LinkedHashSet<>();
-            for(String proof:editorialBaselines)if(proof==null||!proof.matches("[0-9a-f]{64}")||!editorialProofs.add(proof))throw new IllegalArgumentException("Invalid editorial baseline");
+            for(String proof:editorialBaselines)if(proof==null||!PROOF_HASH.matcher(proof).matches()||!editorialProofs.add(proof))throw new IllegalArgumentException("Invalid editorial baseline");
             if(!this.editorial.isEmpty()&&(version<2||editorialProofs.isEmpty()))throw new IllegalArgumentException("Unproven editorial document");
             if(this.editorial.isEmpty()&&!editorialProofs.isEmpty())throw new IllegalArgumentException("Unexpected editorial proofs");
             if(version<2&&(!this.editorial.isEmpty()||!"NOT_REQUESTED".equals(this.editorialState)))throw new IllegalArgumentException("Mixed legacy editorial schema");
             this.editorialBaselines=Collections.unmodifiableSet(editorialProofs);
         }
-        private static String state(String value){if(value==null||!value.matches("[A-Z][A-Z_]{0,63}"))throw new IllegalArgumentException("Invalid field outcome");return value;}
+        private static String state(String value){if(value==null||!FIELD_STATE.matcher(value).matches())throw new IllegalArgumentException("Invalid field outcome");return value;}
         String projectBiography(String original){
             if(biography.isEmpty()||original!=null&&original.length()>MAX_BIO)return original;
             return biographyBaselines.contains(digest(original==null?"":original))?biography:original;
@@ -779,8 +785,12 @@ final class ContentLanguageCache {
             Map<String,File> names=new HashMap<>();for(File file:files)names.put(file.getName(),file);
             for(SnapshotRecord record:records) {
                 File file=names.remove(record.name);
-                if(file==null||!file.isFile()||Files.isSymbolicLink(file.toPath())
-                        ||file.length()!=record.length||file.lastModified()!=record.modified)return false;
+                if(file==null)return false;
+                try {
+                    BasicFileAttributes attributes=Files.readAttributes(file.toPath(),BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+                    if(!attributes.isRegularFile()||attributes.size()!=record.length
+                            ||attributes.lastModifiedTime().toMillis()!=record.modified)return false;
+                }catch(IOException|RuntimeException unavailable){return false;}
             }
             return names.isEmpty();
         }
@@ -803,7 +813,7 @@ final class ContentLanguageCache {
                 if(token.isEmpty()||!file.isFile()||Files.isSymbolicLink(file.toPath())
                         ||file.length()>SNAPSHOT_MAX_BYTES)return null;
                 List<SnapshotRecord> records=new ArrayList<>();
-                try(SnapshotInput limited=new SnapshotInput(new GZIPInputStream(new BufferedInputStream(new FileInputStream(file))));
+                try(SnapshotInput limited=new SnapshotInput(new BufferedInputStream(new GZIPInputStream(new BufferedInputStream(new FileInputStream(file))),64*1024));
                         DataInputStream in=new DataInputStream(limited)) {
                     if(in.readInt()!=SNAPSHOT_MAGIC||!account.equals(in.readUTF())||!language.equals(in.readUTF())
                             ||!token.equals(in.readUTF()))return null;
@@ -1171,8 +1181,8 @@ final class ContentLanguageCache {
     static String identityKey(String resourceType, String catalogId) { return "songs".equals(resourceType) ? catalogId : type(resourceType) + ":" + catalogId; }
     static boolean validResourceId(String resourceType, String id) {
         if (id == null) return false;
-        return "playlists".equals(resourceType) ? id.matches("pl\\.[A-Za-z0-9_-]{1,125}")
-            : Arrays.asList("songs", "albums", "artists").contains(resourceType) && id.matches("[1-9][0-9]{0,19}");
+        return "playlists".equals(resourceType) ? PLAYLIST_CATALOG_ID.matcher(id).matches()
+            : Arrays.asList("songs", "albums", "artists").contains(resourceType) && NUMERIC_CATALOG_ID.matcher(id).matches();
     }
     static boolean validScope(String scope) {
         if (scope == null) return false;
