@@ -89,7 +89,10 @@
     "build/device-live/lyrics-first-love-20261101/cold-material-diagnostics.txt",
     "build/device-live/lyrics-first-love-20261101/romanization-visible-proof.json",
     "build/device-live/lyrics-first-love-20261101/final-material-availability.json",
-    "build/device-live/lyrics-first-love-20261101/final-current-lyrics-ui.xml"
+    "build/device-live/lyrics-first-love-20261101/final-current-lyrics-ui.xml",
+    "build/device-live/isolated-38524cbbf304/receipt.json",
+    "build/device-live/lyrics-first-love-20261101/signed-verification.json",
+    "build/device-live/lyrics-first-love-20261101/delivery-state.json"
   ],
   "privacy": {
     "lyricsIncluded": false,
@@ -98,7 +101,8 @@
     "deviceSerialIncluded": false
   },
   "pending": [
-    "Final signed build, in-place update, injected BuildStamp and page readback"
+    "Paused-state same-certificate update; phone became active on another song before installation",
+    "Actual new injected BuildStamp, retained revision 14 settings and same-song page readback"
   ],
   "regression": {
     "oldProductionExitCode": 1,
@@ -121,5 +125,33 @@
       "build/device-live/lyrics-first-love-20261101/runtime-before-retry.log",
       "build/device-live/lyrics-first-love-20261101/runtime-after-retry.log"
     ]
+  },
+  "delivery": {
+    "sourceCommit": "38524cbbf304ff7890f18702e16c4fa4d1cfbfe6",
+    "buildStamp": "aaac6a5190d87bc5706030ec57341583f45955cfde42f21251457e3ab80f9e28",
+    "signedApk": "build/device-live/lyrics-first-love-20261101/AM-Enhancer-0.1.0-38524cb-signed.apk",
+    "sha256": "7f04c0f72bcae85c8f38babb8b5c6ee97e5a29975891f838991c8abdbf57b59b",
+    "versionName": "0.1.0",
+    "versionCode": 4008,
+    "fullBuild": "PASS",
+    "buildElapsedSeconds": 391,
+    "instrumentationApkBuilt": true,
+    "instrumentationExecuted": false,
+    "signatureAndPayloadVerification": "PASS",
+    "installAttempt": {
+      "state": "BLOCKED_ACTIVE_PLAYBACK_BEFORE_INSTALL",
+      "playbackState": 3,
+      "sameTargetSong": false,
+      "speakerMediaVolume": 0,
+      "packageMutationStarted": false,
+      "hostRestartStarted": false
+    },
+    "installedSourceCommitBeforeAttempt": "cd58314a27fb599e27934fe1e8665cac9c213ad7",
+    "actualNewInjectedBuildVerification": "NOT_RUN",
+    "newApkTargetPageVerification": "NOT_RUN",
+    "deviceTransientFaultRecovery": "NOT_RUN",
+    "targetedSyntheticRecoveryAssertions": 45,
+    "scope": "Online First Love lyrics availability and retry recovery; no offline, USB playback or catalogue-wide acceptance",
+    "nextStep": "After an observed paused session: run the existing same-certificate install helper, verify actual host BuildStamp and revision 14, and re-open the same First Love edition for page readback."
   }
 }

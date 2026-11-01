@@ -1,3 +1,17 @@
+> **2026-11-01 16:34 UTC 追加：First Love 罗马音已恢复；暂态重试修复已构建签名，手机播放中，尚未覆盖安装。**
+>
+> 用户指定《First Love (Remastered 2014)》。此前 revision11 注音为 zh-Hans/Hans，跟随宿主显示；已保存 revision14：译文 zh-Hans/on、注音 ja-JP/Latn/on。暂停实机成功补取及缓存重解析后，注音 ja-Latn/count1/AVAILABLE，目标页面27个非空Latin注音文字节点；译文count0/OFFICIAL_UNAVAILABLE。仅限当前账号/请求/发行版，不承诺全曲库或机器翻译。
+>
+> 生产修复 `38524cbbf304ff7890f18702e16c4fa4d1cfbfe6` 补上在线30秒退避后的当前歌词owner重新观察，保留原有来源/代次校验。旧生产新回归失败，新生产45项通过；完整Runtime/disk 575项通过。隔离构建COMPLETE_UNSIGNED，391秒，测试APK仅构建。
+>
+> 已签名包 `build/device-live/lyrics-first-love-20261101/AM-Enhancer-0.1.0-38524cb-signed.apk`；SHA-256 `7f04c0f72bcae85c8f38babb8b5c6ee97e5a29975891f838991c8abdbf57b59b`；BuildStamp `aaac6a5190d87bc5706030ec57341583f45955cfde42f21251457e3ab80f9e28`。0.1.0/4008、v2/v3、16KiB ZIP/ELF、32条目/30受保护载荷/17图标独立核验通过。
+>
+> **安装脚本第一道门禁读到正在播放另一首歌（状态3、speaker音量0），在任何安装或重载操作前停止。** 当前安装源码仍为 `cd58314a27fb599e27934fe1e8665cac9c213ad7`。暂停后运行既有安装helper，再核对真实注入BuildStamp、revision14和同曲页面；不得将旧包UI或合成回归当成新包真机验收。
+>
+> 详见 `docs/CONTENT_LANGUAGE_LYRICS_RECOVERY.zh-CN.md` 及 `docs/evidence/content-language-lyrics-first-love-availability.json`；本地回执位于 `build/device-live/lyrics-first-love-20261101/`。本轮代码尚未推送或发布Release，未扩展离线、USB播放或全矩阵验收。
+>
+> **以下为历史记录；歌词修复包安装状态以上述说明为准。**
+
 > **2026-11-01 23:33 UTC+8 追加：资料库冷启动持久缓存修复已完成最终构建、签名、同证书覆盖安装和三次新进程定点读回。**
 >
 > 用户范围继续为联网、用户负责广泛页面验收。本轮只围绕最近添加、资料库名称持久化和并发独立性；所有设备操作前后媒体音量0、speaker、状态2（暂停）。未播放、切歌、切路由、断网、清数据或卸载。
