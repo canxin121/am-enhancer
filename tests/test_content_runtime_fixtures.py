@@ -45,8 +45,11 @@ public final class Bundle {
 package android.os;
 public final class SystemClock {
     private static final java.util.concurrent.atomic.AtomicLong offset=new java.util.concurrent.atomic.AtomicLong();
-    public static long elapsedRealtime(){return System.nanoTime()/1000000+offset.get();}
-    public static void advance(long millis){offset.addAndGet(millis);}
+    private static long fixed=-1;
+    public static synchronized long elapsedRealtime(){return fixed>=0?fixed:System.nanoTime()/1000000+offset.get();}
+    public static synchronized void advance(long millis){if(fixed>=0)fixed+=millis;else offset.addAndGet(millis);}
+    public static synchronized void freeze(){if(fixed<0)fixed=elapsedRealtime();}
+    public static synchronized void unfreeze(){if(fixed>=0){offset.set(fixed-System.nanoTime()/1000000);fixed=-1;}}
 }
 ''',
 "android/content/pm/PackageInfo.java": r'''package android.content.pm;public final class PackageInfo{public String versionName="6.5.3";}''',
@@ -1116,6 +1119,9 @@ public final class ContentLanguageRuntimeFixtureTests {
             Future<?> background=worker().submit(()->{backgroundEntered.countDown();try{if(!backgroundRelease.await(5,TimeUnit.SECONDS))throw new AssertionError("readiness background gate timed out");}catch(InterruptedException failure){throw new AssertionError(failure);}});
             check(backgroundEntered.await(2,TimeUnit.SECONDS),"background owner is occupied before the cold visible source attempt");
             try{
+                // Arrange the new rendered owner before the exact retry
+                // deadline even when status/native diagnostics take >100ms.
+                android.os.SystemClock.freeze();
                 Item observed=proof.observed;
                 ContentLanguageRuntime.observeVisible("albums",observed.catalogId,observed.sourceId,
                     new String[]{observed.originalTitle,observed.originalArtist,""},false,proof.representativeId);
@@ -1123,23 +1129,50 @@ public final class ContentLanguageRuntimeFixtureTests {
                 equal("WAITING_HOST",ContentLanguageRuntime.status().getString("visibleState",""),"native readiness is classified separately from ordinary failure");
                 shown.set(proof);observeRepresentative(observed,proof.representativeId);
                 equal(reads+1,ContentLanguageHostSource.readinessChecks.get(),"later rendered binding respects the short in-progress cooldown");
-                check(within(()->"冷启歌曲".equals(represented(observed,proof.representativeId)[0]),2500),"750ms current-owner wake recovers warm names without waiting for thirty seconds or the blocked background worker");
+                android.os.SystemClock.unfreeze();
+                check(within(()->"冷启歌曲".equals(represented(observed,proof.representativeId)[0]),2500),"current-owner deadline wake recovers warm names without waiting for thirty seconds or the blocked background worker");
                 equal(reads+2,ContentLanguageHostSource.readinessChecks.get(),"exactly one fresh visible observation retries the now-ready host");
                 equal(refreshes+1,ContentLanguageRenderHooks.refreshes.get(),"speculative failure still wakes a row that becomes rendered during backoff");
                 equal(fetched,ContentLanguageHostSource.fetches.get(),"readiness recovery reuses both validated name caches with zero HTTP fetches");
                 equal("冷启艺人",represented(observed,proof.representativeId)[1],"ready representative card retains its independently validated album artist");
-            }finally{backgroundRelease.countDown();background.get(3,TimeUnit.SECONDS);}
+            }finally{android.os.SystemClock.unfreeze();backgroundRelease.countDown();background.get(3,TimeUnit.SECONDS);}
+            barrier();shown.set(null);
+
+            // The other legal ordering: a genuine new observation arrives
+            // after backoff before the delayed timer runs. It must retry
+            // directly; the obsolete timer must not send a duplicate rebind.
+            ContentLanguageHostSource.RepresentativeProof late=representative(898005);
+            representativeSeed(late.collection,"到期专辑","到期艺人",Extra.NONE);representativeSeed(late.song,"到期歌曲","歌曲艺人",Extra.NONE);
+            ContentLanguageHostSource.sourceNotReady.put(late.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
+            int lateReads=ContentLanguageHostSource.readinessChecks.get(),lateRefreshes=ContentLanguageRenderHooks.refreshes.get();
+            android.os.SystemClock.freeze();
+            observeRepresentative(late.observed,late.representativeId);
+            until(()->ContentLanguageHostSource.readinessChecks.get()==lateReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"late-observation scenario has a completed readiness token");
+            CountDownLatch dispatcherEntered=new CountDownLatch(1),dispatcherRelease=new CountDownLatch(1);
+            Future<?> dispatcher=visibleCoordinator().submit(()->{dispatcherEntered.countDown();try{if(!dispatcherRelease.await(3,TimeUnit.SECONDS))throw new AssertionError("readiness dispatcher gate timed out");}catch(InterruptedException failure){throw new AssertionError(failure);}});
+            try{
+                check(dispatcherEntered.await(2,TimeUnit.SECONDS),"timer dispatcher is held before the late current observation");
+                android.os.SystemClock.advance(ContentLanguageVisibleQueue.hostRetryDelay(1)+1);
+                shown.set(late);observeRepresentative(late.observed,late.representativeId);
+                equal(lateReads+1,ContentLanguageHostSource.readinessChecks.get(),"late observation queues work without a synchronous source read");
+                equal(1,ContentLanguageRuntime.status().getInt("visibleQueued",0),"elapsed backoff admits the genuine observation while its old timer is held");
+            }finally{dispatcherRelease.countDown();dispatcher.get(2,TimeUnit.SECONDS);android.os.SystemClock.unfreeze();}
+            check(within(()->"到期歌曲".equals(represented(late.observed,late.representativeId)[0]),2500),"fresh observation after deadline recovers without a readiness notification");
+            until(()->{try{synchronized(field("readinessGate")){return ((Map<?,?>)field("readinessWakes")).isEmpty();}}catch(Exception failure){throw new AssertionError(failure);}},"old readiness timer retires after the fresh observation");
+            equal(lateReads+2,ContentLanguageHostSource.readinessChecks.get(),"late observation performs exactly one independent retry");
+            equal(lateRefreshes,ContentLanguageRenderHooks.refreshes.get(),"already observed current row does not receive a redundant readiness notification");
             barrier();shown.set(null);
 
             ContentLanguageHostSource.RepresentativeProof hidden=representative(898010);
             representativeSeed(hidden.collection,"离页专辑","离页艺人",Extra.NONE);representativeSeed(hidden.song,"离页歌曲","歌曲艺人",Extra.NONE);
             ContentLanguageHostSource.sourceNotReady.put(hidden.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
             int hiddenReads=ContentLanguageHostSource.readinessChecks.get(),hiddenRefreshes=ContentLanguageRenderHooks.refreshes.get();
-            shown.set(hidden);observeRepresentative(hidden.observed,hidden.representativeId);
+            android.os.SystemClock.freeze();shown.set(hidden);observeRepresentative(hidden.observed,hidden.representativeId);
             until(()->ContentLanguageHostSource.readinessChecks.get()==hiddenReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"second page reaches its readiness wait");
-            shown.set(null);
+            shown.set(null);android.os.SystemClock.unfreeze();
             check(within(()->ContentLanguageRenderHooks.refreshes.get()>hiddenRefreshes,1500),"elapsed readiness posts one current-owner notification even if its original page left");
             visibleCoordinator().submit(()->{}).get(2,TimeUnit.SECONDS);
+            equal(hiddenRefreshes+1,ContentLanguageRenderHooks.refreshes.get(),"hidden page deadline sends exactly one current-owner notification");
             equal(hiddenReads+1,ContentLanguageHostSource.readinessChecks.get(),"hidden page is never re-observed or replayed by the timer");
             equal(0,ContentLanguageRuntime.status().getInt("visibleQueued",-1),"readiness notification does not enqueue captured hidden items");
             equal(hidden.observed.originalTitle,represented(hidden.observed,hidden.representativeId)[0],"hidden item cannot gain a new representative proof without current observation");
@@ -1159,25 +1192,27 @@ public final class ContentLanguageRuntimeFixtureTests {
 
             ContentLanguageHostSource.RepresentativeProof obsolete=representative(898020);
             ContentLanguageHostSource.sourceNotReady.put(obsolete.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
+            android.os.SystemClock.freeze();
             int oldReads=ContentLanguageHostSource.readinessChecks.get();observeRepresentative(obsolete.observed,obsolete.representativeId);
             until(()->ContentLanguageHostSource.readinessChecks.get()==oldReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"obsolete-language readiness record completes");
-            int oldRefreshes=ContentLanguageRenderHooks.refreshes.get();selected("ja-JP");barrier();
+            int oldRefreshes=ContentLanguageRenderHooks.refreshes.get();selected("ja-JP");barrier();android.os.SystemClock.unfreeze();
             visibleCoordinator().schedule(()->{},900,TimeUnit.MILLISECONDS).get(2,TimeUnit.SECONDS);
             equal(oldRefreshes,ContentLanguageRenderHooks.refreshes.get(),"policy change cancels the old readiness notification");
             equal(oldReads+1,ContentLanguageHostSource.readinessChecks.get(),"old-language task cannot be replayed after its deadline");
 
             selected("zh-Hans");barrier();ContentLanguageHostSource.RepresentativeProof withdrawn=representative(898040);
             ContentLanguageHostSource.sourceNotReady.put(withdrawn.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
+            android.os.SystemClock.freeze();
             int preparedReads=ContentLanguageHostSource.readinessChecks.get();observeRepresentative(withdrawn.observed,withdrawn.representativeId);
             until(()->ContentLanguageHostSource.readinessChecks.get()==preparedReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"prepared-context readiness record completes");
             long epoch=ContentLanguageRuntime.sourceGeneration();int preparedRefreshes=ContentLanguageRenderHooks.refreshes.get();
-            ContentLanguageHostSource.signedOut=true;repeatSelection("zh-Hans");until(()->"AUTH_REQUIRED".equals(state()),"same-policy preparation is withdrawn");barrier();
+            ContentLanguageHostSource.signedOut=true;repeatSelection("zh-Hans");until(()->"AUTH_REQUIRED".equals(state()),"same-policy preparation is withdrawn");barrier();android.os.SystemClock.unfreeze();
             visibleCoordinator().schedule(()->{},900,TimeUnit.MILLISECONDS).get(2,TimeUnit.SECONDS);
             equal(epoch,ContentLanguageRuntime.sourceGeneration(),"preparation retirement is tested independently of epoch changes");
             equal(preparedRefreshes,ContentLanguageRenderHooks.refreshes.get(),"same-epoch withdrawal cancels its readiness notification");
             equal(preparedReads+1,ContentLanguageHostSource.readinessChecks.get(),"withdrawn context never retries a captured source");
         }finally{
-            shown.set(null);ContentLanguageRenderHooks.onRefresh=null;ContentLanguageHostSource.sourceNotReady.clear();
+            android.os.SystemClock.unfreeze();shown.set(null);ContentLanguageRenderHooks.onRefresh=null;ContentLanguageHostSource.sourceNotReady.clear();
             ContentLanguageHostSource.representativeProofs.clear();ContentLanguageHostSource.throwingItems.clear();
             ContentLanguageHostSource.signedOut=false;repeatSelection("zh-Hans");barrier();
         }
