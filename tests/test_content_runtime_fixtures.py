@@ -1485,8 +1485,9 @@ public final class ContentLanguageRuntimeFixtureTests {
             check(pending!=null&&pending.extra.retryable&&"PENDING".equals(pending.extra.artistState),"pending owner names survive actual Store decode and remain supplement-retryable");
             int before=ContentLanguageHostSource.fetches.get();for(int n=0;n<10;n++)renderedVisible("897100",raw);barrier();
             equal(before,ContentLanguageHostSource.fetches.get(),"visible pending supplement owns its retry without duplicating primary requests");
-            long started=gates.stream().filter(g->g.entered.getCount()==0).count();
-            check(started>0&&started<=4,"supplement workers remain parallel and reserve capacity for primary requests");
+            check(within(()->gates.stream().filter(g->g.entered.getCount()==0).count()==8,3000),
+                "eight slow supplements start before any completes while the seventeenth primary is already displayed");
+            check(gates.stream().allMatch(g->g.release.getCount()==1),"all supplemental completions remain held at the eight-worker boundary");
             String race="897190";ContentLanguageHostSource.FetchGate raceGate=new ContentLanguageHostSource.FetchGate();gates.add(raceGate);
             ContentLanguageHostSource.heldSupplements.put(race,raceGate);
             ContentLanguageHostSource.afterVisibleOwner.put(race,()->{

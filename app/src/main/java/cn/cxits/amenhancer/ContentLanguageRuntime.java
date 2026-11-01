@@ -34,9 +34,9 @@ final class ContentLanguageRuntime {
     private static long readinessTimerAt=-1,readinessSerial;
     private static final VisibleLane[] visibleLanes=createVisibleLanes();
     // A slow related artist/album document never owns a primary visible lane.
-    // Four continuations, each with at most four related reads, leave transport
-    // capacity for the next primary screen while keeping supplements parallel.
-    private static final int VISIBLE_SUPPLEMENT_LANES=4,VISIBLE_SUPPLEMENT_LIMIT=64;
+    // Eight continuations can fill the 16 related workers for album source/
+    // target artist pairs. All requests still share the 32-transport budget.
+    private static final int VISIBLE_SUPPLEMENT_LANES=8,VISIBLE_SUPPLEMENT_LIMIT=64;
     private static final ConcurrentMap<String,VisibleSupplementWork> visibleSupplements=new ConcurrentHashMap<>();
     private static final ThreadPoolExecutor visibleSupplementWorker=createVisibleSupplementWorker();
     private static final AtomicBoolean visibleScheduled=new AtomicBoolean();
