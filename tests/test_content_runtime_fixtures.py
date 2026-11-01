@@ -14,7 +14,7 @@ parser.add_argument("--runtime", default="app/src/main/java/cn/cxits/amenhancer/
 parser.add_argument("--cache", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageCache.java")
 parser.add_argument("--policy", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguagePolicy.java")
 parser.add_argument("--build-dir", default="build/content-runtime-fixtures")
-parser.add_argument("--case", choices=("all", "cache-isolation", "supplement-isolation", "automatic-library"), default="all")
+parser.add_argument("--case", choices=("all", "cache-isolation", "supplement-isolation", "automatic-library", "lyrics"), default="all")
 args = parser.parse_args()
 root = Path(args.build_dir)
 src = root / "src"
@@ -271,7 +271,13 @@ final class ContentLanguageHostSource implements Source {
         List<Item> items=inventory;int start=cursor.isEmpty()?0:Integer.parseInt(cursor),end=Math.min(items.size(),start+limit);
         return new Page(items.subList(start,end),end==items.size()?"":Integer.toString(end),end==items.size());
     }
-    Item verifiedVisibleItem(Item item){return item.sourceId.startsWith("catalog:") ? item : null;}
+    static final AtomicInteger visibleIdentityCalls=new AtomicInteger();
+    static volatile int visibleIdentityFailures;
+    Item verifiedVisibleItem(Item item)throws InventoryChangedException{
+        visibleIdentityCalls.incrementAndGet();
+        if(visibleIdentityFailures>0){visibleIdentityFailures--;throw new InventoryChangedException();}
+        return item.sourceId.startsWith("catalog:") ? item : null;
+    }
     Item verifiedVisibleItem(Item item,java.util.function.BooleanSupplier allowed)throws Exception{
         if(!allowed.getAsBoolean())throw new CancellationException();
         if(restorableRepresentativeSources.contains(item.sourceId))ordinaryRepresentativeChecks.incrementAndGet();
@@ -1855,6 +1861,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         HostRuntime.context=new android.content.Context(automatic?new java.io.File(args[1]):Files.createTempDirectory("am-runtime-fixture-").toFile());
         ContentLanguageRuntime.install(ContentLanguageRuntimeFixtureTests.class.getClassLoader());
         if(automatic){automaticLibraryProcess("automatic-library-cold".equals(args[0]));return;}
+        if(args.length!=0&&"lyrics".equals(args[0])){ContentLanguageAutomaticLyricsRuntimeTests.run();System.out.println(checks+" automatic lyrics recovery assertions passed; synthetic host only");return;}
         if(args.length!=0&&"cache-isolation".equals(args[0])){cacheDisplayIsolation();System.out.println(checks+" cache display isolation assertions passed; synthetic host only");return;}
         if(args.length!=0&&"supplement-isolation".equals(args[0])){supplementIsolation();supplementScheduling();System.out.println(checks+" supplement isolation assertions passed; synthetic host only");return;}
         selected("");barrier();

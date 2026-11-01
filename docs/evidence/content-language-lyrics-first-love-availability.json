@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "subject": "First Love (Remastered 2014) — Japanese pronunciation and Simplified Chinese translation",
+  "scope": "One user-requested song in the connected physical phone; not a catalogue-wide availability claim.",
+  "baseline": {
+    "sourceCommit": "cd58314a27fb599e27934fe1e8665cac9c213ad7",
+    "buildStamp": "0efa82e0c83ef968a786d7f0134c3cc29a2d9cf31404298e5b94756ef1111cc7",
+    "moduleVersionName": "0.1.0",
+    "moduleVersionCode": 4008,
+    "hostVersionName": "6.5.3",
+    "hostVersionCode": 1599
+  },
+  "initialSelection": {
+    "translation": "zh-Hans",
+    "translationDisplay": "host",
+    "originalScript": "Hans",
+    "pronunciation": "zh-Hans",
+    "pronunciationScript": "Hans",
+    "pronunciationDisplay": "host",
+    "revision": 11
+  },
+  "correctedSelection": {
+    "translation": "zh-Hans",
+    "translationDisplay": "on",
+    "originalScript": "Hans",
+    "pronunciation": "ja-JP",
+    "pronunciationScript": "Latn",
+    "pronunciationDisplay": "on",
+    "revision": 14
+  },
+  "liveFailure": {
+    "phase": "VISIBLE_LYRICS_RESOURCE",
+    "cause": "InventoryChangedException",
+    "boundary": "ContentLanguageHostSource.scanNative -> probeNativeRevision -> verifiedVisibleItem",
+    "beforeLyricFetch": true,
+    "sourceValidationRetained": true,
+    "observedIssue": "Retryable failure entered backoff, but online maintenance only resumed lyrics after connectivity returned."
+  },
+  "successfulBaselineRecovery": {
+    "method": "Normal cold restart while paused, then reopen the same song's lyrics",
+    "visibleLyricsFetches": 1,
+    "visibleLyricsFailures": 0,
+    "authorizedLyricResponses": [
+      {
+        "characters": 37069,
+        "durationMs": 608
+      },
+      {
+        "characters": 37069,
+        "durationMs": 553
+      }
+    ],
+    "nativeTranslation": {
+      "requested": "zh-Hans",
+      "offeredCount": 0,
+      "state": "OFFICIAL_UNAVAILABLE",
+      "display": "on"
+    },
+    "nativePronunciation": {
+      "requestedLanguage": "ja-JP",
+      "requestedScript": "Latn",
+      "offered": [
+        "ja-Latn"
+      ],
+      "selected": "ja-Latn",
+      "state": "AVAILABLE",
+      "display": "on"
+    }
+  },
+  "pageEvidence": {
+    "visibleNonemptyPronunciationTextNodes": 27,
+    "allPronunciationNodesContainLatinLetters": true,
+    "translationTextNodes": 0,
+    "currentSongUnchanged": true,
+    "playbackState": "PAUSED",
+    "positionMs": 5620,
+    "speakerMediaVolume": 0
+  },
+  "interpretation": {
+    "pronunciation": "Official material exists and is visibly rendered after correcting selection and restoring acquisition.",
+    "translation": "The actual returned and cached material for this song in the current account/request supplied no translation candidates. This is not proof about all editions, countries, future responses or third-party translations.",
+    "implementation": "The module selects and caches official assets; it does not generate missing translations."
+  },
+  "evidencePaths": [
+    "build/device-live/lyrics-first-love-20261101/baseline-ui.xml",
+    "build/device-live/lyrics-first-love-20261101/language-pronunciation-settings-summary.json",
+    "build/device-live/lyrics-first-love-20261101/settings-returned-diagnostics.txt",
+    "build/device-live/lyrics-first-love-20261101/cold-baseline-logcat/manifest.json",
+    "build/device-live/lyrics-first-love-20261101/cold-material-diagnostics.txt",
+    "build/device-live/lyrics-first-love-20261101/romanization-visible-proof.json",
+    "build/device-live/lyrics-first-love-20261101/final-material-availability.json",
+    "build/device-live/lyrics-first-love-20261101/final-current-lyrics-ui.xml"
+  ],
+  "privacy": {
+    "lyricsIncluded": false,
+    "tokensIncluded": false,
+    "accountIdentifiersIncluded": false,
+    "deviceSerialIncluded": false
+  },
+  "pending": [
+    "Final signed build, in-place update, injected BuildStamp and page readback"
+  ],
+  "regression": {
+    "oldProductionExitCode": 1,
+    "oldProductionFailure": "timeout: same-policy online maintenance reacquires current lyrics after transient inventory failure",
+    "fixedProductionExitCode": 0,
+    "assertions": 45,
+    "scope": "Actual Runtime and queue with synthetic host, lyrics-only policy; not device fault injection",
+    "covered": [
+      "online source-proof failure and full revalidation after backoff",
+      "unexpired backoff",
+      "optional connectivity probe failure",
+      "recovered cache avoids requests",
+      "closed owner",
+      "changed material and policy",
+      "terminal unavailable material",
+      "storage blocked epoch"
+    ],
+    "command": "python3 tests/test_content_runtime_fixtures.py --case lyrics --build-dir <fresh directory>",
+    "logs": [
+      "build/device-live/lyrics-first-love-20261101/runtime-before-retry.log",
+      "build/device-live/lyrics-first-love-20261101/runtime-after-retry.log"
+    ]
+  }
+}

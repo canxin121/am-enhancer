@@ -77,12 +77,66 @@ final class ContentLanguageAutomaticLyricsRuntimeTests {
         observed(unresolved);until(()->"BASELINE_UNVERIFIED".equals(lyricState()),"incomplete source proof is a retryable explicit gap");barrier();
         check(ContentLanguageLyricsHooks.lastPreserve&&!ContentLanguageLyricsHooks.hasCached(unresolved),"unverified baseline cannot acquire target lyrics");
 
+        onlineBackoffRecovery();
+
         ContentLanguageHostSource.lyricBaseline=Outcome.VERIFIED;ContentLanguageLyricsHooks.storageFailure=true;
         Item diskFailure=song("903007");observed(diskFailure);until(()->"PERSISTENCE_FAILED".equals(lyricState()),"real lyric storage failure pauses automatic writes");barrier();
         baseline=ContentLanguageHostSource.lyricBaselineCalls.get();ContentLanguageLyricsHooks.storageFailure=false;
         observed(song("903008"));barrier();
-        equal(baseline,ContentLanguageHostSource.lyricBaselineCalls.get(),"persistence failure blocks later automatic work in the same policy epoch");
+        android.os.SystemClock.advance(ContentLanguageVisibleQueue.RETRY_MS+1);repeatSelection("");barrier();
+        equal(baseline,ContentLanguageHostSource.lyricBaselineCalls.get(),"persistence failure blocks later automatic work and retry maintenance in the same policy epoch");
         check(!ContentLanguageLyricsHooks.hasCached(diskFailure),"failed persistent material is not exposed as a cache hit");
         ContentLanguageLyricsHooks.visibleOwner=null;ContentLanguageLyricsHooks.active=false;selected("");barrier();
+    }
+    private static void onlineBackoffRecovery()throws Exception {
+        ContentLanguageLyricsHooks.visibleOwner=null;ContentLanguageHostSource.lyricBaseline=Outcome.VERIFIED;
+        android.net.ConnectivityManager.online=true;selected("");barrier();
+        Item transientFailure=song("903101");
+        int proofs=ContentLanguageHostSource.visibleIdentityCalls.get(),baseline=ContentLanguageHostSource.lyricBaselineCalls.get();
+        int rebuilt=ContentLanguageLyricsHooks.rebuildCalls.get();
+        ContentLanguageHostSource.visibleIdentityFailures=1;observed(transientFailure);
+        until(()->"FAILED".equals(lyricState()),"inventory revision change interrupts the first automatic lyric source proof");barrier();
+        equal(proofs+1,ContentLanguageHostSource.visibleIdentityCalls.get(),"first failure occurs while checking current source identity");
+        equal(baseline,ContentLanguageHostSource.lyricBaselineCalls.get(),"failed source proof never reaches official lyric baseline");
+        equal(rebuilt,ContentLanguageLyricsHooks.rebuildCalls.get(),"failed source proof never fetches lyric material");
+        equal(-1L,field("visibleLyricsNetworkWaitEpoch"),"online source failure has no connectivity-return signal");
+        android.os.SystemClock.advance(1000);repeatSelection("");barrier();
+        equal(proofs+1,ContentLanguageHostSource.visibleIdentityCalls.get(),"maintenance respects the unexpired lyric retry backoff");
+        android.os.SystemClock.advance(ContentLanguageVisibleQueue.RETRY_MS+1);
+        android.net.ConnectivityManager.failRead=true;repeatSelection("");barrier();
+        equal(proofs+1,ContentLanguageHostSource.visibleIdentityCalls.get(),"failed optional network probe does not consume the pending lyric retry");
+        android.net.ConnectivityManager.failRead=false;repeatSelection("");
+        until(()->ContentLanguageLyricsHooks.hasCached(transientFailure),"same-policy online maintenance reacquires current lyrics after transient inventory failure");barrier();
+        equal(proofs+2,ContentLanguageHostSource.visibleIdentityCalls.get(),"retry proves current source identity again");
+        equal(baseline+1,ContentLanguageHostSource.lyricBaselineCalls.get(),"recovery performs the official baseline check");
+        equal(rebuilt+1,ContentLanguageLyricsHooks.rebuildCalls.get(),"recovery acquires one official material group");
+        android.os.SystemClock.advance(ContentLanguageVisibleQueue.RETRY_MS+1);repeatSelection("");barrier();
+        equal(rebuilt+1,ContentLanguageLyricsHooks.rebuildCalls.get(),"recovered lyric cache does not keep issuing material requests");
+
+        Item closed=song("903102");ContentLanguageHostSource.visibleIdentityFailures=1;observed(closed);
+        until(()->"FAILED".equals(lyricState()),"second owner reaches a retryable source failure");barrier();
+        int closedProofs=ContentLanguageHostSource.visibleIdentityCalls.get();
+        ContentLanguageLyricsHooks.visibleOwner=null;
+        android.os.SystemClock.advance(ContentLanguageVisibleQueue.RETRY_MS+1);repeatSelection("");barrier();
+        equal(closedProofs,ContentLanguageHostSource.visibleIdentityCalls.get(),"backoff recovery does not replay a closed owner's saved task");
+        check(!ContentLanguageLyricsHooks.hasCached(closed),"closed owner cannot gain a lyric cache entry");
+
+        Item changed=song("903103");ContentLanguageHostSource.visibleIdentityFailures=1;observed(changed);
+        until(()->"FAILED".equals(lyricState()),"old lyric selection has one retryable failure");barrier();
+        int changedProofs=ContentLanguageHostSource.visibleIdentityCalls.get();
+        ContentLanguageLyricsHooks.visibleOwner=null;ContentLanguageLyricsHooks.materialKey="synthetic-material-after-retry";
+        selected("");barrier();android.os.SystemClock.advance(ContentLanguageVisibleQueue.RETRY_MS+1);repeatSelection("");barrier();
+        equal(changedProofs,ContentLanguageHostSource.visibleIdentityCalls.get(),"new policy does not replay the obsolete selection's failed task");
+        check(!ContentLanguageLyricsHooks.hasCached(changed),"obsolete selection remains unactivated");
+
+        Item missing=song("903104");ContentLanguageHostSource.lyricBaseline=Outcome.OFFICIAL_UNAVAILABLE;observed(missing);
+        until(()->"OFFICIAL_UNAVAILABLE".equals(lyricState()),"officially missing material is a terminal acquisition result");barrier();
+        int missingProofs=ContentLanguageHostSource.visibleIdentityCalls.get(),missingReads=ContentLanguageHostSource.lyricBaselineCalls.get();
+        android.os.SystemClock.advance(ContentLanguageVisibleQueue.NEGATIVE_MS+1);repeatSelection("");barrier();
+        equal(missingProofs,ContentLanguageHostSource.visibleIdentityCalls.get(),"maintenance never releases a terminal missing-material result");
+        equal(missingReads,ContentLanguageHostSource.lyricBaselineCalls.get(),"missing official material is not repeatedly requested");
+        check(!ContentLanguageLyricsHooks.hasCached(missing),"missing material is not invented as a cache hit");
+        ContentLanguageLyricsHooks.visibleOwner=null;ContentLanguageHostSource.lyricBaseline=Outcome.VERIFIED;
+        ContentLanguageHostSource.visibleIdentityFailures=0;android.net.ConnectivityManager.failRead=false;
     }
 }

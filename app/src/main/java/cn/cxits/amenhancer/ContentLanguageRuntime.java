@@ -1258,6 +1258,26 @@ final class ContentLanguageRuntime {
         ContentLanguageLyricsHooks.retryObserved();
     }
 
+    /** Re-observe current lyric owners after an online transient failure.
+     * The ordinary backoff and source proof remain mandatory; saved tasks are never replayed. */
+    private static void resumeVisibleLyricsAfterBackoff(long expectedEpoch) {
+        if(expectedEpoch!=policyEpoch || !auditedHost || account.isEmpty()
+                || !ContentLanguageLyricsHooks.enabled()
+                || visibleLyricsStorageBlockedEpoch==expectedEpoch)return;
+        try {
+            if(!networkAllowed(false))return;
+            int released=visibleLyricsQueue.retryReady(expectedEpoch,android.os.SystemClock.elapsedRealtime());
+            if(released>0 && expectedEpoch==policyEpoch) {
+                ContentLanguageTrace.event("CONTENT_VISIBLE_LYRICS_RETRY","stage","backoff_elapsed",
+                    "epoch",Long.toString(expectedEpoch),"count",Integer.toString(released),"visual_verified","false");
+                ContentLanguageLyricsHooks.retryObserved();
+            }
+        } catch(RuntimeException unavailable) {
+            // Optional recovery must not invalidate the already published name snapshot.
+            ContentLanguageTrace.failure("VISIBLE_LYRICS_RETRY_NETWORK_STATE",unavailable);
+        }
+    }
+
     private ContentLanguageRuntime() {}
 
     static void install(ClassLoader classLoader) {
@@ -1367,7 +1387,8 @@ final class ContentLanguageRuntime {
             final long requested=maintenanceVersion.get();
             final long startedEpoch = policyEpoch;
             try { if(prepare()){
-                scheduleVisible();resumeVisibleAfterNetwork();resumeVisibleAfterBackoff(startedEpoch);resumeVisibleLyricsAfterNetwork();
+                scheduleVisible();resumeVisibleAfterNetwork();resumeVisibleAfterBackoff(startedEpoch);
+                resumeVisibleLyricsAfterNetwork();resumeVisibleLyricsAfterBackoff(startedEpoch);
                 scheduleOptionalPreparation();scheduleAutomaticLibrary();
             } }
             catch (Exception failure) {
