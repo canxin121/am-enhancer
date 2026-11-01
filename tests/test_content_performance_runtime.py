@@ -47,7 +47,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 final class ContentLanguageRuntime {
- static volatile long revision=7,policyEpoch=8,displayEpoch=9;
+ static volatile long revision=7,policyEpoch=8,displayEpoch=9,lastCacheRestoreMillis=17;
  static volatile boolean auditedHost=true,resetPersistenceFailed;
  static volatile String error="PRIVATE_ERROR_TEXT";
  static final AtomicBoolean libraryResetPending=new AtomicBoolean();
@@ -71,6 +71,7 @@ final class ContentLanguageCache {
  static class Store {
   private volatile long bytes=8192;
   long bytes(){return bytes;} long quota(){return 1048576;}
+   long snapshotHits(){return 4;} long snapshotFallbacks(){return 2;} long snapshotBuilds(){return 3;}
   String maintenanceWarning(){return "PRIVATE_STORAGE_PATH";}
  }
 }
@@ -173,6 +174,7 @@ public final class PerformanceRuntimeFixture {
   check(latest.contains("snapshot_seq=3 "),"Blocked writer retains only the latest cumulative frame");
   check(latest.contains("source_requests=4294967307 "),"64-bit source counter remains exact");
   check(latest.contains("name_cache_hits=23 "),"Cache-hit counter is exact");
+   check(latest.contains("cache_snapshot_hits=4 ")&&latest.contains("cache_snapshot_fallbacks=2 ")&&latest.contains("cache_snapshot_builds=3 ")&&latest.contains("cache_restore_ms=17 "),"Fast restore counters remain exact without the Store monitor");
   check(latest.contains("foreground_transport_peak=17 "),"Continuation high-water mark remains distinct");
   check(latest.contains("http_peak=21 ")&&latest.contains("http_started=64 "),"Dispatcher/execute measurements are independent of continuation permits and legacy source reads");
   check(latest.contains("http_tracking_dropped=0 ")&&latest.contains("http_hook_errors=0 "),"Measurement coverage losses are exported");
