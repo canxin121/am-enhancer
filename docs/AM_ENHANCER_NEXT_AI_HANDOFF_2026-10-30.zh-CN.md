@@ -1,3 +1,25 @@
+> **2026-11-01 21:40 UTC+8 追加：第三轮慢路径检查已完成修复、签名、正常覆盖安装及实际注入核验。**
+> 用户范围继续为联网、用户负责广泛页面验收；本轮只做资料库定点性能读回。全部设备操作前后读回媒体音量 0、speaker、状态 2（暂停）；未播放、切歌、切路由、断网、清数据或卸载。
+>
+> 生产修复提交 `23b2717c854af469901725a09f94b7f1889c002b`，最终 APK 源码提交 `ab699e6416d001da62b8f9c82abe96f47c571c86`。补充任务从 FIFO 改为实际可见观察顺序优先，8 个执行通道和原子 64 项总上限；仅替换未运行的旧低优先级任务，运行中的 HTTP 继续持有真实许可。容量延期与真实网络失败分开，只有精确匹配的新可见观察且存在容量时提前恢复；getter 不绕过普通失败退避。
+> 原生修订仅合并同 scope 正在执行的查询，不缓存已完成的新鲜度结论；同一失败 flight 只推进一次证据代际。资料库 albums/artists 来源关联增加官方多 ID 批量（最多 8 项、16 ms），保留逐项 native/member/catalog/原文完整组校验及完整 envelope 拒绝规则。可见歌曲补充按完成事件发布独立可靠字段，已完成艺人对不再等慢专辑对；PENDING 与 FAILED 保留既有可靠字段，完整缓存优先。网络仍为 16 条可见主体通道、32 个共享前台许可，不能把配置值写成实测峰值。
+> 缓存 getter 日志采用准入后 lazy 构造、预编译校验和锁外格式化；从原 160 条普通预算内保留 48 条阶段样本，独立失败预算 16 不变。宿主模型 pending 的有限重试耗尽后，现有自然可见帧可补发同 serial 刷新；ready 事件将旧 180 ms 兜底替换为单个约 16 ms 合并回调，并处理出队竞态。成功补全不再重复刷新。完整缓存热读不进入新增补充队列锁。
+>
+> 已签名 APK：`build/device-live/latency-audit-20261101/AM-Enhancer-0.1.0-ab699e6-signed.apk`；SHA-256 `d4f5e337ac036dad88dd53e951ee611d2c82f02404cc994d79cf008fd52535f0`。
+> BuildStamp `a51178f34f67a43304405c224a4c71e532e98d8ff8cb944e59d418f4cb467db5`；证书仍为 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`。固定包名、0.1.0/4008、v2/v3、16 KiB ZIP/ELF、32 条目、30 受保护条目、17 红色图标独立核验通过；native/bridge/更新信任资产保持不变。
+> 正常同证书 `adb install -r` 成功，回拉 APK SHA 与签名产物相同。暂停读回后正常冷启动，PID 22064→**7360**；原生设置恢复正常连接后实际日志确认上述 sourceCommit/BuildStamp，既有简体中文/中国大陆、revision=11 保留。宿主冷启动 TotalTime=2032 ms，不能视为整屏中文完成时间。
+>
+> **新包定点缓存 PASS（不代表全矩阵）：** 新进程恢复 **3351** 条缓存，snapshot_hits=1、fallbacks=0、cache_restore_ms=**448**。同一已见最近添加窗口再次进入，projection_hits 增加 **25** 次，visible_fetches/source_requests/HTTP started/completed 均增加 **0**；实际页面读到“资料库”“最近添加”“李荣浩”。此前一次滚动窗口有 +78 次投影和 +2 次来源/HTTP 请求。投影次数不是专辑条目数。
+> **实机批量与并发：** 已捕获 native_association albums 的 **3 项、5 项**批量及完整成功返回（各 gaps=0），8 项来源关联使用 2 个请求，耗时分别 2400/3059 ms。最终 source_requests=12、HTTP started/completed=16/16、active/queued/created_pending=0，HTTP 与前台许可峰值均为 **5**。该样本未触及 32 许可上限，不宣称实机满载并发已验收。visible_fetches=2、activations=2、failures=0、runtime_error=false；另有 **2 次 ContentMissingException** 官方内容缺失记录，不能写成所有官方字段均成功。
+> **阶段实测：** 主队列 7 样本 0–3 ms、中位 1 ms；source_verify 1–1310 ms；prefetch 43/3139 ms；主名称 fetch **3800/4873 ms**；activate 29 ms；supplement_queue 1 ms；supplement **3563 ms**。未缓存官方文档仍存在数秒等待，阶段不等于 UI 文字完成时间，也不能随意相加。部分字段先到先显示及拥挤队列抢占由既有回归证明，本轮未取得相应实机完整对照。
+> **界面采样限制：** 两段滚动窗口各 120 个有效帧，FrameCompleted−IntendedVsync 中位 10.374/10.402 ms、P95 15.113/15.324 ms、最大 69.537/22.278 ms，仅为有界宿主混合渲染窗口；不是严格前后性能基准。ADB 读回 4087/4298/4221 ms 包含 swipe、shell 和 UIAutomator，不是首项中文或整屏完成耗时；这两项精确 UI 指标仍未测。
+>
+> **回归和构建：** 最终隔离 receipt=COMPLETE_UNSIGNED，完整模块、测试 APK 和规范封装成功。Mac Runtime/disk **551**、高并发 39/41、VisibleReader 605、NativeCollections 230、MaterialConcurrency 93、VisibleLibraryBatch 381、Trace 160、Render 130 及版本门控通过。旧生产在优先补充、在途原生查询、来源批量和字段独立完成定点回归明确失败，新生产通过。首次 23b2717 完整构建因旧测试只识别 FutureTask.get 堆栈而失败；ab699e6 仅将原测试改为真实 4 任务排队/释放后 4 请求检查，未放松生产守卫；失败证据保留，不将首次失败记成功。
+> **采集与剩余范围：** 无 Root logcat 180 秒 COMPLETE（1017 条，其中新 PID 954）；正常连接后的 provider 60 秒 COMPLETE（554 条），均 0 读失败/超时。两项官方内容缺失、未缓存官方读取数秒、精确首项/全屏耗时、满载实机并发仍需区分。**R01–R18 本轮逐项 NOT_RUN**，原因逐项写入 delivery-state；离线按用户要求 NOT_RUN。主页/广播全部入口、艺人全表、整张专辑、队列/历史、歌词和 USB 实际播放等未扩展验收，不继承旧包 PASS。
+> 本地证据：`build/device-live/isolated-ab699e6416d0/receipt.json`；`build/device-live/latency-audit-20261101/` 下的 `signed-verification.json`、`delivery-state.json`、`warm-revisit.json`、`new-cached-frame-window.json`、`focused-code-evidence.json`、`new-host-logcat/`、`new-host-provider/`；安装回执 `build/device-live/session-20261030-autonomous/install-ab699e6416d0.json`。源码和本说明推送原私有分支；设备日志、Apple 实现、签名秘密及 APK 不提交，不发布 Release。
+>
+> **以下为历史记录，以本段新包及新 PID 的证据为准。**
+
 > **2026-11-01 17:08 UTC+8 追加：第二轮速度优化已签名安装并确认实际注入。**
 > 用户范围保持：联网；用户负责广泛页面验收；本轮仅修缓存/调度性能并做定点实机读回。所有设备操作前后媒体音量为 0、状态 2（暂停），未播放、切歌、切路由、断网、清数据或卸载。
 >
