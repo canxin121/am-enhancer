@@ -203,6 +203,7 @@ final class ContentLanguageHostSource implements Source {
         if(!allowed.getAsBoolean())throw new CancellationException();return lyricBaseline;
     }
     static final Map<String,Item> aliasProofs=new ConcurrentHashMap<>();
+    static final Map<String,Item> completedAliasProofs=new ConcurrentHashMap<>();
     static final AtomicInteger aliasResolutions=new AtomicInteger();
     static volatile String aliasThread="";static volatile CountDownLatch aliasEntered,aliasRelease;
     Item resolveVisibleLibraryItem(Item item)throws Exception{
@@ -217,7 +218,9 @@ final class ContentLanguageHostSource implements Source {
     Item resolveVisibleLibraryItem(Item item,java.util.function.BooleanSupplier allowed)throws Exception{
         if(!allowed.getAsBoolean())throw new CancellationException();
         checkSourceReady(item);
-        Item resolved=resolveVisibleLibraryItem(item);if(!allowed.getAsBoolean())throw new CancellationException();return resolved;
+        Item resolved=resolveVisibleLibraryItem(item);if(!allowed.getAsBoolean())throw new CancellationException();
+        if(resolved!=null)completedAliasProofs.put(item.resourceType+"\n"+item.sourceId,resolved);
+        return resolved;
     }
     static final AtomicInteger warmCalls=new AtomicInteger(),warmPublished=new AtomicInteger();
     static volatile boolean warmFailure;static volatile String warmRegion="",warmThread="",publishedRegion="";
@@ -617,6 +620,7 @@ public final class ContentLanguageRuntimeFixtureTests {
     static void automaticLibraryBatch(String[] raw)throws Exception{
         int before=ContentLanguageHostSource.fetches.get(),resolved=ContentLanguageHostSource.aliasResolutions.get();
         int batches=ContentLanguageHostSource.observedBatchCalls.get();ContentLanguageHostSource.lastObservedBatch=null;
+        ContentLanguageHostSource.completedAliasProofs.clear();
         for(int n=1;n<=8;n++)libraryProof("songs","library:"+(920000+n),"88600"+n,raw);
         CountDownLatch heldEntered=new CountDownLatch(1),heldRelease=new CountDownLatch(1);
         Future<?> held=visibleCoordinator().submit(()->{heldEntered.countDown();try{heldRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
@@ -626,7 +630,9 @@ public final class ContentLanguageRuntimeFixtureTests {
                 if(snapshot!=null){
                     check(snapshot.size()>=2&&snapshot.size()<=8,"prefetch remains a bounded snapshot of independently owned demand");
                     check(snapshot.get(0).sourceId.startsWith("library:92000")&&!snapshot.get(0).catalogId.isEmpty(),"verified head retains its exact library ownership");
-                    for(int n=1;n<snapshot.size();n++)check(snapshot.get(n).catalogId.isEmpty(),"other pending/running observations do not acquire an alias grant from this prefetch");
+                    for(Item candidate:snapshot)if(!candidate.catalogId.isEmpty())
+                        check(ContentLanguageHostSource.completedAliasProofs.get(candidate.resourceType+"\n"+candidate.sourceId)==candidate,
+                            "prefetch shares only the exact proof independently completed by that row");
                 }
             }catch(Exception failure){throw new AssertionError(failure);}
         };
@@ -641,7 +647,7 @@ public final class ContentLanguageRuntimeFixtureTests {
             check(work(()->{Entry entry=store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(id);return entry!=null&&entry.allowsSource(alias);}),"each alias commits under its own durable guard");
         }
         check(!ContentLanguageHostSource.lastBatchGuard.getAsBoolean(),"batch read authority expires when the owner task finishes");
-        ContentLanguageHostSource.aliasProofs.clear();
+        ContentLanguageHostSource.aliasProofs.clear();ContentLanguageHostSource.completedAliasProofs.clear();
     }
     static void visibleRequests(java.io.File root)throws Exception{
         work(()->{store().close();setField("store",new Store(root,DEFAULT_LIMIT));return null;});
