@@ -357,15 +357,34 @@ public final class ContentLanguageVisibleReaderTests {
         ContentLanguageHostSource parent=fresh(0,null),first=parent.forkVisibleReader(0),second=parent.forkVisibleReader(1);
         ContentLanguageInventoryFixtureTests.capability("us","en-US","en-US","zh-Hans");
         Item left=songMaterials("901","11","21"),right=songMaterials("902","12","22");
+        Set<String> expected=new HashSet<>(),documents=ConcurrentHashMap.newKeySet();AtomicBoolean duplicate=new AtomicBoolean();
+        for(String language:new String[]{"en-US","zh-Hans"}){
+            JSONArray artists=new JSONArray();
+            for(String id:new String[]{"11","12"}){
+                expected.add("artists:"+id+":"+language);
+                artists.put(entity("artists",id,language.equals("en-US")?"Artist "+id:"中文艺人 "+id,"",""));
+            }
+            for(String id:new String[]{"21","22"})expected.add("albums:"+id+":"+language);
+            for(String order:new String[]{"11,12","12,11"})
+                raw("/v1/catalog/us/artists?ids="+order+"&l="+language,new JSONObject().put("data",artists));
+        }
         CountDownLatch admitted=new CountDownLatch(8),release=new CountDownLatch(1);AtomicInteger calls=new AtomicInteger(),active=new AtomicInteger(),maximum=new AtomicInteger();
-        Server.onRaw=url->{if(!url.contains("/artists/")&&!url.contains("/albums/"))return;
-            calls.incrementAndGet();int current=active.incrementAndGet();maximum.accumulateAndGet(current,Math::max);admitted.countDown();
+        Server.onRaw=url->{if(!url.contains("/artists/")&&!url.contains("/artists?")&&!url.contains("/albums/"))return;
+            calls.incrementAndGet();int current=active.incrementAndGet();maximum.accumulateAndGet(current,Math::max);
+            java.net.URI uri=java.net.URI.create(url);String path=uri.getPath(),type=path.contains("/artists")?"artists":"albums";
+            Map<String,String> query=ContentLanguageSourcePolicy.query(uri.getRawQuery());
+            String ids=query.containsKey("ids")?query.get("ids"):path.substring(path.lastIndexOf('/')+1);
+            for(String id:ids.split(",")){
+                String document=type+":"+id+":"+query.get("l");
+                if(!expected.contains(document))throw new AssertionError("unexpected material identity "+document);
+                if(documents.add(document))admitted.countDown();else duplicate.set(true);
+            }
             try{if(!release.await(3,TimeUnit.SECONDS))throw new AssertionError("material owners not released");}
             catch(InterruptedException e){throw new AssertionError(e);}finally{active.decrementAndGet();}};
         Task<Result> a=new Task<>(()->first.fetch(left,"zh-Hans",false),"synthetic-visible-0");
         Task<Result> b=new Task<>(()->second.fetch(right,"zh-Hans",false),"synthetic-visible-1");
         try{
-            check(admitted.await(2,TimeUnit.SECONDS),"all eight independent related documents enter before any response is released");
+            check(admitted.await(2,TimeUnit.SECONDS)&&documents.equals(expected)&&!duplicate.get(),"all eight independent related document identities enter exactly once before any response is released");
             Field workers=ContentLanguageHostSource.class.getDeclaredField("visibleMaterialIo");workers.setAccessible(true);ThreadPoolExecutor executor=(ThreadPoolExecutor)workers.get(null);
             check(executor.getActiveCount()>=8&&executor.getMaximumPoolSize()==ContentLanguageConcurrency.RELATED_THREADS,
                 "both frozen batches execute concurrently within the shared bounded material pool");
@@ -374,7 +393,8 @@ public final class ContentLanguageVisibleReaderTests {
         Result ra=a.get(),rb=b.get();Server.onRaw=null;
         check(ra.hasDisplay()&&rb.hasDisplay()&&!ra.extra.retryable&&!rb.extra.retryable,"two complete material batches do not turn bounded capacity into new retry failures");
         check(ra.artist.equals("中文艺人 11")&&rb.artist.equals("中文艺人 12")&&ra.album.equals("中文专辑 21")&&rb.album.equals("中文专辑 22"),"independent related release identities are retained across concurrent owners");
-        check(calls.get()==8&&maximum.get()==8,"eight required documents overlap without duplicate reads");
+        check(documents.equals(expected)&&!duplicate.get()&&calls.get()>=6&&calls.get()<=8&&maximum.get()==calls.get(),
+            "eight required documents overlap without duplicate reads; artist batches share their HTTP ownership");
     }
     private static void stalledBackgroundMaterials()throws Exception{
         ContentLanguageHostSource parent=fresh(0,null),visible=parent.forkVisibleReader(0);
