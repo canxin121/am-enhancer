@@ -1,3 +1,25 @@
+> **2026-11-01 17:08 UTC+8 追加：第二轮速度优化已签名安装并确认实际注入。**
+> 用户范围保持：联网；用户负责广泛页面验收；本轮仅修缓存/调度性能并做定点实机读回。所有设备操作前后媒体音量为 0、状态 2（暂停），未播放、切歌、切路由、断网、清数据或卸载。
+>
+> 最终 APK 源码提交 `e01d5159d7f2256966a81d5a4541cced52e196ee`。生产改动由 `8018845`、`775f25a`、`e01d515` 组成：名称可见任务取消固定 32 ms 派发等待；宿主未就绪采用 100/200/400/750 ms 有界退避并保留就绪事件唤醒；可见歌曲/专辑批量在最多 16 ms 窗口内继续收集后来到达的有效冷项；相同来源的完整原生集合证明在新鲜修订校验后复用。
+> 可靠主名称先保存/激活，慢艺人/专辑补充使用独立 reader 与生命周期，释放原 16 条主体通道。最终补充通道为 **8**（4 条候选未作为最终包交付）；16 个相关资料 worker、32 个共享前台传输许可不变。相关艺人支持官方多 ID 请求，每批最多 8 项；原始官方文档按原有有界缓存跨阶段复用。完整旧缓存不被 PENDING 降级；同账号、语言、原始字段、原生修订和权限失效检查保留。共享许可不是硬分区，不能宣称始终为主体保留 16 个许可。
+> HTTP 新增 created/enqueued/queued/created_pending 统计；峰值语义为调度器工作执行及回调生命周期重叠，不是 socket/HTTP2 流数。补充仍为有界 FIFO，`supplement` 计时不含其排队时间，主体队列为 0 不表示所有补充结束。
+>
+> 已签名 APK：`build/device-live/speed-followup-20261101/AM-Enhancer-0.1.0-e01d515-signed.apk`；SHA-256 `8001b7f070bdf21fc8f9525b9fdd7a11b86a884c7a55a5e8231a5a54e69261f7`。
+> BuildStamp `ef3f227a858bfb65fc4f0b1d949690bb51cfb3fe873dd563d865ce9548f5b6eb`；证书 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`。固定包名与 0.1.0/4008、v2/v3、16 KiB ZIP/ELF、32 条目、30 项保护载荷、17 项红色图标均独立通过；native/bridge/更新信任资产逐字节保持不变。
+> 正常同证书 `adb install -r` 成功，手机回拉 SHA 相同。原生“音乐内容语言”恢复既有简体中文/中国大陆、revision=11。安装后 PID 15171 与再次暂停冷启动后的最终 PID **22064** 均实际注入上述提交与 BuildStamp；最终页面为“资料库”“最近添加”，卡片艺人文字实际为“李荣浩”。
+>
+> **已缓存定点 PASS：** PID 15171 最近添加返回窗口，projection_hits 1061→1151、visible_fetches 21→21、source_requests 43→43、HTTP 56→56；返回后 3970 ms 的 ADB 采样读到中文，该值包含 UIAutomator 开销，不是精确首字渲染时间。后续滚动中 projection_hits 1241→1274，同时真实 source_requests 43→47、http_active=3，缓存投影与来源验证同时推进。
+> **并发/缓存实测：** PID 15171 记录 HTTP/前台许可峰值 **24**、初次授权恢复 cache_restore_ms=406。最终 PID 22064 冷启动恢复 **3348** 条，snapshot_hits=1、fallbacks=0、cache_restore_ms=**672**；宿主 am start TotalTime=1518 ms（不代表全屏中文完成）。最终该 PID projection_hits=263、source_requests=16、HTTP created/enqueued/started/completed=19、active/queued/created_pending=0、峰值 **9**；不能把前一进程的 24 当成最终进程峰值。
+> **阶段实测：** 最终 PID 保留 7 个 queue_wait 样本，0–3 ms、中位 1 ms；source_verify 两项为 235/1928 ms。未取得完整主名称 fetch、补充耗时、精确首项/整屏文字耗时或 count>=2 的真实批量记录，均不写 PASS。安装后的第一次 provider 采集在原生连接恢复前返回 PROVIDER_PROTOCOL_UNAVAILABLE，0 条；恢复后单次/75 秒 provider 和 60 秒无 Root logcat 均 COMPLETE、0 读失败/超时。最早取数细节已被有界诊断输出覆盖，不能用计数或合成回归补写实机时延。
+> **剩余启动问题：** 最终 visible_failures=25；保留的 16 条具体失败均为 HostNotReadyException/WAITING_HOST，其余 9 条因诊断限流未逐条归因，不擅自等同于 HTTP 失败或全部已归因。最终 visible_running/queued=0、runtime_error=false，已有缓存中文保持。官方响应速度、未缓存的艺人字段及全页稳定性仍由用户继续观察。
+>
+> **构建/回归：** 最终隔离 receipt 为 COMPLETE_UNSIGNED，模块、测试 APK 构建和规范封装完成；完整 Mac Runtime/disk 493 条、原高并发 39/41 条及相关艺人批量 35 条门禁通过。8 补充定点原 4 条版本明确失败、新版 15 条通过，同时验证第 17 个主体先完成、完整缓存不降级和旧语言续作失效。这些合成证据不替代页面验收。中间 775/a5 构建失败分别为批量计数假设和 100 ms 截止顺序假设，均保留失败证据并修复原测试；cd5 被新 8 条版本替代后显式停止，不计作完整成功。
+> **R01–R18 本轮逐项 NOT_RUN**，逐项原因见 delivery-state；离线按用户要求 NOT_RUN。未做全页/全分页/歌词/队列/历史/USB 播放复验，不继承历史包的页面 PASS。源码和本说明推送原私有分支，不发布 Release。
+> 本地证据：`build/device-live/isolated-e01d5159d7f2/receipt.json`；`build/device-live/speed-followup-20261101/` 中的 `signed-e01d515-independent-verification.json`、`e01d515-delivery-state.json`、`e01d515-recently-added-scroll-return.json`、`e01d515-recently-added-next-items.json`、`e01d515-connected-cold-start.json`、`e01d515-cold-performance-summary.json`、`e01d515-final-device-readback.json` 及各脱敏采集目录。安装回执在 `build/device-live/session-20261030-autonomous/install-e01d5159d7f2.json`。设备日志、Apple 实现及签名秘密不提交。
+>
+> **以下均为历史记录，不继承其通过状态为本包完整验收。**
+
 > **2026-11-01 追加：缓存隔离、事件刷新与专辑批量实现已签名安装；冷热缓存定点检查已完成。**
 > 用户最新范围：只保持联网，广泛页面由用户验收；本轮限于资料库缓存与请求性能，不扩展全矩阵。所有设备操作前后媒体音量读回 0、状态 2（暂停），未播放、切歌、切路由、清数据或卸载。
 >
