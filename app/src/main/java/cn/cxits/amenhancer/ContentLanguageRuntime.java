@@ -33,6 +33,12 @@ final class ContentLanguageRuntime {
     private static ScheduledFuture<?> readinessTimer;
     private static long readinessTimerAt=-1,readinessSerial;
     private static final VisibleLane[] visibleLanes=createVisibleLanes();
+    // A slow related artist/album document never owns a primary visible lane.
+    // Four continuations, each with at most four related reads, leave transport
+    // capacity for the next primary screen while keeping supplements parallel.
+    private static final int VISIBLE_SUPPLEMENT_LANES=4,VISIBLE_SUPPLEMENT_LIMIT=64;
+    private static final ConcurrentMap<String,VisibleSupplementWork> visibleSupplements=new ConcurrentHashMap<>();
+    private static final ThreadPoolExecutor visibleSupplementWorker=createVisibleSupplementWorker();
     private static final AtomicBoolean visibleScheduled=new AtomicBoolean();
     private static final AtomicLong visibleFetches=new AtomicLong(),visibleActivations=new AtomicLong(),visibleFailures=new AtomicLong();
     // An existing host configuration poll wakes current owners after reconnect.
@@ -127,6 +133,95 @@ final class ContentLanguageRuntime {
         volatile ContentLanguageCache.Item verifiedItem;
         VisibleWork(VisibleLane lane,VisibleContext context,ContentLanguageVisibleQueue.Task task){this.lane=lane;this.context=context;this.task=task;}
         boolean current(){return open.get()&&lane.running==this&&context.current();}
+    }
+    private static ThreadPoolExecutor createVisibleSupplementWorker(){
+        ThreadPoolExecutor executor=new ThreadPoolExecutor(VISIBLE_SUPPLEMENT_LANES,VISIBLE_SUPPLEMENT_LANES,30,TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(VISIBLE_SUPPLEMENT_LIMIT),r->{Thread t=new Thread(r,"AMEnhancer-content-visible-fields");t.setDaemon(true);return t;});
+        executor.allowCoreThreadTimeOut(true);return executor;
+    }
+    /** This lifetime belongs to the proved cache entry, not the primary task
+     * that already released its lane. Every continuation owns a fresh reader. */
+    private static final class VisibleSupplementWork implements Runnable {
+        final VisibleContext context;final ContentLanguageCache.Item item;final ContentLanguageHostSource.VisibleFetch pending;
+        final ContentLanguageCache.Job job;final String key;final int lane;
+        final AtomicBoolean open=new AtomicBoolean(true);
+        VisibleSupplementWork(VisibleWork primary,ContentLanguageCache.Job job,ContentLanguageCache.Item item,ContentLanguageHostSource.VisibleFetch pending){
+            context=primary.context;this.job=job;this.item=item;this.pending=pending;key=item.identityKey();lane=primary.lane.index;
+        }
+        boolean current(){
+            if(!open.get()||!context.current()||visibleSupplements.get(key)!=this||!pending.current())return false;
+            ContentLanguageCache.Entry entry=active.get(key);
+            return entry!=null&&entry.account.equals(context.account)&&entry.language.equals(context.language)
+                &&entry.acceptsItem(item)&&entry.allowsSource(item.sourceId)
+                &&(entry.extra.version<ContentLanguageCache.Extra.VERSION||entry.extra.retryable);
+        }
+        public void run(){completeVisibleSupplement(this);}
+    }
+    private static ContentLanguageCache.Entry findVisibleEntry(ContentLanguageCache.Store store,ContentLanguageCache.Ticket ticket,
+            ContentLanguageCache.Item item,String storefront){
+        return store.find(ticket,new ContentLanguageCache.Item(item.sourceId,item.catalogId,storefront,item.downloaded,item.preserveOriginal,
+            item.originalTitle,item.originalArtist,item.originalAlbum,item.resourceType));
+    }
+    private static boolean supplementPending(ContentLanguageCache.Entry entry){
+        if(entry==null)return false;
+        VisibleSupplementWork work=visibleSupplements.get(entry.identityKey());
+        return work!=null&&work.current()&&entry.acceptsItem(work.item);
+    }
+    private static void submitVisibleSupplement(VisibleWork primary,ContentLanguageCache.Job job,ContentLanguageCache.Item item,
+            ContentLanguageHostSource.VisibleFetch pending){
+        if(!pending.pending()||!pending.current()||!primary.current())return;
+        for(VisibleSupplementWork stale:visibleSupplements.values())if(!stale.current()){
+            stale.open.set(false);visibleSupplements.remove(stale.key,stale);visibleSupplementWorker.remove(stale);
+        }
+        ContentLanguageCache.Entry entry=active.get(item.identityKey());
+        if(entry==null||!entry.acceptsItem(item)||entry.extra.version==ContentLanguageCache.Extra.VERSION&&!entry.extra.retryable)return;
+        VisibleSupplementWork next=new VisibleSupplementWork(primary,job,item,pending);
+        for(;;){
+            VisibleSupplementWork old=visibleSupplements.get(next.key);
+            if(old!=null&&old.current()&&sameObserved(old.item,item))return;
+            if(old==null){
+                if(visibleSupplements.size()>=VISIBLE_SUPPLEMENT_LIMIT)return;
+                if(visibleSupplements.putIfAbsent(next.key,next)!=null)continue;
+            }else if(!visibleSupplements.replace(next.key,old,next))continue;
+            if(old!=null){old.open.set(false);visibleSupplementWorker.remove(old);}
+            break;
+        }
+        try{visibleSupplementWorker.execute(next);}
+        catch(RejectedExecutionException full){next.open.set(false);visibleSupplements.remove(next.key,next);}
+    }
+    private static void completeVisibleSupplement(VisibleSupplementWork work){
+        long started=android.os.SystemClock.elapsedRealtime();ContentLanguageCache.Guard guard=t->work.current();
+        try{
+            if(!work.current()||!networkAllowed(work.job))return;
+            ContentLanguageHostSource reader=work.context.source.forkVisibleReader(work.lane);
+            ContentLanguageCache.Result result=ContentLanguageDisplayHooks.withOriginalValues(()->reader.completeVisibleFetch(work.pending,
+                ()->work.current()&&networkAllowed(work.job)));
+            if(result==null||!result.hasDisplay()||!work.current())return;
+            boolean notify=false;
+            synchronized(work.context.store){
+                if(!work.current())return;
+                ContentLanguageCache.Entry existing=findVisibleEntry(work.context.store,work.job.ticket,work.item,result.storefront);
+                ContentLanguageCache.Entry entry;
+                // A bulk or sibling completion may have won while this read
+                // was away. Never replace its complete entry with older work.
+                if(existing!=null&&existing.acceptsItem(work.item)&&existing.extra.version==ContentLanguageCache.Extra.VERSION&&!existing.extra.retryable)
+                    entry=existing;
+                else entry=work.context.store.activate(work.job,work.item,result,guard);
+                if(entry!=null&&guard.current(work.job.ticket)){
+                    if(activateVisibleEntry(entry,guard,work.job.ticket))visibleActivations.incrementAndGet();notify=true;
+                }
+            }
+            if(notify)refreshViews();
+            ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","supplement","resource",visibleResource(work.item),
+                "type",work.item.resourceType,"duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-started));
+        }catch(Exception failure){
+            if(work.current()){visibleFailures.incrementAndGet();ContentLanguageTrace.failure("VISIBLE_SUPPLEMENT",failure,"resource",visibleResource(work.item));}
+        }finally{
+            work.open.set(false);visibleSupplements.remove(work.key,work);
+            // Pending records remain retryable after rejection/failure; normal
+            // observation and existing backoff can request them again.
+            if(work.context.current())refreshViews();
+        }
     }
     private static final class ReadinessWake {
         final VisibleContext context;final ContentLanguageVisibleQueue.Readiness retry;
@@ -258,6 +353,7 @@ final class ContentLanguageRuntime {
     }
     private static boolean visiblePermitCurrent(long epoch){
         for(VisibleLane lane:visibleLanes){VisibleWork work=lane.running;if(work!=null&&work.context.epoch==epoch&&work.current())return true;}
+        for(VisibleSupplementWork work:visibleSupplements.values())if(work.context.epoch==epoch&&work.current())return true;
         return false;
     }
     private static VisibleContext visibleContext(){
@@ -273,7 +369,7 @@ final class ContentLanguageRuntime {
         if(catalog.isEmpty())return false;
         ContentLanguageCache.Entry entry=active.get(ContentLanguageCache.identityKey(item.resourceType,catalog));
         return entry!=null&&context.current()&&entry.account.equals(context.account)&&entry.language.equals(context.language)
-            &&entry.extra.version==ContentLanguageCache.Extra.VERSION&&!entry.extra.retryable
+            &&(entry.extra.version==ContentLanguageCache.Extra.VERSION&&!entry.extra.retryable||supplementPending(entry))
             &&(item.sourceId.equals("catalog:"+item.resourceType+":"+catalog)||allowsSource(entry,item.sourceId))
             &&baselineMask(entry,item.originalTitle,item.originalArtist,item.originalAlbum)==7;
     }
@@ -307,7 +403,7 @@ final class ContentLanguageRuntime {
         if(raw[0]==null || raw[0].isEmpty())return;
         ContentLanguageCache.Entry cached=active.get(ContentLanguageCache.identityKey(type,catalog));
         if(cached!=null && cached.account.equals(account) && cached.language.equals(language)
-                && cached.extra.version==ContentLanguageCache.Extra.VERSION && !cached.extra.retryable){
+                && (cached.extra.version==ContentLanguageCache.Extra.VERSION && !cached.extra.retryable||supplementPending(cached))){
             if((sourceId==null || allowsSource(cached,sourceId))&&cached.originalTitle.equals(raw[0]) && cached.originalArtist.equals(raw[1]==null?"":raw[1]) && cached.originalAlbum.equals(raw[2]==null?"":raw[2]))return;
         }
         long member="albums".equals(type)?representativeId:0;
@@ -451,8 +547,9 @@ final class ContentLanguageRuntime {
                 "type",item.resourceType,"duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-stageStarted));
             visibleState="FETCHING";visibleFetches.incrementAndGet();
             stageStarted=android.os.SystemClock.elapsedRealtime();
-            ContentLanguageCache.Result result=ContentLanguageDisplayHooks.withOriginalValues(()->reader.fetch(item,expectedLanguage,false,
+            ContentLanguageHostSource.VisibleFetch fetched=ContentLanguageDisplayHooks.withOriginalValues(()->reader.fetchVisible(item,expectedLanguage,false,
                 ()->current.current(ticket)&&networkAllowed(visible)));
+            ContentLanguageCache.Result result=fetched==null?null:fetched.result;
             if(result==null)throw new IOException("Missing visible resource result");
             if(!current.current(ticket))return;
             ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","fetch","resource",resource,
@@ -464,12 +561,20 @@ final class ContentLanguageRuntime {
                 // source withdrawals. A later disk alias union must never be
                 // overwritten by an earlier task's delayed memory publication.
                 synchronized(context.store){
-                    ContentLanguageCache.Entry entry=context.store.activate(visible,item,result,current);
+                    ContentLanguageCache.Result ready=result;
+                    if(fetched.pending()){
+                        ContentLanguageCache.Entry previous=findVisibleEntry(context.store,ticket,item,result.storefront);
+                        // PENDING owner fields cannot downgrade a valid complete
+                        // or richer partial cache; Store still unions this alias.
+                        if(previous!=null&&previous.acceptsItem(item))ready=cachedResult(previous);
+                    }
+                    ContentLanguageCache.Entry entry=context.store.activate(visible,item,ready,current);
                     if(entry!=null && current.current(ticket)){
                         if(activateVisibleEntry(entry,current,ticket))visibleActivations.incrementAndGet();notify=true;
                     }
                 }
                 if(notify)refreshViews();
+                if(fetched.pending())submitVisibleSupplement(work,visible,item,fetched);
                 ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","activate","resource",resource,
                     "type",item.resourceType,"duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-stageStarted));
             }
@@ -1357,8 +1462,8 @@ final class ContentLanguageRuntime {
         out.putBoolean("http_ready", http != null && http.getBoolean("ready"));
         out.putBoolean("http_pool_ready", pool != null && pool.getBoolean("poolReady"));
         if (http != null) {
-            String[] httpFrom = {"started", "completed", "active", "peak", "asyncStarted", "syncStarted", "trackingDropped", "hookErrors"};
-            String[] httpTo = {"http_started", "http_completed", "http_active", "http_peak", "http_async_started", "http_sync_started", "http_tracking_dropped", "http_hook_errors"};
+            String[] httpFrom = {"created", "enqueued", "queued", "createdPending", "started", "completed", "active", "peak", "asyncStarted", "syncStarted", "trackingDropped", "hookErrors"};
+            String[] httpTo = {"http_created", "http_enqueued", "http_queued", "http_created_pending", "http_started", "http_completed", "http_active", "http_peak", "http_async_started", "http_sync_started", "http_tracking_dropped", "http_hook_errors"};
             for (int i = 0; i < httpFrom.length; i++) {
                 Object value = http.get(httpFrom[i]);
                 if (value instanceof Long || value instanceof Integer) out.putLong(httpTo[i], ((Number)value).longValue());

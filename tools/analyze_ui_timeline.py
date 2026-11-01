@@ -48,7 +48,7 @@ visible_lyrics_fetches visible_lyrics_failures cache_bytes cache_quota source_re
 name_cache_hits foreground_transport_leases foreground_transport_peak
 foreground_transport_limit visible_resource_limit source_captures source_pages
 capability_responses inventory_validation_pages native_inventory_validations
-baseline_probes baseline_incomplete inventory_reclaimed_directories http_started
+baseline_probes baseline_incomplete inventory_reclaimed_directories http_created http_enqueued http_queued http_created_pending http_started
 http_completed http_active http_peak http_async_started http_sync_started
 http_tracking_dropped http_hook_errors http_pool_size http_client_pools
 http_route_count http_route_failures""".split())
@@ -59,10 +59,10 @@ CUMULATIVE = set("""projection_hits visible_fetches visible_activations
 visible_failures visible_lyrics_fetches visible_lyrics_failures source_requests
 name_cache_hits source_captures source_pages capability_responses
 inventory_validation_pages native_inventory_validations baseline_probes
-baseline_incomplete inventory_reclaimed_directories http_started http_completed
+baseline_incomplete inventory_reclaimed_directories http_created http_enqueued http_started http_completed
 http_async_started http_sync_started http_tracking_dropped http_hook_errors
 http_route_count http_route_failures""".split())
-GAUGES = ("http_active", "foreground_transport_leases", "visible_running", "visible_queued")
+GAUGES = ("http_active", "http_queued", "http_created_pending", "foreground_transport_leases", "visible_running", "visible_queued")
 PEAKS = ("http_peak", "foreground_transport_peak")
 
 

@@ -22,6 +22,7 @@ def frame(seq=1, session="1234567890abcdef", build=BUILD):
             "visible_lanes=16 visible_queued=7 visible_fetches=51 visible_activations=48 "
             "visible_failures=2 loaded_records=48 projection_hits=125 cache_bytes=8192 "
             "cache_quota=1048576 storage_available=true storage_warning=false runtime_error=false "
+            "http_created=74 http_enqueued=70 http_queued=6 http_created_pending=4 "
             "http_started=64 http_completed=60 http_active=4 http_peak=21 http_async_started=62 "
             "http_sync_started=2 http_tracking_dropped=0 http_hook_errors=0 http_pool_size=8 "
             "http_client_pools=1 http_route_count=67 http_route_failures=0 http_ready=true http_pool_ready=true")

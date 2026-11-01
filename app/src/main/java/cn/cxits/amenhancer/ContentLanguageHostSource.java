@@ -219,6 +219,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         final LinkedHashMap<ReadKey,Long> batches=new LinkedHashMap<>(16,0.75f,true);
         final Map<ReadKey,VisibleBatchFlight> pendingBatches=new HashMap<>();
         final Map<ReadKey,Integer> individualFetches=new HashMap<>();
+        final Map<ReadKey,RelatedArtistBatch> relatedArtists=new HashMap<>();
         int memoBytes;
         long nativeEvidenceGeneration;
         String proofScope="";
@@ -232,7 +233,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             }
             if(bytes<=NAME_CACHE_BYTES*2){memo.put(key,new MemoValue(value,bytes,scope));memoBytes+=bytes;}
         }}
-        void clearMaterials(){synchronized(lock){memo.clear();memoBytes=0;batches.clear();pendingBatches.clear();}}
+        void clearMaterials(){synchronized(lock){memo.clear();memoBytes=0;batches.clear();pendingBatches.clear();relatedArtists.clear();lock.notifyAll();}}
         void clearEvidence(){synchronized(lock){nativeEvidenceGeneration++;nativeSeed=null;proofs.clear();proofScope="";}}
         Object proof(String scope,String key){synchronized(lock){return proofScope.equals(scope)?proofs.get(key):null;}}
         void proof(String scope,String key,Object value){synchronized(lock){
@@ -262,6 +263,13 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static final class ReadFlight<T> {
         final CountDownLatch done=new CountDownLatch(1);
         volatile T value;volatile Throwable failure;
+    }
+    /** Pure field documents only. No host DTO, alias or display authority is
+     * retained; one existing material worker owns each bounded HTTP batch. */
+    private static final class RelatedArtistBatch {
+        final long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(16);
+        final LinkedHashMap<String,ReadFlight<CachedFields>> items=new LinkedHashMap<>();
+        boolean sealed;
     }
     /** Only immutable material metadata is shared. Owners never wait while
      * holding a transport permit or occupying a document/material worker. */
@@ -2476,16 +2484,99 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         return published;
     }
 
+    /** The owner name group is complete before this handoff. Only immutable
+     * official names and frozen authority cross to a different source owner. */
+    static final class VisibleFetch {
+        final ContentLanguageCache.Result result;
+        private final DeferredFields deferred;
+        VisibleFetch(ContentLanguageCache.Result result,DeferredFields deferred){this.result=result;this.deferred=deferred;}
+        boolean pending(){return deferred!=null;}
+        boolean current(){return deferred==null||deferred.current();}
+    }
+    private static final class DeferredFields {
+        final ContentLanguageCache.Item item;
+        final Names original,selected;
+        final String account;
+        final long generation,policy,nativeEvidence;
+        final int cloud,downloads;
+        final boolean force,nativeBacked;
+        final MemoScope authority;
+        final SharedReads shared;
+        final Map<String,String> raw;
+        DeferredFields(ContentLanguageHostSource reader,ContentLanguageCache.Item item,Names original,Names selected,
+                boolean force,String account,long generation,long policy){
+            this.item=item;this.original=original;this.selected=selected;this.force=force;this.account=account;
+            this.generation=generation;this.policy=policy;shared=reader.shared;authority=new MemoScope(reader.readPreparation());
+            nativeBacked=!item.sourceId.startsWith("catalog:");cloud=reader.nativeCloudRevision;downloads=reader.nativeDownloadRevision;
+            if(nativeBacked&&(!reader.nativeLibraryComplete||!reader.nativeDownloadsComplete||!reader.trustRevisionReady))throw new CancellationException();
+            synchronized(shared.lock){nativeEvidence=shared.nativeEvidenceGeneration;}
+            RawReadReuse owner=reader.rawReadReuse.get(),bounded=new RawReadReuse(force);
+            if(owner!=null)for(Map.Entry<String,String> response:owner.responses.entrySet())bounded.put(response.getKey(),response.getValue());
+            raw=Collections.unmodifiableMap(new LinkedHashMap<>(bounded.responses));
+            authority.check();
+        }
+        boolean current(){
+            if(!authority.current())return false;
+            synchronized(shared.lock){return nativeEvidence==shared.nativeEvidenceGeneration&&authority.current();}
+        }
+    }
+    ContentLanguageCache.Result completeVisibleFetch(VisibleFetch pending,java.util.function.BooleanSupplier allowed)throws Exception {
+        if(pending==null||pending.deferred==null)throw new IllegalArgumentException("Missing deferred fields");
+        DeferredFields fields=pending.deferred;
+        return withReadPermission(allowed,()->{
+            checkDeferredFields(fields);
+            // Preserve the primary's bounded exact official responses across
+            // the handoff, without retaining its permit or mutable reuse map.
+            RawReadReuse previous=rawReadReuse.get(),reuse=new RawReadReuse(fields.force);
+            for(Map.Entry<String,String> response:fields.raw.entrySet())reuse.put(response.getKey(),response.getValue());
+            rawReadReuse.set(reuse);
+            try{
+                ContentLanguageFieldResolver.Selection selected=supplementFields(fields.item,fields.original,fields.selected,
+                    fields.force,fields.account,fields.generation,fields.policy);
+                checkDeferredFields(fields);
+                ContentLanguageCache.Extra extra=new ContentLanguageCache.Extra(ContentLanguageCache.Extra.VERSION,selected.retryable,
+                    selected.biography,selected.biographyBaselines,selected.artistState,selected.albumState,selected.biographyState,
+                    selected.editorial,selected.editorialBaselines,selected.editorialState);
+                ContentLanguageCache.Result owner=pending.result;
+                return new ContentLanguageCache.Result(owner.outcome,owner.catalogId,owner.storefront,owner.requestedLanguage,
+                    owner.actualLanguage,owner.title,selected.artist,selected.album,owner.provenance,owner.resourceType,owner.displayStorefront,extra);
+            }finally{
+                ContentLanguageTrace.event("CONTENT_FETCH_READS","resource",traceResource(fields.item),"source","deferred_official_fields",
+                    "responses",Integer.toString(reuse.reads),"count",Integer.toString(reuse.hits),"bytes",Integer.toString(reuse.bytes));
+                reuse.responses.clear();if(previous==null)rawReadReuse.remove();else rawReadReuse.set(previous);
+            }
+        });
+    }
+    private void checkDeferredFields(DeferredFields fields)throws Exception {
+        if(fields.shared!=shared||!fields.current())throw new CancellationException();
+        checkCurrent(fields.account,fields.generation,fields.policy);
+        if(fields.nativeBacked){
+            ensureNativeTrust(fields.account);
+            if(nativeCloudRevision!=fields.cloud||nativeDownloadRevision!=fields.downloads)throw new CancellationException();
+        }
+        if(!fields.current())throw new CancellationException();
+    }
+    VisibleFetch fetchVisible(ContentLanguageCache.Item item,String language,boolean force,
+            java.util.function.BooleanSupplier allowed)throws Exception {
+        return withReadPermission(allowed,()->{
+            DeferredFields[] deferred=new DeferredFields[1];
+            ContentLanguageCache.Result result=fetchInternalObserved(item,language,force,deferred);
+            return new VisibleFetch(result,deferred[0]);
+        });
+    }
     public ContentLanguageCache.Result fetch(ContentLanguageCache.Item item,String language,boolean force) throws Exception {
         return withReadPermission(()->true,()->fetchInternalObserved(item,language,force));
     }
     private ContentLanguageCache.Result fetchInternalObserved(ContentLanguageCache.Item item,String language,boolean force) throws Exception {
+        return fetchInternalObserved(item,language,force,null);
+    }
+    private ContentLanguageCache.Result fetchInternalObserved(ContentLanguageCache.Item item,String language,boolean force,DeferredFields[] deferred) throws Exception {
         long started=System.nanoTime();
         RawReadReuse previous=rawReadReuse.get(),reuse=new RawReadReuse(force);rawReadReuse.set(reuse);
         ContentLanguageTrace.event("CONTENT_FETCH_START","resource",traceResource(item),"type",item.resourceType,"language",language,
             "force",Boolean.toString(force),"downloaded",Boolean.toString(item.downloaded),"preserved",Boolean.toString(item.preserveOriginal));
         try {
-            ContentLanguageCache.Result result=fetchInternal(item,language,force);
+            ContentLanguageCache.Result result=fetchInternal(item,language,force,deferred);
             ContentLanguageTrace.event("CONTENT_FETCH_END","resource",traceResource(item),"type",item.resourceType,"language",language,
                 "outcome",result.outcome.name(),"duration_ms",elapsed(started));
             return result;
@@ -2537,7 +2628,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         }
     }
 
-    private ContentLanguageCache.Result fetchInternal(ContentLanguageCache.Item item,String language,boolean force) throws Exception {
+    private ContentLanguageCache.Result fetchInternal(ContentLanguageCache.Item item,String language,boolean force,DeferredFields[] deferred) throws Exception {
         long capabilityEpoch=ContentLanguageRequestHooks.capabilityEpoch();
         if(item.preserveOriginal) return unavailable(item,language,ContentLanguageCache.Outcome.CUSTOM_PRESERVED);
         if(!ContentLanguageSourcePolicy.resourceId(item.resourceType,item.catalogId)) return unavailable(item,language,ContentLanguageCache.Outcome.UNMATCHED);
@@ -2608,6 +2699,21 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             for(Names value:compared.values())if(matches(item,value)){originalNames=value;break;}
             if(originalNames==null && matches(item,selected))originalNames=selected;
             if(originalNames==null)throw new IdentityMismatchException();
+            if(deferred!=null){
+                // The entire native/official original group and target owner
+                // are already proved. Related credits must not hold a primary
+                // resource lane or delay this reliable title's first display.
+                ContentLanguageCache.Extra pending=new ContentLanguageCache.Extra(ContentLanguageCache.Extra.VERSION,true,
+                    "",Collections.emptySet(),item.resourceType.equals("artists")?"NOT_APPLICABLE":"PENDING",
+                    item.resourceType.equals("songs")?"PENDING":"NOT_APPLICABLE",
+                    item.resourceType.equals("artists")?"PENDING":"NOT_APPLICABLE","",Collections.emptySet(),
+                    item.resourceType.equals("albums")?"PENDING":"NOT_APPLICABLE");
+                checkCurrent(expectedAccount,generation,policy);
+                deferred[0]=new DeferredFields(this,item,originalNames,selected,force,expectedAccount,generation,policy);
+                return new ContentLanguageCache.Result(ContentLanguageCache.Outcome.SUPPORTED_RESPONSE,item.catalogId,storefront,language,"",
+                    selected.title,selected.artist,selected.album,"apple-catalog;l="+negotiated+";display-sf="+displayStorefront+";same-id;field-language=unknown",
+                    item.resourceType,displayStorefront,pending);
+            }
             ContentLanguageFieldResolver.Selection fields=supplementFields(item,originalNames,selected,force,expectedAccount,generation,policy);
             ContentLanguageCache.Extra extra=new ContentLanguageCache.Extra(ContentLanguageCache.Extra.VERSION,fields.retryable,
                 fields.biography,fields.biographyBaselines,fields.artistState,fields.albumState,fields.biographyState,
@@ -2838,11 +2944,136 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(previous instanceof CachedFields){CachedFields cached=(CachedFields)previous;
                 if(now-cached.created>=0&&now-cached.created<NAME_CACHE_TTL_NANOS)return cached;
             }
+            if("artists".equals(type)&&!biography&&read!=null&&read.countRequest)
+                return sharedRelatedArtistDocument(storefront,id,language,force,account,generation,policy,scope);
             ContentLanguageFieldResolver.Resource value=readOfficialFields(storefront,type,id,language,biography,account,generation,policy);
             checkCurrent(account,generation,policy);scope.check();if(read!=null)read.permit.check();
             CachedFields cached=new CachedFields(value,monotonicNanos.getAsLong(),2*key.length()+value.bytes(),scope);
             publishFields(key,cached);return cached;
         });
+    }
+    /** Join after the existing per-ID field flight, so repeated credits still
+     * share one exact read. Different artists may use one official batch while
+     * source and target languages keep independent HTTP ownership. */
+    private CachedFields sharedRelatedArtistDocument(String storefront,String id,String language,boolean force,
+            String account,long generation,long policy,MemoScope scope)throws Exception {
+        ReadKey group=new ReadKey(account,generation,policy,scope.preparation,
+            "related_artists\n"+storefront+"\n"+language,force,visibleReader);
+        checkJoinedRead(group,account,generation,policy,scope.preparation);scope.check();
+        final RelatedArtistBatch batch;final ReadFlight<CachedFields> result;final boolean owner;
+        synchronized(shared.lock){
+            RelatedArtistBatch existing=shared.relatedArtists.get(group);
+            if(existing==null||existing.sealed){
+                if(shared.relatedArtists.size()>=32)throw new IOException("Related artist batch capacity unavailable");
+                batch=new RelatedArtistBatch();shared.relatedArtists.put(group,batch);owner=true;
+            }else{batch=existing;owner=false;}
+            ReadFlight<CachedFields> joined=batch.items.get(id);
+            if(joined==null){joined=new ReadFlight<>();batch.items.put(id,joined);}
+            result=joined;
+            if(batch.items.size()>=VISIBLE_BATCH_LIMIT){batch.sealed=true;shared.relatedArtists.remove(group);}
+            shared.lock.notifyAll();
+        }
+        if(owner){
+            Throwable failure=null;Map<String,ReadFlight<CachedFields>> items=null;
+            long started=System.nanoTime();
+            try{
+                while(true){
+                    checkJoinedRead(group,account,generation,policy,scope.preparation);scope.check();
+                    synchronized(shared.lock){
+                        long remaining=batch.deadline-System.nanoTime();
+                        if(batch.sealed||remaining<=0){
+                            batch.sealed=true;if(shared.relatedArtists.get(group)==batch)shared.relatedArtists.remove(group);
+                            items=new LinkedHashMap<>(batch.items);break;
+                        }
+                        TimeUnit.NANOSECONDS.timedWait(shared.lock,remaining);
+                    }
+                }
+                if(items.size()==1){
+                    CachedFields value=relatedArtistSingleton(storefront,id,language,account,generation,policy,scope);
+                    result.value=value;result.done.countDown();
+                }else readRelatedArtistBatch(items,storefront,language,account,generation,policy,scope,group);
+            }catch(Throwable problem){failure=problem;}
+            finally{
+                synchronized(shared.lock){
+                    batch.sealed=true;if(shared.relatedArtists.get(group)==batch)shared.relatedArtists.remove(group);
+                    if(items==null)items=new LinkedHashMap<>(batch.items);
+                }
+                int prepared=0;
+                for(ReadFlight<CachedFields> item:items.values()){
+                    if(item.value!=null)prepared++;
+                    if(item.done.getCount()!=0){item.failure=failure==null?new ContentMissingException():failure;item.done.countDown();}
+                }
+                ContentLanguageTrace.event("CONTENT_FIELD_BATCH","stage","completed","source","related_artists","type","artists",
+                    "language",language,"total",Integer.toString(items.size()),"count",Integer.toString(prepared),
+                    "gaps",Integer.toString(items.size()-prepared),"duration_ms",elapsed(started),"visual_verified","false");
+            }
+        }else{
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
+            while(!result.done.await(100,TimeUnit.MILLISECONDS)){
+                checkJoinedRead(group,account,generation,policy,scope.preparation);scope.check();
+                if(System.nanoTime()>=deadline)throw new TimeoutException("Related artist batch timed out");
+            }
+        }
+        checkJoinedRead(group,account,generation,policy,scope.preparation);scope.check();
+        if(result.failure instanceof Error)throw (Error)result.failure;
+        if(result.failure!=null){
+            // Another row can leave the screen while this row still needs its
+            // own credit. A current follower gets one ordinary guarded read;
+            // it never retries the whole batch or inherits the cancelled row.
+            if(!owner&&(result.failure instanceof CancellationException||result.failure instanceof InterruptedException))
+                return relatedArtistSingleton(storefront,id,language,account,generation,policy,scope);
+            throw cleanFailure(result.failure);
+        }
+        if(result.value==null)throw new ContentMissingException();
+        return result.value;
+    }
+    private CachedFields relatedArtistSingleton(String storefront,String id,String language,String account,
+            long generation,long policy,MemoScope scope)throws Exception {
+        ContentLanguageFieldResolver.Resource fields=readOfficialFields(storefront,"artists",id,language,false,account,generation,policy);
+        checkCurrent(account,generation,policy);scope.check();MaterialRead read=materialRead.get();if(read!=null)read.permit.check();
+        String key=fieldKey(account,policy,storefront,"artists",id,language,false);
+        CachedFields cached=new CachedFields(fields,monotonicNanos.getAsLong(),2*key.length()+fields.bytes(),scope);
+        publishFields(key,cached);return cached;
+    }
+    private void readRelatedArtistBatch(Map<String,ReadFlight<CachedFields>> items,String storefront,String language,
+            String account,long generation,long policy,MemoScope scope,ReadKey group)throws Exception {
+        String path="/v1/catalog/"+storefront+"/artists?ids="+String.join(",",items.keySet())+"&l="+language;
+        ContentLanguageTrace.event("CONTENT_FIELD_BATCH","stage","requested","source","authorized_raw","type","artists",
+            "language",language,"count",Integer.toString(items.size()),"visual_verified","false");
+        JSONObject response=new JSONObject(readAuthorizedJson(path,2*1024*1024));
+        checkJoinedRead(group,account,generation,policy,scope.preparation);scope.check();
+        Object errors=response.opt("errors");Exception missing=new ContentMissingException();
+        if(errors!=null&&!(errors instanceof JSONArray))throw new IOException("Invalid artist batch errors");
+        if(errors instanceof JSONArray)for(int i=0;i<((JSONArray)errors).length();i++){
+            int status=((JSONArray)errors).getJSONObject(i).optInt("status",500);
+            try{checkStatus(status);missing=new IOException("Artist batch contains errors");}
+            catch(AuthorizationRequiredException denied){throw denied;}
+            catch(ContentMissingException absent){/* Missing IDs do not invalidate other exact resources. */}
+            catch(IOException unavailable){missing=unavailable;}
+        }
+        JSONArray data=response.optJSONArray("data");Object next=response.opt("next");
+        if(data==null||data.length()>items.size()||next!=null&&(!(next instanceof String)||!((String)next).isEmpty()))
+            throw new IOException("Invalid artist batch envelope");
+        Map<String,JSONObject> rows=new LinkedHashMap<>();
+        for(int i=0;i<data.length();i++){
+            JSONObject row=data.getJSONObject(i);String id=jsonString(row,"id");
+            if(!"artists".equals(jsonString(row,"type"))||!items.containsKey(id)||rows.put(id,row)!=null)
+                throw new IdentityMismatchException();
+        }
+        for(Map.Entry<String,JSONObject> row:rows.entrySet()){
+            JSONObject attrs=row.getValue().optJSONObject("attributes");
+            if(attrs==null||!boundedBatchField(attrs,"name",true)||!boundedBatchField(attrs,"artistName",false))continue;
+            checkJoinedRead(group,account,generation,policy,scope.preparation);scope.check();
+            String id=row.getKey(),key=fieldKey(account,policy,storefront,"artists",id,language,false);
+            ContentLanguageFieldResolver.Resource fields=new ContentLanguageFieldResolver.Resource("artists",id,jsonString(attrs,"name"),
+                jsonString(attrs,"artistName"),"","",officialRelation(row.getValue(),"artists"),officialRelation(row.getValue(),"albums"));
+            CachedFields cached=new CachedFields(fields,monotonicNanos.getAsLong(),2*key.length()+fields.bytes(),scope);
+            publishFields(key,cached);
+            ReadFlight<CachedFields> item=items.get(id);item.value=cached;item.done.countDown();
+            ContentLanguageTrace.event("CONTENT_FIELD_RESPONSE","resource",ContentLanguageTrace.ref("resource","artists:"+id),
+                "type","artists","language",language,"identity_match","true","server_verified","false");
+        }
+        for(ReadFlight<CachedFields> item:items.values())if(item.done.getCount()!=0){item.failure=missing;item.done.countDown();}
     }
     private void publishFields(String key,CachedFields cached){
         synchronized(shared.lock){

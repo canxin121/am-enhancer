@@ -86,6 +86,18 @@ public final class ContentLanguageSourcePolicyTests {
         check(ContentLanguageSourcePolicy.rawReadUrl("/v1/me/library/albums/l.one?include=catalog").endsWith("?include=catalog"),
             "single library resource retains explicit official catalog relationship");
         check(ContentLanguageSourcePolicy.rawReadUrl("/v1/catalog/us/artists/1?l=zh-Hans&extend=artistBio").endsWith("extend=artistBio"),"biography extension restricted to exact artist resources");
+        for(String ids:Arrays.asList("1","1,2,3,4,5,6,7,8")){
+            String batch="/v1/catalog/us/artists?ids="+ids+"&l=zh-Hans";
+            check(ContentLanguageSourcePolicy.rawReadUrl(batch).endsWith(batch),"related artist batch accepts only bounded exact numeric identities");
+        }
+        for(String query:Arrays.asList("ids=1,2,3,4,5,6,7,8,9&l=zh-Hans","ids=1,1&l=zh-Hans","ids=1,0&l=zh-Hans",
+                "ids=1,i.local&l=zh-Hans","ids=1,2,&l=zh-Hans","ids=1%2f2&l=zh-Hans","ids=1&l=zh_Hans","ids=1","l=zh-Hans",
+                "ids=1&l=zh-Hans&include=artists,albums","ids=1&l=zh-Hans&extend=artistBio","ids=1&l=zh-Hans&limit=8",
+                "ids=1&l=zh-Hans&offset=1","ids=1&l=zh-Hans&token=unsafe","ids=1&l=zh-Hans&%69ds=2")){
+            invalid=false;try{ContentLanguageSourcePolicy.rawReadUrl("/v1/catalog/us/artists?"+query);}catch(IllegalArgumentException expected){invalid=true;}
+            check(invalid,"artist batching cannot widen identity, pagination, capability, or authorization query scope");
+        }
+
         for(String path:Arrays.asList("/v1/catalog/us/songs/1?extend=artistBio","/v1/catalog/us/albums/1?extend=artistBio",
             "/v1/me/library/artists/i.one?extend=artistBio","/v1/catalog/us/artists/1?extend=artistBio,other",
             "/v1/catalog/us/artists/1?extend=artistBio&%65xtend=artistBio","/v1/me/storefront?extend=artistBio",

@@ -93,6 +93,7 @@ final class ContentLanguageRequestHooks {
  static Bundle diagnostics(){
   Bundle all=new Bundle(),http=new Bundle(),pool=new Bundle();
   http.putBoolean("ready",true);http.putLong("started",64);http.putLong("completed",60);
+  http.putLong("created",74);http.putLong("enqueued",70);http.putInt("queued",6);http.putInt("createdPending",4);
   http.putInt("active",4);http.putInt("peak",21);http.putLong("asyncStarted",62);http.putLong("syncStarted",2);
   http.putLong("trackingDropped",0);http.putLong("hookErrors",0);http.putString("privateBody","PRIVATE_BODY");
   pool.putBoolean("poolReady",true);pool.putInt("poolSize",8);pool.putInt("clientPools",1);
@@ -187,6 +188,7 @@ public final class PerformanceRuntimeFixture {
   check(latest.contains("cache_bytes=8192 ")&&latest.contains("cache_quota=1048576 "),"Storage counters are read without Store monitor");
   check(latest.contains("storage_warning=true ")&&latest.contains("runtime_error=true "),"Private error strings become presence flags");
   check(!latest.contains("PRIVATE")&&!latest.contains("token="),"No source names, IDs, token or error payload leaked");
+  check(latest.contains("http_created=74 http_enqueued=70 http_queued=6 http_created_pending=4 "),"Creation, dispatcher queue and running counters stay distinct through the real formatter");
   check(latest.length()<ContentLanguagePerformance.MAX_CHARS+ContentLanguagePerformance.EVENT.length()+2,"Frame bound is respected");
   int index=HostRuntime.lines.indexOf(latest);
   check(HostRuntime.threads.get(index).equals("AMEnhancer-language-trace"),"Existing asynchronous trace writer owns log I/O");

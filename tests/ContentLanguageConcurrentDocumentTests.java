@@ -237,9 +237,119 @@ public final class ContentLanguageConcurrentDocumentTests {
             check(cancelled,"actual active "+dimension+" revocation still rejects the whole result");
         }
     }
+    private static Class<?> nested(String name)throws Exception {
+        return Class.forName(ContentLanguageHostSource.class.getName()+"$"+name);
+    }
+    private static final ConcurrentMap<String,Object> artistPermits=new ConcurrentHashMap<>();
+    /** Invoke the existing production field reader under its real frozen
+     * material permit. The old single-document implementation also compiles. */
+    @SuppressWarnings("unchecked")
+    private static ContentLanguageFieldResolver.Resource artistMaterial(ContentLanguageHostSource reader,String id,String language,
+            CountDownLatch ready,CountDownLatch start)throws Exception {
+        String account=reader.accountNamespace();Field generationField=ContentLanguageHostSource.class.getDeclaredField("accountGeneration");generationField.setAccessible(true);
+        long generation=((AtomicLong)generationField.get(null)).get(),policy=ContentLanguageRuntime.generation;
+        Class<?> permitType=nested("MaterialPermit"),readType=nested("MaterialRead"),scopeType=nested("MemoScope");
+        Constructor<?> permitConstructor=permitType.getDeclaredConstructor(ContentLanguageHostSource.class,String.class,long.class,long.class);permitConstructor.setAccessible(true);
+        Object permit=permitConstructor.newInstance(reader,account,generation,policy);
+        Constructor<?> readConstructor=readType.getDeclaredConstructor(ContentLanguageHostSource.class,permitType);readConstructor.setAccessible(true);
+        Object read=readConstructor.newInstance(reader,permit);
+        Constructor<?> scopeConstructor=scopeType.getDeclaredConstructor(long.class);scopeConstructor.setAccessible(true);
+        Object scope=scopeConstructor.newInstance(ContentLanguageRuntime.preparation);
+        Field localField=ContentLanguageHostSource.class.getDeclaredField("materialRead");localField.setAccessible(true);
+        ThreadLocal<Object> local=(ThreadLocal<Object>)localField.get(reader);
+        Method method=ContentLanguageHostSource.class.getDeclaredMethod("sharedFieldDocument",String.class,String.class,String.class,String.class,
+            boolean.class,boolean.class,String.class,long.class,long.class,scopeType);method.setAccessible(true);
+        local.set(read);
+        artistPermits.put(Thread.currentThread().getName(),permit);
+        try{
+            if(ready!=null){ready.countDown();if(!start.await(3,TimeUnit.SECONDS))throw new TimeoutException("Synthetic artist readers did not start");}
+            Object cached;
+            try{cached=method.invoke(reader,"us","artists",id,language,false,false,account,generation,policy,scope);}
+            catch(InvocationTargetException wrapper){Throwable failure=wrapper.getCause();if(failure instanceof Exception)throw (Exception)failure;throw (Error)failure;}
+            Field resource=cached.getClass().getDeclaredField("resource");resource.setAccessible(true);
+            return (ContentLanguageFieldResolver.Resource)resource.get(cached);
+        }finally{artistPermits.remove(Thread.currentThread().getName(),permit);local.remove();}
+    }
+    private static void artistBatch(boolean partial)throws Exception {
+        ContentLanguageHostSource parent=fresh();String[] ids={"11","12"},languages={"en-US","zh-Hans"};
+        for(String language:languages){
+            JSONArray rows=new JSONArray();
+            for(String id:ids){
+                JSONObject artist=new JSONObject().put("type","artists").put("id",id).put("attributes",new JSONObject().put("name",language+" Artist "+id));
+                ContentLanguageInventoryFixtureTests.raw("/v1/catalog/us/artists/"+id+"?l="+language,new JSONObject().put("data",new JSONArray().put(artist)));
+                if(!partial||id.equals("11"))rows.put(artist);
+            }
+            for(String order:new String[]{"11,12","12,11"})
+                Server.raw.put("https://amp-api.music.apple.com/v1/catalog/us/artists?ids="+order+"&l="+language,
+                    ContentLanguageInventoryFixtureTests.document(new JSONObject().put("data",rows)));
+        }
+        AtomicInteger batches=new AtomicInteger(),singles=new AtomicInteger();
+        Server.onRaw=url->{if(url.contains("/artists?ids="))batches.incrementAndGet();else if(url.contains("/artists/"))singles.incrementAndGet();};
+        CountDownLatch ready=new CountDownLatch(4),start=new CountDownLatch(1);List<Thread> workers=new ArrayList<>();
+        ContentLanguageFieldResolver.Resource[] values=new ContentLanguageFieldResolver.Resource[4];Throwable[] failures=new Throwable[4];
+        for(int i=0;i<4;i++){
+            final int n=i;ContentLanguageHostSource reader=parent.forkVisibleReader(i);
+            Thread worker=new Thread(()->{try{values[n]=artistMaterial(reader,ids[n%2],languages[n/2],ready,start);}catch(Throwable failure){failures[n]=failure;}},"synthetic-artist-batch-"+i);
+            worker.setDaemon(true);workers.add(worker);worker.start();
+        }
+        try{
+            check(ready.await(3,TimeUnit.SECONDS),"both exact-language artist pairs are ready before concurrent dispatch");start.countDown();
+            for(Thread worker:workers)worker.join(5000);
+            for(Thread worker:workers)check(!worker.isAlive(),"artist batch has no worker or transport deadlock");
+            check(batches.get()==2&&singles.get()==0,"two artists share one source batch and one target batch instead of four singleton requests");
+            for(int i=0;i<4;i++){
+                if(partial&&i%2==1)check(values[i]==null&&failures[i] instanceof ContentLanguageHostSource.ContentMissingException,"an omitted artist fails only its own exact field document");
+                else check(failures[i]==null&&values[i]!=null&&values[i].id.equals(ids[i%2])&&values[i].title.equals(languages[i/2]+" Artist "+ids[i%2]),"each returned artist retains its own ID and language");
+            }
+            for(int i=0;i<4;i++)if(!partial||i%2==0){
+                ContentLanguageFieldResolver.Resource warm=artistMaterial(parent.forkVisibleReader(i),ids[i%2],languages[i/2],null,null);
+                check(warm.title.equals(languages[i/2]+" Artist "+ids[i%2]),"valid artist material is independently shared after batch completion");
+            }
+            check(batches.get()==2&&singles.get()==0,"warm artist fields use no new HTTP or batching wait");
+        }finally{start.countDown();Server.onRaw=null;for(Thread worker:workers)if(worker.isAlive())worker.interrupt();}
+    }
+    private static void cancelledArtistBatchOwner()throws Exception {
+        ContentLanguageHostSource parent=fresh();JSONArray rows=new JSONArray();String[] ids={"11","12"};
+        for(String id:ids){
+            JSONObject artist=new JSONObject().put("type","artists").put("id",id).put("attributes",new JSONObject().put("name","Artist "+id));rows.put(artist);
+            ContentLanguageInventoryFixtureTests.raw("/v1/catalog/us/artists/"+id+"?l=en-US",new JSONObject().put("data",new JSONArray().put(artist)));
+        }
+        for(String order:new String[]{"11,12","12,11"})Server.raw.put("https://amp-api.music.apple.com/v1/catalog/us/artists?ids="+order+"&l=en-US",
+            ContentLanguageInventoryFixtureTests.document(new JSONObject().put("data",rows)));
+        CountDownLatch ready=new CountDownLatch(2),start=new CountDownLatch(1),held=new CountDownLatch(1);
+        AtomicInteger owner=new AtomicInteger(-1),batches=new AtomicInteger(),singles=new AtomicInteger();
+        AtomicReference<Object> permit=new AtomicReference<>();AtomicReference<Runnable> completion=new AtomicReference<>();
+        Server.onRaw=url->{if(url.contains("/artists?ids="))batches.incrementAndGet();else if(url.contains("/artists/"))singles.incrementAndGet();};
+        Server.onRawInvoke=(url,callback,response)->{
+            if(!url.contains("/artists?ids="))return response;
+            String thread=Thread.currentThread().getName();owner.set(thread.endsWith("-0")?0:1);permit.set(artistPermits.get(thread));
+            completion.set(()->((kotlin.coroutines.Continuation)callback).resumeWith(response));held.countDown();return zg.a.COROUTINE_SUSPENDED;
+        };
+        ContentLanguageFieldResolver.Resource[] values=new ContentLanguageFieldResolver.Resource[2];Throwable[] failures=new Throwable[2];List<Thread> workers=new ArrayList<>();
+        for(int i=0;i<2;i++){
+            final int n=i;ContentLanguageHostSource reader=parent.forkVisibleReader(i);
+            Thread worker=new Thread(()->{try{values[n]=artistMaterial(reader,ids[n],"en-US",ready,start);}catch(Throwable failure){failures[n]=failure;}},"synthetic-artist-cancel-"+i);
+            worker.setDaemon(true);workers.add(worker);worker.start();
+        }
+        try{
+            check(ready.await(3,TimeUnit.SECONDS),"artist cancellation pair is ready");start.countDown();
+            check(held.await(3,TimeUnit.SECONDS)&&permit.get()!=null,"one actual batch HTTP is held before revoking its owner's permit");
+            Field open=permit.get().getClass().getDeclaredField("open");open.setAccessible(true);((AtomicBoolean)open.get(permit.get())).set(false);
+            completion.get().run();completion.set(null);for(Thread worker:workers)worker.join(5000);
+            for(Thread worker:workers)check(!worker.isAlive(),"cancelled batch owner releases every waiting artist reader");
+            int cancelled=owner.get(),current=1-cancelled;
+            check(values[cancelled]==null&&failures[cancelled] instanceof CancellationException,"cancelled owner never accepts its late HTTP material");
+            check(failures[current]==null&&values[current]!=null&&values[current].id.equals(ids[current]),"independently current sibling survives another row's cancellation");
+            check(batches.get()==1&&singles.get()==1,"current sibling falls back once without retrying the entire artist batch");
+        }finally{
+            start.countDown();if(completion.get()!=null)completion.get().run();Server.onRaw=null;Server.onRawInvoke=null;
+            for(Thread worker:workers)if(worker.isAlive())worker.interrupt();
+        }
+    }
     public static void main(String[] args)throws Exception {
         String mode=args.length==0?"names":args[0];
-        if(mode.equals("stale"))staleCapabilitySeed(false);else if(mode.equals("stale_batch"))staleCapabilitySeed(true);else if(mode.equals("revoke"))activeDocumentRevocation();
+        if(mode.equals("artist_batch")){artistBatch(false);artistBatch(true);cancelledArtistBatchOwner();}
+        else if(mode.equals("stale"))staleCapabilitySeed(false);else if(mode.equals("stale_batch"))staleCapabilitySeed(true);else if(mode.equals("revoke"))activeDocumentRevocation();
         else if(mode.equals("transport"))transports();else if(mode.equals("shared"))sharedMaterials();else if(mode.equals("ttl"))completedMaterialTtl();else pair(mode.equals("names"));
         System.out.println("Concurrent document "+mode+": "+checks+" actual source/continuation assertions; synthetic responses, no device acceptance");
     }

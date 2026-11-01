@@ -13,7 +13,7 @@ parser.add_argument("--runtime", default="app/src/main/java/cn/cxits/amenhancer/
 parser.add_argument("--cache", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageCache.java")
 parser.add_argument("--policy", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguagePolicy.java")
 parser.add_argument("--build-dir", default="build/content-runtime-fixtures")
-parser.add_argument("--case", choices=("all", "cache-isolation"), default="all")
+parser.add_argument("--case", choices=("all", "cache-isolation", "supplement-isolation"), default="all")
 args = parser.parse_args()
 root = Path(args.build_dir)
 src = root / "src"
@@ -143,6 +143,38 @@ final class ContentLanguageHostSource implements Source {
     ContentLanguageHostSource forkVisibleReader(int lane){if(lane<0||lane>=ContentLanguageConcurrency.VISIBLE_RESOURCES)throw new AssertionError("unbounded visible reader");return new ContentLanguageHostSource(lane);}
     static final class FetchGate{final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);volatile java.util.function.BooleanSupplier guard;}
     static final Map<String,FetchGate> heldFetches=new ConcurrentHashMap<>();
+    static final Map<String,FetchGate> heldSupplements=new ConcurrentHashMap<>();
+    static final Map<String,Runnable> afterVisibleOwner=new ConcurrentHashMap<>();
+    static final ThreadLocal<Boolean> ownerPhase=new ThreadLocal<>();
+    static final class VisibleFetch {
+        final Result result,completed;final FetchGate supplement;
+        final long epoch=ContentLanguageRuntime.sourceGeneration(),preparation=ContentLanguageRuntime.sourcePreparationGeneration();
+        final String account=currentNamespace();
+        VisibleFetch(Result result,Result completed,FetchGate supplement){this.result=result;this.completed=completed;this.supplement=supplement;}
+        boolean pending(){return supplement!=null;}
+        boolean current(){return epoch==ContentLanguageRuntime.sourceGeneration()&&preparation==ContentLanguageRuntime.sourcePreparationGeneration()&&account.equals(currentNamespace());}
+    }
+    VisibleFetch fetchVisible(Item item,String language,boolean force,java.util.function.BooleanSupplier allowed)throws Exception{
+        Result result;ownerPhase.set(true);
+        try{result=fetch(item,language,force,allowed);}finally{ownerPhase.remove();}
+        FetchGate gate=heldSupplements.get(item.catalogId);
+        if(gate==null||!result.hasDisplay())return new VisibleFetch(result,result,null);
+        Extra pending=new Extra(Extra.VERSION,true,"",Collections.emptySet(),"PENDING","PENDING","NOT_APPLICABLE");
+        Result partial=new Result(result.outcome,result.catalogId,result.storefront,result.requestedLanguage,result.actualLanguage,
+            result.title,result.artist,result.album,result.provenance,result.resourceType,result.displayStorefront,pending);
+        Result complete=new Result(result.outcome,result.catalogId,result.storefront,result.requestedLanguage,result.actualLanguage,
+            result.title,"related-"+item.catalogId,result.album,result.provenance,result.resourceType,result.displayStorefront,result.extra);
+        Runnable action=afterVisibleOwner.remove(item.catalogId);if(action!=null)action.run();
+        return new VisibleFetch(partial,complete,gate);
+    }
+    Result completeVisibleFetch(VisibleFetch pending,java.util.function.BooleanSupplier allowed)throws Exception{
+        if(!Thread.currentThread().getName().equals("AMEnhancer-content-visible-fields"))throw new AssertionError("supplement reused primary source worker");
+        if(!pending.current()||!allowed.getAsBoolean())throw new CancellationException();
+        pending.supplement.guard=allowed;pending.supplement.entered.countDown();
+        if(!pending.supplement.release.await(10,TimeUnit.SECONDS))throw new TimeoutException();
+        if(!pending.current()||!allowed.getAsBoolean())throw new CancellationException();
+        return pending.completed;
+    }
     static final Map<String,Outcome> perItemOutcomes=new ConcurrentHashMap<>();
     static final Set<String> throwingItems=ConcurrentHashMap.newKeySet();
     static final Map<String,AtomicInteger> sourceNotReady=new ConcurrentHashMap<>();
@@ -262,6 +294,8 @@ final class ContentLanguageHostSource implements Source {
         synchronized(ContentLanguageHostSource.class){entered=fetchEntered;release=fetchRelease;fetchEntered=null;}
         if(entered!=null){entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
         FetchGate held=heldFetches.get(i.catalogId);if(held!=null){held.entered.countDown();if(!held.release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
+        FetchGate fields=heldSupplements.get(i.catalogId);
+        if(fields!=null&&!Boolean.TRUE.equals(ownerPhase.get())){fields.entered.countDown();if(!fields.release.await(10,TimeUnit.SECONDS))throw new TimeoutException();}
         if(throwingItems.contains(i.identityKey()))throw new java.io.IOException("synthetic independent resource failure");
         Outcome selectedOutcome=perItemOutcomes.getOrDefault(i.identityKey(),fetchOutcome);
         if(selectedOutcome!=Outcome.VERIFIED)return Result.unavailable(i,lang,selectedOutcome);
@@ -1398,10 +1432,65 @@ public final class ContentLanguageRuntimeFixtureTests {
             check(refreshed.await(200,TimeUnit.MILLISECONDS),"a ready result reaches display without the old 750ms refresh window");
         }finally{ContentLanguageDisplayHooks.onRefresh=null;}
     }
+    /** Actual coordinator + Store: held optional fields must not retain the
+     * first screen's primary lanes or overwrite another complete result. */
+    static void supplementIsolation()throws Exception{
+        selected("zh-Hans");until(()->"READY".equals(state()),"two-phase fixture prepared");barrier();
+        String[] raw={"original","artist","album"};List<ContentLanguageHostSource.FetchGate> gates=new ArrayList<>();
+        try{
+            for(int n=0;n<ContentLanguageConcurrency.VISIBLE_RESOURCES+1;n++){
+                String id=String.valueOf(897100+n);ContentLanguageHostSource.FetchGate gate=new ContentLanguageHostSource.FetchGate();
+                gates.add(gate);ContentLanguageHostSource.heldSupplements.put(id,gate);renderedVisible(id,raw);
+            }
+            String next=String.valueOf(897100+ContentLanguageConcurrency.VISIBLE_RESOURCES);
+            check(within(()->ContentLanguageHostSource.fetchOrder.contains(next),3000),"blocked supplemental documents release primary lanes for the second screen");
+            check(within(()->("target-"+next+"-us").equals(ContentLanguageRuntime.lookupResource("songs",next,"title",raw[0])),3000),"second-screen owner title displays before the first slow supplement completes");
+            check(within(()->ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,3000),"all primary lanes are reusable while supplemental reads remain held");
+            Entry pending=work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get("897100"));
+            check(pending!=null&&pending.extra.retryable&&"PENDING".equals(pending.extra.artistState),"pending owner names survive actual Store decode and remain supplement-retryable");
+            int before=ContentLanguageHostSource.fetches.get();for(int n=0;n<10;n++)renderedVisible("897100",raw);barrier();
+            equal(before,ContentLanguageHostSource.fetches.get(),"visible pending supplement owns its retry without duplicating primary requests");
+            long started=gates.stream().filter(g->g.entered.getCount()==0).count();
+            check(started>0&&started<=4,"supplement workers remain parallel and reserve capacity for primary requests");
+            String race="897190";ContentLanguageHostSource.FetchGate raceGate=new ContentLanguageHostSource.FetchGate();gates.add(raceGate);
+            ContentLanguageHostSource.heldSupplements.put(race,raceGate);
+            ContentLanguageHostSource.afterVisibleOwner.put(race,()->{
+                try{
+                    Ticket ticket=new Ticket(ContentLanguageHostSource.currentNamespace(),"zh-Hans",revision,"complete-before-owner");
+                    Item item=new Item("catalog:songs:"+race,race,"",false,false,raw[0],raw[1],raw[2]);
+                    Result full=new Result(Outcome.VERIFIED,race,"us","zh-Hans","zh-Hans","cached-complete","cached-artist","cached-album","fixture-newer-complete","songs","us",
+                        new Extra(Extra.VERSION,false,"",Collections.emptySet(),"PRESERVED_OFFICIAL_CREDIT","PRESERVED_OFFICIAL_CREDIT","NOT_APPLICABLE"));
+                    store().activate(new Job(ticket,"visible",false),item,full,t->true);
+                }catch(Exception failure){throw new AssertionError(failure);}
+            });
+            renderedVisible(race,raw);
+            check(within(()->"cached-complete".equals(ContentLanguageRuntime.lookupResource("songs",race,"title",raw[0])),3000),"PENDING owner publication adopts a concurrent complete cache instead of downgrading it");
+            Entry retained=work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(race));
+            check(retained!=null&&!retained.extra.retryable&&retained.artist.equals("cached-artist"),"complete supplemental fields and durable completeness survive partial publication");
+            check(raceGate.entered.getCount()==1,"complete existing cache does not request another supplement");
+            for(ContentLanguageHostSource.FetchGate gate:gates)gate.release.countDown();
+            check(within(()->"related-897100".equals(ContentLanguageRuntime.lookupResource("songs","897100","artist",raw[1])),3000),"supplement completion automatically updates the already displayed owner");
+            until(()->{try{return ((Map<?,?>)field("visibleSupplements")).isEmpty();}catch(Exception failure){throw new AssertionError(failure);}},"supplement continuations settled");
+            Entry complete=work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get("897100"));
+            check(!complete.extra.retryable,"completed supplement replaces only its pending state");
+            String stale="897191";ContentLanguageHostSource.FetchGate staleGate=new ContentLanguageHostSource.FetchGate();gates.add(staleGate);
+            ContentLanguageHostSource.heldSupplements.put(stale,staleGate);renderedVisible(stale,raw);
+            check(staleGate.entered.await(3,TimeUnit.SECONDS),"deferred field read reaches its independent boundary");
+            selected("ja-JP");barrier();check(staleGate.guard!=null&&!staleGate.guard.getAsBoolean(),"language change revokes continuation independently of its finished primary task");
+            staleGate.release.countDown();
+            until(()->{try{return ((Map<?,?>)field("visibleSupplements")).isEmpty();}catch(Exception failure){throw new AssertionError(failure);}},"revoked supplement released");
+            Entry rejected=work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(stale));
+            check(rejected!=null&&rejected.extra.retryable&&!rejected.artist.startsWith("related-"),"late old-language supplement cannot overwrite its committed owner result");
+        }finally{
+            for(ContentLanguageHostSource.FetchGate gate:gates)gate.release.countDown();ContentLanguageHostSource.heldSupplements.clear();ContentLanguageHostSource.afterVisibleOwner.clear();
+            selected("zh-Hans");barrier();
+        }
+    }
     public static void main(String[]args)throws Exception{
         HostRuntime.context=new android.content.Context(Files.createTempDirectory("am-runtime-fixture-").toFile());
         ContentLanguageRuntime.install(ContentLanguageRuntimeFixtureTests.class.getClassLoader());
         if(args.length!=0&&"cache-isolation".equals(args[0])){cacheDisplayIsolation();System.out.println(checks+" cache display isolation assertions passed; synthetic host only");return;}
+        if(args.length!=0&&"supplement-isolation".equals(args[0])){supplementIsolation();System.out.println(checks+" supplement isolation assertions passed; synthetic host only");return;}
         selected("");barrier();
         check(ContentLanguageDisplayHooks.refreshes.get()>0,"initial original policy still requests its bounded initial binding");
         equal("ORIGINAL_DISPLAY",state(),"initial original state is prepared without a source");
@@ -1427,6 +1516,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         check(field("store")!=null && field("source")==null,"source failure leaves recoverable acquired store");
         repeatSelection("zh-Hans");until(()->"READY".equals(state()),"independent source retry");barrier();
         equal(2,ContentLanguageHostSource.constructors.get(),"source initialization retries after partial setup failure");
+        supplementIsolation();
 
         seed("ja-JP","1","JA");seed("zh-Hans","1","ZH");
         CountDownLatch entered=new CountDownLatch(1);ContentLanguageHostSource.accountEntered=entered;ContentLanguageHostSource.accountRelease=new CountDownLatch(1);

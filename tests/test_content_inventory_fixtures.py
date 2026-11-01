@@ -320,7 +320,7 @@ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVi
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleSourceProofTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleLibraryResolutionTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleReaderTests'],check=True)
-for mode in ['names','fields','transport','shared','ttl','stale','stale_batch','revoke']:
+for mode in ['names','fields','transport','shared','ttl','stale','stale_batch','revoke','artist_batch']:
  subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageConcurrentDocumentTests',mode],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisiblePlaylistTests'],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageMaterialConcurrencyTests'],check=True)

@@ -229,8 +229,9 @@ final class ContentLanguageSourcePolicy {
         boolean catalog=parts.length>=5 && parts.length<=6 && parts[0].equals("v1") && parts[1].equals("catalog") && parts[2].matches("[a-z]{2}")
             && resourceId(parts[3],parts[4]) && (parts.length<6 || "tracks".equals(parts[5]) || ("songs".equals(parts[3]) && "syllable-lyrics".equals(parts[5])));
         boolean catalogBatch=parts.length==4 && parts[0].equals("v1") && parts[1].equals("catalog")
-            && parts[2].matches("[a-z]{2}") && (parts[3].equals("songs")||parts[3].equals("albums"))
+            && parts[2].matches("[a-z]{2}") && (parts[3].equals("songs")||parts[3].equals("albums")||parts[3].equals("artists"))
             && path.equals("/v1/catalog/"+parts[2]+"/"+parts[3]);
+        boolean artistBatch=catalogBatch&&parts[3].equals("artists");
         String batchInclude=catalogBatch&&parts[3].equals("albums")?"artists":"artists,albums";
         if(!storefront && !library && !catalog && !catalogBatch)throw new IllegalArgumentException("Read resource refused");
         boolean lyrics=catalog && parts.length==6 && "syllable-lyrics".equals(parts[5]);
@@ -241,7 +242,7 @@ final class ContentLanguageSourcePolicy {
             boolean allowed=!singleResource && !catalogBatch && key.equals("limit") && value.matches("[1-9][0-9]{0,2}") && Integer.parseInt(value)<=100;
             allowed|=!singleResource && !catalogBatch && key.equals("offset") && value.matches("[A-Za-z0-9._~+-]{1,1024}");
             allowed|=key.equals("include") && value.equals("catalog") && library;
-            allowed|=catalogBatch && key.equals("include") && value.equals(batchInclude);
+            allowed|=catalogBatch && !artistBatch && key.equals("include") && value.equals(batchInclude);
             allowed|=catalogBatch && key.equals("ids") && visibleSongIds(value);
             allowed|=key.equals("l") && !library && !tag(value).isEmpty();
             allowed|=lyrics && key.equals("extend") && value.equals("ttmlLocalizations");
@@ -249,8 +250,8 @@ final class ContentLanguageSourcePolicy {
             allowed|=lyrics && (key.equals("l[lyrics]") || key.equals("l[script]")) && value.matches("[A-Za-z0-9,-]{1,200}");
             if(!allowed || storefront)throw new IllegalArgumentException("Read query refused");
         }
-        if(catalogBatch && (query.size()!=3 || !visibleSongIds(query.get("ids"))
-                || tag(query.get("l")).isEmpty() || !batchInclude.equals(query.get("include"))))
+        if(catalogBatch && (query.size()!=(artistBatch?2:3) || !visibleSongIds(query.get("ids"))
+                || tag(query.get("l")).isEmpty() || !artistBatch&&!batchInclude.equals(query.get("include"))))
             throw new IllegalArgumentException("Incomplete visible catalog batch");
         return uri.toASCIIString();
     }
