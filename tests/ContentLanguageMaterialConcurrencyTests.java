@@ -127,14 +127,14 @@ public final class ContentLanguageMaterialConcurrencyTests {
         AtomicInteger reads=new AtomicInteger();Server.onRaw=url->{if(related(url))reads.incrementAndGet();};
         AtomicReference<Result> result=new AtomicReference<>();AtomicReference<Throwable> failure=new AtomicReference<>();
         Thread owner=new Thread(()->{try{result.set(source.fetch(ITEM,"zh-Hans",false));}catch(Throwable error){failure.set(error);}},"synthetic-warm-owner");
-        owner.start();boolean awaiting=false;long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        owner.start();long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
         try {
-            while(!awaiting&&owner.isAlive()&&System.nanoTime()<deadline){
-                for(StackTraceElement frame:owner.getStackTrace())if(frame.getClassName().equals("java.util.concurrent.FutureTask")&&frame.getMethodName().equals("get"))awaiting=true;
-                if(!awaiting)Thread.sleep(5);
-            }
-            check(awaiting,"owner has admitted the complete related batch before waiting for any result");
-            check(executor.getQueue().size()<=4,"queued material work remains bounded to one related batch");
+            // Both real workers remain occupied above. Observe all four
+            // admitted tasks directly, independently of the owner's waiting
+            // primitive (individual futures or a completion queue).
+            while(executor.getQueue().size()!=4&&owner.isAlive()&&System.nanoTime()<deadline)Thread.sleep(5);
+            check(owner.isAlive()&&executor.getQueue().size()==4,"owner admits the complete four-document batch while both material workers remain occupied");
+            check(reads.get()==0,"queued related requests cannot bypass the occupied material workers");
         }finally {release.countDown();first.get(3,TimeUnit.SECONDS);second.get(3,TimeUnit.SECONDS);owner.join(3000);}
         check(!owner.isAlive()&&failure.get()==null,"warm worker handover completes without owner failure");
         correct(result.get());
