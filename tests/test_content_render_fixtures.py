@@ -4,7 +4,7 @@ No network, account, emulator, Apple implementation or runtime acceptance.
 """
 from pathlib import Path
 import argparse, shutil, subprocess
-parser=argparse.ArgumentParser();parser.add_argument("--build-dir",default="build/content-render-fixtures");args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument("--build-dir",default="build/content-render-fixtures");parser.add_argument("--render",default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageRenderHooks.java");args=parser.parse_args()
 root=Path(args.build_dir); src=root/'src'; classes=root/'classes'
 if root.exists(): shutil.rmtree(root)
 src.mkdir(parents=True); classes.mkdir()
@@ -17,7 +17,7 @@ fixtures={
 'android/app/Application.java':r'''package android.app;public class Application{protected void attach(android.content.Context context){}}''',
 'cn/cxits/amenhancer/HostRuntime.java':r'''package cn.cxits.amenhancer;final class HostRuntime{static android.content.Context context;}''',
 'android/os/Looper.java':r'''package android.os; public final class Looper {private static final Thread main=Thread.currentThread();private static final Looper value=new Looper();public static Looper getMainLooper(){return value;}public static Looper myLooper(){return Thread.currentThread()==main?value:null;}}''',
-'android/os/Handler.java':r'''package android.os;import java.util.concurrent.*;public final class Handler{static final ConcurrentLinkedQueue<Runnable> q=new ConcurrentLinkedQueue<>();public Handler(Looper l){}public boolean postDelayed(Runnable r,long d){q.add(r);return true;}public static void drain(){int n=0;Runnable r;while((r=q.poll())!=null){if(++n>500)throw new AssertionError("refresh loop");r.run();}}public static int size(){return q.size();}}''',
+'android/os/Handler.java':r'''package android.os;import java.util.concurrent.*;public final class Handler{static final ConcurrentLinkedQueue<Runnable> q=new ConcurrentLinkedQueue<>();public static final java.util.List<Long> delays=new CopyOnWriteArrayList<>();public Handler(Looper l){}public boolean post(Runnable r){return postDelayed(r,0);}public boolean postDelayed(Runnable r,long d){delays.add(d);q.add(r);return true;}public static void drain(){int n=0;Runnable r;while((r=q.poll())!=null){if(++n>500)throw new AssertionError("refresh loop");r.run();}}public static int size(){return q.size();}}''',
 'android/view/View.java':r'''package android.view;import java.util.*;public class View{public int position;public static final int VISIBLE=0;public int windowVisibility;public boolean onscreen=true;private final ViewTreeObserver tree=new ViewTreeObserver();public int getWindowVisibility(){return windowVisibility;}public boolean getGlobalVisibleRect(android.graphics.Rect rect){return onscreen;}public ViewTreeObserver getViewTreeObserver(){return tree;}public boolean attached=true,shown=true;private final List<OnAttachStateChangeListener> listeners=new ArrayList<>();public boolean isAttachedToWindow(){return attached;}public boolean isShown(){return shown;}public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){listeners.add(l);}public void removeOnAttachStateChangeListener(OnAttachStateChangeListener l){listeners.remove(l);}public int attachListenerCount(){return listeners.size();}public void attach(boolean b){attached=b;for(OnAttachStateChangeListener l:new ArrayList<>(listeners))if(b)l.onViewAttachedToWindow(this);else l.onViewDetachedFromWindow(this);}public interface OnAttachStateChangeListener{void onViewAttachedToWindow(View v);void onViewDetachedFromWindow(View v);}}''',
 'androidx/recyclerview/widget/RecyclerView.java':r'''package androidx.recyclerview.widget;import android.view.View;import java.util.*;public class RecyclerView extends View{public static class f{public int notifications,illegalCalls,count=10;public boolean allowed;public Runnable rebind;public final List<Integer> notified=new ArrayList<>();public int i(){return count;}public void notifyDataSetChanged(){illegalCalls++;throw new IllegalStateException("Epoxy direct notify forbidden");}public void notifySingle(int p){if(!allowed)throw new IllegalStateException("Epoxy notification guard");if(p<0||p>=count)throw new IndexOutOfBoundsException();notifications++;notified.add(p);if(rebind!=null)rebind.run();}}public static class Adapter extends f{}private f adapter;public final List<View> children=new ArrayList<>();public RecyclerView(){children.add(new View());}public f getAdapter(){return adapter;}public void setAdapter(f a){adapter=a;}public int getChildCount(){return children.size();}public View getChildAt(int i){return children.get(i);}public static int M(View child){return child.position;}}''',
 'de/robv/android/xposed/XC_MethodHook.java':r'''package de.robv.android.xposed;import java.lang.reflect.*;import java.util.*;public class XC_MethodHook{protected void beforeHookedMethod(MethodHookParam p)throws Throwable{}protected void afterHookedMethod(MethodHookParam p)throws Throwable{}public static class MethodHookParam{public Object thisObject;public Object[] args;public Member method;Object result;Throwable error;private final Map<String,Object> extras=new HashMap<>();public Object getResult(){return result;}public void setResult(Object v){result=v;error=null;}public boolean hasThrowable(){return error!=null;}public void setObjectExtra(String k,Object v){extras.put(k,v);}public Object getObjectExtra(String k){return extras.get(k);}}}''',
@@ -224,7 +224,10 @@ public final class ContentLanguageRenderFixtureTests {
   SearchHintsEpoxyController hints=new SearchHintsEpoxyController();hints.entity=e;hints.requestModelBuild();RecyclerView hintsView=attach(hints);before=hints.builds;refresh();equal(before+1,hints.builds,"online search hints rebuilt");equal(TARGET,hints.rendered,"search hints target fields");
   SearchResultsEpoxyController search=new SearchResultsEpoxyController();search.setData(new SearchSectionResultResponse(e),D0.LOAD_MORE);RecyclerView searchView=attach(search);y9.f row=new y9.f();row.entity=e;y9.c holder=new y9.c();search.getAdapter().rebind=()->fixture.Render.call(row,"I",new Class<?>[]{y9.c.class},holder);before=search.appended;refresh();equal(before,search.appended,"search LOAD_MORE never replayed");equal(1,search.getAdapter().notifications,"search adapter notified once");equal(TARGET,holder.text,"bound search subtitle recomposed from owned attrs");equal(1,search.dataCalls,"search dataset and state not mutated by repaint");check(!ContentLanguageRenderHooks.isScoped(),"binder scope released");
   equal(0,search.getAdapter().illegalCalls,"real Epoxy guard is never bypassed by direct adapter notification");
-  int notifications=search.getAdapter().notifications;search.pending=true;before=hints.builds;refresh();
+  int notifications=search.getAdapter().notifications;search.pending=true;before=hints.builds;Handler.delays.clear();refresh();
+  check(Handler.delays.size()>1,"pending differ creates a bounded follow-up refresh");
+  check(Handler.delays.get(0)<=16,"new ready result schedules no later than the next frame");
+  for(int i=1;i<Handler.delays.size();i++)check(Handler.delays.get(i)>=180,"pending differ retries do not exhaust their budget in an immediate busy loop");
   equal(notifications,search.getAdapter().notifications,"pending host differ never notified or canceled");
   equal(0,Handler.size(),"pending differ retry has a finite budget");
   equal(before+1,hints.builds,"successful controllers are not rebuilt again for another pending controller");
@@ -246,8 +249,9 @@ public final class ContentLanguageRenderFixtureTests {
   equal(1,search.dataCalls,"guard retries never replay the search page");
   y9.l other=new y9.l();other.entity=e;fixture.Render.call(other,"I",new Class<?>[]{y9.c.class},holder);equal(TARGET,holder.text,"second audited row binder");
   ContentLanguageRuntime.audited=false;artist.setData(e,Boolean.FALSE,selected);equal(RAW,artist.rendered,"unaudited host no projection");before=artist.builds;refresh();equal(before,artist.builds,"unaudited host no refresh");ContentLanguageRuntime.audited=true;
-  int libraryRefreshes=ContentLanguageLibraryDisplayHooks.refreshes;int rowRefreshes=ContentLanguageVisibleRows.refreshes;
+  int libraryRefreshes=ContentLanguageLibraryDisplayHooks.refreshes;int rowRefreshes=ContentLanguageVisibleRows.refreshes;Handler.delays.clear();
   for(int i=0;i<20;i++)ContentLanguageRenderHooks.requestRefresh();equal(1,Handler.size(),"library and renderer refresh requests coalesce into one main task");
+  check(Handler.delays.size()==1&&Handler.delays.get(0)<=16,"twenty cache results share one next-frame notification without the old 180ms delay");
   Handler.drain();equal(libraryRefreshes+1,ContentLanguageLibraryDisplayHooks.refreshes,"one coalesced serial reaches the independent library adapter once");equal(rowRefreshes+1,ContentLanguageVisibleRows.refreshes,"cache serial reaches visible frozen row observer");
   ContentLanguageRuntime.audited=false;libraryRefreshes=ContentLanguageLibraryDisplayHooks.refreshes;refresh();
   equal(libraryRefreshes+1,ContentLanguageLibraryDisplayHooks.refreshes,"verified library adapter can withdraw labels before Runtime readiness");ContentLanguageRuntime.audited=true;
@@ -269,7 +273,7 @@ for name in ['f','l']:
 files=[]
 for name,content in fixtures.items():
  path=src/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content);files.append(path)
-implementation=Path('app/src/main/java/cn/cxits/amenhancer/ContentLanguageRenderHooks.java')
+implementation=Path(args.render)
 subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),str(implementation),*map(str,files)],check=True)
 subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageRenderFixtureTests'],check=True)
 for options in [['6.5.2'],['6.5.4'],['unknown'],['6.5.3','deferred'],['6.5.2','deferred']]:

@@ -13,6 +13,7 @@ parser.add_argument("--runtime", default="app/src/main/java/cn/cxits/amenhancer/
 parser.add_argument("--cache", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageCache.java")
 parser.add_argument("--policy", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguagePolicy.java")
 parser.add_argument("--build-dir", default="build/content-runtime-fixtures")
+parser.add_argument("--case", choices=("all", "cache-isolation"), default="all")
 args = parser.parse_args()
 root = Path(args.build_dir)
 src = root / "src"
@@ -389,11 +390,17 @@ public final class ContentLanguageRuntimeFixtureTests {
         try{return (ScheduledExecutorService)field("visibleCoordinator");}
         catch(NoSuchFieldException oldProduction){return (ScheduledExecutorService)worker();}
     }
+    static ScheduledExecutorService preparationWorker()throws Exception{
+        try{return (ScheduledExecutorService)field("preparationWorker");}
+        catch(NoSuchFieldException oldProduction){return (ScheduledExecutorService)worker();}
+    }
     static <T>T work(Callable<T> work)throws Exception{return worker().submit(work).get(15,TimeUnit.SECONDS);}
     static void barrier()throws Exception{
         // Drain the bounded first-frame visible admission window as well as
         // immediate worker tasks before asserting an offline/invalidated state.
+        preparationWorker().schedule(()->{},40,TimeUnit.MILLISECONDS).get(15,TimeUnit.SECONDS);
         ((ScheduledExecutorService)worker()).schedule(()->{},40,TimeUnit.MILLISECONDS).get(15,TimeUnit.SECONDS);
+        preparationWorker().submit(()->{}).get(15,TimeUnit.SECONDS);
         visibleCoordinator().schedule(()->{},40,TimeUnit.MILLISECONDS).get(15,TimeUnit.SECONDS);
         until(()->ContentLanguageRuntime.status().getInt("visibleQueued",0)==0
             &&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"all independently scheduled visible work settled");
@@ -453,7 +460,7 @@ public final class ContentLanguageRuntimeFixtureTests {
             if("target-893001-us".equals(ContentLanguageRuntime.lookupResource("songs","893001","title",ORIGINAL)))displayed.countDown();
         };
         try{
-            setField("lastRefresh",android.os.SystemClock.elapsedRealtime());renderedVisible("893001",raw);
+            try{setField("lastRefresh",android.os.SystemClock.elapsedRealtime());}catch(NoSuchFieldException eventDriven){}renderedVisible("893001",raw);
             check(within(()->"target-893001-us".equals(ContentLanguageRuntime.lookupResource("songs","893001","title",ORIGINAL)),3000),
                 "rendered first-page result commits while background warm is still blocked");
             check(warmRelease.getCount()==1,"visible completion did not release or replay background work");
@@ -587,7 +594,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         try {
             ContentLanguageRuntime.onConfig(repeated);
             until(()->"885003".equals(ContentLanguageRuntime.resolveLibraryCatalog("songs","library:910003",raw[0],raw[1],raw[2])),"network recovery refreshes the already visible row without manual re-entry or a new generation");barrier();
-            // Cache publication precedes the bounded 750 ms trailing UI refresh.
+            // Cache publication precedes the coalesced event-driven trailing UI refresh.
             // Drain that real window before attribution to the next unchanged poll.
             ((ScheduledExecutorService)worker()).schedule(()->{},800,TimeUnit.MILLISECONDS).get(15,TimeUnit.SECONDS);
             check(!((java.util.concurrent.atomic.AtomicBoolean)field("refreshPending")).get(),"network result's trailing display refresh completed before the idle-poll assertion");
@@ -1202,7 +1209,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         equal("",alias(newly),"bulk Runner revocation withdraws typed source immediately");
         equal("target-90105-us",ContentLanguageRuntime.lookupResource("artists","90105","title",newly.originalTitle),"source revocation retains unrelated catalog display metadata");
         CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
-        Future<?> held=worker().submit(()->{entered.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        Future<?> held=preparationWorker().submit(()->{entered.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
         check(entered.await(10,TimeUnit.SECONDS),"hold maintenance before synchronous account invalidation");
         ContentLanguageRuntime.invalidateAccount();
         equal("",alias(artist),"account invalidation clears source index before asynchronous maintenance");
@@ -1294,9 +1301,98 @@ public final class ContentLanguageRuntimeFixtureTests {
         equal(original,ContentLanguageRuntime.lookupAlbumEditorial(album.catalogId,album.sourceId,album.originalTitle,album.originalArtist,"",original),"restore-original withdraws album editorial");
         android.net.ConnectivityManager.online=true;
     }
+    static String cachedAlbum(Item item){
+        return ContentLanguageRuntime.lookupDisplayFields("albums",item.catalogId,item.sourceId,
+            item.originalTitle,item.originalArtist,item.originalAlbum)[0];
+    }
+    static void cacheDisplayIsolation()throws Exception{
+        ContentLanguageHostSource.signedOut=false;ContentLanguageLyricsHooks.active=false;
+        ContentLanguageHostSource.inventory=Collections.emptyList();ContentLanguageHostSource.warmFailure=false;
+        android.net.ConnectivityManager.online=true;selected("zh-Hans");barrier();
+        Item cached=typedItem("albums","906001","library:906001","Original cached album","Original cached artist");
+        representativeSeed(cached,"已缓存专辑","已缓存艺人",Extra.NONE);
+        equal("已缓存专辑",cachedAlbum(cached),"authorized warm album starts with its persistent localized names");
+
+        CountDownLatch readyEntered=new CountDownLatch(1);
+        CountDownLatch readyRelease=new CountDownLatch(1){
+            @Override public boolean await(long timeout,TimeUnit unit)throws InterruptedException{
+                if(super.await(timeout,unit))throw new InterruptedException("synthetic preparation loses readiness after its read began");return false;
+            }
+        };
+        ContentLanguageHostSource.accountEntered=readyEntered;ContentLanguageHostSource.accountRelease=readyRelease;
+        int accountReads=ContentLanguageHostSource.accountReads.get();repeatSelection("zh-Hans");
+        try{
+            check(readyEntered.await(3,TimeUnit.SECONDS),"hold the current preparation before a same-epoch host-ready signal");
+            try{ContentLanguageRuntime.class.getDeclaredMethod("onHostAvailable").invoke(null);}
+            catch(NoSuchMethodException oldProduction){repeatSelection("zh-Hans");}
+            readyRelease.countDown();
+            check(within(()->ContentLanguageHostSource.accountReads.get()>=accountReads+2&&"已缓存专辑".equals(cachedAlbum(cached)),2500),
+                "host-ready signal arriving during failed preparation is retained without another poll");
+        }finally{readyRelease.countDown();ContentLanguageHostSource.accountEntered=null;}
+        barrier();
+
+        CountDownLatch warmEntered=new CountDownLatch(1),warmRelease=new CountDownLatch(1);
+        ContentLanguageHostSource.warmEntered=warmEntered;ContentLanguageHostSource.warmRelease=warmRelease;
+        android.os.SystemClock.advance(301000);repeatSelection("zh-Hans");
+        check(warmEntered.await(3,TimeUnit.SECONDS),"optional network warm is held before cache recovery");
+        int before=ContentLanguageHostSource.fetches.get();
+        try{
+            ContentLanguageRuntime.invalidateAccount();
+            check(within(()->"已缓存专辑".equals(cachedAlbum(cached)),2500),"persistent names restore while unrelated network warm remains blocked");
+            equal(1L,warmRelease.getCount(),"cache recovery does not release or wait for optional network work");
+            equal(before,ContentLanguageHostSource.fetches.get(),"persistent recovery performs no resource metadata fetch");
+        }finally{warmRelease.countDown();ContentLanguageHostSource.warmEntered=null;}
+        barrier();
+
+        CountDownLatch preparationHeld=new CountDownLatch(1),releasePreparation=new CountDownLatch(1);
+        Future<?> preparing=preparationWorker().submit(()->{preparationHeld.countDown();try{releasePreparation.await(5,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}});
+        check(preparationHeld.await(3,TimeUnit.SECONDS),"hold asynchronous preparation before a same-language revision");
+        try{
+            selected("zh-Hans");
+            equal("已缓存专辑",cachedAlbum(cached),"same catalog language revision retains authorized warm display synchronously");
+        }finally{releasePreparation.countDown();preparing.get(5,TimeUnit.SECONDS);}
+        barrier();
+
+        List<ContentLanguageHostSource.FetchGate> blocked=new ArrayList<>();
+        CountDownLatch storeHeld=new CountDownLatch(1),releaseStore=new CountDownLatch(1);
+        Store current=store();Thread writer=new Thread(()->{synchronized(current){storeHeld.countDown();try{releaseStore.await(5,TimeUnit.SECONDS);}catch(InterruptedException e){throw new AssertionError(e);}}},"fixture-unrelated-store-writer");
+        String[] raw={ORIGINAL,"original-artist","original-album"};
+        try{
+            for(int i=0;i<ContentLanguageConcurrency.VISIBLE_RESOURCES;i++){
+                String id=Integer.toString(906100+i);ContentLanguageHostSource.FetchGate gate=new ContentLanguageHostSource.FetchGate();
+                blocked.add(gate);ContentLanguageHostSource.heldFetches.put(id,gate);renderedVisible(id,raw);
+            }
+            for(ContentLanguageHostSource.FetchGate gate:blocked)check(gate.entered.await(3,TimeUnit.SECONDS),"uncached resource occupies its independent visible lane");
+            writer.start();check(storeHeld.await(3,TimeUnit.SECONDS),"unrelated durable writer holds the Store monitor");
+            int requests=ContentLanguageHostSource.fetches.get();
+            FutureTask<String> display=new FutureTask<>(()->{
+                ContentLanguageRuntime.observeVisibleLibrary("albums",cached.sourceId,
+                    new String[]{cached.originalTitle,cached.originalArtist,cached.originalAlbum},true);
+                return cachedAlbum(cached);
+            });
+            new Thread(display,"fixture-warm-display").start();
+            equal("已缓存专辑",display.get(1,TimeUnit.SECONDS),"warm card is independent of sixteen blocked fetches and a blocked Store writer");
+            equal(requests,ContentLanguageHostSource.fetches.get(),"warm card does not join the uncached network queue");
+            equal(1L,releaseStore.getCount(),"warm card completed before the unrelated writer was released");
+            for(ContentLanguageHostSource.FetchGate gate:blocked)equal(1L,gate.release.getCount(),"warm card completed before each uncached fetch was released");
+        }finally{
+            releaseStore.countDown();for(ContentLanguageHostSource.FetchGate gate:blocked)gate.release.countDown();
+            writer.join(5000);ContentLanguageHostSource.heldFetches.clear();
+        }
+        barrier();
+
+        CountDownLatch refreshed=new CountDownLatch(1);ContentLanguageDisplayHooks.onRefresh=refreshed::countDown;
+        try{
+            try{setField("lastRefresh",android.os.SystemClock.elapsedRealtime());}catch(NoSuchFieldException eventDriven){}
+            Method refresh=ContentLanguageRuntime.class.getDeclaredMethod("refreshViews");refresh.setAccessible(true);refresh.invoke(null);
+            visibleCoordinator().submit(()->{}).get(3,TimeUnit.SECONDS);
+            check(refreshed.await(200,TimeUnit.MILLISECONDS),"a ready result reaches display without the old 750ms refresh window");
+        }finally{ContentLanguageDisplayHooks.onRefresh=null;}
+    }
     public static void main(String[]args)throws Exception{
         HostRuntime.context=new android.content.Context(Files.createTempDirectory("am-runtime-fixture-").toFile());
         ContentLanguageRuntime.install(ContentLanguageRuntimeFixtureTests.class.getClassLoader());
+        if(args.length!=0&&"cache-isolation".equals(args[0])){cacheDisplayIsolation();System.out.println(checks+" cache display isolation assertions passed; synthetic host only");return;}
         selected("");barrier();
         check(ContentLanguageDisplayHooks.refreshes.get()>0,"initial original policy still requests its bounded initial binding");
         equal("ORIGINAL_DISPLAY",state(),"initial original state is prepared without a source");
@@ -1366,8 +1462,7 @@ public final class ContentLanguageRuntimeFixtureTests {
 
         seed("zh-Hans","5","offline-ready");ContentLanguageHostSource.inventory=Collections.singletonList(item("offline","5","",true));
         int fetches=ContentLanguageHostSource.fetches.get();android.net.ConnectivityManager.online=false;
-        Field refreshed=ContentLanguageRuntime.class.getDeclaredField("lastRefresh");refreshed.setAccessible(true);
-        refreshed.setLong(null,android.os.SystemClock.elapsedRealtime()+100);
+        try{setField("lastRefresh",android.os.SystemClock.elapsedRealtime()+100);}catch(NoSuchFieldException eventDriven){}
         int beforeRefresh=ContentLanguageDisplayHooks.refreshes.get();
         ContentLanguageRuntime.command("start","downloads",false,true);until(()->"FINISHED".equals(state()),"offline incremental cache reuse");barrier();
         equal(fetches,ContentLanguageHostSource.fetches.get(),"empty storefront inventory does not refetch matching offline cache");
@@ -1479,6 +1574,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         biographyProjection();
         editorialProjection();
         editorialCapabilityWarm();
+        cacheDisplayIsolation();
         ContentLanguageAutomaticLyricsRuntimeTests.run();
         System.out.println(checks+" actual Runtime/disk assertions passed with synthetic host; no Android, LSPosed, Apple HTTP or actual UI acceptance");
     }
@@ -1502,6 +1598,7 @@ for name, content in fixtures.items():
     path.write_text(content, encoding="utf-8")
     files.append(str(path))
 subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes), args.policy, args.cache, args.runtime, *files], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageRuntimeFixtureTests"], check=True)
-for mode in ["parallel", "cache"]:
-    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageHighConcurrencyRuntimeTests", mode], check=True)
+subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageRuntimeFixtureTests", *([] if args.case == "all" else [args.case])], check=True)
+if args.case == "all":
+    for mode in ["parallel", "cache"]:
+        subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageHighConcurrencyRuntimeTests", mode], check=True)

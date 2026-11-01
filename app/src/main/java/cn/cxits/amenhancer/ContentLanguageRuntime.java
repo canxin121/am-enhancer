@@ -13,14 +13,22 @@ final class ContentLanguageRuntime {
     private static final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "AMEnhancer-content-language"); t.setDaemon(true); return t;
     });
+    // Display-cache preparation has no network work and cannot queue behind a
+    // bulk fetch, optional editorial request or lyric transfer.
+    private static final ScheduledExecutorService preparationWorker=Executors.newSingleThreadScheduledExecutor(r->{
+        Thread t=new Thread(r,"AMEnhancer-content-cache-prepare");t.setDaemon(true);return t;
+    });
+    private static final Object preparationGate=new Object();
     private static final AtomicBoolean maintenanceQueued = new AtomicBoolean();
+    private static final AtomicLong maintenanceVersion=new AtomicLong();
+    private static final AtomicBoolean optionalPreparationQueued=new AtomicBoolean();
     private static final ContentLanguageVisibleQueue visibleQueue=new ContentLanguageVisibleQueue();
     // This timer only dispatches memory-owned demand and posts display refreshes.
     // Native scans, editorial warmup, lyrics and bulk jobs cannot occupy it.
     private static final ScheduledExecutorService visibleCoordinator=Executors.newSingleThreadScheduledExecutor(r->{
         Thread t=new Thread(r,"AMEnhancer-content-visible-dispatch");t.setDaemon(true);return t;
     });
-    private static final Object visibleGate=new Object(),refreshGate=new Object(),readinessGate=new Object();
+    private static final Object visibleGate=new Object(),readinessGate=new Object();
     private static final LinkedHashMap<String,ReadinessWake> readinessWakes=new LinkedHashMap<>();
     private static ScheduledFuture<?> readinessTimer;
     private static long readinessTimerAt=-1,readinessSerial;
@@ -74,9 +82,13 @@ final class ContentLanguageRuntime {
     // Guarded by the Runtime monitor; these IDs stay excluded until a fresh disk snapshot.
     private static Set<String> conflicts = new HashSet<>();
     private static volatile long runningEpoch = -1;
-    private static long lastRefresh;
-    private static String loadedAccount = "", loadedLanguage = "";
-    private static long loadedEpoch = -1;
+    private static final AtomicLong refreshVersion=new AtomicLong();
+    private static volatile String loadedAccount = "", loadedLanguage = "";
+    private static volatile long loadedEpoch = -1;
+    private static volatile long lastCacheRestoreMillis=-1;
+    // Saved rebuild checkpoints belong to the optional worker, not first paint.
+    private static long restoredJobEpoch=-1;
+    private static String restoredJobAccount="",restoredJobLanguage="";
     private static final class VisibleLane {
         final int index;
         final ExecutorService worker;
@@ -112,6 +124,7 @@ final class ContentLanguageRuntime {
         final VisibleContext context;
         final ContentLanguageVisibleQueue.Task task;
         final AtomicBoolean open=new AtomicBoolean(true);
+        volatile ContentLanguageCache.Item verifiedItem;
         VisibleWork(VisibleLane lane,VisibleContext context,ContentLanguageVisibleQueue.Task task){this.lane=lane;this.context=context;this.task=task;}
         boolean current(){return open.get()&&lane.running==this&&context.current();}
     }
@@ -347,14 +360,20 @@ final class ContentLanguageRuntime {
         }
     }
     private static List<ContentLanguageCache.Item> visibleBatch(VisibleWork work,ContentLanguageCache.Item verified){
-        List<ContentLanguageCache.Item> batch=new ArrayList<>();batch.add(verified);
+        List<ContentLanguageCache.Item> candidates=new ArrayList<>();
         synchronized(visibleGate){
             for(VisibleLane lane:visibleLanes){
                 VisibleWork other=lane.running;
-                if(batch.size()<8&&other!=null&&other!=work&&other.context.epoch==work.context.epoch&&other.current())batch.add(other.task.item);
+                if(other!=null&&other!=work&&other.context.epoch==work.context.epoch&&other.current())
+                    candidates.add(other.verifiedItem==null?other.task.item:other.verifiedItem);
             }
-            batch.addAll(visibleQueue.snapshot(work.context.epoch,8-batch.size()));
         }
+        candidates.addAll(visibleQueue.snapshot(work.context.epoch,ContentLanguageVisibleQueue.LIMIT));
+        List<ContentLanguageCache.Item> batch=new ArrayList<>();batch.add(verified);
+        // Cache checks take only the independent short memory monitor, never
+        // while holding the scheduling gate used by the other visible lanes.
+        for(ContentLanguageCache.Item candidate:candidates)
+            if(batch.size()<ContentLanguageVisibleQueue.LIMIT&&verified.resourceType.equals(candidate.resourceType)&&!visibleCached(candidate,work.context))batch.add(candidate);
         return Collections.unmodifiableList(batch);
     }
     /** Each source is confined to one lane. Durable Store methods serialize
@@ -418,6 +437,7 @@ final class ContentLanguageRuntime {
             if(reuseVisibleResult(work,visible,item,current)){
                 visibleState="CACHE_READY";retryable=false;return;
             }
+            work.verifiedItem=item;
             List<ContentLanguageCache.Item> batch=visibleBatch(work,item);
             stageStarted=android.os.SystemClock.elapsedRealtime();
             ContentLanguageDisplayHooks.withOriginalValues(()->{
@@ -743,21 +763,41 @@ final class ContentLanguageRuntime {
         String nextEditorial=ContentLanguagePreferences.safeEditorialStorefront(prefs.getString("editorialStorefront",""));
         long nextRevision = prefs.getLong("revision", 0);
         if (!next.equals(language) || nextRevision != revision || !nextEditorial.equals(editorialStorefront)) {
+            boolean retainDisplay=next.equals(language)&&!next.isEmpty()&&!account.isEmpty()
+                &&loadedEpoch==policyEpoch&&loadedAccount.equals(account)&&loadedLanguage.equals(language)
+                &&activeSourceGeneration==displayEpoch;
             if (!next.equals(language)) displayEpoch++;
             language = next; editorialStorefront=nextEditorial; revision = nextRevision; policyEpoch++;
             ContentLanguageTrace.policy(revision, policyEpoch, displayEpoch, language);
             ContentLanguageTrace.event("CONTENT_CONFIG_APPLIED", "language", language, "revision", Long.toString(revision));
-            permitted = false; clearSnapshot();
-            runtimeState = next.isEmpty() ? "ORIGINAL_DISPLAY" : "LOADING";
+            permitted = false;
+            if(retainDisplay){
+                // An editorial/lyric revision revokes in-flight work, not the
+                // already verified names for the unchanged account/language.
+                preparationGeneration++;clearHostReadiness();
+                for(RepresentativeDisplay display:representatives.values())visibleQueue.retire(display.task);
+                representatives.clear();loadedEpoch=policyEpoch;
+            }else clearSnapshot();
+            runtimeState = next.isEmpty() ? "ORIGINAL_DISPLAY" : retainDisplay ? "READY" : "LOADING";
             final ContentLanguageCache.Job old = job;
             worker.execute(() -> {
                 if (old != null && !ContentLanguageCache.terminal(old.state)) {
                     old.state = "CANCELLED"; old.reason = "POLICY_CHANGED"; saveQuietly(old);
                 }
-                refreshViews();
             });
+            refreshViews();
         }
         scheduleMaintenance();
+    }
+    /** Observed host initialization is a scheduling signal, never permission to
+     * bypass the account/source checks or replay a no-longer-visible item. */
+    static void onHostAvailable(){
+        scheduleMaintenance();
+        visibleCoordinator.execute(()->{
+            synchronized(ContentLanguageRuntime.class){clearHostReadiness();}
+            ContentLanguageRenderHooks.requestRefresh();
+            scheduleVisible(false);
+        });
     }
     /** Called synchronously at verified account-change boundaries, before any new display read. */
     static synchronized void invalidateAccount() {
@@ -809,10 +849,17 @@ final class ContentLanguageRuntime {
         loadedEpoch = -1; loadedAccount = ""; loadedLanguage = "";
     }
     private static void scheduleMaintenance() {
+        maintenanceVersion.incrementAndGet();queueMaintenance();
+    }
+    private static void queueMaintenance() {
         if (!maintenanceQueued.compareAndSet(false, true)) return;
-        worker.execute(() -> {
+        preparationWorker.execute(() -> {
+            final long requested=maintenanceVersion.get();
             final long startedEpoch = policyEpoch;
-            try { if(prepare()){scheduleVisible(false);resumeVisibleAfterNetwork();resumeVisibleAfterBackoff(startedEpoch);resumeVisibleLyricsAfterNetwork();warmEditorialCapabilities();} }
+            try { if(prepare()){
+                scheduleVisible(false);resumeVisibleAfterNetwork();resumeVisibleAfterBackoff(startedEpoch);resumeVisibleLyricsAfterNetwork();
+                scheduleOptionalPreparation();
+            } }
             catch (Exception failure) {
                 synchronized (ContentLanguageRuntime.class) {
                     if (startedEpoch == policyEpoch) {
@@ -825,10 +872,26 @@ final class ContentLanguageRuntime {
                 }
             } finally {
                 maintenanceQueued.set(false);
-                // An invalidation arriving while prepare was blocked must not be lost.
-                // This is event coalescing, not polling or a retry loop on host failure.
-                if (startedEpoch != policyEpoch) scheduleMaintenance();
+                // Preserve a host-ready event even when its policy epoch did not
+                // change while a failed preparation was in progress. Only a new
+                // request/epoch schedules a tail; failure alone never retries.
+                if (requested!=maintenanceVersion.get()||startedEpoch!=policyEpoch)queueMaintenance();
             }
+        });
+    }
+    /** Optional work retains one source owner and cannot occupy cache recovery. */
+    private static void scheduleOptionalPreparation(){
+        if(!optionalPreparationQueued.compareAndSet(false,true))return;
+        worker.execute(()->{
+            try{
+                final long epoch=policyEpoch;final String actual=account;
+                if(auditedHost&&!actual.isEmpty()&&store!=null&&epoch==loadedEpoch){
+                    restoreSavedJobIfNeeded(epoch,actual,jobLanguage(),revision);
+                    ContentLanguageLyricsHooks.ready(storageRoot(),actual,epoch);
+                    warmEditorialCapabilities();
+                }
+            }catch(Exception failure){ContentLanguageTrace.failure("OPTIONAL_PREPARATION",failure);}
+            finally{optionalPreparationQueued.set(false);}
         });
     }
     /** Re-read current display owners, not captured tasks, when the existing host poll sees connectivity return. */
@@ -888,6 +951,11 @@ final class ContentLanguageRuntime {
         }finally{editorialRunningEpoch=-1;}
     }
     private static boolean prepare() throws Exception {
+        // All three callers (maintenance, bulk and lyrics) share only this
+        // preparation gate. It is never acquired by a display getter.
+        synchronized(preparationGate){return prepareDisplay();}
+    }
+    private static boolean prepareDisplay() throws Exception {
         long traceStarted = System.nanoTime(); String traceStage = "CONTEXT";
         try {
         if (loader == null || HostRuntime.context == null) {
@@ -951,7 +1019,6 @@ final class ContentLanguageRuntime {
         traceStage = "ACCOUNT_NAMESPACE";
         final String actual = source.accountNamespace();
         ContentLanguageCache.Job abandoned = null;
-        boolean needsJob;
         synchronized (ContentLanguageRuntime.class) {
             if (epoch != policyEpoch) return false;
             if (!actual.equals(account)) {
@@ -962,33 +1029,30 @@ final class ContentLanguageRuntime {
                 ContentLanguageTrace.policy(revision, policyEpoch, displayEpoch, language);
                 ContentLanguageTrace.event("CONTENT_ACCOUNT_READY", "reason", "NAMESPACE_CHANGED", "epoch", Long.toString(epoch));
             }
-            needsJob = job == null;
         }
         if (abandoned != null) {
-            abandoned.state = "CANCELLED"; abandoned.reason = "ACCOUNT_CHANGED"; saveQuietly(abandoned);
+            final ContentLanguageCache.Job withdrawn=abandoned;
+            worker.execute(()->{
+                withdrawn.state="CANCELLED";withdrawn.reason="ACCOUNT_CHANGED";
+                // A newer command may already have replaced/pruned this job
+                // before its owner worker reaches the deferred cancellation.
+                // Saving only the still-current pointer cannot resurrect it.
+                try{
+                    ContentLanguageCache.Store disk=store;
+                    ContentLanguageCache.Job durable=disk==null?null:disk.current();
+                    if(durable!=null&&durable.ticket.jobId.equals(withdrawn.ticket.jobId))disk.save(withdrawn);
+                }catch(Exception failure){ContentLanguageTrace.failure("WITHDRAWN_JOB_CHECKPOINT",failure);}
+            });
         }
-        ContentLanguageCache.Job restored = null;
-        boolean damagedCheckpoint=false;
-        traceStage = "RESTORE_JOB";
-        if (needsJob) {
-            ContentLanguageCache.Job saved;
-            try { saved=store.current(); }
-            catch(ContentLanguageCache.InventoryCheckpointException damaged) { saved=null;damagedCheckpoint=true; }
-            if (saved != null && saved.ticket.account.equals(actual) && saved.ticket.language.equals(targetJobLanguage)
-                    && saved.ticket.revision == targetRevision) {
-                restored = saved;
-                ContentLanguageTrace.event("CONTENT_JOB_RESTORED", "job_ref", ContentLanguageTrace.ref("job", saved.ticket.jobId), "scope_revision", Long.toString(saved.ticket.revision), "state", saved.state, "scanned", Integer.toString(saved.discovered), "processed", Integer.toString(saved.processed));
-                if (!ContentLanguageCache.terminal(restored.state) && !"INVENTORY_CHANGED".equals(restored.state)) {
-                    restored.state = "PAUSED"; restored.reason = "PROCESS_RESTART"; store.save(restored);
-                }
-            }
-        }
-        synchronized (ContentLanguageRuntime.class) {
-            if (epoch != policyEpoch || !actual.equals(account)) return false;
-            if (job == null && restored != null) job = restored;
-            if (epoch == loadedEpoch && actual.equals(loadedAccount) && targetLanguage.equals(loadedLanguage)) return true;
+        // This test precedes saved-job disk reads: a warm display namespace
+        // does not wait for another task's checkpoint or persistent write.
+        final long expectedPreparation;
+        synchronized(ContentLanguageRuntime.class){
+            if(epoch==loadedEpoch&&actual.equals(loadedAccount)&&targetLanguage.equals(loadedLanguage))return true;
+            expectedPreparation=preparationGeneration;
         }
         traceStage = "LOAD_DISPLAY_SNAPSHOT";
+        final long restoreStarted=System.nanoTime();
         Set<String> diskConflicts = new HashSet<>();
         Map<String, ContentLanguageCache.Entry> loaded = store.load(actual, targetLanguage, diskConflicts);
         ConcurrentMap<String, ContentLanguageCache.Entry> snapshot = new ConcurrentHashMap<>(loaded);
@@ -996,23 +1060,50 @@ final class ContentLanguageRuntime {
         // Check and publication share the same short monitor as invalidation.
         // All disk/host work above is deliberately outside this monitor.
         synchronized (ContentLanguageRuntime.class) {
-            if (epoch != policyEpoch || !actual.equals(account) || !targetLanguage.equals(language)
+            if (epoch != policyEpoch || expectedPreparation!=preparationGeneration || !actual.equals(account) || !targetLanguage.equals(language)
                     || targetRevision != revision) return false;
+            lastCacheRestoreMillis=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-restoreStarted);
             active = snapshot; activeSources = sourceSnapshot; activeSourceGeneration = displayEpoch; conflicts = diskConflicts;
             loadedAccount = actual; loadedLanguage = targetLanguage; loadedEpoch = epoch;
             if (!permitted) runtimeState = job == null || !job.ticket.language.equals(targetJobLanguage)
                 || job.ticket.revision != targetRevision ? "READY" : job.state;
             error = "";
-            if(damagedCheckpoint) { runtimeState="INVENTORY_CHANGED";error="COMMITTED_INVENTORY_MISSING"; }
         }
         ContentLanguageTrace.event("CONTENT_SNAPSHOT_LOADED", "loaded", Integer.toString(snapshot.size()), "conflicts", Integer.toString(diskConflicts.size()), "language", targetLanguage, "state", runtimeState, "duration_ms", Long.toString(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - traceStarted)));
-        traceStage = "LOAD_LYRIC_SNAPSHOT";
-        ContentLanguageLyricsHooks.ready(storageRoot(), actual, epoch);
+        ContentLanguageTrace.event("CONTENT_CACHE_RESTORED","loaded",Integer.toString(snapshot.size()),
+            "conflicts",Integer.toString(diskConflicts.size()),"duration_ms",Long.toString(lastCacheRestoreMillis));
+        // Names become visible before unrelated lyric/editorial preparation.
         refreshViews();
         return true;
         } catch (Exception failure) {
             ContentLanguageTrace.failure(traceStage, failure, "duration_ms", Long.toString(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - traceStarted)));
             throw failure;
+        }
+    }
+    /** Only the original owner worker restores/mutates rebuild checkpoints.
+     * Their inventory validation can be slow but never gates a cached name. */
+    private static void restoreSavedJobIfNeeded(long epoch,String actual,String selectedLanguage,long selectedRevision)throws Exception {
+        synchronized(ContentLanguageRuntime.class){
+            if(epoch!=policyEpoch||!actual.equals(account)||selectedRevision!=revision||job!=null)return;
+            if(restoredJobEpoch==epoch&&actual.equals(restoredJobAccount)&&selectedLanguage.equals(restoredJobLanguage))return;
+        }
+        ContentLanguageCache.Job saved;boolean damaged=false;
+        try{saved=store.current();}
+        catch(ContentLanguageCache.InventoryCheckpointException failure){saved=null;damaged=true;}
+        if(saved!=null&&saved.ticket.account.equals(actual)&&saved.ticket.language.equals(selectedLanguage)&&saved.ticket.revision==selectedRevision){
+            if(!ContentLanguageCache.terminal(saved.state)&&!"INVENTORY_CHANGED".equals(saved.state)){
+                saved.state="PAUSED";saved.reason="PROCESS_RESTART";store.save(saved);
+            }
+        }else saved=null;
+        synchronized(ContentLanguageRuntime.class){
+            if(epoch!=policyEpoch||!actual.equals(account)||selectedRevision!=revision||job!=null)return;
+            restoredJobEpoch=epoch;restoredJobAccount=actual;restoredJobLanguage=selectedLanguage;
+            if(saved!=null){
+                job=saved;if(!permitted)runtimeState=saved.state;
+                ContentLanguageTrace.event("CONTENT_JOB_RESTORED","job_ref",ContentLanguageTrace.ref("job",saved.ticket.jobId),
+                    "scope_revision",Long.toString(saved.ticket.revision),"state",saved.state,"scanned",Integer.toString(saved.discovered),"processed",Integer.toString(saved.processed));
+            }
+            if(damaged){runtimeState="INVENTORY_CHANGED";error="COMMITTED_INVENTORY_MISSING";}
         }
     }
     /** All mutation callers hold the Runtime monitor; no disk or host calls here. */
@@ -1241,6 +1332,8 @@ final class ContentLanguageRuntime {
         out.putBoolean("storage_available", disk != null);
         if (disk != null) {
             out.putLong("cache_bytes", disk.bytes()); out.putLong("cache_quota", disk.quota());
+            out.putLong("cache_snapshot_hits",disk.snapshotHits());out.putLong("cache_snapshot_fallbacks",disk.snapshotFallbacks());
+            out.putLong("cache_snapshot_builds",disk.snapshotBuilds());out.putLong("cache_restore_ms",lastCacheRestoreMillis);
             String warning = disk.maintenanceWarning(); out.putBoolean("storage_warning", warning != null && !warning.isEmpty());
         }
         Bundle sourceMetrics = ContentLanguageHostSource.diagnostics();
@@ -1351,6 +1444,7 @@ final class ContentLanguageRuntime {
             ContentLanguageCache.Job attempted = null;
             try {
                 if (!prepare()) return;
+                if("resume".equals(action)||"retry".equals(action))restoreSavedJobIfNeeded(epoch,account,jobLanguage(),revision);
                 final String selectedAccount, selectedLanguage;
                 final long selectedRevision;
                 ContentLanguageCache.Job running;
@@ -1440,6 +1534,9 @@ final class ContentLanguageRuntime {
         });
     }
     private static void clearSelected(long epoch,String selectedAccount,String selectedLanguage,long selectedRevision)throws Exception {
+        synchronized(preparationGate){clearSelectedPrepared(epoch,selectedAccount,selectedLanguage,selectedRevision);}
+    }
+    private static void clearSelectedPrepared(long epoch,String selectedAccount,String selectedLanguage,long selectedRevision)throws Exception {
         ContentLanguageCache.Ticket ticket=new ContentLanguageCache.Ticket(selectedAccount,selectedLanguage,selectedRevision,UUID.randomUUID().toString());
         ContentLanguageCache.Guard guard=t->ticket.jobId.equals(t.jobId) && epoch==policyEpoch && selectedAccount.equals(account)
             && selectedLanguage.equals(jobLanguage()) && selectedRevision==revision;
@@ -1597,20 +1694,20 @@ final class ContentLanguageRuntime {
         if (store != null) try { store.save(j); } catch (Exception failure) { error = failure.getClass().getSimpleName(); ContentLanguageTrace.failure("SAVE_JOB_CHECKPOINT", failure, "job_ref", ContentLanguageTrace.ref("job", j.ticket.jobId), "scope_revision", Long.toString(j.ticket.revision)); }
     }
     private static void refreshViews() {
-        boolean publish=false;
-        synchronized(refreshGate){
-            long now = android.os.SystemClock.elapsedRealtime();
-            long remaining = 750 - (now - lastRefresh);
-            if(remaining<=0){lastRefresh=now;publish=true;}
-            // Timer work is independent of blocking metadata/bulk/lyric reads.
-            // Keep one trailing refresh, never a recurring UI poll.
-            else if(refreshPending.compareAndSet(false,true))visibleCoordinator.schedule(()->{
-                refreshPending.set(false);refreshViews();
-            },remaining,TimeUnit.MILLISECONDS);
-        }
-        if(publish){
-            ContentLanguageTrace.event("CONTENT_REFRESH_REQUESTED", "loaded", Integer.toString(active.size()), "display_epoch", Long.toString(displayEpoch));
-            ContentLanguageDisplayHooks.refresh();
-        }
+        refreshVersion.incrementAndGet();
+        scheduleRefresh();
+    }
+    private static void scheduleRefresh(){
+        if(!refreshPending.compareAndSet(false,true))return;
+        visibleCoordinator.execute(()->{
+            long requested=refreshVersion.get();
+            try{
+                ContentLanguageTrace.event("CONTENT_REFRESH_REQUESTED", "loaded", Integer.toString(active.size()), "display_epoch", Long.toString(displayEpoch));
+                ContentLanguageDisplayHooks.refresh();
+            }finally{
+                refreshPending.set(false);
+                if(requested!=refreshVersion.get())scheduleRefresh();
+            }
+        });
     }
 }

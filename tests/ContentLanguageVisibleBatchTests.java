@@ -163,6 +163,12 @@ public final class ContentLanguageVisibleBatchTests {
         rejects(valid.replace("/songs?","/artists?"));rejects(valid.replace("/songs?","/songs/?"));
         rejects(valid.replace("&l=zh-Hans-CN",""));rejects(valid.replace("&include=artists,albums",""));
         rejects(valid.replace("artists,albums","artists"));rejects(valid+"&ids=1001");
+        String albums=valid.replace("/songs?","/albums?").replace("include=artists,albums","include=artists");
+        check(ContentLanguageSourcePolicy.rawReadUrl(albums).equals("https://amp-api.music.apple.com"+albums),"only the explicit album batch with artists relationship is admitted");
+        rejects(albums+"&limit=8");rejects(albums+"&offset=1");rejects(albums+"&extend=artistBio");
+        rejects(albums.replace(IDS,IDS+",1009"));rejects(albums.replace(IDS,"1001,1001"));
+        rejects(albums.replace("/albums?","/artists?"));rejects(albums.replace("/albums?","/albums/?"));
+        rejects(albums.replace("&l=zh-Hans-CN",""));rejects(albums.replace("&include=artists",""));
         System.out.println("Visible catalog batch: "+checks+" production assertions; synthetic only; no measured device latency claim");
     }
 }

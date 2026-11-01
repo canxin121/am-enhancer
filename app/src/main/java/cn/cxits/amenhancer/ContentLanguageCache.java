@@ -6,6 +6,10 @@ import java.nio.channels.FileLock;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 /** Module-owned display data. Never writes Apple's database, audio, authorization or original TTML. */
 final class ContentLanguageCache {
@@ -290,6 +294,15 @@ final class ContentLanguageCache {
         private final FileLock lock;
         private volatile long bytes;
         private volatile String maintenanceWarning = "";
+        // Derived acceleration only: the per-record files remain authoritative.
+        private static final String SNAPSHOT_NAME = "display-snapshot-v1.gz";
+        private static final String SNAPSHOT_STATE = "display-snapshot-v1.state";
+        private static final int SNAPSHOT_MAGIC = 0x414d5331, SNAPSHOT_MAX_RECORDS = 65536;
+        private static final long SNAPSHOT_MAX_BYTES = 128L * 1024 * 1024;
+        private final ConcurrentMap<String, SnapshotEpoch> snapshotEpochs = new ConcurrentHashMap<>();
+        private final AtomicLong snapshotHits = new AtomicLong(), snapshotFallbacks = new AtomicLong(), snapshotBuilds = new AtomicLong();
+        private final ScheduledThreadPoolExecutor snapshotWorker = snapshotWorker();
+        private volatile boolean closed;
         private static final int CHECKPOINT_MAX_BYTES = 16 * 1024;
         private static final int CHECKPOINT_RESERVE_BYTES = 64 * 1024;
         Store(File root, long quota) throws IOException {
@@ -300,12 +313,18 @@ final class ContentLanguageCache {
             try { candidate = lockFile.getChannel().tryLock(); }
             catch (RuntimeException e) { lockFile.close(); throw new IOException("Language store already in use"); }
             if (candidate == null) { lockFile.close(); throw new IOException("Language store already in use"); }
-            lock = candidate; bytes = metadataSize(root);
+            lock = candidate; pruneSnapshotStages(); bytes = metadataSize(root);
         }
-        public void close() throws IOException { try { lock.release(); } finally { lockFile.close(); } }
+        public synchronized void close() throws IOException {
+            closed = true; snapshotWorker.shutdownNow();
+            try { lock.release(); } finally { lockFile.close(); }
+        }
         long bytes() { return bytes; }
         long quota() { return quota; }
         String maintenanceWarning() { return maintenanceWarning; }
+        long snapshotHits() { return snapshotHits.get(); }
+        long snapshotFallbacks() { return snapshotFallbacks.get(); }
+        long snapshotBuilds() { return snapshotBuilds.get(); }
         /** Explicit user cache management only; never traverses Apple data or other selections. */
         synchronized int clearSelected(Ticket ticket, Guard guard) throws IOException {
             if (!guard.current(ticket)) throw new IOException("Cache clear superseded");
@@ -315,6 +334,7 @@ final class ContentLanguageCache {
             if(!dir.exists())return 0;
             File[] records=dir.listFiles();if(records==null)throw new IOException("Cannot inspect selected cache");
             int removed=0;
+            SnapshotEpoch change = beginSnapshotChange(ticket.account, ticket.language);
             try {
                 for(File record:records) {
                     if(!record.getName().matches("[a-f0-9]{64}\\.properties(?:\\.stage)?"))continue;
@@ -326,7 +346,10 @@ final class ContentLanguageCache {
                 File[] remaining=dir.listFiles((d,n)->n.matches("[a-f0-9]{64}\\.properties(?:\\.stage)?"));
                 if(remaining==null||remaining.length!=0)throw new IOException("Selected cache clear incomplete");
                 return removed;
-            } finally { syncDirectory(dir);bytes=metadataSize(root); }
+            } finally {
+                syncDirectory(dir);bytes=metadataSize(root);
+                endSnapshotChange(ticket.account, ticket.language, change);
+            }
         }
         synchronized String installationSalt() throws IOException {
             File f = new File(root, "installation.properties");
@@ -532,7 +555,7 @@ final class ContentLanguageCache {
             if (previous != null && previous.acceptsItem(i)) aliases.addAll(previous.sourceIds);
             aliases.add(i.sourceId);
             if (aliases.size() > MAX_SOURCE_ALIASES) throw new IOException("Verified source alias capacity exceeded");
-            return publish(new Entry(j.ticket, retained, r, aliases), j.ticket, guard, false);
+            return publish(new Entry(j.ticket, retained, r, aliases), j.ticket, guard, false, null);
         }
         synchronized Entry revokeSource(Ticket ticket, String sourceId, Entry known, Guard guard) throws IOException {
             return revokeSource(ticket, sourceId, known, guard, null);
@@ -543,6 +566,15 @@ final class ContentLanguageCache {
             if (current == null || !current.allowsSource(sourceId)) return null;
             Set<String> aliases = new LinkedHashSet<>(current.sourceIds); aliases.remove(sourceId);
             Entry revoked = new Entry(current, aliases);
+            // Stop old fast snapshots before the in-memory permission withdrawal,
+            // including when the subsequent durable record replacement fails.
+            SnapshotEpoch change;
+            try { change = beginSnapshotChange(ticket.account, ticket.language); }
+            catch(IOException | RuntimeException failure) {
+                if(withdrawal != null && guard.current(ticket)) withdrawal.activated(revoked);
+                throw failure;
+            }
+            try {
             if (withdrawal != null) {
                 // Withdrawing permission is deliberately conservative: the current
                 // UI must stop borrowing this source even if disk replacement fails.
@@ -550,9 +582,10 @@ final class ContentLanguageCache {
                 if (!guard.current(ticket)) return null;
                 withdrawal.activated(revoked);
             }
-            return publish(revoked, ticket, guard, true);
+            return publish(revoked, ticket, guard, true, change);
+            } finally { endSnapshotChange(ticket.account, ticket.language, change); }
         }
-        private Entry publish(Entry e, Ticket ticket, Guard guard, boolean shrinking) throws IOException {
+        private Entry publish(Entry e, Ticket ticket, Guard guard, boolean shrinking, SnapshotEpoch pending) throws IOException {
             File target = activeFile(e.account, e.language, e.resourceType, e.catalogId, e.storefront);
             byte[] data = encode(entryProperties(e));
             // Permission revocation only shrinks an existing module record. Permit
@@ -565,32 +598,48 @@ final class ContentLanguageCache {
             try {
                 syncWrite(stage, data);
                 if (!guard.current(ticket)) return null;
-                long old = target.length();
-                Files.move(stage.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                bytes += data.length - old; syncDirectory(target.getParentFile()); return e;
+                SnapshotEpoch change = pending == null ? beginSnapshotChange(e.account, e.language) : pending;
+                try {
+                    if (!guard.current(ticket)) return null;
+                    long old = target.length();
+                    Files.move(stage.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    bytes += data.length - old; syncDirectory(target.getParentFile()); return e;
+                } finally { if (pending == null) endSnapshotChange(e.account, e.language, change); }
             } finally { if (stage.isFile()) stage.delete(); }
         }
-        synchronized Map<String, Entry> load(String account, String language) {
+        Map<String, Entry> load(String account, String language) {
             return load(account, language, new HashSet<>());
         }
-        synchronized Map<String, Entry> load(String account, String language, Set<String> conflicts) {
+        Map<String, Entry> load(String account, String language, Set<String> conflicts) {
             return load(account, language, conflicts, null);
         }
-        synchronized Map<String, Entry> load(String account, String language, Set<String> conflicts,
+        Map<String, Entry> load(String account, String language, Set<String> conflicts,
                 Map<String, Map<String, Entry>> sourceIndex) {
-            Map<String, Entry> out = new HashMap<>();
-            File dir = new File(new File(new File(root, "active"), account), language);
-            File[] files = dir.listFiles((d, n) -> n.endsWith(".properties")); if (files == null) return out;
-            for (File f : files) try {
-                Properties p = read(f); requireSchema(p); Entry e = new Entry(p);
-                if (!account.equals(e.account) || !language.equals(e.language) ||
-                    (e.outcome != Outcome.VERIFIED && e.outcome != Outcome.SUPPORTED_RESPONSE)) continue;
-                if (sourceIndex != null) indexSources(sourceIndex, e);
-                Entry old = out.get(e.identityKey());
-                if (old != null && !old.storefront.equals(e.storefront)) conflicts.add(e.identityKey());
-                else if (old == null || e.fetchedAt >= old.fetchedAt) out.put(e.identityKey(), e);
-            } catch (IOException | RuntimeException damaged) { /* Never project corrupt data. */ }
-            for (String id : conflicts) out.remove(id); return out;
+            SnapshotEpoch state = snapshotEpoch(account, language);
+            long generation = state.generation.get();
+            if ((generation & 1) == 0) {
+                List<SnapshotRecord> saved = readSnapshot(account, language);
+                if (saved != null) {
+                    LoadedSnapshot loaded = new LoadedSnapshot(saved, sourceIndex != null);
+                    if (state.generation.get() == generation) {
+                        snapshotHits.incrementAndGet(); return loaded.finish(conflicts, sourceIndex);
+                    }
+                }
+            }
+            snapshotFallbacks.incrementAndGet();
+            // Reading stable, atomically replaced files does not need the fsync
+            // writer monitor. Retry under it only if a concurrent edit overlaps.
+            generation = state.generation.get();
+            if ((generation & 1) == 0) {
+                LoadedSnapshot loaded = new LoadedSnapshot(readRecords(account, language), sourceIndex != null);
+                if (state.generation.get() == generation) {
+                    scheduleSnapshot(account, language, state); return loaded.finish(conflicts, sourceIndex);
+                }
+            }
+            synchronized (this) {
+                LoadedSnapshot loaded = new LoadedSnapshot(readRecords(account, language), sourceIndex != null);
+                scheduleSnapshot(account, language, state); return loaded.finish(conflicts, sourceIndex);
+            }
         }
         synchronized Entry find(Ticket ticket, Item item) {
             return find(ticket, item.resourceType, item.catalogId, item.storefront);
@@ -609,8 +658,251 @@ final class ContentLanguageCache {
         private File activeFile(String account, String language, String resourceType, String catalog, String sf) {
             return new File(new File(new File(new File(root, "active"), account), language), digest(resourceType + "\n" + catalog + "\n" + sf + "\n" + SCHEMA) + ".properties");
         }
+        private static ScheduledThreadPoolExecutor snapshotWorker() {
+            ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1, task -> {
+                Thread thread = new Thread(task, "am-language-snapshot"); thread.setDaemon(true); return thread;
+            });
+            worker.setRemoveOnCancelPolicy(true); return worker;
+        }
+        private static final class SnapshotEpoch {
+            final AtomicLong generation = new AtomicLong();
+            ScheduledFuture<?> pending;
+        }
+        private static final class SnapshotRecord {
+            final String name; final long length, modified; final Entry entry;
+            SnapshotRecord(String name, long length, long modified, Entry entry) {
+                this.name=name; this.length=length; this.modified=modified; this.entry=entry;
+            }
+        }
+        private static final class LoadedSnapshot {
+            final Map<String, Entry> entries = new HashMap<>();
+            final Set<String> conflicts = new HashSet<>();
+            final Map<String, Map<String, Entry>> sources;
+            LoadedSnapshot(List<SnapshotRecord> records, boolean index) {
+                sources = index ? new HashMap<>() : null;
+                for (SnapshotRecord record : records) {
+                    Entry entry=record.entry; if (entry==null) continue;
+                    if (sources!=null) indexSources(sources,entry);
+                    Entry old=entries.get(entry.identityKey());
+                    if (old!=null&&!old.storefront.equals(entry.storefront)) conflicts.add(entry.identityKey());
+                    else if (old==null||entry.fetchedAt>=old.fetchedAt) entries.put(entry.identityKey(),entry);
+                }
+            }
+            Map<String,Entry> finish(Set<String> excluded,Map<String,Map<String,Entry>> sourceIndex) {
+                excluded.addAll(conflicts);
+                if(sourceIndex!=null)for(Map.Entry<String,Map<String,Entry>> source:sources.entrySet())
+                    sourceIndex.computeIfAbsent(source.getKey(),unused->new HashMap<>()).putAll(source.getValue());
+                for(String identity:excluded)entries.remove(identity); return entries;
+            }
+        }
+        private SnapshotEpoch snapshotEpoch(String account,String language) {
+            return snapshotEpochs.computeIfAbsent(account+"\n"+language,unused->new SnapshotEpoch());
+        }
+        private File activeDirectory(String account,String language) {
+            return new File(new File(new File(root,"active"),account),language);
+        }
+        private List<SnapshotRecord> readRecords(String account,String language) {
+            List<SnapshotRecord> records=new ArrayList<>(); File dir=activeDirectory(account,language);
+            File[] files=dir.listFiles((d,n)->n.endsWith(".properties")); if(files==null)return records;
+            Arrays.sort(files,Comparator.comparing(File::getName));
+            for(File file:files) {
+                long length=file.length(),modified=file.lastModified(); Entry entry=null;
+                try {
+                    if(!file.isFile()||Files.isSymbolicLink(file.toPath()))throw new IOException("Invalid language record");
+                    entry=storedEntry(read(file),account,language);
+                }catch(IOException|RuntimeException damaged){ /* Retain the manifest, never the damaged record. */ }
+                records.add(new SnapshotRecord(file.getName(),length,modified,entry));
+            }
+            return records;
+        }
+        private static Entry storedEntry(Properties properties,String account,String language)throws IOException {
+            requireSchema(properties); Entry entry=new Entry(properties);
+            return account.equals(entry.account)&&language.equals(entry.language)
+                &&(entry.outcome==Outcome.VERIFIED||entry.outcome==Outcome.SUPPORTED_RESPONSE)?entry:null;
+        }
+        private static boolean snapshotNamespace(String account,String language) {
+            if(account==null||!account.matches("[a-f0-9]{64}")||language==null||language.isEmpty())return false;
+            try{return language.equals(ContentLanguagePolicy.normalize(language));}
+            catch(RuntimeException invalid){return false;}
+        }
+        private String snapshotToken(File dir)throws IOException {
+            File state=new File(dir,SNAPSHOT_STATE);
+            if(!state.isFile()||Files.isSymbolicLink(state.toPath())||state.length()!=32)return "";
+            byte[] token=new byte[32];
+            try(DataInputStream in=new DataInputStream(new FileInputStream(state))){in.readFully(token);if(in.read()!=-1)return "";}
+            String value=new String(token,java.nio.charset.StandardCharsets.US_ASCII);
+            return value.matches("[a-f0-9]{32}")?value:"";
+        }
+        private void snapshotToken(File dir,String token)throws IOException {
+            File state=new File(dir,SNAPSHOT_STATE); ensureParent(state);
+            if(Files.isSymbolicLink(state.toPath()))throw new IOException("Invalid snapshot state");
+            long previous=state.length();
+            try{syncWrite(state,token.isEmpty()?new byte[]{0}:token.getBytes(java.nio.charset.StandardCharsets.US_ASCII));}
+            finally{bytes+=state.length()-previous;}
+            syncDirectory(dir);
+        }
+        private void invalidateSnapshot(File dir)throws IOException {
+            File state=new File(dir,SNAPSHOT_STATE),snapshot=new File(dir,SNAPSHOT_NAME);
+            if(state.exists()) {
+                if(!state.isFile()||Files.isSymbolicLink(state.toPath()))throw new IOException("Invalid snapshot state");
+                boolean invalid=false;
+                if(state.length()==1)try(InputStream in=new FileInputStream(state)){invalid=in.read()==0;}
+                // This existing inode is durably invalid before any authoritative
+                // record changes; safety does not depend on directory fsync support.
+                if(!invalid)snapshotToken(dir,"");
+            }
+            if(snapshot.exists()) {
+                if(!snapshot.isFile()||Files.isSymbolicLink(snapshot.toPath()))throw new IOException("Invalid display snapshot");
+                long previous=snapshot.length(); Files.delete(snapshot.toPath()); bytes-=previous; syncDirectory(dir);
+            }
+        }
+        private SnapshotEpoch beginSnapshotChange(String account,String language)throws IOException {
+            SnapshotEpoch state=snapshotEpoch(account,language); state.generation.incrementAndGet();
+            try{invalidateSnapshot(activeDirectory(account,language));return state;}
+            catch(IOException|RuntimeException failure){state.generation.incrementAndGet();throw failure;}
+        }
+        private void endSnapshotChange(String account,String language,SnapshotEpoch state) {
+            state.generation.incrementAndGet(); scheduleSnapshot(account,language,state);
+        }
+        private void scheduleSnapshot(String account,String language,SnapshotEpoch state) {
+            if(closed||!snapshotNamespace(account,language))return;
+            synchronized(state) {
+                if(closed)return;
+                if(state.pending!=null)state.pending.cancel(false);
+                try{state.pending=snapshotWorker.schedule(()->rebuildSnapshot(account,language),750,TimeUnit.MILLISECONDS);}
+                catch(RejectedExecutionException closing){ /* Closing the store never changes its records. */ }
+            }
+        }
+        private boolean manifestMatches(File dir,List<SnapshotRecord> records) {
+            File[] files=dir.listFiles((d,n)->n.endsWith(".properties"));
+            if(files==null||files.length!=records.size())return false;
+            Map<String,File> names=new HashMap<>();for(File file:files)names.put(file.getName(),file);
+            for(SnapshotRecord record:records) {
+                File file=names.remove(record.name);
+                if(file==null||!file.isFile()||Files.isSymbolicLink(file.toPath())
+                        ||file.length()!=record.length||file.lastModified()!=record.modified)return false;
+            }
+            return names.isEmpty();
+        }
+        private static final class SnapshotInput extends FilterInputStream {
+            long consumed;
+            SnapshotInput(InputStream input){super(input);}
+            private void count(long amount)throws IOException {
+                if(amount>0&&(consumed+=amount)>SNAPSHOT_MAX_BYTES)throw new IOException("Oversized display snapshot");
+            }
+            public int read()throws IOException{int value=in.read();if(value>=0)count(1);return value;}
+            public int read(byte[] bytes,int offset,int length)throws IOException{
+                int count=in.read(bytes,offset,length);count(count);return count;
+            }
+        }
+        private List<SnapshotRecord> readSnapshot(String account,String language) {
+            if(!snapshotNamespace(account,language))return null;
+            File dir=activeDirectory(account,language),file=new File(dir,SNAPSHOT_NAME);
+            try {
+                String token=snapshotToken(dir);
+                if(token.isEmpty()||!file.isFile()||Files.isSymbolicLink(file.toPath())
+                        ||file.length()>SNAPSHOT_MAX_BYTES)return null;
+                List<SnapshotRecord> records=new ArrayList<>();
+                try(SnapshotInput limited=new SnapshotInput(new GZIPInputStream(new BufferedInputStream(new FileInputStream(file))));
+                        DataInputStream in=new DataInputStream(limited)) {
+                    if(in.readInt()!=SNAPSHOT_MAGIC||!account.equals(in.readUTF())||!language.equals(in.readUTF())
+                            ||!token.equals(in.readUTF()))return null;
+                    int count=in.readInt();if(count<0||count>SNAPSHOT_MAX_RECORDS)return null;
+                    Set<String> names=new HashSet<>();
+                    for(int n=0;n<count;n++) {
+                        long start=limited.consumed;String name=in.readUTF();long length=in.readLong(),modified=in.readLong();
+                        if(name.length()>255||!new File(name).getName().equals(name)||!name.endsWith(".properties")
+                                ||!names.add(name)||length<0||modified<0)return null;
+                        int fields=in.readInt();if(fields<0||fields>256)return null;
+                        Properties properties=new Properties();
+                        for(int field=0;field<fields;field++) {
+                            String key=in.readUTF(),value=in.readUTF();
+                            if(properties.put(key,value)!=null||limited.consumed-start>MAX_RECORD_BYTES)return null;
+                        }
+                        Entry entry=fields==0?null:storedEntry(properties,account,language);
+                        records.add(new SnapshotRecord(name,length,modified,entry));
+                    }
+                    // Reading the end also verifies the gzip checksum/trailer.
+                    if(in.readInt()!=SNAPSHOT_MAGIC||in.read()!=-1)return null;
+                }
+                return token.equals(snapshotToken(dir))&&manifestMatches(dir,records)?records:null;
+            }catch(IOException|RuntimeException damaged){return null;}
+        }
+        /** Worker-only acceleration. It never publishes a partially restored identity index. */
+        boolean rebuildSnapshot(String account,String language) {
+            if(closed||!snapshotNamespace(account,language))return false;
+            SnapshotEpoch state=snapshotEpoch(account,language);long generation=state.generation.get();
+            if((generation&1)!=0)return false;
+            File dir=activeDirectory(account,language),stage=null;
+            try {
+                List<SnapshotRecord> records=readRecords(account,language);
+                if(records.size()>SNAPSHOT_MAX_RECORDS||!manifestMatches(dir,records)
+                        ||state.generation.get()!=generation)return false;
+                long size=0;
+                for(SnapshotRecord record:records) {
+                    if(record.length>SNAPSHOT_MAX_BYTES-size)return false; size+=record.length;
+                }
+                if(root.getUsableSpace()<size+1024L*1024)return false;
+                String token=UUID.randomUUID().toString().replace("-","");
+                stage=new File(dir,SNAPSHOT_NAME+"."+token+".stage");
+                try(FileOutputStream raw=new FileOutputStream(stage);
+                        GZIPOutputStream zip=new GZIPOutputStream(new BufferedOutputStream(raw));
+                        DataOutputStream out=new DataOutputStream(zip)) {
+                    out.writeInt(SNAPSHOT_MAGIC);out.writeUTF(account);out.writeUTF(language);out.writeUTF(token);out.writeInt(records.size());
+                    long encoded=0;
+                    for(SnapshotRecord record:records) {
+                        out.writeUTF(record.name);out.writeLong(record.length);out.writeLong(record.modified);
+                        Properties properties=record.entry==null?new Properties():entryProperties(record.entry);
+                        if(properties.size()>256)throw new IOException("Too many display fields");
+                        out.writeInt(properties.size());
+                        for(String key:new TreeSet<>(properties.stringPropertyNames())) {
+                            String value=properties.getProperty(key);encoded+=key.length()*3L+value.length()*3L+4;
+                            if(encoded>SNAPSHOT_MAX_BYTES)throw new IOException("Oversized display snapshot");
+                            out.writeUTF(key);out.writeUTF(value);
+                        }
+                    }
+                    out.writeInt(SNAPSHOT_MAGIC);out.flush();zip.finish();zip.flush();raw.getFD().sync();
+                }
+                // Record reads, compression and the large snapshot fsync stay
+                // outside the writer lock; short token publication is serialized.
+                if(!manifestMatches(dir,records))return false;
+                synchronized(this) {
+                    if(closed||state.generation.get()!=generation
+                            ||bytes+stage.length()+32>quota)return false;
+                    invalidateSnapshot(dir);
+                    if(!new File(dir,SNAPSHOT_STATE).exists())snapshotToken(dir,"");
+                    File target=new File(dir,SNAPSHOT_NAME);long length=stage.length();
+                    Files.move(stage.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                    bytes+=length;syncDirectory(dir);snapshotToken(dir,token);snapshotBuilds.incrementAndGet();return true;
+                }
+            }catch(IOException|RuntimeException unavailable){return false;}
+            finally{if(stage!=null&&stage.isFile())stage.delete();}
+        }
+        /** Derived files can yield quota to real records; no cached content is evicted. */
+        private void discardSnapshots()throws IOException {
+            File[] accounts=new File(root,"active").listFiles();if(accounts==null)return;
+            for(File account:accounts) {
+                if(!account.getName().matches("[a-f0-9]{64}")||!account.isDirectory()||Files.isSymbolicLink(account.toPath()))continue;
+                File[] languages=account.listFiles();if(languages==null)continue;
+                for(File language:languages)if(language.isDirectory()&&!Files.isSymbolicLink(language.toPath())
+                        &&new File(language,SNAPSHOT_NAME).exists())invalidateSnapshot(language);
+            }
+        }
+        private void pruneSnapshotStages() {
+            File[] accounts=new File(root,"active").listFiles();if(accounts==null)return;
+            for(File account:accounts) {
+                if(!account.getName().matches("[a-f0-9]{64}")||!account.isDirectory()||Files.isSymbolicLink(account.toPath()))continue;
+                File[] languages=account.listFiles();if(languages==null)continue;
+                for(File language:languages) {
+                    if(!language.isDirectory()||Files.isSymbolicLink(language.toPath()))continue;
+                    File[] abandoned=language.listFiles((d,n)->n.startsWith(SNAPSHOT_NAME+".")&&n.matches("display-snapshot-v1\\.gz\\.[a-f0-9]{32}\\.stage"));
+                    if(abandoned!=null)for(File stage:abandoned)if(stage.isFile()&&!Files.isSymbolicLink(stage.toPath()))stage.delete();
+                }
+            }
+        }
         private void checkSpace(int length) throws IOException {
             // Staging needs headroom. No eviction of offline records to make a new write succeed.
+            if(bytes+length>quota||root.getUsableSpace()<length+1024L*1024)discardSnapshots();
             if (bytes + length > quota || root.getUsableSpace() < length + 1024L * 1024) throw new SpaceException();
         }
         private void write(File f, Properties p) throws IOException {
@@ -622,6 +914,8 @@ final class ContentLanguageCache {
         private void write(File f, Properties p, boolean checkpoint) throws IOException {
             byte[] data = encode(p);
             if (checkpoint && data.length <= CHECKPOINT_MAX_BYTES) {
+                if(bytes+data.length>quota+CHECKPOINT_RESERVE_BYTES
+                        ||root.getUsableSpace()<data.length+1024L*1024)discardSnapshots();
                 if (bytes + data.length > quota + CHECKPOINT_RESERVE_BYTES
                     || root.getUsableSpace() < data.length + 1024L * 1024) throw new SpaceException();
             } else checkSpace(data.length);
@@ -653,6 +947,8 @@ final class ContentLanguageCache {
             return sum;
         }
         private static long size(File f) {
+            String name=f.getName();
+            if(name.startsWith(SNAPSHOT_NAME+".")&&name.matches("display-snapshot-v1\\.gz\\.[a-f0-9]{32}\\.stage"))return 0;
             if (f.isFile()) return f.length();
             long sum = 0; File[] files = f.listFiles(); if (files != null) for (File child : files) sum += size(child); return sum;
         }

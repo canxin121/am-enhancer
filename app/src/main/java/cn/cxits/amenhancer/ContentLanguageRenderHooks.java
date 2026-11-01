@@ -287,9 +287,12 @@ final class ContentLanguageRenderHooks {
         }
     }
     static void requestRefresh(){refreshSerial.incrementAndGet();schedule();}
-    private static void schedule(){
+    private static void schedule(){schedule(false);}
+    private static void schedule(boolean hostPending){
         if(recyclerAdapter==null||Looper.getMainLooper()==null||!posted.compareAndSet(false,true))return;
-        if(!new Handler(Looper.getMainLooper()).postDelayed(ContentLanguageRenderHooks::refreshAttached,180))posted.set(false);
+        // Fresh results coalesce for approximately one frame. A pending host
+        // differ keeps its separate bounded retry cadence rather than spinning.
+        if(!new Handler(Looper.getMainLooper()).postDelayed(ContentLanguageRenderHooks::refreshAttached,hostPending?180:16))posted.set(false);
     }
     private static boolean attachedTo(List<View> visible,Object adapter)throws Exception{
         for(View view:visible)if(visible(view)&&recyclerAdapter.invoke(view)==adapter)return true;
@@ -362,7 +365,7 @@ final class ContentLanguageRenderHooks {
             if(serial!=refreshSerial.get()){retrySerial=-1;retryCount=0;schedule();}
             else if(deferred){
                 if(retrySerial!=serial){retrySerial=serial;retryCount=0;}
-                if(retryCount++<MAX_DEFERRED_RETRIES)schedule();
+                if(retryCount++<MAX_DEFERRED_RETRIES)schedule(true);
                 else ContentLanguageTrace.event("CONTENT_RENDER_REFRESH","stage","deferred","reason","HOST_MODEL_BUILD_PENDING");
             }
         }

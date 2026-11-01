@@ -36,6 +36,86 @@ public final class ContentLanguageCacheTests {
         boolean failed = false; try { r.run(); } catch (IOException | IllegalArgumentException expected) { failed = true; } ok(failed, why);
     }
     private interface Throwing { void run() throws Exception; }
+    private static File snapshotFile(File root,String name) {
+        return new File(new File(new File(new File(root,"active"),A),"ja-JP"),name);
+    }
+    private static void compactSnapshots() throws Exception {
+        File dir=temp();Item first=item(800),conflict=item(801);
+        Item jp=new Item(conflict.sourceId,conflict.catalogId,"jp",true,false,
+            conflict.originalTitle,conflict.originalArtist,conflict.originalAlbum);
+        try(Store store=new Store(dir,DEFAULT_LIMIT)) {
+            Job job=store.begin(A,"ja-JP",1,"library",false);
+            for(Item item:Arrays.asList(first,conflict,jp))
+                store.activate(job,item,result(item,"ja-JP",Outcome.VERIFIED,"cached-title"),t->true);
+            ok(store.load(A,"ja-JP").containsKey(first.identityKey())&&store.snapshotFallbacks()==1,
+                "legacy properties restore without requiring a compact snapshot");
+            ok(store.rebuildSnapshot(A,"ja-JP"),"complete compact snapshot built from authoritative records");
+        }
+        byte[] obsolete;
+        try(Store store=new Store(dir,DEFAULT_LIMIT)) {
+            Set<String> conflicts=new HashSet<>();Map<String,Map<String,Entry>> sources=new HashMap<>();
+            Map<String,Entry> loaded=store.load(A,"ja-JP",conflicts,sources);
+            ok(store.snapshotHits()==1&&loaded.size()==1&&loaded.get(first.identityKey()).allowsSource(first.sourceId),
+                "new store restores full authorized entries from one compact file");
+            ok(conflicts.contains(conflict.identityKey())&&sources.get("songs\n"+conflict.sourceId).size()==2,
+                "compact restore closes storefront conflicts and retains both hidden source candidates");
+            ok(store.load(B,"ja-JP").isEmpty()&&store.load(A,"zh-Hans").isEmpty(),"compact snapshot cannot cross namespace");
+            File packed=snapshotFile(dir,"display-snapshot-v1.gz");
+            byte[] damaged=Files.readAllBytes(packed.toPath());damaged[0]^=1;Files.write(packed.toPath(),damaged);
+            long fallbacks=store.snapshotFallbacks();
+            ok(store.load(A,"ja-JP").containsKey(first.identityKey())&&store.snapshotFallbacks()==fallbacks+1,
+                "damaged compact file falls back to intact authoritative records");
+            ok(store.rebuildSnapshot(A,"ja-JP"),"damaged acceleration can be rebuilt without clearing cache");
+            obsolete=Files.readAllBytes(packed.toPath());
+            Entry known=store.load(A,"ja-JP").get(first.identityKey());
+            store.revokeSource(new Ticket(A,"ja-JP",1,"revoke"),first.sourceId,known,t->true);
+        }
+        // Simulate an obsolete directory entry surviving a crash. The fsynced
+        // state inode must prevent it from restoring revoked source permission.
+        Files.write(snapshotFile(dir,"display-snapshot-v1.gz").toPath(),obsolete);
+        try(Store store=new Store(dir,DEFAULT_LIMIT)) {
+            Entry restored=store.load(A,"ja-JP").get(first.identityKey());
+            ok(!restored.allowsSource(first.sourceId)&&store.snapshotHits()==0,
+                "obsolete snapshot cannot resurrect a durably withdrawn source");
+        }
+        File failed=temp();
+        try(Store store=new Store(failed,DEFAULT_LIMIT)) {
+            Job job=store.begin(A,"ja-JP",1,"library",false);
+            Entry known=store.activate(job,first,result(first,"ja-JP",Outcome.VERIFIED,"retained"),t->true);
+            ok(store.rebuildSnapshot(A,"ja-JP"),"withdrawal fixture has a valid snapshot");
+            File state=snapshotFile(failed,"display-snapshot-v1.state");Files.delete(state.toPath());Files.createDirectory(state.toPath());
+            List<Entry> withdrawn=new ArrayList<>();
+            mustReject(()->store.revokeSource(job.ticket,first.sourceId,known,t->true,withdrawn::add),
+                "snapshot invalidation failure remains a real persistence failure");
+            ok(withdrawn.size()==1&&!withdrawn.get(0).allowsSource(first.sourceId),
+                "invalidation I/O failure still withdraws in-memory permission");
+        }
+        File racing=temp();
+        try(Store store=new Store(racing,DEFAULT_LIMIT)) {
+            Job job=store.begin(A,"ja-JP",1,"library",false);
+            Entry known=store.activate(job,first,result(first,"ja-JP",Outcome.VERIFIED,"retained"),t->true);
+            java.util.concurrent.atomic.AtomicBoolean committed=new java.util.concurrent.atomic.AtomicBoolean(true);
+            Thread builder=new Thread(()->committed.set(store.rebuildSnapshot(A,"ja-JP")));
+            synchronized(store) {
+                builder.start();long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+                while(builder.isAlive()&&builder.getState()!=Thread.State.BLOCKED&&System.nanoTime()<deadline)
+                    java.util.concurrent.locks.LockSupport.parkNanos(1000000);
+                ok(builder.getState()==Thread.State.BLOCKED,"rebuilder waits only for final publication");
+                store.revokeSource(job.ticket,first.sourceId,known,t->true);
+            }
+            builder.join(3000);
+            ok(!builder.isAlive()&&!committed.get(),"concurrent withdrawal rejects an obsolete compact publication");
+            ok(!store.load(A,"ja-JP").get(first.identityKey()).allowsSource(first.sourceId),
+                "authoritative revoked record survives a rejected rebuild");
+            Job other=store.begin(B,"ja-JP",1,"library",false);
+            store.activate(other,item(802),result(item(802),"ja-JP",Outcome.VERIFIED,"other"),t->true);
+            long before=store.bytes();
+            File stage=snapshotFile(racing,"display-snapshot-v1.gz.00000000000000000000000000000000.stage");
+            Files.write(stage.toPath(),new byte[64*1024]);
+            store.clearSelected(other.ticket,t->true);
+            ok(store.bytes()<before,"concurrent derived staging bytes never inflate authoritative quota accounting");
+        }
+    }
     private static void supplementalFailures() throws Exception {
         try(Store store=new Store(temp(),DEFAULT_LIMIT)){
             Item first=item(700),second=item(701);boolean[] fail={true};int[] calls={0};
@@ -66,6 +146,7 @@ public final class ContentLanguageCacheTests {
         }
     }
     public static void main(String[] args) throws Exception {
+        compactSnapshots();
         supplementalFailures();
         File dir = temp(); Fixture f = new Fixture(); for (int n = 0; n < 237; n++) f.inventory.add(item(n));
         // Two different library rows for one catalog resource: query once, preserve both source memberships.

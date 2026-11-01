@@ -22,7 +22,7 @@ final class ContentLanguagePerformance {
     private static final AtomicLong nextAt = new AtomicLong(), sequence = new AtomicLong();
     private static final String[] NUMBERS = ("revision policy_epoch display_epoch revision_end policy_epoch_end display_epoch_end "
         + "projection_hits loaded_records visible_running visible_lanes visible_queued visible_fetches visible_activations visible_failures "
-        + "visible_lyrics_queued visible_lyrics_fetches visible_lyrics_failures cache_bytes cache_quota "
+        + "visible_lyrics_queued visible_lyrics_fetches visible_lyrics_failures cache_bytes cache_quota cache_snapshot_hits cache_snapshot_fallbacks cache_snapshot_builds cache_restore_ms "
         + "source_requests name_cache_hits foreground_transport_leases foreground_transport_peak foreground_transport_limit visible_resource_limit "
         + "source_captures source_pages capability_responses inventory_validation_pages native_inventory_validations baseline_probes baseline_incomplete inventory_reclaimed_directories "
         + "http_started http_completed http_active http_peak http_async_started http_sync_started http_tracking_dropped http_hook_errors "

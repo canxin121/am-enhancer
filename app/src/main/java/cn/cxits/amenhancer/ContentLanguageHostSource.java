@@ -25,6 +25,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static final String RANGE = "com.apple.android.medialibrary.javanative.medialibrary.query.params.SVQueryRange";
     private static final String CONTINUATION = "kotlin.coroutines.Continuation";
     private static final AtomicBoolean installed = new AtomicBoolean();
+    private static final AtomicBoolean nativeReadyObserved = new AtomicBoolean();
     private static final AtomicLong accountGeneration = new AtomicLong();
     private static final AtomicLong namespaceObservedGeneration = new AtomicLong(-1);
     private static final AtomicInteger accountMutations = new AtomicInteger();
@@ -215,7 +216,9 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         final Map<Object,ReadFlight<?>> flights=new HashMap<>();
         final LinkedHashMap<String,MemoValue> memo=new LinkedHashMap<>(16,0.75f,true);
         final LinkedHashMap<String,Object> proofs=new LinkedHashMap<>(16,0.75f,true);
-        final LinkedHashMap<String,Long> batches=new LinkedHashMap<>(16,0.75f,true);
+        final LinkedHashMap<ReadKey,Long> batches=new LinkedHashMap<>(16,0.75f,true);
+        final Map<ReadKey,VisibleBatchFlight> pendingBatches=new HashMap<>();
+        final Map<ReadKey,Integer> individualFetches=new HashMap<>();
         int memoBytes;
         long nativeEvidenceGeneration;
         String proofScope="";
@@ -229,13 +232,13 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             }
             if(bytes<=NAME_CACHE_BYTES*2){memo.put(key,new MemoValue(value,bytes,scope));memoBytes+=bytes;}
         }}
-        void clearMaterials(){synchronized(lock){memo.clear();memoBytes=0;batches.clear();}}
+        void clearMaterials(){synchronized(lock){memo.clear();memoBytes=0;batches.clear();pendingBatches.clear();}}
         void clearEvidence(){synchronized(lock){nativeEvidenceGeneration++;nativeSeed=null;proofs.clear();proofScope="";}}
         Object proof(String scope,String key){synchronized(lock){return proofScope.equals(scope)?proofs.get(key):null;}}
         void proof(String scope,String key,Object value){synchronized(lock){
             if(!proofScope.equals(scope)){proofs.clear();proofScope=scope;}
             if(proofs.size()>=256&&!proofs.containsKey(key))proofs.remove(proofs.keySet().iterator().next());
-            proofs.put(key,value);
+            proofs.put(key,value);lock.notifyAll();
         }}
     }
     /** Freeze cache authority before the read. Publishing never gives an old
@@ -259,6 +262,24 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private static final class ReadFlight<T> {
         final CountDownLatch done=new CountDownLatch(1);
         volatile T value;volatile Throwable failure;
+    }
+    /** Only immutable material metadata is shared. Owners never wait while
+     * holding a transport permit or occupying a document/material worker. */
+    private static final class VisibleBatchFlight {
+        final MemoScope scope;final String sourceStorefront,sourceLanguage,targetStorefront,targetLanguage;
+        final CountDownLatch done=new CountDownLatch(1);
+        VisibleBatchFlight(MemoScope scope,String sourceStorefront,String sourceLanguage,String targetStorefront,String targetLanguage){
+            this.scope=scope;this.sourceStorefront=sourceStorefront;this.sourceLanguage=sourceLanguage;
+            this.targetStorefront=targetStorefront;this.targetLanguage=targetLanguage;
+        }
+    }
+    private final class VisibleFetchClaim implements AutoCloseable {
+        final ReadKey key;
+        VisibleFetchClaim(ReadKey key){this.key=key;}
+        public void close(){synchronized(shared.lock){
+            Integer count=shared.individualFetches.get(key);
+            if(count!=null){if(count<=1)shared.individualFetches.remove(key);else shared.individualFetches.put(key,count-1);}
+        }}
     }
     /** Include every frozen permission and final request-language dimension.
      * Equal URLs on a new account/policy/capability/client cannot join a read.
@@ -355,7 +376,6 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     private final Map<String,CollectionAudit> collectionAudits = new HashMap<>();
     private final Map<String,CollectionAssociation> collectionAssociations = new HashMap<>();
     private long collectionAssociationBytes;
-    private final LinkedHashMap<String,Long> visibleBatchAttempts=new LinkedHashMap<>(16,0.75f,true);
     private static final int VISIBLE_BATCH_LIMIT=8;
     private static final long VISIBLE_BATCH_RETRY_NANOS=TimeUnit.SECONDS.toNanos(30);
 
@@ -435,7 +455,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     void beginInventory() throws IOException {
         ContentLanguageInventoryIndex.Cleanup cleaned=inventoryIndex.discardSuperseded();
         inventoryReclaimed.addAndGet(cleaned.directories);
-        nameResponses.clear();nameResponseBytes=0;fieldResponses.clear();fieldResponseBytes=0;visibleBatchAttempts.clear();shared.clearMaterials();shared.clearEvidence();resetTrust("");
+        nameResponses.clear();nameResponseBytes=0;fieldResponses.clear();fieldResponseBytes=0;shared.clearMaterials();shared.clearEvidence();resetTrust("");
         HostRuntime.log("CONTENT_INVENTORY_EVIDENCE_RECYCLED","directories="+cleaned.directories+" files="+cleaned.files
             +" bytes="+cleaned.bytes+" unrecognized_retained="+cleaned.retained+" display_and_lyrics_untouched=true");
     }
@@ -500,6 +520,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                             long captured=captures.incrementAndGet();
                             ContentLanguageTrace.event("CONTENT_SOURCE_CAPTURE","profile",candidate.api,"count",Long.toString(captured),"ready","true");
                             if(captured<=3) HostRuntime.log("CONTENT_SOURCE_CAPTURED","profile="+candidate.api+" capture_count="+captured+" live_validation=false");
+                            ContentLanguageRuntime.onHostAvailable();
                         }
                     }
                 });
@@ -509,6 +530,18 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             } catch(ClassNotFoundException absent) { ContentLanguageTrace.event("CONTENT_SOURCE_INSTALL","stage","adapter","profile",candidate.api,"ready","false","reason","profile_absent"); }
             catch(Throwable error) { fatal(error); ContentLanguageTrace.failure("source_adapter",error,"profile",candidate.api); HostRuntime.log("CONTENT_SOURCE_ADAPTER_UNAVAILABLE",error.getClass().getSimpleName()); }
         }
+        try {
+            Method ready=Class.forName(LIBRARY,false,loader).getDeclaredMethod("isReady");
+            if(ready.getReturnType()!=boolean.class||Modifier.isStatic(ready.getModifiers())||ready.getParameterTypes().length!=0)
+                throw new NoSuchMethodException("Native readiness contract");
+            XposedBridge.hookMethod(ready,new XC_MethodHook(){
+                protected void afterHookedMethod(MethodHookParam p){
+                    if(p.hasThrowable()||!(p.getResult() instanceof Boolean))return;
+                    boolean current=Boolean.TRUE.equals(p.getResult()),previous=nativeReadyObserved.getAndSet(current);
+                    if(current&&!previous)ContentLanguageRuntime.onHostAvailable();
+                }
+            });
+        }catch(Throwable unavailable){fatal(unavailable);ContentLanguageTrace.failure("native_readiness_wake",unavailable);}
     }
 
     static android.os.Bundle diagnostics() {
@@ -1126,7 +1159,10 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             visibleSourceRejection(observed,baseline,"COLLECTION_CLOUD_GROUP_MISMATCH");return null;
         }
         CollectionAudit audit=auditCollection(row,catalog);checkCurrent(account,generation,policy);
-        return row.item(observed.sourceId,catalog,!audit.qualified,audit.downloaded);
+        ContentLanguageCache.Item verified=row.item(observed.sourceId,catalog,!audit.qualified,audit.downloaded);
+        if(!verified.preserveOriginal)shared.proof(proofScope(account,generation,policy),
+            "visible_collection\n"+proofKey(verified.resourceType,verified.sourceId),verified);
+        return verified;
     }
     private void rememberVisibleProof(String alias,ContentLanguageCache.Item item) throws Exception {
         alias=proofKey(item.resourceType,alias);
@@ -1986,49 +2022,44 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         return entry==null || entry.extra.version<ContentLanguageCache.Extra.VERSION || entry.extra.retryable;
     }
 
-    /**
-     * Worker-only prefetch for already observed catalog song rows. This prepares
-     * official material, never a display Entry: fetch still checks each row's
-     * whole original group, release identity and independent relationships.
-     */
+    /** Optional material preparation only. Each ordinary fetch still proves
+     * the complete source group before publishing any display result. */
     void prefetchVisibleCatalog(List<ContentLanguageCache.Item> candidates,String language,
             java.util.function.BooleanSupplier allowed)throws Exception {
-        optionalReadPermission(allowed,()->{prefetchVisibleCatalogInternal(candidates,language,allowed);return null;});
+        optionalReadPermission(allowed,()->{
+            if(candidates==null||candidates.isEmpty()||candidates.get(0)==null)return null;
+            String type=candidates.get(0).resourceType;
+            if(!visibleCatalogResource(candidates.get(0),type))return null;
+            List<ContentLanguageCache.Item> proved=new ArrayList<>();
+            for(int n=0;n<Math.min(candidates.size(),32);n++)
+                if(visibleCatalogResource(candidates.get(n),type))proved.add(candidates.get(n));
+            prefetchVerifiedResources(proved,language,allowed);return null;
+        });
     }
-    private void prefetchVisibleCatalogInternal(List<ContentLanguageCache.Item> candidates,String language,
-            java.util.function.BooleanSupplier allowed)throws Exception {
-        if(candidates==null||candidates.size()<2||!visibleCatalogSong(candidates.get(0))||!allowed.getAsBoolean())return;
-        List<ContentLanguageCache.Item> proved=new ArrayList<>();
-        for(int n=0;n<Math.min(candidates.size(),32);n++)if(visibleCatalogSong(candidates.get(n)))proved.add(candidates.get(n));
-        prefetchVerifiedSongs(proved,language,allowed);
-    }
-    /**
-     * Owner-worker snapshot only. Pending tasks remain owned by their queue:
-     * no poll, completion, alias publication or display activation happens here.
-     * Reuse complete native evidence, without starting a cold scan or extra PID
-     * lookups for speculation. Missing proof is left to that row's normal fetch.
-     */
+    /** Snapshot observations never poll another lane, grant an alias or start
+     * a speculative native scan. Albums require a completed collection audit
+     * published by a current lane; only its immutable scalar Item is shared. */
     void prefetchVisibleObserved(List<ContentLanguageCache.Item> candidates,String language,
             java.util.function.BooleanSupplier allowed)throws Exception {
         optionalReadPermission(allowed,()->{prefetchVisibleObservedInternal(candidates,language,allowed);return null;});
     }
     private void prefetchVisibleObservedInternal(List<ContentLanguageCache.Item> candidates,String language,
             java.util.function.BooleanSupplier allowed)throws Exception {
-        if(candidates==null||candidates.size()<2||candidates.get(0)==null
-                ||!"songs".equals(candidates.get(0).resourceType)||!allowed.getAsBoolean())return;
+        if(candidates==null||candidates.isEmpty()||candidates.get(0)==null||!allowed.getAsBoolean())return;
+        String type=candidates.get(0).resourceType;
+        if(!"songs".equals(type)&&!"albums".equals(type))return;
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
         checkCurrent(account,generation,policy);
         List<ContentLanguageCache.Item> proved=new ArrayList<>();boolean nativeChecked=false,nativeReady=false;
-        for(int n=0;n<Math.min(candidates.size(),VISIBLE_BATCH_LIMIT);n++) {
+        for(int n=0;n<Math.min(candidates.size(),32);n++) {
             if(!allowed.getAsBoolean())return;checkCurrent(account,generation,policy);
             ContentLanguageCache.Item observed=candidates.get(n);
-            if(visibleCatalogSong(observed)){proved.add(observed);continue;}
-            if(observed==null||observed.preserveOriginal||!"songs".equals(observed.resourceType)
-                    ||(!ContentLanguageSourcePolicy.visibleLibraryAlias("songs",observed.sourceId)
-                        &&!observed.sourceId.matches("opaque:[a-f0-9]{64}")))continue;
+            if(visibleCatalogResource(observed,type)){proved.add(observed);continue;}
+            if(observed==null||observed.preserveOriginal||!type.equals(observed.resourceType)
+                    ||(!ContentLanguageSourcePolicy.visibleLibraryAlias(type,observed.sourceId)
+                        &&!("songs".equals(type)&&observed.sourceId.matches("opaque:[a-f0-9]{64}"))))continue;
             if(!nativeChecked) {
                 nativeChecked=true;
-                // A catalog page must not wait for an unrelated cold library scan.
                 nativeReady=account.equals(trustAccount)&&nativeLibraryComplete&&nativeDownloadsComplete&&trustRevisionReady;
                 if(nativeReady)try{ensureNativeTrust(account);checkCurrent(account,generation,policy);}
                 catch(InventoryChangedException invalidated){throw invalidated;}
@@ -2036,60 +2067,95 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             }
             if(!nativeReady)continue;
             if(observed.sourceId.startsWith("opaque:")){observed=resolveOpaqueObservation(observed);if(observed==null)continue;}
-            ContentLanguageCache.Item proof=visibleNativeProof.get(proofKey("songs",observed.sourceId));
-            if(proof==null||proof.preserveOriginal||!"songs".equals(proof.resourceType)
-                    ||!ContentLanguageSourcePolicy.catalogId(proof.catalogId)
+            ContentLanguageCache.Item proof;
+            if("albums".equals(type)){
+                Object frozen=shared.proof(proofScope(account,generation,policy),"visible_collection\n"+proofKey(type,observed.sourceId));
+                proof=frozen instanceof ContentLanguageCache.Item?(ContentLanguageCache.Item)frozen:null;
+            }else proof=visibleNativeProof.get(proofKey(type,observed.sourceId));
+            if(proof==null||proof.preserveOriginal||!type.equals(proof.resourceType)
+                    ||!ContentLanguageSourcePolicy.resourceId(type,proof.catalogId)
                     ||!observed.catalogId.isEmpty()&&!observed.catalogId.equals(proof.catalogId)
                     ||!ContentLanguageSourcePolicy.baselineMatches(observed.originalTitle,observed.originalArtist,observed.originalAlbum,
                         proof.originalTitle,proof.originalArtist,proof.originalAlbum))continue;
-            // The alias stays intact; this temporary material candidate grants
-            // neither catalog-origin ownership nor permission to commit a row.
             proved.add(new ContentLanguageCache.Item(observed.sourceId,proof.catalogId,proof.storefront,proof.downloaded,
-                false,proof.originalTitle,proof.originalArtist,proof.originalAlbum,"songs"));
+                false,proof.originalTitle,proof.originalArtist,proof.originalAlbum,type));
         }
         checkCurrent(account,generation,policy);if(!allowed.getAsBoolean())return;
-        prefetchVerifiedSongs(proved,language,allowed);
+        // A refused current observation may not turn into a batch for siblings.
+        if(proved.isEmpty()||!proved.get(0).sourceId.equals(candidates.get(0).sourceId))return;
+        prefetchVerifiedResources(proved,language,allowed,candidates);
     }
-    /** Only the two source-checking entry points above may supply material candidates. */
-    private void prefetchVerifiedSongs(List<ContentLanguageCache.Item> candidates,String language,
+    private ReadKey visibleBatchKey(String account,long generation,long policy,String type,String catalog,String storefront,String language)throws Exception {
+        return new ReadKey(account,generation,policy,readPreparation(),
+            "visible_batch\n"+type+"\n"+catalog+"\n"+storefront+"\n"+language,false,visibleReader);
+    }
+    private boolean batchMaterialReady(String account,long policy,String type,String id,String storefront,String language){
+        String key=account+"\n"+policy+"\n"+storefront+"\n"+type+"\n"+id+"\n"+language;
+        Object names=shared.memo("names\n"+key),fields=shared.memo("fields\n"+key+"\nfalse");
+        long now=monotonicNanos.getAsLong();
+        if(!(names instanceof CachedNames)||!(fields instanceof CachedFields))return false;
+        CachedNames n=(CachedNames)names;CachedFields f=(CachedFields)fields;
+        return n.scope.current()&&f.scope.current()&&now-n.created>=0&&now-n.created<NAME_CACHE_TTL_NANOS
+            &&now-f.created>=0&&now-f.created<NAME_CACHE_TTL_NANOS;
+    }
+    private boolean batchMaterialReady(VisibleBatchFlight batch,ContentLanguageCache.Item item,String account,long policy){
+        return batch.scope.current()
+            &&batchMaterialReady(account,policy,item.resourceType,item.catalogId,batch.sourceStorefront,batch.sourceLanguage)
+            &&batchMaterialReady(account,policy,item.resourceType,item.catalogId,batch.targetStorefront,batch.targetLanguage);
+    }
+    /** Claim before dispatching per-resource documents. This closes the race
+     * between a batch reservation and another lane starting a singleton read.
+     * This method is never called from a material/document executor. */
+    private VisibleFetchClaim beginVisibleFetch(ContentLanguageCache.Item item,String language,boolean force,String account,
+            long generation,long policy,String storefront)throws Exception {
+        if(force||materialRead.get()!=null||(!"songs".equals(item.resourceType)&&!"albums".equals(item.resourceType)))return null;
+        ReadKey key=visibleBatchKey(account,generation,policy,item.resourceType,item.catalogId,storefront,language);
+        VisibleBatchFlight pending;
+        synchronized(shared.lock){
+            pending=shared.pendingBatches.get(key);
+            shared.individualFetches.put(key,shared.individualFetches.getOrDefault(key,0)+1);
+        }
+        VisibleFetchClaim claim=new VisibleFetchClaim(key);
+        try{
+            if(pending!=null&&!batchMaterialReady(pending,item,account,policy)){
+                long started=System.nanoTime(),deadline=started+TimeUnit.SECONDS.toNanos(45);
+                while(pending.done.getCount()!=0&&!batchMaterialReady(pending,item,account,policy)){
+                    checkJoinedRead(key,account,generation,policy,key.preparation);pending.scope.check();
+                    java.util.function.BooleanSupplier permitted=materialAllowed.get();
+                    if(permitted!=null&&!permitted.getAsBoolean())throw new CancellationException();
+                    if(System.nanoTime()>=deadline)break;
+                    pending.done.await(100,TimeUnit.MILLISECONDS);
+                }
+                checkJoinedRead(key,account,generation,policy,key.preparation);
+                ContentLanguageTrace.event("CONTENT_VISIBLE_BATCH","stage","joined","type",item.resourceType,
+                    "count","1","cache_hit",Boolean.toString(batchMaterialReady(pending,item,account,policy)),
+                    "duration_ms",elapsed(started),"visual_verified","false");
+            }
+            return claim;
+        }catch(Exception failure){claim.close();throw failure;}
+    }
+    private void prefetchVerifiedResources(List<ContentLanguageCache.Item> candidates,String language,
             java.util.function.BooleanSupplier allowed)throws Exception {
-        if(candidates.size()<2||!allowed.getAsBoolean())return;
+        prefetchVerifiedResources(candidates,language,allowed,null);
+    }
+    private void prefetchVerifiedResources(List<ContentLanguageCache.Item> candidates,String language,
+            java.util.function.BooleanSupplier allowed,List<ContentLanguageCache.Item> observations)throws Exception {
+        if(candidates.isEmpty()||candidates.size()<2&&observations==null||!allowed.getAsBoolean())return;
+        String type=candidates.get(0).resourceType;
         String account=accountNamespace();long generation=accountGeneration.get(),policy=ContentLanguageRuntime.sourceGeneration();
+        Map<ReadKey,String> reserved=new LinkedHashMap<>();VisibleBatchFlight flight=null;boolean completed=false;
         try {
             checkCurrent(account,generation,policy);
-            long now=monotonicNanos.getAsLong();List<ContentLanguageCache.Item> ready=new ArrayList<>();Set<String> unique=new HashSet<>();
-            String prefix=account+"\n"+generation+"\n"+policy+"\n"+readPreparation()+"\n"+language+"\n";
+            List<ContentLanguageCache.Item> ready=new ArrayList<>();Set<String> unique=new HashSet<>();
             for(int n=0;n<Math.min(candidates.size(),32);n++){
                 ContentLanguageCache.Item item=candidates.get(n);
-                if(item==null||item.preserveOriginal||!"songs".equals(item.resourceType)
-                        ||!ContentLanguageSourcePolicy.catalogId(item.catalogId)||!unique.add(item.catalogId))continue;
-                Long attempt=visibleBatchAttempts.get(prefix+item.catalogId);
-                if(attempt!=null&&now-attempt>=0&&now-attempt<VISIBLE_BATCH_RETRY_NANOS)continue;
-                ready.add(item);if(ready.size()==VISIBLE_BATCH_LIMIT)break;
+                if(item==null||item.preserveOriginal||!type.equals(item.resourceType)
+                        ||!ContentLanguageSourcePolicy.resourceId(type,item.catalogId)||!unique.add(item.catalogId))continue;
+                ready.add(item);
             }
-            if(ready.size()<2||!allowed.getAsBoolean())return;
+            if(ready.isEmpty()||ready.size()<2&&observations==null||!allowed.getAsBoolean())return;
             Object client=requireApi();String storefront=text(await(client,requireProfile().storefront,new Class<?>[0],new Object[0]));
             if(!storefront.matches("[a-z]{2}"))throw new HostNotReadyException();
-            List<String> ids=new ArrayList<>();Map<String,ContentLanguageCache.Item> originals=new HashMap<>();
-            for(ContentLanguageCache.Item item:ready)if(item.storefront.isEmpty()||item.storefront.equals(storefront)){
-                ids.add(item.catalogId);originals.put(item.catalogId,item);
-            }
-            if(ids.size()<2||!allowed.getAsBoolean())return;
-            // Concurrent lanes may observe overlapping rows. Reserve the exact
-            // prepared IDs once; this only suppresses optional material reads,
-            // never completes another lane's task or grants its source alias.
-            String batchPrefix=prefix+ContentLanguageRequestHooks.capabilityEpoch()+"\n"+requireProfile().api+"\n"+storefront+"\n";
-            synchronized(shared.lock){
-                for(Iterator<String> iterator=ids.iterator();iterator.hasNext();){
-                    String id=iterator.next();Long attempt=shared.batches.get(batchPrefix+id);
-                    if(attempt!=null&&now-attempt>=0&&now-attempt<VISIBLE_BATCH_RETRY_NANOS)iterator.remove();
-                }
-                if(ids.size()<2)return;
-                for(String id:ids)shared.batches.put(batchPrefix+id,now);
-                while(shared.batches.size()>128)shared.batches.remove(shared.batches.keySet().iterator().next());
-            }
-            for(String id:ids)visibleBatchAttempts.put(prefix+id,monotonicNanos.getAsLong());
-            while(visibleBatchAttempts.size()>128)visibleBatchAttempts.remove(visibleBatchAttempts.keySet().iterator().next());
             Capability original=capability(client,storefront,account,false,policy);
             String selected=ContentLanguageSourcePolicy.negotiate(language,original.supported),displayStorefront=storefront;
             if(selected.isEmpty())for(String candidate:ContentLanguageSourcePolicy.readStorefrontCandidates(language,storefront)){
@@ -2099,68 +2165,162 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                     Capability alternate=capability(client,candidate,account,false,policy);
                     String tag=ContentLanguageSourcePolicy.negotiate(language,alternate.supported);
                     if(!tag.isEmpty()){selected=tag;displayStorefront=candidate;break;}
-                }catch(ContentMissingException|CapabilityUnavailableException absent){/* Individual fetch remains authoritative. */}
+                }catch(ContentMissingException|CapabilityUnavailableException absent){/* Singletons remain authoritative. */}
             }
             if(selected.isEmpty()||!allowed.getAsBoolean())return;
-            checkCurrent(account,generation,policy);
+            flight=new VisibleBatchFlight(new MemoScope(readPreparation()),storefront,original.defaultLanguage,displayStorefront,selected);
+            ContentLanguageCache.Item current=candidates.get(0);
+            if(batchMaterialReady(flight,current,account,policy))return;
+            if("albums".equals(type)&&observations!=null&&observations.size()>1){
+                ready=awaitVisibleAlbumProofs(observations,current,flight,account,generation,policy,storefront,language);
+                checkCurrent(account,generation,policy);if(!allowed.getAsBoolean())return;
+            }
+            Map<ReadKey,ContentLanguageCache.Item> eligible=new LinkedHashMap<>();
+            for(ContentLanguageCache.Item item:ready){
+                if(!item.storefront.isEmpty()&&!item.storefront.equals(storefront))continue;
+                if(batchMaterialReady(flight,item,account,policy))continue;
+                eligible.put(visibleBatchKey(account,generation,policy,type,item.catalogId,storefront,language),item);
+            }
+            ReadKey currentKey=visibleBatchKey(account,generation,policy,type,current.catalogId,storefront,language);
+            long now=monotonicNanos.getAsLong();Map<String,ContentLanguageCache.Item> originals=new LinkedHashMap<>();
+            synchronized(shared.lock){
+                flight.scope.check();
+                if(shared.pendingBatches.containsKey(currentKey)||shared.individualFetches.containsKey(currentKey))return;
+                // Select after arbitration, from the full bounded observation
+                // snapshot. Selecting eight beforehand strands later lanes.
+                for(Map.Entry<ReadKey,ContentLanguageCache.Item> entry:eligible.entrySet()){
+                    ReadKey key=entry.getKey();Long previous=shared.batches.get(key);
+                    if(shared.pendingBatches.containsKey(key)||shared.individualFetches.containsKey(key)
+                            ||previous!=null&&now-previous>=0&&now-previous<VISIBLE_BATCH_RETRY_NANOS)continue;
+                    reserved.put(key,entry.getValue().catalogId);originals.put(entry.getValue().catalogId,entry.getValue());
+                    if(reserved.size()==VISIBLE_BATCH_LIMIT)break;
+                }
+                if(reserved.size()<2||!reserved.containsKey(currentKey)||shared.pendingBatches.size()+reserved.size()>128){reserved.clear();return;}
+                for(ReadKey key:reserved.keySet())shared.pendingBatches.put(key,flight);
+            }
+            List<String> ids=new ArrayList<>(reserved.values());
             final String targetStorefront=displayStorefront,targetLanguage=selected;
             boolean same=displayStorefront.equals(storefront)&&selected.equals(original.defaultLanguage);
-            try(DocumentTask<Void> target=same?null:new DocumentTask<>(account,generation,policy,reader->{
-                    reader.prefetchSongLanguage(ids,targetStorefront,targetLanguage,account,generation,policy,allowed,null);return null;})){
-                prefetchSongLanguage(ids,storefront,original.defaultLanguage,account,generation,policy,allowed,originals);
-                if(target!=null)target.get();
+            int sourcePrepared,targetPrepared;
+            try(DocumentTask<Integer> target=same?null:new DocumentTask<>(account,generation,policy,reader->
+                    reader.prefetchResourceLanguage(type,ids,targetStorefront,targetLanguage,account,generation,policy,allowed,null))){
+                sourcePrepared=prefetchResourceLanguage(type,ids,storefront,original.defaultLanguage,account,generation,policy,allowed,originals);
+                targetPrepared=target==null?sourcePrepared:target.get();
             }
+            completed=sourcePrepared>=0&&targetPrepared>=0;
         }catch(Exception failure){visibleBatchFailure(failure);}
+        finally{
+            if(flight!=null&&!reserved.isEmpty()){
+                synchronized(shared.lock){
+                    for(ReadKey key:reserved.keySet())if(shared.pendingBatches.get(key)==flight){
+                        shared.pendingBatches.remove(key);
+                        if(completed&&flight.scope.current())shared.batches.put(key,monotonicNanos.getAsLong());
+                    }
+                    while(shared.batches.size()>128)shared.batches.remove(shared.batches.keySet().iterator().next());
+                }
+                flight.done.countDown();
+            }
+        }
     }
-    private static boolean visibleCatalogSong(ContentLanguageCache.Item item){
-        return item!=null&&!item.preserveOriginal&&"songs".equals(item.resourceType)
-            &&ContentLanguageSourcePolicy.catalogId(item.catalogId)&&item.sourceId.equals("catalog:songs:"+item.catalogId);
+    /** One cold miss may collect proofs published by sibling resource lanes
+     * for at most one frame. Only the existing candidate snapshot is revisited;
+     * there is no polling, native scan, transport lease or material task here. */
+    private List<ContentLanguageCache.Item> awaitVisibleAlbumProofs(List<ContentLanguageCache.Item> observations,
+            ContentLanguageCache.Item current,VisibleBatchFlight batch,String account,long generation,long policy,
+            String storefront,String language)throws Exception {
+        String scope=proofScope(account,generation,policy);
+        ReadKey currentKey=visibleBatchKey(account,generation,policy,"albums",current.catalogId,storefront,language);
+        long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(16);
+        List<ContentLanguageCache.Item> ready=new ArrayList<>();
+        synchronized(shared.lock){
+            while(true){
+                batch.scope.check();ready.clear();Set<String> unique=new HashSet<>();int available=0;
+                for(int n=0;n<Math.min(observations.size(),32);n++){
+                    ContentLanguageCache.Item observed=observations.get(n),proof=null;
+                    if(visibleCatalogResource(observed,"albums"))proof=observed;
+                    else if(observed!=null&&!observed.preserveOriginal&&"albums".equals(observed.resourceType)
+                            &&ContentLanguageSourcePolicy.visibleLibraryAlias("albums",observed.sourceId)&&shared.proofScope.equals(scope)){
+                        Object frozen=shared.proofs.get("visible_collection\n"+proofKey("albums",observed.sourceId));
+                        if(frozen instanceof ContentLanguageCache.Item)proof=(ContentLanguageCache.Item)frozen;
+                    }
+                    if(proof==null||proof.preserveOriginal||!ContentLanguageSourcePolicy.resourceId("albums",proof.catalogId)
+                            ||!observed.catalogId.isEmpty()&&!observed.catalogId.equals(proof.catalogId)
+                            ||!ContentLanguageSourcePolicy.baselineMatches(observed.originalTitle,observed.originalArtist,observed.originalAlbum,
+                                proof.originalTitle,proof.originalArtist,proof.originalAlbum)||!unique.add(proof.catalogId))continue;
+                    ready.add(proof);
+                    ReadKey key=visibleBatchKey(account,generation,policy,"albums",proof.catalogId,storefront,language);
+                    Long previous=shared.batches.get(key);long now=monotonicNanos.getAsLong();
+                    if((proof.storefront.isEmpty()||proof.storefront.equals(storefront))
+                            &&!shared.pendingBatches.containsKey(key)&&!shared.individualFetches.containsKey(key)
+                            &&!(previous!=null&&now-previous>=0&&now-previous<VISIBLE_BATCH_RETRY_NANOS)
+                            &&!batchMaterialReady(batch,proof,account,policy))available++;
+                }
+                if(materialRead.get()!=null||batchMaterialReady(batch,current,account,policy)
+                        ||shared.pendingBatches.containsKey(currentKey)||shared.individualFetches.containsKey(currentKey)
+                        ||available>=VISIBLE_BATCH_LIMIT)break;
+                long remaining=deadline-System.nanoTime();if(remaining<=0)break;
+                TimeUnit.NANOSECONDS.timedWait(shared.lock,remaining);
+            }
+        }
+        return ready;
     }
-    private void prefetchSongLanguage(List<String> ids,String storefront,String language,String account,long generation,long policy,
+    private static boolean visibleCatalogSong(ContentLanguageCache.Item item){return visibleCatalogResource(item,"songs");}
+    private static boolean visibleCatalogResource(ContentLanguageCache.Item item,String type){
+        return ("songs".equals(type)||"albums".equals(type))&&item!=null&&!item.preserveOriginal&&type.equals(item.resourceType)
+            &&ContentLanguageSourcePolicy.resourceId(type,item.catalogId)&&item.sourceId.equals("catalog:"+type+":"+item.catalogId);
+    }
+    private int prefetchResourceLanguage(String type,List<String> ids,String storefront,String language,String account,long generation,long policy,
             java.util.function.BooleanSupplier allowed,Map<String,ContentLanguageCache.Item> originals)throws Exception {
-        if(!allowed.getAsBoolean())return;
+        if(!allowed.getAsBoolean())return -1;
         checkCurrent(account,generation,policy);long started=System.nanoTime();
         MemoScope scope=new MemoScope(readPreparation());
-        StringBuilder path=new StringBuilder("/v1/catalog/").append(storefront).append("/songs?ids=");
+        StringBuilder path=new StringBuilder("/v1/catalog/").append(storefront).append('/').append(type).append("?ids=");
         for(String id:ids){if(path.charAt(path.length()-1)!='=')path.append(',');path.append(id);}
-        path.append("&l=").append(language).append("&include=artists,albums");
+        path.append("&l=").append(language).append("&include=").append("songs".equals(type)?"artists,albums":"artists");
+        RawReadReuse previous=rawReadReuse.get(),reuse=previous==null?new RawReadReuse(false):previous;
+        int readsBefore=reuse.reads,hitsBefore=reuse.hits;
+        if(previous==null)rawReadReuse.set(reuse);
         try {
+            ContentLanguageTrace.event("CONTENT_VISIBLE_BATCH","stage","requested","source","authorized_raw","type",type,
+                "language",language,"count",Integer.toString(ids.size()),"visual_verified","false");
             JSONObject response=new JSONObject(readAuthorizedJson(path.toString(),2*1024*1024));
             if(response.opt("errors")!=null&&!(response.opt("errors") instanceof JSONArray))throw new IOException("Invalid catalog batch errors");
             checkJsonErrors(response);
-            checkCurrent(account,generation,policy);if(!allowed.getAsBoolean())return;
+            checkCurrent(account,generation,policy);if(!allowed.getAsBoolean())return -1;
             JSONArray data=response.optJSONArray("data");Object next=response.opt("next");
             if(data==null||data.length()>ids.size()||next!=null&&(!(next instanceof String)||!((String)next).isEmpty()))
                 throw new IOException("Invalid catalog batch envelope");
-            // Validate the entire returned identity set before writing any cache.
             Map<String,JSONObject> rows=new LinkedHashMap<>();
             for(int i=0;i<data.length();i++){
                 JSONObject row=data.getJSONObject(i);String id=jsonString(row,"id");
-                if(!"songs".equals(jsonString(row,"type"))||!ids.contains(id)||rows.put(id,row)!=null)
-                    throw new IdentityMismatchException();
+                if(!type.equals(jsonString(row,"type"))||!ids.contains(id)||rows.put(id,row)!=null)throw new IdentityMismatchException();
             }
             int prepared=0;
             for(Map.Entry<String,JSONObject> row:rows.entrySet()){
                 JSONObject attrs=row.getValue().optJSONObject("attributes");
                 if(attrs==null||!boundedBatchField(attrs,"name",true)||!boundedBatchField(attrs,"artistName",true)
-                        ||!boundedBatchField(attrs,"albumName",true))continue;
-                // Raw and typed host metadata can differ. An unmatching raw
-                // source must not shadow the existing typed baseline path.
+                        ||"songs".equals(type)&&!boundedBatchField(attrs,"albumName",true))continue;
+                String album="songs".equals(type)?jsonString(attrs,"albumName"):"";
                 if(originals!=null){
                     ContentLanguageCache.Item observed=originals.get(row.getKey());
                     if(observed==null||!ContentLanguageSourcePolicy.baselineMatches(observed.originalTitle,observed.originalArtist,observed.originalAlbum,
-                            jsonString(attrs,"name"),jsonString(attrs,"artistName"),jsonString(attrs,"albumName")))continue;
+                            jsonString(attrs,"name"),jsonString(attrs,"artistName"),album))continue;
                 }
-                ContentLanguageFieldResolver.Resource fields=new ContentLanguageFieldResolver.Resource("songs",row.getKey(),
-                    jsonString(attrs,"name"),jsonString(attrs,"artistName"),jsonString(attrs,"albumName"),"",
-                    officialRelation(row.getValue(),"artists"),officialRelation(row.getValue(),"albums"));
-                checkCurrent(account,generation,policy);if(!allowed.getAsBoolean())return;
-                seedSongBatch(account,policy,storefront,language,fields,scope);prepared++;
+                ContentLanguageFieldResolver.Resource fields=new ContentLanguageFieldResolver.Resource(type,row.getKey(),
+                    jsonString(attrs,"name"),jsonString(attrs,"artistName"),album,"",
+                    officialRelation(row.getValue(),"artists"),officialRelation(row.getValue(),"albums"),
+                    "albums".equals(type)?jsonString(attrs.optJSONObject("editorialNotes"),"standard"):"");
+                checkCurrent(account,generation,policy);if(!allowed.getAsBoolean())return -1;
+                seedResourceBatch(account,policy,storefront,language,fields,scope);prepared++;
             }
-            ContentLanguageTrace.event("CONTENT_VISIBLE_BATCH","stage","prepared","source","authorized_raw","type","songs",
+            ContentLanguageTrace.event("CONTENT_VISIBLE_BATCH","stage","prepared","source","authorized_raw","type",type,
                 "language",language,"total",Integer.toString(ids.size()),"count",Integer.toString(prepared),
-                "gaps",Integer.toString(ids.size()-prepared),"duration_ms",elapsed(started),"visual_verified","false");
-        }catch(Exception failure){visibleBatchFailure(failure);}
+                "gaps",Integer.toString(ids.size()-prepared),"responses",Integer.toString(reuse.reads-readsBefore),
+                "coalesced",Integer.toString(reuse.hits-hitsBefore),
+                "cache_hit",Boolean.toString(reuse.hits>hitsBefore),"duration_ms",elapsed(started),"visual_verified","false");
+            return prepared;
+        }catch(Exception failure){visibleBatchFailure(failure);return -1;}
+        finally{if(previous==null){rawReadReuse.remove();reuse.responses.clear();}}
     }
     private static boolean boundedBatchField(JSONObject attrs,String key,boolean required){
         Object value=attrs.opt(key);
@@ -2172,14 +2332,13 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 ||failure instanceof InterruptedException||failure instanceof CancellationException||failure instanceof SecurityException
                 ||failure instanceof ContentLanguageCache.SpaceException||failure instanceof ContentLanguageCache.InventoryCheckpointException)
             throw failure;
-        // A malformed, absent or failed batch never creates a negative result:
-        // all unprepared rows continue through their ordinary singleton fetch.
     }
-    private void seedSongBatch(String account,long policy,String storefront,String language,ContentLanguageFieldResolver.Resource fields,MemoScope scope)throws IOException {
-        Names names=new Names(new Names(fields.title,fields.artist,fields.album),storefront,"songs",fields.id,language);
-        String key=account+"\n"+policy+"\n"+storefront+"\nsongs\n"+fields.id+"\n"+language;
+    private void seedResourceBatch(String account,long policy,String storefront,String language,ContentLanguageFieldResolver.Resource fields,MemoScope scope)throws IOException {
+        Names names=new Names(new Names(fields.title,fields.artist,fields.album),storefront,fields.type,fields.id,language);
+        String key=account+"\n"+policy+"\n"+storefront+"\n"+fields.type+"\n"+fields.id+"\n"+language;
         cacheNames(key,names,scope);cacheFields(key+"\nfalse",fields,scope);
     }
+
 
     /** Existing owner worker only; these are capability reads, never a region/account mutation. */
     boolean warmEditorialCapabilities(String selectedRegion,java.util.function.BooleanSupplier allowed)throws Exception {
@@ -2309,12 +2468,14 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(!ContentLanguageSourcePolicy.resourceId(item.resourceType,item.catalogId)) return unavailable(item,language,ContentLanguageCache.Outcome.UNMATCHED);
         String expectedAccount=accountNamespace(); long generation=accountGeneration.get();
         long policy=ContentLanguageRuntime.sourceGeneration();
+        VisibleFetchClaim batchClaim=null;
         try {
             Object client=requireApi(); Profile p=requireProfile();
             String storefront=text(await(client,p.storefront,new Class<?>[0],new Object[0]));
             if(!storefront.matches("[a-z]{2}")) throw new HostNotReadyException();
             if(!item.storefront.isEmpty() && !item.storefront.equals(storefront)) return unavailable(item,language,ContentLanguageCache.Outcome.UNMATCHED);
             checkCurrent(expectedAccount,generation,policy);
+            batchClaim=beginVisibleFetch(item,language,force,expectedAccount,generation,policy,storefront);
             Capability capability=capability(client,storefront,expectedAccount,force,policy);
             checkCurrent(expectedAccount,generation,policy);
             if(!ContentLanguageRequestHooks.publishCapabilities(capabilityEpoch,storefront,capability.supported,capability.created))throw new AccountChangedException();
@@ -2389,6 +2550,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         // An endpoint/parse failure is not proof the whole device is offline.
         // Runtime checks actual connectivity before each subsequent item.
         catch(IOException e) { ContentLanguageTrace.failure("metadata_io",e,"resource",traceResource(item),"language",language);return unavailable(item,language,ContentLanguageCache.Outcome.FAILED); }
+        finally {if(batchClaim!=null)batchClaim.close();}
     }
 
     private Names selectTargetNames(Object client,ContentLanguageCache.Item item,String language,String storefront,String negotiated,

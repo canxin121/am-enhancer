@@ -8,6 +8,7 @@ import java.util.function.BooleanSupplier;
 import fixture.*;
 import org.json.*;
 import com.apple.android.music.model.Song;
+import com.apple.android.music.model.AlbumCollectionItem;
 import static cn.cxits.amenhancer.ContentLanguageCache.*;
 
 /** Production source/preparation with synthetic native and official HTTP contracts. */
@@ -89,7 +90,48 @@ public final class ContentLanguageVisibleLibraryBatchTests {
         check(prepared(source,"1001")&&prepared(source,"1003")&&!prepared(source,"1002"),"refused candidate never seeds official material");
         check(NativeVisibleLookup.reads==0,"prefetch cannot issue per-candidate PID lookups for missing proof");
     }
+    private static void libraryAlbums()throws Exception {
+        ContentLanguageNativeCollectionsTests.reset();Server.onRaw=null;Server.onRawInvoke=null;
+        com.apple.android.music.storeapi.model.Account.sf="us";
+        ContentLanguageInventoryFixtureTests.capability("us","en-US","en-US");
+        ContentLanguageInventoryFixtureTests.capability("cn","zh-Hans-CN","zh-Hans-CN");
+        List<Item> observations=new ArrayList<>();StringJoiner ids=new StringJoiner(",");
+        for(int i=1;i<=9;i++){
+            String id=Integer.toString(9000+i),title="Original "+id;long pid=8000+i;
+            Song member=new Song(7100+i,Integer.toString(1100+i),"Member "+i,"Member Performer",title,"i.albumBatch"+i,true);
+            if(i==9)member.uploaded=true;
+            NativeInventory.songs.add(member);NativeInventory.albumMembers.put(pid,Collections.singletonList(member));
+            AlbumCollectionItem album=new AlbumCollectionItem(pid,id,"",title,"Album Artist",true);
+            if(i==2)album.contentType=5;NativeInventory.albums.add(album);
+            observations.add(new Item("library:"+pid,"","",false,false,title,"Album Artist","","albums"));
+            if(i<=8)ids.add(id);
+        }
+        for(boolean target:new boolean[]{false,true}){
+            JSONArray data=new JSONArray();
+            for(int i=1;i<=8;i++)data.put(new JSONObject().put("type","albums").put("id",Integer.toString(9000+i))
+                .put("attributes",new JSONObject().put("name",(target?"Target ":"Original ")+(9000+i)).put("artistName","Album Artist"))
+                .put("relationships",new JSONObject().put("artists",relation("artists","11",target?"Target Album Artist":"Album Artist"))));
+            raw("/v1/catalog/"+(target?"cn":"us")+"/albums?ids="+ids+"&l="+(target?"zh-Hans-CN":"en-US")+"&include=artists",new JSONObject().put("data",data));
+        }
+        ContentLanguageHostSource parent=ContentLanguageNativeCollectionsTests.source(1);
+        ContentLanguageHostSource[] lanes={parent.forkVisibleReader(0),parent.forkVisibleReader(1)};
+        List<Item> proved=new ArrayList<>();
+        for(int i=0;i<observations.size();i++)proved.add(lanes[i%2].resolveVisibleLibraryItem(observations.get(i)));
+        for(int i=0;i<8;i++)check(proved.get(i)!=null&&!proved.get(i).preserveOriginal,"each library album has its own complete native member audit");
+        check(proved.get(8)!=null&&proved.get(8).preserveOriginal,"uploaded member still protects its whole album");
+        prefetch(lanes[0],observations,()->true);
+        check(Server.requests==4&&Server.typedRequests==0,"source-only library albums use two capabilities and two eight-ID batches across separate source lanes");
+        for(int i=0;i<8;i++){
+            Result result=lanes[i%2].fetch(proved.get(i),"zh-Hans",false);
+            check(result.hasDisplay()&&result.title.equals("Target "+(9001+i)),"batched album retains full original and same-resource validation");
+            check(result.artist.equals("Target Album Artist"),"album credit never inherits its different member performer");
+            check(observations.get(i).catalogId.isEmpty(),"source-only queue observations are immutable");
+        }
+        check(Server.requests==4&&Server.typedRequests==0,"all album fetches reuse complete shared batch materials without singleton HTTP");
+        prefetch(lanes[1],observations,()->true);check(Server.requests==4,"warm albums never wait for a fresh batch read");
+    }
     public static void main(String[] args)throws Exception {
+        libraryAlbums();
         ContentLanguageHostSource source=setup(true);List<Item> rows=page();
         rows.set(0,source.resolveVisibleLibraryItem(rows.get(0)));int nativeBefore=NativeInventory.reads,memoBefore=memoSize(source);
         prefetch(source,rows,()->true);
