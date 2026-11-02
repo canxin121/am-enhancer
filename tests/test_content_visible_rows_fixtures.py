@@ -2,7 +2,7 @@
 """Production collection label observer with synthetic contracts, not device acceptance."""
 from pathlib import Path
 import argparse,ast,subprocess
-p=argparse.ArgumentParser();p.add_argument('--build-dir',default='build/content-visible-rows-fixtures');p.add_argument('--without-hook',action='store_true');p.add_argument('--broken-abi',action='store_true');args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--build-dir',default='build/content-visible-rows-fixtures');p.add_argument('--without-hook',action='store_true');p.add_argument('--broken-abi',action='store_true');p.add_argument('--implementation',default='app/src/main/java/cn/cxits/amenhancer/ContentLanguageVisibleRows.java');p.add_argument('--case',choices=('all','top-songs'),default='all');args=p.parse_args()
 root=Path(args.build_dir);src=root/'src';classes=root/'classes';classes.mkdir(parents=True,exist_ok=True)
 tree=ast.parse(Path('tests/test_content_queue_display_fixtures.py').read_text());node=next(n for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='fixtures' for t in n.targets));common=ast.literal_eval(node.value)
 fixtures={k:v for k,v in common.items() if k.startswith('android/') or k.endswith('CustomTextView.java') or k.endswith('/HostRuntime.java') or k.endswith('/ContentLanguageRuntime.java')}
@@ -77,10 +77,129 @@ public class ContentLanguageVisibleRowsTests {
 '''
 })
 fixtures['com/apple/android/music/common/views/CustomTextView.java']=fixtures['com/apple/android/music/common/views/CustomTextView.java'].replace('public boolean j;', 'public boolean j;public final void h(){setText(new Decorated("host ellipsis",Q));}')
+fixtures['android/view/View.java']=fixtures['android/view/View.java'].replace('public class View {', 'public class View {private Object tag;public Object getTag(){return tag;}public void setTag(Object value){tag=value;}')
+fixtures['com/apple/android/music/mediaapi/models/MediaEntity.java']=fixtures['com/apple/android/music/mediaapi/models/MediaEntity.java'].replace('public boolean explicit;', 'public boolean explicit;public String year="2024";public java.util.Map<String,com.apple.android.music.mediaapi.models.internals.Relationship> views=new java.util.HashMap<>();public java.util.Map<String,com.apple.android.music.mediaapi.models.internals.Relationship> getViews(){return views;}')
+fixtures['cn/cxits/amenhancer/ContentLanguageDisplayHooks.java']=fixtures['cn/cxits/amenhancer/ContentLanguageDisplayHooks.java'].replace('final class ContentLanguageDisplayHooks {',r'''public final class ContentLanguageDisplayHooks {
+ static final ThreadLocal<Boolean> raw=new ThreadLocal<>();
+ static <T> T withOriginalValues(java.util.concurrent.Callable<T> read)throws Exception{Boolean before=raw.get();raw.set(true);try{return read.call();}finally{if(before==null)raw.remove();else raw.set(before);}}
+ public static String credit(MediaEntity owner){String[] selected=targets.get(owner.id);String artist=ContentLanguageRenderHooks.scoped&&!Boolean.TRUE.equals(raw.get())&&selected!=null?selected[1]:owner.artist;return artist+(owner.year==null?"":" • "+owner.year);}
+''')
+fixtures.update({
+'cn/cxits/amenhancer/ContentLanguageRenderHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageRenderHooks{static boolean scoped;static Object beginLibraryRender(Object owner){Boolean before=scoped;scoped=true;return before;}static void endLibraryRender(Object before){scoped=(Boolean)before;}}''',
+'com/apple/android/music/mediaapi/models/internals/Relationship.java':r'''package com.apple.android.music.mediaapi.models.internals;import com.apple.android.music.mediaapi.models.MediaEntity;public final class Relationship{public MediaEntity[] entities;public Relationship(MediaEntity... values){entities=values;}public MediaEntity[] getEntities(){return entities;}}''',
+'com/apple/android/music/profiles/BaseProfileEpoxyController.java':r'''package com.apple.android.music.profiles;import com.apple.android.music.mediaapi.models.MediaEntity;public class BaseProfileEpoxyController{public MediaEntity data;public int builds;public int horizontalPage=4,verticalAnchor=31,pixelOffset=-17;public MediaEntity getCurrentData(){return data;}public void rebuild(){builds++;horizontalPage=0;verticalAnchor=0;pixelOffset=0;}}''',
+'com/apple/android/music/profiles/ArtistEpoxyController.java':r'''package com.apple.android.music.profiles;public final class ArtistEpoxyController extends BaseProfileEpoxyController{}''',
+'com/airbnb/epoxy/b0.java':r'''package com.airbnb.epoxy;public interface b0{}''',
+'com/airbnb/epoxy/u.java':r'''package com.airbnb.epoxy;public class u{}''',
+'com/airbnb/epoxy/l.java':r'''package com.airbnb.epoxy;public abstract class l extends w{public static class a extends u{public androidx.databinding.ViewDataBinding a;public a(androidx.databinding.ViewDataBinding binding){a=binding;}}}''',
+'com/apple/android/music/profiles/d.java':r'''package com.apple.android.music.profiles;import com.apple.android.music.mediaapi.models.MediaEntity;public final class d implements com.airbnb.epoxy.b0{public final BaseProfileEpoxyController a;public final String b;public final MediaEntity c;public d(BaseProfileEpoxyController controller,String section,MediaEntity owner){a=controller;b=section;c=owner;}}''',
+'androidx/databinding/ViewDataBinding.java':r'''package androidx.databinding;public class ViewDataBinding{public android.view.View d=new android.view.View();public boolean h0(int key,Object value){return false;}public void l(){}}''',
+'n7/Gf.java':r'''package n7;public abstract class Gf extends androidx.databinding.ViewDataBinding{public String h0,j0;public final com.apple.android.music.common.views.CustomTextView b0=new com.apple.android.music.common.views.CustomTextView(),Z=new com.apple.android.music.common.views.CustomTextView();public boolean explicit,favorite;public int rank;}''',
+'n7/Hf.java':r'''
+package n7;
+public final class Hf extends Gf{
+ public int titleWrites,creditWrites,executions;private int dirty;private boolean posted;public Runnable duringTitle;
+ public final boolean h0(int key,Object value){if(key==420){h0=(String)value;titleWrites++;dirty|=1;Runnable action=duringTitle;if(action!=null){duringTitle=null;action.run();}}else if(key==402){j0=(String)value;creditWrites++;dirty|=2;}else return false;
+  if(!posted){posted=true;new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{posted=false;try{de.robv.android.xposed.XposedBridge.execute(this);}catch(Exception failure){throw new RuntimeException(failure);}});}return true;}
+ public final void l(){executions++;int changed=dirty;dirty=0;if((changed&1)!=0)com.apple.android.music.utils.d1.a.c(b0,h0,explicit);if((changed&2)!=0)Z.setText(j0);}
+}
+''',
+'f9/d.java':r'''package f9;import com.apple.android.music.mediaapi.models.MediaEntity;public final class d{public static final class a{public static String l(MediaEntity owner){return cn.cxits.amenhancer.ContentLanguageDisplayHooks.credit(owner);}}}''',
+'com/apple/android/music/e1.java':r'''
+package com.apple.android.music;
+import androidx.databinding.ViewDataBinding;import com.airbnb.epoxy.w;
+public final class e1 extends com.airbnb.epoxy.l{
+ public String L,N;public com.airbnb.epoxy.b0 k;public int binds,artwork,unbinds;public boolean selected;public int rank=7;public boolean explicit=true,favorite=true;
+ public e1(String title,String credit){L=title;N=credit;}
+ public final void J(ViewDataBinding binding){binds++;artwork++;n7.Gf row=(n7.Gf)binding;row.explicit=explicit;row.favorite=favorite;row.rank=rank;binding.h0(420,L);binding.h0(402,N);}
+ public final void K(w previous,ViewDataBinding binding){if(!(previous instanceof e1)){try{de.robv.android.xposed.XposedBridge.chart(this,binding);}catch(Exception failure){throw new RuntimeException(failure);}return;}e1 old=(e1)previous;if(!java.util.Objects.equals(L,old.L))binding.h0(420,L);if(!java.util.Objects.equals(N,old.N))binding.h0(402,N);}
+ public final void H(com.airbnb.epoxy.u holder){unbinds++;}
+ public final void z(Object holder){unbinds++;}
+ @Override public int hashCode(){return java.util.Objects.hash(L,N,rank,explicit,favorite);}
+}
+''',
+'cn/cxits/amenhancer/ContentLanguageTopSongsTests.java':r'''
+package cn.cxits.amenhancer;
+import java.util.*;import com.apple.android.music.e1;import com.apple.android.music.mediaapi.models.MediaEntity;import com.apple.android.music.mediaapi.models.internals.Relationship;import com.apple.android.music.profiles.ArtistEpoxyController;import de.robv.android.xposed.XposedBridge;
+public final class ContentLanguageTopSongsTests{
+ static int checks;static void check(boolean value,String why){checks++;if(!value)throw new AssertionError(why);}static void equal(Object a,Object b,String why){check(Objects.equals(a,b),why+" expected="+a+" actual="+b);}
+ static void target(MediaEntity owner,String prefix){ContentLanguageDisplayHooks.targets.put(owner.id,new String[]{prefix+"歌曲",prefix+"歌手",prefix+"专辑"});}
+ static void refresh(){ContentLanguageVisibleRows.refreshAttached();android.os.Handler.drain();}
+ static final class Chart{final MediaEntity owner,parent;final ArtistEpoxyController controller=new ArtistEpoxyController();final Relationship relation;final n7.Hf binding=new n7.Hf();e1 model;
+  Chart(String id,boolean warm)throws Exception{owner=new MediaEntity(id);parent=new MediaEntity("parent-"+id);parent.type="artists";relation=new Relationship(owner);parent.views.put("top-songs",relation);controller.data=parent;if(warm)target(owner,"初始");model=model(owner,warm?"初始歌曲":owner.title,warm?"初始歌手 • 2024":owner.artist+" • 2024");binding.d.setTag(binding);bind();}
+  e1 model(MediaEntity value,String title,String credit){e1 result=new e1(title,credit);result.k=new com.apple.android.music.profiles.d(controller,"top-songs",value);return result;}
+  void bind()throws Exception{XposedBridge.chart(model,binding);android.os.Handler.drain();}
+ }
+ public static void main(String[]args)throws Exception{
+  ContentLanguageVisibleRows.installVerified653(ContentLanguageTopSongsTests.class.getClassLoader(),HostRuntime.context);
+  Chart late=new Chart("late",false);int modelHash=late.model.hashCode(),nativeBinds=late.model.binds;
+  equal(late.owner.title,late.binding.h0,"initial cache miss preserves native title");target(late.owner,"迟到");refresh();
+  equal("迟到歌曲",late.binding.h0,"late official title reaches the current horizontal chart without reopening");
+  equal("迟到歌手 • 2024",late.binding.j0,"host credit formatter preserves the year suffix");
+  equal("迟到歌曲",late.binding.b0.g,"asynchronous native binding renders the updated title");equal("迟到歌手 • 2024",late.binding.Z.getText(),"asynchronous native binding renders the updated credit");
+  equal(4,late.controller.horizontalPage,"late labels preserve the selected horizontal page");equal(31,late.controller.verticalAnchor,"late labels preserve the outer list anchor");equal(-17,late.controller.pixelOffset,"late labels preserve the exact outer offset");equal(257,late.binding.d.scrollY,"bound view scroll state remains intact");
+  equal(0,late.controller.builds,"no parent controller rebuild");equal(nativeBinds,late.model.binds,"no native row or artwork replay");equal(1,late.model.artwork,"artwork runs only for the original native bind");equal(modelHash,late.model.hashCode(),"immutable Epoxy model remains unchanged");equal(late.owner.title,late.model.L,"frozen model title is not overwritten");check(late.binding.explicit&&late.binding.favorite&&late.binding.b0.j,"explicit and favorite state remain native");equal(7,late.binding.rank,"chart rank is retained");
+  int writes=late.binding.titleWrites+late.binding.creditWrites;refresh();equal(writes,late.binding.titleWrites+late.binding.creditWrites,"settled labels do not dirty the binding again");
+  ContentLanguageRuntime.generation++;target(late.owner,"繁體");refresh();equal("繁體歌曲",late.binding.h0,"same current owner follows the new reading language");equal("繁體歌手 • 2024",late.binding.j0,"new reading language preserves the native suffix");
+  ContentLanguageDisplayHooks.targets.remove(late.owner.id);ContentLanguageRuntime.generation++;refresh();equal(late.owner.title,late.binding.h0,"target withdrawal restores the original title in place");equal(late.owner.artist+" • 2024",late.binding.j0,"target withdrawal restores the original formatted credit");
+  Chart warm=new Chart("warm",true);int warmHash=warm.model.hashCode();equal("初始歌曲",warm.binding.h0,"already projected frozen model is adopted at its actual first bind");
+  target(warm.owner,"新语言");ContentLanguageRuntime.generation++;refresh();equal("新语言歌曲",warm.binding.h0,"already translated model can move to another language without rebuilding");
+  ContentLanguageDisplayHooks.targets.remove(warm.owner.id);ContentLanguageRuntime.generation++;refresh();equal(warm.owner.title,warm.binding.h0,"already translated model can withdraw to original");equal(warm.owner.artist+" • 2024",warm.binding.j0,"warm credit also withdraws to original");equal(warmHash,warm.model.hashCode(),"withdrawal does not rewrite the translated model snapshot");
+  Chart partial=new Chart("partial",false);ContentLanguageDisplayHooks.targets.put(partial.owner.id,new String[]{partial.owner.title,"独立歌手",partial.owner.album});refresh();equal(partial.owner.title,partial.binding.h0,"unchanged official title does not block an independent artist credit");equal("独立歌手 • 2024",partial.binding.j0,"partial metadata updates its own field");
+  Chart hidden=new Chart("hidden",false);hidden.binding.d.shown=false;target(hidden.owner,"显现");int reads=ContentLanguageDisplayHooks.reads;refresh();equal(hidden.owner.title,hidden.binding.h0,"hidden chart property is left alone");hidden.binding.d.shown=true;hidden.binding.d.observer.draw();android.os.Handler.drain();equal("显现歌曲",hidden.binding.h0,"scrolling back into view applies ready metadata without navigation");
+  hidden.binding.d.detach();target(hidden.owner,"重附");refresh();equal("显现歌曲",hidden.binding.h0,"detached binding is not written");equal(0,hidden.binding.d.observer.listeners.size(),"detach releases chart observer");hidden.binding.d.attach();android.os.Handler.drain();equal("重附歌曲",hidden.binding.h0,"reattachment observes the same live owner");equal(1,hidden.binding.d.observer.listeners.size(),"one chart listener after reattachment");
+  Chart diff=new Chart("diff",false);target(diff.owner,"复用");refresh();e1 old=diff.model;diff.model=diff.model(diff.owner,old.L,old.N);diff.model.selected=true;XposedBridge.chartDiff(diff.model,diff.binding,old);android.os.Handler.drain();XposedBridge.unbindChart(old,diff.binding,false);target(diff.owner,"复用后");refresh();equal("复用后歌曲",diff.binding.h0,"checkbox-only differential binding adopts the new model without losing owned labels");equal(0,diff.model.binds,"differential refresh does not force a full row bind");equal(1,diff.binding.d.observer.listeners.size(),"a retired model's delayed unbind cannot remove the current model's observer");
+  MediaEntity reused=new MediaEntity("reused");reused.title=diff.owner.title;reused.artist=diff.owner.artist;diff.relation.entities=new MediaEntity[]{reused};e1 prior=diff.model;diff.model=diff.model(reused,prior.L,prior.N);XposedBridge.chartDiff(diff.model,diff.binding,prior);target(reused,"新资源");refresh();equal("复用后歌曲",diff.binding.h0,"identical raw text cannot transfer the previous owner's rendered authority");diff.bind();refresh();equal("新资源歌曲",diff.binding.h0,"actual full binding recovers the new exact owner");
+  Chart foreign=new Chart("foreign",false);target(foreign.owner,"不能覆盖");foreign.binding.h0="foreign property";refresh();equal("foreign property",foreign.binding.h0,"foreign binding property revokes ownership");equal(foreign.owner.artist+" • 2024",foreign.binding.j0,"foreign group blocks a partial credit write");
+  Chart member=new Chart("membership",false);member.relation.entities=new MediaEntity[]{new MediaEntity(member.owner.id)};target(member.owner,"错误");refresh();equal(member.owner.title,member.binding.h0,"same ID in another response object is not exact relationship membership");
+  Chart response=new Chart("response",false);response.controller.data=new MediaEntity("new-parent");target(response.owner,"错误");refresh();equal(response.owner.title,response.binding.h0,"parent response replacement invalidates the previous binding source");
+  Chart raw=new Chart("raw",false);raw.owner.album="Edited raw album";target(raw.owner,"错误");refresh();equal(raw.owner.title,raw.binding.h0,"complete original metadata mutation invalidates a previously captured chart");
+  Chart format=new Chart("format",false);format.owner.year="2030";target(format.owner,"错误");refresh();equal(format.owner.title,format.binding.h0,"changed formatter input cannot reuse frozen original credit proof");
+  Chart race=new Chart("race",false);target(race.owner,"过期");
+  // The real cache is partitioned by the selected language. Withdrawing its
+  // old target is part of changing generation, not a permanent read failure.
+  race.binding.duringTitle=()->{ContentLanguageDisplayHooks.targets.remove(race.owner.id);ContentLanguageRuntime.generation++;};
+  ContentLanguageVisibleRows.refreshAttached();equal(race.owner.title,race.binding.h0,"generation change during the title setter immediately withdraws the owned partial update");
+  android.os.Handler.drain();equal(race.owner.title,race.binding.h0,"native asynchronous execution cannot revive the previous language target");equal(race.owner.artist+" • 2024",race.binding.j0,"generation race does not leave a mixed-language subtitle");
+  target(race.owner,"当前代次");refresh();equal("当前代次歌曲",race.binding.h0,"a newly proved target remains eligible after rollback");equal("当前代次歌手 • 2024",race.binding.j0,"new generation title and credit converge together");check(!ContentLanguageRenderHooks.scoped,"formatter scope is always released");
+  Chart released=new Chart("released",false);target(released.owner,"解绑前");refresh();XposedBridge.unbindChart(released.model,released.binding,false);target(released.owner,"解绑后");refresh();
+  equal("解绑前歌曲",released.binding.h0,"native typed unbind revokes label writes while the old root is still attached");equal(0,released.binding.d.observer.listeners.size(),"native unbind releases the draw listener");equal(0,released.binding.d.attachments.size(),"native unbind releases the attach listener");equal(1,released.model.unbinds,"module preserves the native unbind callback");
+  released.binding.d.detach();released.binding.d.attach();XposedBridge.execute(released.binding);refresh();equal("解绑前歌曲",released.binding.h0,"attach and asynchronous execute cannot resurrect an unbound record");released.bind();equal("解绑后歌曲",released.binding.h0,"a new native full binding can register the same owner again");
+  XposedBridge.unbindChart(released.model,released.binding,true);target(released.owner,"桥接解绑");refresh();equal("解绑后歌曲",released.binding.h0,"bridge unbind also revokes current label authority");
+  Chart tagged=new Chart("tagged",false);tagged.binding.d.setTag(new Object());target(tagged.owner,"错误");refresh();equal(tagged.owner.title,tagged.binding.h0,"a recycled root tag cannot retain the old DataBinding association");equal(0,tagged.binding.d.observer.listeners.size(),"foreign root tag retires old visibility callbacks");
+  tagged.binding.d.setTag(tagged.binding);refresh();equal(tagged.owner.title,tagged.binding.h0,"restoring a tag alone does not reauthorize an invalidated binding");tagged.bind();equal("错误歌曲",tagged.binding.h0,"the real bind reestablishes ownership after tag retirement");
+  Chart recycled=new Chart("recycled",false);target(recycled.owner,"旧资源");MediaEntity replacement=new MediaEntity("replacement");target(replacement,"现资源");ContentLanguageDisplayHooks.duringOwner=recycled.owner;
+  ContentLanguageDisplayHooks.during=()->{try{recycled.relation.entities=new MediaEntity[]{replacement};recycled.model=recycled.model(replacement,replacement.title,replacement.artist+" • 2024");XposedBridge.chart(recycled.model,recycled.binding);}catch(Exception failure){throw new RuntimeException(failure);}};refresh();equal("现资源歌曲",recycled.binding.h0,"reentrant rebind cannot write the retired owner into the recycled binding");
+  equal(0,ContentLanguageTrace.errors,"no swallowed chart contract or binding failures");equal(0,android.os.Handler.pending(),"chart labels have no self-sustaining redraw queue");
+  System.out.println("Top Songs owned binding fixtures: "+checks+" assertions; native ABI and device scrolling acceptance remain separate");
+ }
+}
+'''
+})
+fixtures['de/robv/android/xposed/XposedBridge.java']=r'''
+package de.robv.android.xposed;
+import java.lang.reflect.*;import java.util.*;
+public final class XposedBridge{
+ public static final Map<Method,XC_MethodHook> hooks=new HashMap<>();
+ public static void hookMethod(Method method,XC_MethodHook hook){if(hooks.put(method,hook)!=null)throw new AssertionError("duplicate hook");}
+ public static void call(Method method,Object receiver,Object...args)throws Exception{XC_MethodHook hook=hooks.get(method);XC_MethodHook.MethodHookParam p=new XC_MethodHook.MethodHookParam();p.thisObject=receiver;p.args=args;try{if(hook!=null)hook.beforeHookedMethod(p);try{method.invoke(receiver,args);}catch(InvocationTargetException failure){p.error=failure.getCause();}if(hook!=null)hook.afterHookedMethod(p);if(p.error!=null)throw p.error;}catch(Exception failure){throw failure;}catch(Error failure){throw failure;}catch(Throwable failure){throw new RuntimeException(failure);}}
+ public static void decorate(com.apple.android.music.common.views.CustomTextView view)throws Exception{call(view.getClass().getDeclaredMethod("h"),view);}
+ public static void differential(m6.b model,m6.a holder,com.airbnb.epoxy.w old)throws Exception{call(m6.b.class.getDeclaredMethod("J",m6.a.class,com.airbnb.epoxy.w.class),model,holder,old);}
+ public static void bind(m6.b model,m6.a holder)throws Exception{call(m6.b.class.getDeclaredMethod("I",m6.a.class),model,holder);}
+ public static void bind(m6.d model,m6.d.a holder)throws Exception{call(m6.d.class.getDeclaredMethod("I",m6.d.a.class),model,holder);}
+ public static void chart(com.apple.android.music.e1 model,androidx.databinding.ViewDataBinding binding)throws Exception{call(com.apple.android.music.e1.class.getDeclaredMethod("J",androidx.databinding.ViewDataBinding.class),model,binding);}
+ public static void chartDiff(com.apple.android.music.e1 model,androidx.databinding.ViewDataBinding binding,com.airbnb.epoxy.w old)throws Exception{call(com.apple.android.music.e1.class.getDeclaredMethod("K",com.airbnb.epoxy.w.class,androidx.databinding.ViewDataBinding.class),model,old,binding);}
+ public static void unbindChart(com.apple.android.music.e1 model,androidx.databinding.ViewDataBinding binding,boolean bridge)throws Exception{com.airbnb.epoxy.l.a holder=new com.airbnb.epoxy.l.a(binding);call(com.apple.android.music.e1.class.getDeclaredMethod(bridge?"z":"H",bridge?Object.class:com.airbnb.epoxy.u.class),model,holder);}
+ public static void execute(n7.Hf binding)throws Exception{call(n7.Hf.class.getDeclaredMethod("l"),binding);}
+}
+'''
 if args.broken_abi:fixtures['m6/d.java']=fixtures['m6/d.java'].replace('public final MediaEntity x','public MediaEntity x')
 paths=[]
 for name,content in fixtures.items():
  path=src/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content);paths.append(str(path))
-subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),'app/src/main/java/cn/cxits/amenhancer/ContentLanguageVisibleRows.java',*paths],check=True)
+subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),args.implementation,*paths],check=True)
 cases=[['without']] if args.without_hook else ([['broken']] if args.broken_abi else [[],['version'],['build']])
-for case in cases:subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleRowsTests',*case],check=True)
+if args.case=='all':
+ for case in cases:subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageVisibleRowsTests',*case],check=True)
+if not args.without_hook and not args.broken_abi:
+ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.ContentLanguageTopSongsTests'],check=True)

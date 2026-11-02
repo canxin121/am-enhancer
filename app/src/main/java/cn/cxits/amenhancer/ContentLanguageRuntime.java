@@ -23,16 +23,18 @@ final class ContentLanguageRuntime {
     private static final AtomicBoolean maintenanceQueued = new AtomicBoolean();
     private static final AtomicLong maintenanceVersion=new AtomicLong();
     private static final AtomicBoolean optionalPreparationQueued=new AtomicBoolean();
-    private static final ContentLanguageVisibleQueue visibleQueue=new ContentLanguageVisibleQueue();
+    private static final ContentLanguageVisibleQueue visibleQueue=new ContentLanguageVisibleQueue(true);
     // This timer only dispatches memory-owned demand and posts display refreshes.
     // Native scans, editorial warmup, lyrics and bulk jobs cannot occupy it.
     private static final ScheduledExecutorService visibleCoordinator=Executors.newSingleThreadScheduledExecutor(r->{
         Thread t=new Thread(r,"AMEnhancer-content-visible-dispatch");t.setDaemon(true);return t;
     });
-    private static final Object visibleGate=new Object(),readinessGate=new Object();
+    private static final Object visibleGate=new Object(),readinessGate=new Object(),visibleRetryGate=new Object();
     private static final LinkedHashMap<String,ReadinessWake> readinessWakes=new LinkedHashMap<>();
     private static ScheduledFuture<?> readinessTimer;
     private static long readinessTimerAt=-1,readinessSerial;
+    private static ScheduledFuture<?> visibleRetryTimer;
+    private static long visibleRetryTimerAt=-1,visibleRetrySerial,visibleRetryTimerEpoch=-1;
     private static final VisibleLane[] visibleLanes=createVisibleLanes();
     // A slow related artist/album document never owns a primary visible lane.
     // Eight continuations can fill the 16 related workers for album source/
@@ -228,7 +230,8 @@ final class ContentLanguageRuntime {
     private static void executeVisibleSupplementLocked(VisibleSupplementWork work){
         try{visibleSupplementWorker.execute(work);}
         catch(RejectedExecutionException full){
-            work.open.set(false);visibleSupplements.remove(work.key,work);visibleQueue.deferForCapacity(work.observation);
+            work.open.set(false);visibleSupplements.remove(work.key,work);
+            visibleQueue.deferForCapacity(work.observation,android.os.SystemClock.elapsedRealtime());scheduleVisibleRetry();
         }
     }
     private static boolean replaceOlderSupplementLocked(VisibleSupplementWork incoming){
@@ -241,7 +244,8 @@ final class ContentLanguageRuntime {
             }
             if(oldest==null)return false;
             if(!visibleSupplementWorker.remove(oldest))continue;
-            oldest.open.set(false);visibleSupplements.remove(oldest.key,oldest);visibleQueue.deferForCapacity(oldest.observation);return true;
+            oldest.open.set(false);visibleSupplements.remove(oldest.key,oldest);
+            visibleQueue.deferForCapacity(oldest.observation,android.os.SystemClock.elapsedRealtime());scheduleVisibleRetry();return true;
         }
     }
     private static void submitVisibleSupplement(VisibleWork primary,ContentLanguageCache.Job job,ContentLanguageCache.Item item,
@@ -264,7 +268,7 @@ final class ContentLanguageRuntime {
             }
             if(old==null){
                 if(visibleSupplements.size()>=VISIBLE_SUPPLEMENT_LIMIT&&!replaceOlderSupplementLocked(next)){
-                    visibleQueue.deferForCapacity(primary.task);return;
+                    visibleQueue.deferForCapacity(primary.task,android.os.SystemClock.elapsedRealtime());scheduleVisibleRetry();return;
                 }
             }
             if(old!=null){old.open.set(false);visibleSupplementWorker.remove(old);}
@@ -291,8 +295,12 @@ final class ContentLanguageRuntime {
             if(work.current()){visibleFailures.incrementAndGet();ContentLanguageTrace.failure("VISIBLE_SUPPLEMENT",failure,"resource",visibleResource(work.item));}
         }finally{
             work.open.set(false);visibleSupplements.remove(work.key,work);
-            // Pending records remain retryable after rejection/failure; normal
-            // observation and existing backoff can request them again.
+            if(work.context.current()){
+                visibleQueue.settleSupplement(work.observation,android.os.SystemClock.elapsedRealtime(),!visibleComplete(work.item,work.context));
+                scheduleVisibleRetry();
+            }
+            // Current owners may apply committed partial fields immediately;
+            // a failed supplement owns a fresh deadline from its completion.
             if(!finalRefresh&&work.context.current())refreshViews();wakeAutomaticLibrary();
         }
     }
@@ -668,7 +676,7 @@ final class ContentLanguageRuntime {
             ContentLanguageTrace.event("CONTENT_VISIBLE_RETRY","stage","host_readiness_elapsed","count",Integer.toString(released),"visual_verified","false");
             // Rebind only owners that are visible now. Never notify every native
             // model, enqueue a captured Item, or reset ordinary failure cooldowns.
-            ContentLanguageRenderHooks.requestRefresh();
+            ContentLanguageRenderHooks.reobserveAttached();
         }
     }
     /** Caller holds Runtime monitor, as when withdrawing preparation. */
@@ -676,6 +684,43 @@ final class ContentLanguageRuntime {
         synchronized(readinessGate){
             readinessSerial++;if(readinessTimer!=null)readinessTimer.cancel(false);
             readinessTimer=null;readinessTimerAt=-1;readinessWakes.clear();visibleQueue.clearReadiness();
+        }
+    }
+    private static void scheduleVisibleRetry(){scheduleVisibleRetry(0);}
+    private static void scheduleVisibleRetry(long notBefore){
+        long epoch=policyEpoch,now=android.os.SystemClock.elapsedRealtime();
+        synchronized(visibleRetryGate){
+            if(epoch!=policyEpoch)return;
+            long due=visibleQueue.nextRetryAt(epoch);
+            if(due<0){
+                visibleRetrySerial++;if(visibleRetryTimer!=null)visibleRetryTimer.cancel(false);
+                visibleRetryTimer=null;visibleRetryTimerAt=-1;visibleRetryTimerEpoch=-1;return;
+            }
+            long at=Math.max(due,notBefore);
+            if(visibleRetryTimer!=null&&visibleRetryTimerEpoch==epoch&&visibleRetryTimerAt<=at)return;
+            if(visibleRetryTimer!=null)visibleRetryTimer.cancel(false);
+            long serial=++visibleRetrySerial;visibleRetryTimerAt=at;visibleRetryTimerEpoch=epoch;
+            visibleRetryTimer=visibleCoordinator.schedule(()->wakeVisibleRetry(serial,epoch),Math.max(0,at-now),TimeUnit.MILLISECONDS);
+        }
+    }
+    private static void wakeVisibleRetry(long serial,long epoch){
+        synchronized(visibleRetryGate){
+            if(serial!=visibleRetrySerial||epoch!=visibleRetryTimerEpoch)return;
+            visibleRetryTimer=null;visibleRetryTimerAt=-1;visibleRetryTimerEpoch=-1;
+        }
+        boolean online=false;
+        try{online=resumeVisibleAfterBackoff(epoch);}
+        catch(RuntimeException failure){ContentLanguageTrace.failure("VISIBLE_RETRY_WAKE",failure);}
+        finally{
+            // A hidden elapsed owner must not postpone another online owner's
+            // real deadline. Offline/error checks keep their existing 30s floor.
+            if(epoch==policyEpoch)scheduleVisibleRetry(online?0:android.os.SystemClock.elapsedRealtime()+ContentLanguageVisibleQueue.RETRY_MS);
+        }
+    }
+    private static void clearVisibleRetry(){
+        synchronized(visibleRetryGate){
+            visibleRetrySerial++;if(visibleRetryTimer!=null)visibleRetryTimer.cancel(false);
+            visibleRetryTimer=null;visibleRetryTimerAt=-1;visibleRetryTimerEpoch=-1;
         }
     }
     private static final class RepresentativeKey {
@@ -757,6 +802,17 @@ final class ContentLanguageRuntime {
         return entry!=null&&context.current()&&entry.account.equals(context.account)&&entry.language.equals(context.language)
             &&(entry.extra.version==ContentLanguageCache.Extra.VERSION&&!entry.extra.retryable||supplementPending(entry))
             &&allowsSource(entry,item.sourceId)
+            &&baselineMask(entry,item.originalTitle,item.originalArtist,item.originalAlbum)==7;
+    }
+    /** A running supplement can suppress duplicate work, but it is not a
+     * completed result and must retain its independent retry deadline. */
+    private static boolean visibleComplete(ContentLanguageCache.Item item,VisibleContext context){
+        String catalog=item.catalogId;
+        if(catalog.isEmpty())catalog=resolveLibraryCatalog(item.resourceType,item.sourceId,item.originalTitle,item.originalArtist,item.originalAlbum);
+        if(catalog.isEmpty())return false;
+        ContentLanguageCache.Entry entry=active.get(ContentLanguageCache.identityKey(item.resourceType,catalog));
+        return entry!=null&&context.current()&&entry.account.equals(context.account)&&entry.language.equals(context.language)
+            &&entry.extra.version==ContentLanguageCache.Extra.VERSION&&!entry.extra.retryable&&allowsSource(entry,item.sourceId)
             &&baselineMask(entry,item.originalTitle,item.originalArtist,item.originalAlbum)==7;
     }
     /** Called only by verified main-thread display identities. No disk, Binder or HTTP here. */
@@ -875,9 +931,10 @@ final class ContentLanguageRuntime {
             "observed",Boolean.toString(task.rendered),"reason","VISIBLE_LANE_"+work.lane.index);
         try{
             if(!work.current())return;
-            if(visibleCached(task.item,context)||representativeValues(task.item.resourceType,task.item.catalogId,task.item.sourceId,
-                    task.item.originalTitle,task.item.originalArtist,task.item.originalAlbum,task.representativeId)!=null){
-                visibleState="CACHE_READY";retryable=false;refreshViews();
+            boolean representativeReady=representativeValues(task.item.resourceType,task.item.catalogId,task.item.sourceId,
+                    task.item.originalTitle,task.item.originalArtist,task.item.originalAlbum,task.representativeId)!=null;
+            if(visibleCached(task.item,context)||representativeReady){
+                visibleState="CACHE_READY";retryable=!representativeReady&&!visibleComplete(task.item,context);refreshViews();
                 ContentLanguageTrace.event("CONTENT_VISIBLE_TIMING","stage","cache_ready","resource",resource,
                     "type",task.item.resourceType,"duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-start));return;
             }
@@ -999,11 +1056,11 @@ final class ContentLanguageRuntime {
                     if(retry!=null)scheduleHostReadiness(context,retry);
                 }else visibleQueue.abandon(task);
             }
-            else visibleQueue.finish(task,android.os.SystemClock.elapsedRealtime(),retryable);
+            else visibleQueue.finish(task,android.os.SystemClock.elapsedRealtime(),retryable&&!visibleComplete(task.item,context));
             if(retryable&&!hostNotReady&&epoch==policyEpoch)try{if(!networkAllowed(false))synchronized(ContentLanguageRuntime.class){if(epoch==policyEpoch)visibleNetworkWaitEpoch=epoch;}}
             catch(RuntimeException unavailable){ContentLanguageTrace.failure("VISIBLE_NETWORK_STATE",unavailable);}
             synchronized(visibleGate){if(work.lane.running==work)work.lane.running=null;}
-            scheduleVisible();wakeAutomaticLibrary();
+            scheduleVisible();scheduleVisibleRetry();wakeAutomaticLibrary();
             if(!hostNotReady&&task.retired&&epoch==policyEpoch)refreshViews();
         }
     }
@@ -1306,7 +1363,7 @@ final class ContentLanguageRuntime {
             if(retainDisplay){
                 // An editorial/lyric revision revokes in-flight work, not the
                 // already verified names for the unchanged account/language.
-                preparationGeneration++;clearHostReadiness();
+                preparationGeneration++;clearHostReadiness();clearVisibleRetry();
                 for(RepresentativeDisplay display:representatives.values())visibleQueue.retire(display.task);
                 representatives.clear();loadedEpoch=policyEpoch;
             }else clearSnapshot();
@@ -1327,7 +1384,7 @@ final class ContentLanguageRuntime {
         scheduleMaintenance();scheduleAutomaticLibrary(true);
         visibleCoordinator.execute(()->{
             synchronized(ContentLanguageRuntime.class){clearHostReadiness();}
-            ContentLanguageRenderHooks.requestRefresh();
+            ContentLanguageRenderHooks.reobserveAttached();
             scheduleVisible();
         });
     }
@@ -1374,7 +1431,7 @@ final class ContentLanguageRuntime {
     /** Caller holds the Runtime monitor. No I/O or host reflection occurs here. */
     private static void clearSnapshot() {
         preparationGeneration++;
-        clearHostReadiness();
+        clearHostReadiness();clearVisibleRetry();
         for(RepresentativeDisplay display:representatives.values())visibleQueue.retire(display.task);
         representatives.clear();
         active = new ConcurrentHashMap<>(); activeSources = new HashMap<>(); activeSourceGeneration = -1; conflicts = new HashSet<>();
@@ -1436,23 +1493,25 @@ final class ContentLanguageRuntime {
         visibleNetworkWaitEpoch=-1;int released=visibleQueue.retryAfterNetwork(policyEpoch);
         if(released>0){
             ContentLanguageTrace.event("CONTENT_VISIBLE_RETRY","stage","network_ready","count",Integer.toString(released),"visual_verified","false");
-            refreshViews();
+            ContentLanguageRenderHooks.reobserveAttached();
         }
+        scheduleVisibleRetry();
     }
-    /** The existing config observer supplies this maintenance tick. A transient
-     * online failure needs a new visible-owner observation after its backoff;
-     * it must not wait for a network transition or replay a now-hidden row. */
-    private static void resumeVisibleAfterBackoff(long expectedEpoch){
-        if(expectedEpoch!=policyEpoch||!auditedHost||account.isEmpty()||language.isEmpty())return;
-        try{if(!networkAllowed(false))return;}
+    /** The one due timer and existing config observer share the same release.
+     * Each elapsed transient failure requests a new current-owner observation;
+     * no captured task or hidden page is replayed. */
+    private static boolean resumeVisibleAfterBackoff(long expectedEpoch){
+        if(expectedEpoch!=policyEpoch||!auditedHost||account.isEmpty()||language.isEmpty())return false;
+        try{if(!networkAllowed(false))return false;}
         catch(RuntimeException unavailable){
-            ContentLanguageTrace.failure("VISIBLE_RETRY_NETWORK_STATE",unavailable);return;
+            ContentLanguageTrace.failure("VISIBLE_RETRY_NETWORK_STATE",unavailable);return false;
         }
         int released=visibleQueue.retryReady(expectedEpoch,android.os.SystemClock.elapsedRealtime());
         if(released>0&&expectedEpoch==policyEpoch){
             ContentLanguageTrace.event("CONTENT_VISIBLE_RETRY","stage","backoff_elapsed","count",Integer.toString(released),"visual_verified","false");
-            refreshViews();
+            ContentLanguageRenderHooks.reobserveAttached();
         }
+        return true;
     }
     /** Optional capability work has its own failure boundary and never clears names. */
     private static void warmEditorialCapabilities(){

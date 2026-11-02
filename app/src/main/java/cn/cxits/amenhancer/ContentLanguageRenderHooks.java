@@ -13,9 +13,11 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.LinkedHashSet;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import de.robv.android.xposed.XC_MethodHook;
@@ -38,9 +40,12 @@ final class ContentLanguageRenderHooks {
     private static final ThreadLocal<Scope> scope=new ThreadLocal<>();
     private static final List<Controller> controllers=new ArrayList<>();
     private static final List<RecyclerObservation> views=new ArrayList<>();
+    private static final List<SearchDemand> searchDemands=new ArrayList<>();
     private static final AtomicBoolean posted=new AtomicBoolean();
+    private static final AtomicBoolean observationPosted=new AtomicBoolean();
     private static final Object scheduleLock=new Object();
     private static final Runnable refreshAction=ContentLanguageRenderHooks::refreshAttached;
+    private static final Runnable observationAction=ContentLanguageRenderHooks::observeAttachedNow;
     private static Handler refreshHandler;
     private static boolean delayedHostRetry;
     // Main-thread state only. Settled frames never scan controller records;
@@ -51,7 +56,7 @@ final class ContentLanguageRenderHooks {
     private static volatile Method recyclerAdapter, childPosition, childCount, childAt, itemCount;
     private static long retrySerial=-1;
     private static int retryCount;
-    private static final int MAX_VISIBLE_REBINDS=64,MAX_DEFERRED_RETRIES=3;
+    private static final int MAX_VISIBLE_REBINDS=64,MAX_DEFERRED_RETRIES=3,MAX_SEARCH_DEMANDS=128;
     private static int installed;
     private static boolean attempted, profileResolved;
     private static volatile boolean profileReady,attributeReady;
@@ -122,6 +127,7 @@ final class ContentLanguageRenderHooks {
         ContentLanguageLibraryDisplayHooks.installVerified653(loader);
         ContentLanguageQueueDisplayHooks.installVerified653(loader,context);
         ContentLanguageVisibleRows.installVerified653(loader,context);
+        ContentLanguagePagedRows.installVerified653(loader,context);
         ContentLanguageLibraryRows.installVerified653(loader,context);
         // These concrete descriptors were checked against actual 6.5.3 DEX.
         controller(loader,"com.apple.android.music.profiles.ArtistEpoxyController",Mode.PASSIVE,ENTITY,"boolean","java.util.Set");
@@ -193,6 +199,7 @@ final class ContentLanguageRenderHooks {
     private static void hookScope(Method method,Profile profile){
         XposedBridge.hookMethod(method,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p){
+                if(profile==null&&p.args.length==1)forgetSearchHolder(p.args[0]);
                 enter();p.setObjectExtra(ENTERED,Boolean.TRUE);
                 // Every nested controller/binder masks the outer authority,
                 // including unrelated and untrusted rows.
@@ -205,6 +212,7 @@ final class ContentLanguageRenderHooks {
                 if(!Boolean.TRUE.equals(p.getObjectExtra(ENTERED)))return;
                 try{
                     if(!p.hasThrowable()&&profile!=null){remember(p.thisObject,profile);passes.incrementAndGet();ContentLanguageTrace.event("CONTENT_RENDER_SCOPE","stage","complete","owner",profile.name,"visual_verified","false");}
+                    else if(!p.hasThrowable()&&profile==null&&p.args.length==1)rememberSearchDemand(p.thisObject,p.args[0]);
                 }catch(Throwable e){failure("render_completion",e);}finally{
                     ContentLanguageDisplayHooks.endCatalogArtistSource(p.getObjectExtra(CATALOG_SOURCE));leave();
                 }
@@ -215,14 +223,20 @@ final class ContentLanguageRenderHooks {
      * the first bind. This grants no persistent owner/ID mapping and schedules
      * no additional repaint; the existing visible rebind reads this proof anew. */
     private static final class SearchSourceContract {
-        final Class<?> controllerClass,responseClass;
-        final Field library,response;
-        final Method data;
+        final Class<?> controllerClass,responseClass,holderClass;
+        final Field library,response,holderRoot;
+        final Method data,ownerId,ownerType,ownerAttributes;
+        final Method[] rawLabels;
         final SearchRow top,standard;
         SearchSourceContract(ClassLoader loader)throws Exception{
             controllerClass=type(loader,"com.apple.android.music.search.fragments.viewpager.SearchResultsEpoxyController");
             responseClass=type(loader,"com.apple.android.music.mediaapi.models.internals.SearchResultsResponse$SearchSectionResultResponse");
             Class<?> media=type(loader,ENTITY),epoxy=type(loader,"com.airbnb.epoxy.r"),callback=type(loader,"com.airbnb.epoxy.b0");
+            holderClass=type(loader,"y9.c");holderRoot=sourceField(holderClass,"m",View.class,false);
+            Class<?> attributes=type(loader,ATTRIBUTES);
+            ownerId=sourceGetter(media,"getId",String.class);ownerType=sourceGetter(media,"getType",String.class);
+            ownerAttributes=sourceGetter(media,"getAttributes",attributes);
+            rawLabels=new Method[]{sourceGetter(attributes,"getName",String.class),sourceGetter(attributes,"getArtistName",String.class),sourceGetter(attributes,"getAlbumName",String.class)};
             library=sourceField(controllerClass,"mIsLibrarySearchResult",boolean.class,true);
             response=sourceField(controllerClass,"mAppSearchResultsResponse",responseClass,false);
             data=responseClass.getDeclaredMethod("getData");
@@ -245,6 +259,19 @@ final class ContentLanguageRenderHooks {
                 return new SearchSource(this,host,row,owner,callback,entity);
             }catch(Throwable failure){failure("search_source_frame",failure);return SEARCH_SOURCE_REJECTED;}
         }
+        DemandRaw raw(Object owner)throws Exception{
+            return ContentLanguageDisplayHooks.withOriginalValues(()->{
+                Object attributes=ownerAttributes.invoke(owner);if(attributes==null)return null;
+                String[] labels=new String[rawLabels.length];
+                for(int i=0;i<labels.length;i++)labels[i]=(String)rawLabels[i].invoke(attributes);
+                return new DemandRaw(attributes,(String)ownerId.invoke(owner),(String)ownerType.invoke(owner),labels);
+            });
+        }
+    }
+    private static Method sourceGetter(Class<?> owner,String name,Class<?> value)throws Exception{
+        Method method=owner.getMethod(name);
+        if(method.getReturnType()!=value||Modifier.isStatic(method.getModifiers()))throw new IllegalStateException("Search demand getter contract");
+        method.setAccessible(true);return method;
     }
     private static final class SearchRow {
         final Class<?> modelClass,callbackClass;
@@ -283,9 +310,12 @@ final class ContentLanguageRenderHooks {
             }
         }
         @Override public boolean test(Object owner){
+            return current(owner,false);
+        }
+        boolean current(Object owner,boolean allowLibrary){
             if(invalid||owner==null)return false;
             try{
-                if(controller.getClass()!=contract.controllerClass||contract.library.getBoolean(controller))return false;
+                if(controller.getClass()!=contract.controllerClass||!allowLibrary&&contract.library.getBoolean(controller))return false;
                 if(row!=null&&(owner!=onlyOwner||model.getClass()!=row.modelClass||row.entity.get(model)!=owner
                         ||row.callback.get(model)!=callback||callback.getClass()!=row.callbackClass||row.branch.getInt(callback)!=1
                         ||row.capturedOwner.get(callback)!=owner||row.controller.get(callback)!=controller))return false;
@@ -301,6 +331,84 @@ final class ContentLanguageRenderHooks {
                 if(!captured){currentResponse=response;currentData=data;captured=true;}
                 return true;
             }catch(Throwable failure){invalid=true;failure("search_source_owner",failure);return false;}
+        }
+    }
+    private static final class DemandRaw {
+        final Object attributes;
+        final String id,type;
+        final String[] labels;
+        DemandRaw(Object attributes,String id,String type,String[] labels){this.attributes=attributes;this.id=id;this.type=type;this.labels=labels;}
+    }
+    /** Weak current-binding records supply demand only. They grant no source
+     * and never retain a completed SearchSource frame across asynchronous work. */
+    private static final class SearchDemand {
+        final WeakReference<Object> model,holder,owner,callback,controller,response,data,attributes;
+        final WeakReference<View> root;
+        final String id,type;
+        final String[] labels;
+        final long generation=ContentLanguageRuntime.sourceGeneration();
+        SearchDemand(Object model,Object holder,View root,SearchSource source,DemandRaw raw){
+            this.model=new WeakReference<>(model);this.holder=new WeakReference<>(holder);this.root=new WeakReference<>(root);
+            owner=new WeakReference<>(source.onlyOwner);callback=new WeakReference<>(source.callback);controller=new WeakReference<>(source.controller);
+            response=new WeakReference<>(source.currentResponse);data=new WeakReference<>(source.currentData);attributes=new WeakReference<>(raw.attributes);
+            id=raw.id;type=raw.type;labels=raw.labels;
+        }
+        boolean sameRaw(DemandRaw value){return value!=null&&attributes.get()==value.attributes&&Objects.equals(id,value.id)&&Objects.equals(type,value.type)&&Arrays.equals(labels,value.labels);}
+    }
+    private static boolean main(){return Looper.getMainLooper()!=null&&Looper.myLooper()==Looper.getMainLooper();}
+    private static void forgetSearchHolder(Object holder){
+        if(!main())return;
+        for(int i=searchDemands.size()-1;i>=0;i--){SearchDemand item=searchDemands.get(i);if(item.holder.get()==null||item.model.get()==null||item.holder.get()==holder)searchDemands.remove(i);}
+    }
+    private static void rememberSearchDemand(Object model,Object holder){
+        SearchSourceContract contract=searchSourceContract;
+        if(!main()||contract==null||holder==null||holder.getClass()!=contract.holderClass||!ContentLanguageRuntime.isAuditedHost())return;
+        try{
+            java.util.function.Predicate<Object> candidate=contract.source(model,false);
+            if(!(candidate instanceof SearchSource))return;
+            SearchSource source=(SearchSource)candidate;Object owner=source.onlyOwner;
+            View root=(View)contract.holderRoot.get(holder);
+            if(root==null||!source.current(owner,true))return;
+            DemandRaw raw=contract.raw(owner);if(raw==null)return;
+            SearchDemand next=new SearchDemand(model,holder,root,source,raw);
+            if(!next.sameRaw(contract.raw(owner))||!source.current(owner,true)||contract.holderRoot.get(holder)!=root)return;
+            forgetSearchHolder(holder);if(searchDemands.size()>=MAX_SEARCH_DEMANDS)searchDemands.remove(0);searchDemands.add(next);
+        }catch(Throwable failure){failure("search_demand_capture",failure);}
+    }
+    private static boolean currentSearchDemand(SearchDemand item,SearchSource source,Object model,Object holder,Object owner,View root){
+        try{
+            return searchDemands.contains(item)&&item.model.get()==model&&item.holder.get()==holder&&item.owner.get()==owner&&item.root.get()==root
+                &&item.generation==ContentLanguageRuntime.sourceGeneration()&&visible(root)&&source.contract.holderRoot.get(holder)==root
+                &&source.current(owner,true)&&item.sameRaw(source.contract.raw(owner));
+        }catch(Throwable failure){failure("search_demand_current",failure);return false;}
+    }
+    private static void observeSearchDemands(){
+        SearchSourceContract contract=searchSourceContract;if(contract==null||!main())return;
+        for(SearchDemand item:new ArrayList<>(searchDemands)){
+            Object model=item.model.get(),holder=item.holder.get(),owner=item.owner.get();View root=item.root.get();
+            if(model==null||holder==null||owner==null||root==null||item.generation!=ContentLanguageRuntime.sourceGeneration()){searchDemands.remove(item);continue;}
+            if(!visible(root))continue;
+            try{
+                java.util.function.Predicate<Object> candidate=contract.source(model,false);
+                if(!(candidate instanceof SearchSource)){searchDemands.remove(item);continue;}
+                SearchSource source=(SearchSource)candidate;
+                if(source.onlyOwner!=owner||source.callback!=item.callback.get()||source.controller!=item.controller.get()
+                        ||source.currentResponse!=item.response.get()||source.currentData!=item.data.get()
+                        ||holder.getClass()!=contract.holderClass||contract.holderRoot.get(holder)!=root||!source.current(owner,true)){
+                    searchDemands.remove(item);continue;
+                }
+                DemandRaw raw=contract.raw(owner);if(!item.sameRaw(raw)){searchDemands.remove(item);continue;}
+                Scope prior=scope.get();scope.set(new Scope(owner));
+                Object token=ContentLanguageDisplayHooks.beginCatalogArtistSource(value->currentSearchDemand(item,source,model,holder,owner,root)&&source.test(value));
+                try{
+                    if(!currentSearchDemand(item,source,model,holder,owner,root))continue;
+                    Object proof=ContentLanguageDisplayHooks.captureRenderedIdentity(owner,raw.attributes);
+                    if(proof!=null&&currentSearchDemand(item,source,model,holder,owner,root))ContentLanguageDisplayHooks.projectRenderedAttribute(owner,raw.attributes,proof,"title",raw.labels[0]);
+                }finally{
+                    ContentLanguageDisplayHooks.endCatalogArtistSource(token);
+                    if(prior==null)scope.remove();else scope.set(prior);
+                }
+            }catch(Throwable failure){searchDemands.remove(item);failure("search_demand_observe",failure);}
         }
     }
     private static void enter(){Scope s=scope.get();if(s==null)scope.set(new Scope());else s.depth++;}
@@ -410,6 +518,28 @@ final class ContentLanguageRenderHooks {
         }
     }
     static void requestRefresh(){refreshSerial.incrementAndGet();schedule();}
+    /** A retry may ask current bindings for fresh demand, but must not rebuild
+     * a controller merely to rediscover the same owner. Successful publication
+     * retains its separate renderer invalidation path. */
+    static void reobserveAttached(){
+        synchronized(scheduleLock){
+            if(!profileReady||Looper.getMainLooper()==null||!observationPosted.compareAndSet(false,true))return;
+            if(refreshHandler==null)refreshHandler=new Handler(Looper.getMainLooper());
+            if(!refreshHandler.post(observationAction))observationPosted.set(false);
+        }
+    }
+    private static void observeAttachedNow(){
+        observationPosted.set(false);
+        if(!profileReady||Looper.myLooper()!=Looper.getMainLooper()||!ContentLanguageRuntime.isAuditedHost())return;
+        try{refreshOwnedLabels();observeSearchDemands();}catch(Throwable failure){failure("visible_observation",failure);}
+    }
+    private static void refreshOwnedLabels(){
+        ContentLanguageVisibleRows.refreshAttached();
+        ContentLanguagePagedRows.refreshAttached();
+        ContentLanguageLibraryRows.refreshAttached();
+        ContentLanguageHeaderDisplayHooks.refreshAttached();
+        ContentLanguageBiographyDisplayHooks.refreshAttached();
+    }
     private static void schedule(){schedule(false);}
     private static void schedule(boolean hostPending){
         synchronized(scheduleLock){
@@ -457,10 +587,7 @@ final class ContentLanguageRenderHooks {
             // actual display projection remains behind Runtime's audited gate.
             ContentLanguageLibraryDisplayHooks.refreshAttached(serial);
             if(!ContentLanguageRuntime.isAuditedHost())return;
-            ContentLanguageVisibleRows.refreshAttached();
-            ContentLanguageLibraryRows.refreshAttached();
-            ContentLanguageHeaderDisplayHooks.refreshAttached();
-            ContentLanguageBiographyDisplayHooks.refreshAttached();
+            refreshOwnedLabels();
             List<View> visible=new ArrayList<>();
             synchronized(views){
                 for(int i=views.size()-1;i>=0;i--){RecyclerObservation observed=views.get(i);View view=observed.reference.get();
@@ -482,6 +609,10 @@ final class ContentLanguageRenderHooks {
                     // RecyclerView.notifyDataSetChanged throws on real 6.5.3.
                     // A pending differ must not be canceled by notifyModelChanged.
                     if(Boolean.TRUE.equals(item.profile.pending.invoke(owner))){deferred=true;frameWaiters.add(item);continue;}
+                    if(item.profile.mode==Mode.PAGED&&ContentLanguagePagedRows.canRefreshPageInPlace(owner,adapter,visible)){
+                        item.completedSerial=serial;
+                        ContentLanguageTrace.event("CONTENT_RENDER_REFRESH","owner",item.profile.name,"reason","OWNED_PAGED_LABELS","stage","skipped");continue;
+                    }
                     boolean complete=true;int notified=0;
                     if(item.profile.mode==Mode.REBIND){
                         LinkedHashSet<Integer> positions=new LinkedHashSet<>();

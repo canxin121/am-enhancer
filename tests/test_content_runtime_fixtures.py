@@ -14,7 +14,7 @@ parser.add_argument("--runtime", default="app/src/main/java/cn/cxits/amenhancer/
 parser.add_argument("--cache", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageCache.java")
 parser.add_argument("--policy", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguagePolicy.java")
 parser.add_argument("--build-dir", default="build/content-runtime-fixtures")
-parser.add_argument("--case", choices=("all", "cache-isolation", "catalog-alias", "supplement-isolation", "automatic-library", "lyrics"), default="all")
+parser.add_argument("--case", choices=("all", "cache-isolation", "catalog-alias", "visible-retry", "supplement-isolation", "automatic-library", "lyrics"), default="all")
 args = parser.parse_args()
 root = Path(args.build_dir)
 src = root / "src"
@@ -120,8 +120,11 @@ final class ContentLanguageDisplayHooks{
 package cn.cxits.amenhancer;
 final class ContentLanguageRenderHooks{
     static final java.util.concurrent.atomic.AtomicInteger refreshes=new java.util.concurrent.atomic.AtomicInteger();
+    static final java.util.concurrent.atomic.AtomicInteger reobserves=new java.util.concurrent.atomic.AtomicInteger();
     static volatile Runnable onRefresh;
+    static volatile Runnable onReobserve;
     static void requestRefresh(){refreshes.incrementAndGet();Runnable current=onRefresh;if(current!=null)current.run();}
+    static void reobserveAttached(){reobserves.incrementAndGet();Runnable current=onReobserve;if(current!=null)current.run();}
 }
 ''',
 "cn/cxits/amenhancer/ContentLanguageHostSource.java": r'''
@@ -209,6 +212,7 @@ final class ContentLanguageHostSource implements Source {
         return completeVisibleFetch(pending,allowed,null);
     }
     static final Map<String,Result> progressResults=new ConcurrentHashMap<>(),completedResults=new ConcurrentHashMap<>();
+    static final Set<String> failingSupplements=ConcurrentHashMap.newKeySet();
     static final List<String> supplementOrder=new CopyOnWriteArrayList<>();
     Result completeVisibleFetch(VisibleFetch pending,java.util.function.BooleanSupplier allowed,java.util.function.Consumer<Result> progress)throws Exception{
         if(!Thread.currentThread().getName().equals("AMEnhancer-content-visible-fields"))throw new AssertionError("supplement reused primary source worker");
@@ -217,6 +221,7 @@ final class ContentLanguageHostSource implements Source {
         Result partial=progressResults.get(pending.result.catalogId);if(progress!=null&&partial!=null)progress.accept(partial);
         if(!pending.supplement.release.await(10,TimeUnit.SECONDS))throw new TimeoutException();
         if(!pending.current()||!allowed.getAsBoolean())throw new CancellationException();
+        if(failingSupplements.contains(pending.result.catalogId))throw new java.io.IOException("synthetic late supplement failure");
         return pending.completed;
     }
     static final Map<String,Outcome> perItemOutcomes=new ConcurrentHashMap<>();
@@ -698,7 +703,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         android.net.ConnectivityManager.online=false;int offline=ContentLanguageHostSource.aliasResolutions.get();
         observedLibrary("songs","library:910003",raw,true);barrier();
         equal(offline,ContentLanguageHostSource.aliasResolutions.get(),"offline unknown alias waits without source queries");
-        ContentLanguageDisplayHooks.onRefresh=()->{try{observedLibrary("songs","library:910003",raw,true);}catch(Exception failure){throw new AssertionError(failure);}};
+        ContentLanguageRenderHooks.onReobserve=()->{try{observedLibrary("songs","library:910003",raw,true);}catch(Exception failure){throw new AssertionError(failure);}};
         android.net.ConnectivityManager.online=true;android.os.SystemClock.advance(1000);
         Bundle repeated=new Bundle(),same=new Bundle();same.putString("catalogLanguage","zh-Hans");same.putLong("revision",revision);repeated.putBundle("contentLanguages",same);
         try {
@@ -712,7 +717,7 @@ public final class ContentLanguageRuntimeFixtureTests {
             ((ScheduledExecutorService)worker()).schedule(()->{},800,TimeUnit.MILLISECONDS).get(15,TimeUnit.SECONDS);
             check(!((java.util.concurrent.atomic.AtomicBoolean)field("refreshPending")).get(),"unchanged online poll cannot leave a deferred invalidation");
             equal(settled,ContentLanguageDisplayHooks.refreshes.get(),"unchanged online polls do not keep invalidating the page");
-        } finally {ContentLanguageDisplayHooks.onRefresh=null;}
+        } finally {ContentLanguageRenderHooks.onReobserve=null;}
         libraryProof("songs","library:910004","885004",raw);entered=new CountDownLatch(1);release=new CountDownLatch(1);
         ContentLanguageHostSource.aliasEntered=entered;ContentLanguageHostSource.aliasRelease=release;
         observedLibrary("songs","library:910004",raw,true);check(entered.await(3,TimeUnit.SECONDS),"late alias reaches controlled source boundary");
@@ -872,7 +877,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         String retained=ContentLanguageRuntime.lookupResource("songs","880007","title",ORIGINAL);
         check(!ORIGINAL.equals(retained),"previously committed names are active before optional retry maintenance");
         long epoch=ContentLanguageRuntime.sourceGeneration();int before=ContentLanguageHostSource.fetches.get();
-        ContentLanguageHostSource.fetchOutcome=Outcome.FAILED;
+        ContentLanguageHostSource.fetchOutcome=Outcome.FAILED;android.os.SystemClock.freeze();
         try {
             renderedVisible(visible,raw);ContentLanguageRuntime.observeVisible("songs",hidden,null,raw);
             ContentLanguageRuntime.observeVisible("songs",negative,"library:990001",raw);
@@ -884,12 +889,12 @@ public final class ContentLanguageRuntimeFixtureTests {
             equal(0,queue.retryReady(epoch+1,Long.MAX_VALUE),"unowned future generation cannot consume current retry state");
             equal(3,queue.recentSize(),"epoch mismatches retain all current retry and negative records");
             int refreshes=ContentLanguageDisplayHooks.refreshes.get();
-            android.os.SystemClock.advance(1000);repeatSelection("zh-Hans");barrier();
+            android.os.SystemClock.advance(100);repeatSelection("zh-Hans");barrier();
             equal(before+2,ContentLanguageHostSource.fetches.get(),"maintenance before backoff expires performs no refetch");
             equal(refreshes,ContentLanguageDisplayHooks.refreshes.get(),"maintenance before expiry does not refresh the page");
             equal(3,queue.recentSize(),"unexpired transient backoff and negative proof remain intact");
             ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;
-            android.os.SystemClock.advance(31_000);android.net.ConnectivityManager.failRead=true;
+            android.net.ConnectivityManager.failRead=true;android.os.SystemClock.advance(1_000);
             repeatSelection("zh-Hans");barrier();
             equal(retained,ContentLanguageRuntime.lookupResource("songs","880007","title",ORIGINAL),
                 "optional retry connectivity failure cannot clear already published names");
@@ -899,7 +904,7 @@ public final class ContentLanguageRuntimeFixtureTests {
             repeatSelection("zh-Hans");barrier();
             equal(3,queue.recentSize(),"offline maintenance does not release even elapsed retry records");
             equal(refreshes,ContentLanguageDisplayHooks.refreshes.get(),"offline maintenance does not replay page observations");
-            ContentLanguageDisplayHooks.onRefresh=()->{
+            ContentLanguageRenderHooks.onReobserve=()->{
                 try{renderedVisible(visible,raw);}catch(Exception failure){throw new AssertionError(failure);}
             };
             android.net.ConnectivityManager.online=true;repeatSelection("zh-Hans");
@@ -909,16 +914,160 @@ public final class ContentLanguageRuntimeFixtureTests {
             equal(before+3,ContentLanguageHostSource.fetches.get(),"only a fresh visible observation retries; hidden failures are not replayed");
             equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs",hidden,"title",ORIGINAL),"hidden old row does not gain an unsolicited cache entry");
             equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs",negative,"title",ORIGINAL),"negative source proof cannot acquire display authority from retry maintenance");
-            equal(2,queue.recentSize(),"failed hidden record is released; successful visible and negative source records remain");
+            equal(3,queue.recentSize(),"released hidden retry keeps attempt history alongside successful and negative records");
             equal(0,queue.retryReady(epoch,android.os.SystemClock.elapsedRealtime()+ContentLanguageVisibleQueue.NEGATIVE_MS+1),
                 "retry maintenance never consumes negative records, including expired ones");
-            equal(2,queue.recentSize(),"negative cache policy remains owned by normal observation admission");
+            equal(3,queue.recentSize(),"negative admission and released retry history remain bounded without replay");
             until(()->!refreshPending.get(),"successful retry's trailing refresh settles");barrier();
             int settled=ContentLanguageDisplayHooks.refreshes.get();repeatSelection("zh-Hans");barrier();
             equal(settled,ContentLanguageDisplayHooks.refreshes.get(),"later unchanged maintenance does not keep invalidating recovered rows");
         } finally {
-            ContentLanguageDisplayHooks.onRefresh=null;ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;
-            android.net.ConnectivityManager.failRead=false;android.net.ConnectivityManager.online=true;
+            ContentLanguageRenderHooks.onReobserve=null;ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;
+            android.net.ConnectivityManager.failRead=false;android.net.ConnectivityManager.online=true;android.os.SystemClock.unfreeze();
+        }
+    }
+    static void fireVisibleRetry()throws Exception {
+        final ScheduledFuture<?> timer;
+        try{timer=(ScheduledFuture<?>)field("visibleRetryTimer");}
+        catch(NoSuchFieldException missing){throw new AssertionError("ordinary transient failure must own a current-page retry timer",missing);}
+        check(timer!=null,"an outstanding transient deadline has exactly one owned timer");
+        long serial=(Long)field("visibleRetrySerial"),epoch=(Long)field("visibleRetryTimerEpoch");
+        timer.cancel(false);
+        Method wake=ContentLanguageRuntime.class.getDeclaredMethod("wakeVisibleRetry",long.class,long.class);wake.setAccessible(true);
+        // Advance the synthetic monotonic clock, then execute the real timer
+        // callback. No config poll, navigation or reconnect drives this test.
+        visibleCoordinator().submit(()->{try{wake.invoke(null,serial,epoch);}catch(Exception failure){throw new AssertionError(failure);}}).get(5,TimeUnit.SECONDS);
+        barrier();
+    }
+    static void queueRetryOwnership(){
+        ContentLanguageVisibleQueue queue=new ContentLanguageVisibleQueue(true);long epoch=81,now=1000;
+        Item item=new Item("catalog:songs:886990","886990","us",false,false,ORIGINAL,"original-artist","original-album");
+        queue.offer(epoch,item,now,true);ContentLanguageVisibleQueue.Task old=queue.poll(epoch);queue.finish(old,now,true);
+        equal(now+1_000L,queue.nextRetryAt(epoch),"first visible failure owns a one-second backoff");
+        equal(0,queue.retryReady(epoch,now+999L),"retry cannot be released early");
+        equal(1,queue.retryReady(epoch,now+1_000L),"elapsed attempt signals current owners once");
+        equal(-1L,queue.nextRetryAt(epoch),"released hidden work owns no repeated wakeup");
+        equal(0,queue.retryReady(epoch,Long.MAX_VALUE),"elapsed history cannot repeatedly wake hidden owners");
+        queue.offer(epoch,item,now+1_000L,true);
+        queue.settleSupplement(old,now+1_001L,false);
+        equal(1,queue.size(),"old asynchronous success cannot complete a newer pending attempt");
+        ContentLanguageVisibleQueue.Task newer=queue.poll(epoch);
+        queue.settleSupplement(old,now+1_002L,true);
+        equal(ContentLanguageVisibleQueue.Admission.COALESCED,queue.offer(epoch,item,now+1_003L,true),"old failure cannot remove a newer running owner");
+        queue.finish(newer,now+1_010L,true);
+        long due=now+1_010L+2_000L;
+        equal(due,queue.nextRetryAt(epoch),"fresh observation retains failure history and schedules two seconds");
+        queue.settleSupplement(old,now+1_500L,false);queue.settleSupplement(old,now+1_500L,true);
+        equal(due,queue.nextRetryAt(epoch),"old supplement completion cannot change a newer finished sequence");
+        equal(1,queue.retryReady(epoch,due),"second attempt eventually becomes eligible");
+        queue.settleSupplement(newer,due+120_000L,true);
+        equal(due+122_000L,queue.nextRetryAt(epoch),"a long supplement failure measures its two-second backoff from actual completion");
+        queue.settleSupplement(newer,due+120_001L,false);
+        equal(-1L,queue.nextRetryAt(epoch),"complete supplemental fields withdraw their transient timer");
+        equal(ContentLanguageVisibleQueue.Admission.BACKOFF,queue.offer(epoch,item,due+120_002L,true),"complete success retains admission protection against variant publication cycles");
+        equal(3_000L,ContentLanguageVisibleQueue.visibleRetryDelay(3),"third visible failure waits exactly three seconds");
+        equal(5_000L,ContentLanguageVisibleQueue.visibleRetryDelay(4),"fourth visible failure reaches five seconds");
+        equal(5_000L,ContentLanguageVisibleQueue.visibleRetryDelay(Integer.MAX_VALUE),"visible attempts have no stop limit or delay overflow");
+        ContentLanguageVisibleQueue legacy=new ContentLanguageVisibleQueue();legacy.offer(epoch,item,now,true);
+        legacy.finish(legacy.poll(epoch),now,true);
+        equal(now+30_000L,legacy.nextRetryAt(epoch),"default and lyrics queue cadence remains thirty seconds");
+        equal(30_000L,ContentLanguageVisibleQueue.RETRY_MS,"background scan and offline constants remain thirty seconds");
+        equal(30_000L,ContentLanguageVisibleQueue.hostRetryDelay(ContentLanguageVisibleQueue.HOST_RETRY_LIMIT+1),"host readiness limit retains its thirty-second fallback");
+        equal(300_000L,ContentLanguageVisibleQueue.retryDelay(Integer.MAX_VALUE),"default queue retains its previous bounded cadence");
+        queue.advance(epoch+1);equal(-1L,queue.nextRetryAt(epoch),"obsolete policy cannot own a retry timer");
+    }
+    static void visiblePersistentRetry()throws Exception {
+        queueRetryOwnership();capacityBackoffIdentity();android.net.ConnectivityManager.online=true;ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;
+        ContentLanguageLyricsHooks.active=false;selected("zh-Hans");barrier();android.os.SystemClock.freeze();
+        String id="886951",hidden="886952",negative="886953",supplement="886954",earlier="886955",later="886956",offline="886957";
+        String[] raw={ORIGINAL,"original-artist","original-album"};
+        java.util.concurrent.atomic.AtomicReference<String> shown=new java.util.concurrent.atomic.AtomicReference<>(id);
+        java.util.concurrent.atomic.AtomicReference<String> painted=new java.util.concurrent.atomic.AtomicReference<>(ORIGINAL);
+        ContentLanguageRenderHooks.onReobserve=()->{
+            String current=shown.get();if(current!=null)try{renderedVisible(current,raw);}catch(Exception failure){throw new AssertionError(failure);}
+        };
+        ContentLanguageDisplayHooks.onRefresh=()->{
+            String current=shown.get();if(current!=null)painted.set(ContentLanguageRuntime.lookupResource("songs",current,"title",ORIGINAL));
+        };
+        ContentLanguageHostSource.perItemOutcomes.put(id,Outcome.FAILED);ContentLanguageHostSource.perItemOutcomes.put(hidden,Outcome.FAILED);
+        try{
+            long epoch=ContentLanguageRuntime.sourceGeneration();int before=ContentLanguageHostSource.fetches.get(),rebuilds=ContentLanguageRenderHooks.refreshes.get();
+            renderedVisible(id,raw);ContentLanguageRuntime.observeVisible("songs",hidden,null,raw);
+            ContentLanguageRuntime.observeVisible("songs",negative,"library:990951",raw,true);barrier();
+            equal(before+2,ContentLanguageHostSource.fetches.get(),"two transient rows fail once while source-negative demand stays protected");
+            ContentLanguageVisibleQueue queue=(ContentLanguageVisibleQueue)field("visibleQueue");
+            long[] delays={1_000L,2_000L,3_000L,5_000L,5_000L,5_000L};
+            for(int retry=0;retry<delays.length;retry++){
+                equal(android.os.SystemClock.elapsedRealtime()+delays[retry],queue.nextRetryAt(epoch),"actual visible failure owns its 1/2/3/5-second deadline, retry="+retry);
+                if(retry==1){
+                    android.os.SystemClock.advance(1_000L);renderedVisible(id,raw);barrier();
+                    equal(before+3,ContentLanguageHostSource.fetches.get(),"ordinary row reads cannot bypass the second attempt's two-second backoff");
+                    android.os.SystemClock.advance(1_000L);
+                }else android.os.SystemClock.advance(delays[retry]);
+                if(retry==delays.length-1)ContentLanguageHostSource.perItemOutcomes.remove(id);
+                fireVisibleRetry();
+                equal(before+3+retry,ContentLanguageHostSource.fetches.get(),"each actual due callback retries only the current owner once, retry="+retry);
+            }
+            until(()->("target-"+id+"-us").equals(painted.get()),"success after repeated five-second retries applies to the same current page");
+            equal(before+8,ContentLanguageHostSource.fetches.get(),"continuous failure and repeated cap then success require no configuration change or navigation");
+            equal(epoch,ContentLanguageRuntime.sourceGeneration(),"retries and current-page application keep the original policy epoch");
+            equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs",hidden,"title",ORIGINAL),"hidden failed task is never replayed");
+            equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs",negative,"title",ORIGINAL),"terminal source rejection never enters automatic retry");
+            equal(rebuilds,ContentLanguageRenderHooks.refreshes.get(),"retry signals never request a controller rebuild");
+            equal(-1L,queue.nextRetryAt(epoch),"success and hidden released histories leave no transient deadline");
+            equal(null,field("visibleRetryTimer"),"no self-sustaining timer remains after visible success");
+            int settled=ContentLanguageHostSource.fetches.get();
+            for(int n=0;n<12;n++)ContentLanguageRenderHooks.reobserveAttached();barrier();
+            equal(settled,ContentLanguageHostSource.fetches.get(),"complete warm re-observation does not form a fetch loop");
+
+            ContentLanguageHostSource.perItemOutcomes.put(earlier,Outcome.FAILED);ContentLanguageHostSource.perItemOutcomes.put(later,Outcome.FAILED);
+            shown.set(earlier);renderedVisible(earlier,raw);barrier();
+            android.os.SystemClock.advance(500L);shown.set(later);renderedVisible(later,raw);barrier();
+            android.os.SystemClock.advance(500L);fireVisibleRetry();
+            equal(settled+2,ContentLanguageHostSource.fetches.get(),"hidden earlier deadline does not replay its owner or bypass the later owner's backoff");
+            equal(android.os.SystemClock.elapsedRealtime()+500L,field("visibleRetryTimerAt"),"online wake retains another owner's exact next deadline without a thirty-second floor");
+            ContentLanguageHostSource.perItemOutcomes.remove(later);android.os.SystemClock.advance(500L);fireVisibleRetry();
+            equal(settled+3,ContentLanguageHostSource.fetches.get(),"later current owner succeeds on its independent one-second deadline");
+            equal(ORIGINAL,ContentLanguageRuntime.lookupResource("songs",earlier,"title",ORIGINAL),"earlier now-hidden failed owner is never replayed");
+
+            shown.set(offline);android.net.ConnectivityManager.online=false;int observations=ContentLanguageRenderHooks.reobserves.get();
+            renderedVisible(offline,raw);barrier();android.os.SystemClock.advance(1_000L);fireVisibleRetry();
+            equal(android.os.SystemClock.elapsedRealtime()+30_000L,field("visibleRetryTimerAt"),"offline timer retains the thirty-second network-check floor");
+            equal(observations,ContentLanguageRenderHooks.reobserves.get(),"offline timer does not reobserve or replay a page");
+            android.net.ConnectivityManager.online=true;android.net.ConnectivityManager.failRead=true;
+            android.os.SystemClock.advance(30_000L);fireVisibleRetry();
+            equal(android.os.SystemClock.elapsedRealtime()+30_000L,field("visibleRetryTimerAt"),"network-state errors retain the thirty-second floor");
+            equal(observations,ContentLanguageRenderHooks.reobserves.get(),"failed network checks do not reobserve a page");
+            android.net.ConnectivityManager.failRead=false;android.os.SystemClock.advance(30_000L);fireVisibleRetry();
+            equal(settled+4,ContentLanguageHostSource.fetches.get(),"the current owner resumes after a usable network check");
+            settled=ContentLanguageHostSource.fetches.get();
+
+            shown.set(supplement);painted.set(ORIGINAL);
+            ContentLanguageHostSource.FetchGate held=new ContentLanguageHostSource.FetchGate();
+            ContentLanguageHostSource.heldSupplements.put(supplement,held);ContentLanguageHostSource.failingSupplements.add(supplement);
+            renderedVisible(supplement,raw);check(held.entered.await(3,TimeUnit.SECONDS),"supplement begins on its independent lane");barrier();
+            String title=ContentLanguageRuntime.lookupResource("songs",supplement,"title",ORIGINAL);
+            check(!ORIGINAL.equals(title),"primary title is already committed while supplemental fields are pending");
+            android.os.SystemClock.advance(120_000L);fireVisibleRetry();
+            equal(settled+1,ContentLanguageHostSource.fetches.get(),"a pending live supplement suppresses duplicate primary acquisition");
+            held.release.countDown();
+            until(()->{try{return supplementTasks().isEmpty();}catch(Exception failure){throw new AssertionError(failure);}},"long-running failed supplement settles");barrier();
+            equal(title,ContentLanguageRuntime.lookupResource("songs",supplement,"title",ORIGINAL),"late supplemental failure retains the successful primary title");
+            equal(android.os.SystemClock.elapsedRealtime()+1_000L,queue.nextRetryAt(epoch),"long supplemental failure owns a fresh one-second delay from its actual completion");
+            ContentLanguageHostSource.heldSupplements.remove(supplement);ContentLanguageHostSource.failingSupplements.remove(supplement);
+            ContentLanguageRenderHooks.reobserveAttached();barrier();
+            equal(settled+1,ContentLanguageHostSource.fetches.get(),"immediate field-failure refresh respects the newly assigned deadline");
+            android.os.SystemClock.advance(1_000L);fireVisibleRetry();
+            equal(settled+2,ContentLanguageHostSource.fetches.get(),"visible owner retries supplemental failure at its real due time");
+            check(work(()->!store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(supplement).extra.retryable),"recovered full fields persist with truthful completeness");
+            equal(-1L,queue.nextRetryAt(epoch),"completed supplemental data does not leave a retry loop");
+        }finally{
+            ContentLanguageRenderHooks.onReobserve=null;ContentLanguageDisplayHooks.onRefresh=null;
+            ContentLanguageHostSource.perItemOutcomes.remove(id);ContentLanguageHostSource.perItemOutcomes.remove(hidden);
+            ContentLanguageHostSource.perItemOutcomes.remove(earlier);ContentLanguageHostSource.perItemOutcomes.remove(later);
+            ContentLanguageHostSource.FetchGate held=ContentLanguageHostSource.heldSupplements.remove(supplement);if(held!=null)held.release.countDown();
+            ContentLanguageHostSource.failingSupplements.remove(supplement);android.net.ConnectivityManager.failRead=false;
+            android.net.ConnectivityManager.online=true;android.os.SystemClock.unfreeze();
         }
     }
     static void editorialConfig(String language,String region,boolean advanceRevision){
@@ -1178,7 +1327,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         ContentLanguageHostSource.inventory=Collections.emptyList();ContentLanguageLyricsHooks.active=false;
         android.net.ConnectivityManager.online=true;selected("zh-Hans");barrier();
         java.util.concurrent.atomic.AtomicReference<ContentLanguageHostSource.RepresentativeProof> shown=new java.util.concurrent.atomic.AtomicReference<>();
-        ContentLanguageRenderHooks.onRefresh=()->{
+        ContentLanguageRenderHooks.onReobserve=()->{
             ContentLanguageHostSource.RepresentativeProof current=shown.get();if(current==null)return;
             try{observeRepresentative(current.observed,current.representativeId);}catch(Exception failure){throw new AssertionError(failure);}
         };
@@ -1187,7 +1336,7 @@ public final class ContentLanguageRuntimeFixtureTests {
             representativeSeed(proof.collection,"冷启专辑","冷启艺人",Extra.NONE);
             representativeSeed(proof.song,"冷启歌曲","歌曲艺人",Extra.NONE);
             ContentLanguageHostSource.sourceNotReady.put(proof.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
-            int reads=ContentLanguageHostSource.readinessChecks.get(),fetched=ContentLanguageHostSource.fetches.get(),refreshes=ContentLanguageRenderHooks.refreshes.get();
+            int reads=ContentLanguageHostSource.readinessChecks.get(),fetched=ContentLanguageHostSource.fetches.get(),refreshes=ContentLanguageRenderHooks.reobserves.get();
             CountDownLatch backgroundEntered=new CountDownLatch(1),backgroundRelease=new CountDownLatch(1);
             Future<?> background=worker().submit(()->{backgroundEntered.countDown();try{if(!backgroundRelease.await(5,TimeUnit.SECONDS))throw new AssertionError("readiness background gate timed out");}catch(InterruptedException failure){throw new AssertionError(failure);}});
             check(backgroundEntered.await(2,TimeUnit.SECONDS),"background owner is occupied before the cold visible source attempt");
@@ -1205,7 +1354,7 @@ public final class ContentLanguageRuntimeFixtureTests {
                 android.os.SystemClock.unfreeze();
                 check(within(()->"冷启歌曲".equals(represented(observed,proof.representativeId)[0]),2500),"current-owner deadline wake recovers warm names without waiting for thirty seconds or the blocked background worker");
                 equal(reads+2,ContentLanguageHostSource.readinessChecks.get(),"exactly one fresh visible observation retries the now-ready host");
-                equal(refreshes+1,ContentLanguageRenderHooks.refreshes.get(),"speculative failure still wakes a row that becomes rendered during backoff");
+                equal(refreshes+1,ContentLanguageRenderHooks.reobserves.get(),"speculative failure still wakes a row that becomes rendered during backoff");
                 equal(fetched,ContentLanguageHostSource.fetches.get(),"readiness recovery reuses both validated name caches with zero HTTP fetches");
                 equal("冷启艺人",represented(observed,proof.representativeId)[1],"ready representative card retains its independently validated album artist");
             }finally{android.os.SystemClock.unfreeze();backgroundRelease.countDown();background.get(3,TimeUnit.SECONDS);}
@@ -1217,7 +1366,7 @@ public final class ContentLanguageRuntimeFixtureTests {
             ContentLanguageHostSource.RepresentativeProof late=representative(898005);
             representativeSeed(late.collection,"到期专辑","到期艺人",Extra.NONE);representativeSeed(late.song,"到期歌曲","歌曲艺人",Extra.NONE);
             ContentLanguageHostSource.sourceNotReady.put(late.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
-            int lateReads=ContentLanguageHostSource.readinessChecks.get(),lateRefreshes=ContentLanguageRenderHooks.refreshes.get();
+            int lateReads=ContentLanguageHostSource.readinessChecks.get(),lateRefreshes=ContentLanguageRenderHooks.reobserves.get();
             android.os.SystemClock.freeze();
             observeRepresentative(late.observed,late.representativeId);
             until(()->ContentLanguageHostSource.readinessChecks.get()==lateReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"late-observation scenario has a completed readiness token");
@@ -1233,19 +1382,19 @@ public final class ContentLanguageRuntimeFixtureTests {
             check(within(()->"到期歌曲".equals(represented(late.observed,late.representativeId)[0]),2500),"fresh observation after deadline recovers without a readiness notification");
             until(()->{try{synchronized(field("readinessGate")){return ((Map<?,?>)field("readinessWakes")).isEmpty();}}catch(Exception failure){throw new AssertionError(failure);}},"old readiness timer retires after the fresh observation");
             equal(lateReads+2,ContentLanguageHostSource.readinessChecks.get(),"late observation performs exactly one independent retry");
-            equal(lateRefreshes,ContentLanguageRenderHooks.refreshes.get(),"already observed current row does not receive a redundant readiness notification");
+            equal(lateRefreshes,ContentLanguageRenderHooks.reobserves.get(),"already observed current row does not receive a redundant readiness notification");
             barrier();shown.set(null);
 
             ContentLanguageHostSource.RepresentativeProof hidden=representative(898010);
             representativeSeed(hidden.collection,"离页专辑","离页艺人",Extra.NONE);representativeSeed(hidden.song,"离页歌曲","歌曲艺人",Extra.NONE);
             ContentLanguageHostSource.sourceNotReady.put(hidden.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
-            int hiddenReads=ContentLanguageHostSource.readinessChecks.get(),hiddenRefreshes=ContentLanguageRenderHooks.refreshes.get();
+            int hiddenReads=ContentLanguageHostSource.readinessChecks.get(),hiddenRefreshes=ContentLanguageRenderHooks.reobserves.get();
             android.os.SystemClock.freeze();shown.set(hidden);observeRepresentative(hidden.observed,hidden.representativeId);
             until(()->ContentLanguageHostSource.readinessChecks.get()==hiddenReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"second page reaches its readiness wait");
             shown.set(null);android.os.SystemClock.unfreeze();
-            check(within(()->ContentLanguageRenderHooks.refreshes.get()>hiddenRefreshes,1500),"elapsed readiness posts one current-owner notification even if its original page left");
+            check(within(()->ContentLanguageRenderHooks.reobserves.get()>hiddenRefreshes,1500),"elapsed readiness posts one current-owner notification even if its original page left");
             visibleCoordinator().submit(()->{}).get(2,TimeUnit.SECONDS);
-            equal(hiddenRefreshes+1,ContentLanguageRenderHooks.refreshes.get(),"hidden page deadline sends exactly one current-owner notification");
+            equal(hiddenRefreshes+1,ContentLanguageRenderHooks.reobserves.get(),"hidden page deadline sends exactly one current-owner notification");
             equal(hiddenReads+1,ContentLanguageHostSource.readinessChecks.get(),"hidden page is never re-observed or replayed by the timer");
             equal(0,ContentLanguageRuntime.status().getInt("visibleQueued",-1),"readiness notification does not enqueue captured hidden items");
             equal(hidden.observed.originalTitle,represented(hidden.observed,hidden.representativeId)[0],"hidden item cannot gain a new representative proof without current observation");
@@ -1255,22 +1404,29 @@ public final class ContentLanguageRuntimeFixtureTests {
             String[] raw={ORIGINAL,"original-artist","original-album"};String failedId="898030";
             Item failed=new Item("catalog:songs:"+failedId,failedId,"",false,false,raw[0],raw[1],raw[2],"songs");
             ContentLanguageHostSource.throwingItems.add(failed.identityKey());int failures=ContentLanguageHostSource.fetches.get();
-            renderedVisible(failedId,raw);until(()->ContentLanguageHostSource.fetches.get()==failures+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"ordinary network-style failure completes");
-            int ordinaryRefreshes=ContentLanguageRenderHooks.refreshes.get();
-            visibleCoordinator().schedule(()->{},900,TimeUnit.MILLISECONDS).get(2,TimeUnit.SECONDS);
-            equal(ordinaryRefreshes,ContentLanguageRenderHooks.refreshes.get(),"IOException never receives a host-readiness timer");
-            renderedVisible(failedId,raw);barrier();equal(failures+1,ContentLanguageHostSource.fetches.get(),"ordinary failed resource remains in its thirty-second cooldown");
-            ContentLanguageHostSource.throwingItems.clear();android.os.SystemClock.advance(31000);renderedVisible(failedId,raw);
-            until(()->("target-"+failedId+"-us").equals(ContentLanguageRuntime.lookupResource("songs",failedId,"title",ORIGINAL)),"normal failure still resumes through its existing thirty-second semantics");barrier();
+            long hostWaits=ContentLanguageRuntime.status().getLong("visibleHostWaits",0);android.os.SystemClock.freeze();
+            renderedVisible(failedId,raw);until(()->ContentLanguageHostSource.fetches.get()==failures+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"ordinary network-style failure completes");barrier();
+            equal("FAILED",ContentLanguageRuntime.status().getString("visibleState",""),"IOException retains its ordinary failure classification");
+            equal(hostWaits,ContentLanguageRuntime.status().getLong("visibleHostWaits",0),"IOException does not increment the exact host-readiness counter");
+            synchronized(field("readinessGate")){
+                check(((Map<?,?>)field("readinessWakes")).isEmpty(),"IOException creates no host-readiness wake record");
+                equal(null,field("readinessTimer"),"IOException never receives a host-readiness timer");
+            }
+            ContentLanguageVisibleQueue ordinary=(ContentLanguageVisibleQueue)field("visibleQueue");
+            equal(android.os.SystemClock.elapsedRealtime()+1_000L,ordinary.nextRetryAt(ContentLanguageRuntime.sourceGeneration()),"ordinary IOException owns its separate one-second visible deadline");
+            android.os.SystemClock.advance(999L);renderedVisible(failedId,raw);barrier();
+            equal(failures+1,ContentLanguageHostSource.fetches.get(),"ordinary failed resource remains in cooldown immediately before its exact deadline");
+            ContentLanguageHostSource.throwingItems.clear();android.os.SystemClock.advance(1L);renderedVisible(failedId,raw);
+            until(()->("target-"+failedId+"-us").equals(ContentLanguageRuntime.lookupResource("songs",failedId,"title",ORIGINAL)),"ordinary failure resumes at one second without a host-readiness notification");barrier();android.os.SystemClock.unfreeze();
 
             ContentLanguageHostSource.RepresentativeProof obsolete=representative(898020);
             ContentLanguageHostSource.sourceNotReady.put(obsolete.observed.identityKey(),new java.util.concurrent.atomic.AtomicInteger(1));
             android.os.SystemClock.freeze();
             int oldReads=ContentLanguageHostSource.readinessChecks.get();observeRepresentative(obsolete.observed,obsolete.representativeId);
             until(()->ContentLanguageHostSource.readinessChecks.get()==oldReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"obsolete-language readiness record completes");
-            int oldRefreshes=ContentLanguageRenderHooks.refreshes.get();selected("ja-JP");barrier();android.os.SystemClock.unfreeze();
+            int oldRefreshes=ContentLanguageRenderHooks.reobserves.get();selected("ja-JP");barrier();android.os.SystemClock.unfreeze();
             visibleCoordinator().schedule(()->{},900,TimeUnit.MILLISECONDS).get(2,TimeUnit.SECONDS);
-            equal(oldRefreshes,ContentLanguageRenderHooks.refreshes.get(),"policy change cancels the old readiness notification");
+            equal(oldRefreshes,ContentLanguageRenderHooks.reobserves.get(),"policy change cancels the old readiness notification");
             equal(oldReads+1,ContentLanguageHostSource.readinessChecks.get(),"old-language task cannot be replayed after its deadline");
 
             selected("zh-Hans");barrier();ContentLanguageHostSource.RepresentativeProof withdrawn=representative(898040);
@@ -1278,14 +1434,14 @@ public final class ContentLanguageRuntimeFixtureTests {
             android.os.SystemClock.freeze();
             int preparedReads=ContentLanguageHostSource.readinessChecks.get();observeRepresentative(withdrawn.observed,withdrawn.representativeId);
             until(()->ContentLanguageHostSource.readinessChecks.get()==preparedReads+1&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"prepared-context readiness record completes");
-            long epoch=ContentLanguageRuntime.sourceGeneration();int preparedRefreshes=ContentLanguageRenderHooks.refreshes.get();
+            long epoch=ContentLanguageRuntime.sourceGeneration();int preparedRefreshes=ContentLanguageRenderHooks.reobserves.get();
             ContentLanguageHostSource.signedOut=true;repeatSelection("zh-Hans");until(()->"AUTH_REQUIRED".equals(state()),"same-policy preparation is withdrawn");barrier();android.os.SystemClock.unfreeze();
             visibleCoordinator().schedule(()->{},900,TimeUnit.MILLISECONDS).get(2,TimeUnit.SECONDS);
             equal(epoch,ContentLanguageRuntime.sourceGeneration(),"preparation retirement is tested independently of epoch changes");
-            equal(preparedRefreshes,ContentLanguageRenderHooks.refreshes.get(),"same-epoch withdrawal cancels its readiness notification");
+            equal(preparedRefreshes,ContentLanguageRenderHooks.reobserves.get(),"same-epoch withdrawal cancels its readiness notification");
             equal(preparedReads+1,ContentLanguageHostSource.readinessChecks.get(),"withdrawn context never retries a captured source");
         }finally{
-            android.os.SystemClock.unfreeze();shown.set(null);ContentLanguageRenderHooks.onRefresh=null;ContentLanguageHostSource.sourceNotReady.clear();
+            android.os.SystemClock.unfreeze();shown.set(null);ContentLanguageRenderHooks.onReobserve=null;ContentLanguageHostSource.sourceNotReady.clear();
             ContentLanguageHostSource.representativeProofs.clear();ContentLanguageHostSource.throwingItems.clear();
             ContentLanguageHostSource.signedOut=false;repeatSelection("zh-Hans");barrier();
         }
@@ -1757,13 +1913,32 @@ public final class ContentLanguageRuntimeFixtureTests {
         Item original=new Item("catalog:songs:897400","897400","",false,false,"Aa","artist","album");
         Item collision=new Item("catalog:songs:897400","897400","",false,false,"BB","artist","album");
         equal(Arrays.hashCode(new String[]{original.originalTitle,"artist","album"}),Arrays.hashCode(new String[]{collision.originalTitle,"artist","album"}),"fixture uses an actual original-tuple hash collision");
-        queue.offer(1,original,0,true,91);ContentLanguageVisibleQueue.Task task=queue.poll(1);queue.finish(task,1,true);queue.deferForCapacity(task);
+        queue.offer(1,original,0,true,91);ContentLanguageVisibleQueue.Task task=queue.poll(1);queue.finish(task,1,true);queue.deferForCapacity(task,1);
         equal(ContentLanguageVisibleQueue.Admission.BACKOFF,queue.offer(1,original,2,false,91,true),"capacity retry requires a real render");
         equal(ContentLanguageVisibleQueue.Admission.BACKOFF,queue.offer(1,original,2,true,91,false),"capacity retry requires current available capacity");
         equal(ContentLanguageVisibleQueue.Admission.BACKOFF,queue.offer(1,collision,2,true,91,true),"hash collision does not authorize another original tuple");
         equal(ContentLanguageVisibleQueue.Admission.ADDED,queue.offer(1,original,2,true,91,true),"only exact rendered observation bypasses capacity delay");
         task=queue.poll(1);queue.finish(task,3,true);
         equal(ContentLanguageVisibleQueue.Admission.BACKOFF,queue.offer(1,original,4,true,91,true),"actual network failure keeps 30-second backoff after recovery");
+
+        ContentLanguageVisibleQueue fast=new ContentLanguageVisibleQueue(true);
+        fast.offer(7,original,0,true,91);ContentLanguageVisibleQueue.Task evicted=fast.poll(7);fast.finish(evicted,1,true);
+        equal(1,fast.retryReady(7,1_001L),"primary fast deadline may already have notified while its supplement was queued");
+        fast.deferForCapacity(evicted,2_000L);
+        equal(32_000L,fast.nextRetryAt(7),"late capacity eviction owns thirty seconds from the actual deferral time");
+        equal(ContentLanguageVisibleQueue.Admission.BACKOFF,fast.offer(7,original,2_001L,false,91,true),"offscreen getter cannot use an elapsed fast primary deadline after eviction");
+        equal(ContentLanguageVisibleQueue.Admission.BACKOFF,fast.offer(7,original,31_999L,false,91,true),"capacity getter cooldown remains protected just before thirty seconds");
+        equal(ContentLanguageVisibleQueue.Admission.BACKOFF,fast.offer(7,collision,2_001L,true,91,true),"fast capacity bypass still rejects a colliding original tuple");
+        equal(ContentLanguageVisibleQueue.Admission.ADDED,fast.offer(7,original,2_001L,true,91,true),"exact currently rendered owner may immediately recover available capacity");
+        ContentLanguageVisibleQueue.Task recovered=fast.poll(7);fast.finish(recovered,2_002L,true);
+        check(fast.nextRetryAt(7)<=7_002L,"a real HTTP failure after capacity recovery returns to the fast visible cadence");
+        long next=fast.nextRetryAt(7);fast.deferForCapacity(evicted,50_000L);
+        equal(next,fast.nextRetryAt(7),"late old capacity deferral cannot postpone a newer task sequence");
+
+        ContentLanguageVisibleQueue early=new ContentLanguageVisibleQueue(true);
+        early.offer(8,original,0,false,91);ContentLanguageVisibleQueue.Task rejected=early.poll(8);
+        early.deferForCapacity(rejected,10);early.finish(rejected,11,true);
+        equal(30_011L,early.nextRetryAt(8),"capacity rejection before primary completion also retains thirty-second admission");
     }
     static void supplementFieldProgress()throws Exception{
         String[] raw={"original","artist","album"};List<ContentLanguageHostSource.FetchGate> gates=new ArrayList<>();
@@ -1954,6 +2129,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         if(args.length!=0&&"lyrics".equals(args[0])){ContentLanguageAutomaticLyricsRuntimeTests.run();System.out.println(checks+" automatic lyrics recovery assertions passed; synthetic host only");return;}
         if(args.length!=0&&"cache-isolation".equals(args[0])){cacheDisplayIsolation();System.out.println(checks+" cache display isolation assertions passed; synthetic host only");return;}
         if(args.length!=0&&"catalog-alias".equals(args[0])){catalogAliasReuse();System.out.println(checks+" catalog alias grant and original-group isolation assertions passed; synthetic host, actual Runtime/Store");return;}
+        if(args.length!=0&&"visible-retry".equals(args[0])){visiblePersistentRetry();System.out.println(checks+" current-page transient retry and supplement ownership assertions passed; synthetic host, actual Runtime/Queue/Store");return;}
         if(args.length!=0&&"supplement-isolation".equals(args[0])){supplementIsolation();supplementScheduling();System.out.println(checks+" supplement isolation assertions passed; synthetic host only");return;}
         selected("");barrier();
         check(ContentLanguageDisplayHooks.refreshes.get()>0,"initial original policy still requests its bounded initial binding");
@@ -2140,6 +2316,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         editorialCapabilityWarm();
         cacheDisplayIsolation();
         ContentLanguageAutomaticLyricsRuntimeTests.run();
+        visiblePersistentRetry();
         System.out.println(checks+" actual Runtime/disk assertions passed with synthetic host; no Android, LSPosed, Apple HTTP or actual UI acceptance");
     }
 }

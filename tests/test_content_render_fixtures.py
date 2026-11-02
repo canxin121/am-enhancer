@@ -4,7 +4,7 @@ No network, account, emulator, Apple implementation or runtime acceptance.
 """
 from pathlib import Path
 import argparse, shutil, subprocess
-parser=argparse.ArgumentParser();parser.add_argument("--build-dir",default="build/content-render-fixtures");parser.add_argument("--render",default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageRenderHooks.java");parser.add_argument("--case",choices=("all","search-source"),default="all");args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument("--build-dir",default="build/content-render-fixtures");parser.add_argument("--render",default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageRenderHooks.java");parser.add_argument("--case",choices=("all","search-source","reobserve","paged-in-place"),default="all");args=parser.parse_args()
 root=Path(args.build_dir); src=root/'src'; classes=root/'classes'
 if root.exists(): shutil.rmtree(root)
 src.mkdir(parents=True); classes.mkdir()
@@ -27,16 +27,18 @@ fixtures={
 'cn/cxits/amenhancer/ContentLanguageLibraryDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageLibraryDisplayHooks{static int installs,refreshes;static void installVerified653(ClassLoader l){installs++;}static void refreshAttached(long revision){refreshes++;}}''',
 'cn/cxits/amenhancer/ContentLanguageLibraryRows.java':r'''package cn.cxits.amenhancer;final class ContentLanguageLibraryRows{static int installs,refreshes;static void installVerified653(ClassLoader l,android.content.Context c){installs++;}static int refreshAttached(){refreshes++;return 1;}}''',
 'cn/cxits/amenhancer/ContentLanguageVisibleRows.java':r'''package cn.cxits.amenhancer;final class ContentLanguageVisibleRows{static int installs,refreshes;static void installVerified653(ClassLoader l,android.content.Context c){installs++;}static int refreshAttached(){refreshes++;return 1;}}''',
+'cn/cxits/amenhancer/ContentLanguagePagedRows.java':r'''package cn.cxits.amenhancer;final class ContentLanguagePagedRows{static int installs,refreshes,validations;static Object supportedController,lastController,lastAdapter;static android.content.Context context;static java.util.List<android.view.View> lastVisible;static boolean installVerified653(ClassLoader loader){installs++;return true;}static boolean installVerified653(ClassLoader loader,android.content.Context current){context=current;return installVerified653(loader);}static void refreshAttached(){refreshes++;}static boolean canRefreshPageInPlace(Object controller,Object adapter,java.util.List<android.view.View> visible){validations++;lastController=controller;lastAdapter=adapter;lastVisible=new java.util.ArrayList<>(visible);return controller==supportedController;}}''',
 'cn/cxits/amenhancer/ContentLanguageQueueDisplayHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageQueueDisplayHooks{static int installs;static android.content.Context context;static void installVerified653(ClassLoader l,android.content.Context c){installs++;context=c;}}''',
 'cn/cxits/amenhancer/ContentLanguageArtistOriginHooks.java':r'''package cn.cxits.amenhancer;final class ContentLanguageArtistOriginHooks{static void installVerified653(ClassLoader l){}static boolean isCatalogOrigin(Object owner,String id,String[] raw){return false;}}''',
-'cn/cxits/amenhancer/ContentLanguageRuntime.java':r'''package cn.cxits.amenhancer;final class ContentLanguageRuntime{static volatile boolean audited=true;static volatile long generation=1;static boolean isAuditedHost(){return audited;}static long projectionGeneration(){return generation;}}''',
+'cn/cxits/amenhancer/ContentLanguageRuntime.java':r'''package cn.cxits.amenhancer;final class ContentLanguageRuntime{static volatile boolean audited=true;static volatile long generation=1;static boolean isAuditedHost(){return audited;}static long projectionGeneration(){return generation;}static long sourceGeneration(){return generation;}}''',
 'cn/cxits/amenhancer/ContentLanguageTrace.java':r'''package cn.cxits.amenhancer;import java.util.*;final class ContentLanguageTrace{static final List<String> errors=new ArrayList<>();static final List<String> events=new ArrayList<>();static synchronized void event(String event,String...kv){events.add(event+Arrays.toString(kv));}static synchronized void failure(String stage,Throwable t){errors.add(stage+":"+t.getClass().getSimpleName());}}''',
 'cn/cxits/amenhancer/ContentLanguageDisplayHooks.java':r'''
 package cn.cxits.amenhancer;
 import com.apple.android.music.mediaapi.models.MediaEntity;import java.util.Arrays;
 final class ContentLanguageDisplayHooks {
  static int representativeInstalls;static void installRepresentative653(ClassLoader loader){representativeInstalls++;}
- static final ThreadLocal<Boolean> raw=new ThreadLocal<>();static Runnable duringProject;static int captures;
+ static final ThreadLocal<Boolean> raw=new ThreadLocal<>();static Runnable duringProject;static int captures;static int projectReads;
+ static <T> T withOriginalValues(java.util.concurrent.Callable<T> call)throws Exception{Boolean prior=raw.get();raw.set(Boolean.TRUE);try{return call.call();}finally{if(prior==null)raw.remove();else raw.set(prior);}}
  static final class Source{final Source prior;final java.util.function.Predicate<Object> guard;Source(Source p,java.util.function.Predicate<Object> g){prior=p;guard=g;}}
  static final ThreadLocal<Source> source=new ThreadLocal<>();
  static Object beginCatalogArtistSource(java.util.function.Predicate<Object> guard){Source s=new Source(source.get(),guard);source.set(s);return s;}
@@ -50,6 +52,7 @@ final class ContentLanguageDisplayHooks {
  static boolean sameRenderedIdentity(Object a,Object b){if(!(a instanceof Proof)||!(b instanceof Proof))return false;Proof x=(Proof)a,y=(Proof)b;
   return x.owner==y.owner&&x.attrs==y.attrs&&x.id.equals(y.id)&&x.generation==y.generation&&Arrays.equals(x.labels,y.labels);}
  static String projectRenderedAttribute(Object o,Object attrs,Object captured,String field,String original){
+  projectReads++;
   MediaEntity e=(MediaEntity)o;if(!(captured instanceof Proof)||!e.eligible||e.attributes!=attrs||!renderAttributeAccessAllowed())return original;
   Proof p=(Proof)captured;if(p.owner!=e||p.attrs!=attrs||!p.id.equals(e.id)||p.generation!=ContentLanguageRuntime.generation||!Arrays.equals(p.labels,e.attributes.raw))return original;
   if(!sourceAllows(e))return original;
@@ -63,7 +66,7 @@ final class ContentLanguageDisplayHooks {
 ''',
 
 'com/apple/android/music/mediaapi/models/internals/Attributes.java':r'''package com.apple.android.music.mediaapi.models.internals;public class Attributes{public String biography="<p>Official original</p>";public String getArtistBio(){return biography;}public String[] raw={"raw title","raw artist","raw album"};public String getName(){return raw[0];}public String getArtistName(){return raw[1];}public String getAlbumName(){return raw[2];}}''',
-'com/apple/android/music/mediaapi/models/MediaEntity.java':r'''package com.apple.android.music.mediaapi.models;import com.apple.android.music.mediaapi.models.internals.Attributes;public class MediaEntity{public String id="resource-A";public String targetBio="<p>官方介绍</p>";public Attributes attributes=new Attributes();public String[] target={"目标曲名","目标艺人","目标专辑"};public boolean eligible=true,needsCatalogSource,explicitSource,retainedSource;public Attributes getAttributes(){return attributes;}}''',
+'com/apple/android/music/mediaapi/models/MediaEntity.java':r'''package com.apple.android.music.mediaapi.models;import com.apple.android.music.mediaapi.models.internals.Attributes;public class MediaEntity{public String id="resource-A";public String kind="songs";public String targetBio="<p>官方介绍</p>";public Attributes attributes=new Attributes();public String[] target={"目标曲名","目标艺人","目标专辑"};public boolean eligible=true,needsCatalogSource,explicitSource,retainedSource;public String getId(){return id;}public String getType(){return kind;}public Attributes getAttributes(){return attributes;}}''',
 'com/apple/android/music/mediaapi/models/Album.java':r'''package com.apple.android.music.mediaapi.models;public class Album extends MediaEntity{}''',
 'com/apple/android/music/mediaapi/models/internals/SearchResultsResponse.java':r'''package com.apple.android.music.mediaapi.models.internals;import java.util.*;import com.apple.android.music.mediaapi.models.MediaEntity;public final class SearchResultsResponse{public static class SearchSectionResultResponse{public List<MediaEntity> data;public SearchSectionResultResponse(MediaEntity...e){data=new ArrayList<>(Arrays.asList(e));}public List<MediaEntity> getData(){return data;}}}''',
 'com/apple/android/music/common/D0.java':r'''package com.apple.android.music.common;public enum D0{INITIAL,LOAD_MORE}''',
@@ -76,7 +79,7 @@ final class ContentLanguageDisplayHooks {
 'com/apple/android/music/collection/mediaapi/controller/AlbumPageController.java':r'''package com.apple.android.music.collection.mediaapi.controller;import java.util.*;import com.apple.android.music.mediaapi.models.*;public class AlbumPageController extends com.airbnb.epoxy.Typed2EpoxyController{public int builds;public String rendered;public void buildModels(Album a,Set<?> s){builds++;rendered=fixture.Render.draw(a);}}''',
 'com/apple/android/music/search/fragments/viewpager/SearchResultsEpoxyController.java':r'''package com.apple.android.music.search.fragments.viewpager;import com.apple.android.music.mediaapi.models.internals.SearchResultsResponse.SearchSectionResultResponse;import com.apple.android.music.common.D0;public class SearchResultsEpoxyController extends com.airbnb.epoxy.Typed2EpoxyController{private final boolean mIsLibrarySearchResult;private SearchSectionResultResponse mAppSearchResultsResponse;public int appended;public boolean readDuringBuild=true;public String rendered;public Runnable during;public SearchResultsEpoxyController(){this(false);}public SearchResultsEpoxyController(boolean library){mIsLibrarySearchResult=library;}public void replaceResponse(SearchSectionResultResponse response){mAppSearchResultsResponse=response;}public void buildModels(SearchSectionResultResponse response,D0 state){appended++;if(state==D0.LOAD_MORE&&mAppSearchResultsResponse!=null)mAppSearchResultsResponse.getData().addAll(response.getData());else mAppSearchResultsResponse=response;if(during!=null)during.run();if(readDuringBuild&&mAppSearchResultsResponse!=null&&!mAppSearchResultsResponse.getData().isEmpty())rendered=fixture.Render.draw(mAppSearchResultsResponse.getData().get(0));}}''',
 'com/apple/android/music/search2/SearchLandingEpoxyController.java':r'''package com.apple.android.music.search2;import java.util.*;public class SearchLandingEpoxyController extends com.airbnb.epoxy.Typed2EpoxyController{public void buildModels(ArrayList<?> a,Map<?,?> m){}}''',
-'y9/c.java':r'''package y9;public class c{public String text;}''',
+'y9/c.java':r'''package y9;public class c{public String text;public android.view.View m=new android.view.View();public c(){m.attached=false;}}''',
 'com/airbnb/epoxy/b0.java':r'''package com.airbnb.epoxy;public interface b0{}''',
 'C5/t.java':r'''package C5;public final class t implements com.airbnb.epoxy.b0{public final int a;public final Object b,c;public t(Object owner,int branch,Object controller){a=branch;b=owner;c=controller;}}''',
 'com/apple/android/music/collection/mediaapi/fragment/p.java':r'''package com.apple.android.music.collection.mediaapi.fragment;public final class p implements com.airbnb.epoxy.b0{public final int a;public final com.apple.android.music.mediaapi.models.MediaEntity b;public final com.airbnb.epoxy.r c;public p(int branch,com.airbnb.epoxy.r controller,com.apple.android.music.mediaapi.models.MediaEntity owner){a=branch;b=owner;c=controller;}}''',
@@ -126,6 +129,92 @@ public final class ContentLanguageRenderFixtureTests {
  static void refresh(){ContentLanguageRenderHooks.requestRefresh();Handler.drain();}
  static void onWorker(Runnable task)throws Exception{AtomicReference<Throwable> fail=new AtomicReference<>();Thread t=new Thread(()->{try{task.run();check(!ContentLanguageRenderHooks.isScoped(),"worker scope released");}catch(Throwable e){fail.set(e);}});t.start();t.join();if(fail.get()!=null)throw new AssertionError("worker",fail.get());}
  static void bindSearch(Object row,y9.c holder){fixture.Render.call(row,"I",new Class<?>[]{y9.c.class},holder);}
+ static Method retryDemandMethod()throws Exception{
+  // The previous Runtime woke a retry through requestRefresh. Keep that real
+  // route for an old production file so the red run fails on a rebuild/notify
+  // side effect, rather than on a missing new method or a compilation error.
+  Method result;try{result=ContentLanguageRenderHooks.class.getDeclaredMethod("reobserveAttached");}
+  catch(NoSuchMethodException legacy){result=ContentLanguageRenderHooks.class.getDeclaredMethod("requestRefresh");}
+  result.setAccessible(true);return result;
+ }
+ static void reobserve()throws Exception{
+  Handler.drain();
+  Method demand=retryDemandMethod();
+  SearchHintsEpoxyController hints=new SearchHintsEpoxyController();hints.requestModelBuild();RecyclerView hintsView=attach(hints);
+  SearchResultsEpoxyController search=new SearchResultsEpoxyController();search.setData(new SearchSectionResultResponse(new MediaEntity()),D0.INITIAL);RecyclerView searchView=attach(search);
+  com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController page=new com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController();
+  page.appendPage(Arrays.asList(new MediaEntity()));Handler.drain();RecyclerView pageView=attach(page);
+  int built=hints.builds,notified=search.getAdapter().notifications,forced=page.forcedRequests,appends=page.pageAppends;
+  int rows=ContentLanguageVisibleRows.refreshes,pagedRows=ContentLanguagePagedRows.refreshes,libraryRows=ContentLanguageLibraryRows.refreshes,headers=ContentLanguageHeaderDisplayHooks.refreshes,bios=ContentLanguageBiographyDisplayHooks.refreshes;
+  int compose=ContentLanguageLibraryDisplayHooks.refreshes;
+  Field serialField=ContentLanguageRenderHooks.class.getDeclaredField("refreshSerial");serialField.setAccessible(true);
+  long serial=((AtomicLong)serialField.get(null)).get();
+  onWorker(()->{try{for(int i=0;i<20;i++)demand.invoke(null);}catch(Exception failure){throw new RuntimeException(failure);}});
+  equal(rows,ContentLanguageVisibleRows.refreshes,"retry demand never reads or writes bound controls from a worker");
+  equal(1,Handler.size(),"twenty retry signals coalesce into one current-owner observation");
+  Handler.drain();
+  equal(rows+1,ContentLanguageVisibleRows.refreshes,"retry asks owned visible rows for their current identity once");
+  equal(pagedRows+1,ContentLanguagePagedRows.refreshes,"retry includes the current owned paged labels without rebuilding their controller");
+  equal(libraryRows+1,ContentLanguageLibraryRows.refreshes,"retry includes owned library labels");
+  equal(headers+1,ContentLanguageHeaderDisplayHooks.refreshes,"retry includes the currently bound header");
+  equal(bios+1,ContentLanguageBiographyDisplayHooks.refreshes,"retry includes the currently bound biography");
+  equal(compose,ContentLanguageLibraryDisplayHooks.refreshes,"retry does not invalidate a complete Compose collection");
+  equal(serial,((AtomicLong)serialField.get(null)).get(),"retry observation creates no renderer invalidation serial");
+  equal(built,hints.builds,"retry does not request a controller build");
+  equal(notified,search.getAdapter().notifications,"retry does not replay row callbacks");
+  equal(forced,page.forcedRequests,"retry does not clear or rebuild paged models");
+  equal(appends,page.pageAppends,"retry cannot append or replay pages");
+  equal(0,Handler.size(),"observation does not create a self-sustaining refresh loop");
+  rows=ContentLanguageVisibleRows.refreshes;ContentLanguageRuntime.audited=false;demand.invoke(null);Handler.drain();
+  equal(rows,ContentLanguageVisibleRows.refreshes,"runtime withdrawal blocks late observation before touching bound rows");
+  ContentLanguageRuntime.audited=true;
+  MediaEntity visibleOwner=new MediaEntity();visibleOwner.needsCatalogSource=true;
+  SearchResultsEpoxyController demandController=new SearchResultsEpoxyController(false);SearchSectionResultResponse demandResponse=new SearchSectionResultResponse(visibleOwner);
+  demandController.setData(demandResponse,D0.INITIAL);
+  y9.g demandRow=new y9.g(visibleOwner);demandRow.S=new C5.t(visibleOwner,1,demandController);
+  y9.c demandHolder=new y9.c();demandHolder.m.attached=true;bindSearch(demandRow,demandHolder);
+  String frozenText=demandHolder.text;int reads=ContentLanguageDisplayHooks.projectReads;int repaint=demandController.getAdapter().notifications;
+  AtomicInteger accepted=new AtomicInteger();ContentLanguageDisplayHooks.duringProject=()->accepted.incrementAndGet();
+  demand.invoke(null);Handler.drain();
+  equal(reads+1,ContentLanguageDisplayHooks.projectReads,"retry reobserves the actual bound search owner without a native row rebind");
+  equal(1,accepted.get(),"search observation recreates exact current callback/response source scope");
+  equal(frozenText,demandHolder.text,"read-only search observation does not write the row or rerun artwork");
+  equal(repaint,demandController.getAdapter().notifications,"search retry sends no adapter notification");
+  check(!ContentLanguageRenderHooks.isScoped()&&ContentLanguageDisplayHooks.source.get()==null,"demand releases both renderer and source scopes");
+  reads=ContentLanguageDisplayHooks.projectReads;demandHolder.m.shown=false;demand.invoke(null);Handler.drain();
+  equal(reads,ContentLanguageDisplayHooks.projectReads,"hidden bound search row creates no retry demand");
+  demandHolder.m.shown=true;demandHolder.m.attached=false;demand.invoke(null);Handler.drain();
+  equal(reads,ContentLanguageDisplayHooks.projectReads,"detached search holder creates no retry demand");
+  demandHolder.m.attached=true;visibleOwner.attributes.raw[2]="changed complete raw group";demand.invoke(null);Handler.drain();
+  equal(reads,ContentLanguageDisplayHooks.projectReads,"raw-group drift revokes a bound search retry record");
+  visibleOwner.attributes.raw[2]="raw album";demand.invoke(null);Handler.drain();equal(reads,ContentLanguageDisplayHooks.projectReads,"restoring text cannot revive a retired binding record");
+  bindSearch(demandRow,demandHolder);reads=ContentLanguageDisplayHooks.projectReads;
+  demandController.replaceResponse(new SearchSectionResultResponse(visibleOwner));demand.invoke(null);Handler.drain();
+  equal(reads,ContentLanguageDisplayHooks.projectReads,"a new search response cannot borrow an old bound retry record even for the same object");
+  bindSearch(demandRow,demandHolder);reads=ContentLanguageDisplayHooks.projectReads;
+  demandRow.S=new C5.t(visibleOwner,1,demandController);demand.invoke(null);Handler.drain();
+  equal(reads,ContentLanguageDisplayHooks.projectReads,"replaced callback needs an actual new binding before retry observation");
+  bindSearch(demandRow,demandHolder);reads=ContentLanguageDisplayHooks.projectReads;
+  visibleOwner.id="replacement-search-id";demand.invoke(null);Handler.drain();
+  equal(reads,ContentLanguageDisplayHooks.projectReads,"same model and labels cannot hide resource-ID replacement");
+  visibleOwner.id="resource-A";bindSearch(demandRow,demandHolder);reads=ContentLanguageDisplayHooks.projectReads;
+  demandHolder.m=new android.view.View();demand.invoke(null);Handler.drain();
+  equal(reads,ContentLanguageDisplayHooks.projectReads,"reused holder root rejects an old binding record");
+  bindSearch(demandRow,demandHolder);reads=ContentLanguageDisplayHooks.projectReads;
+  ContentLanguageRuntime.generation++;demand.invoke(null);Handler.drain();
+  equal(reads,ContentLanguageDisplayHooks.projectReads,"account or policy epoch invalidates previously bound search demand");
+  bindSearch(demandRow,demandHolder);demandHolder.m.attached=true;
+  MediaEntity currentOwner=new MediaEntity();currentOwner.id="newly-bound-owner";currentOwner.needsCatalogSource=true;
+  demandController.replaceResponse(new SearchSectionResultResponse(currentOwner));y9.m currentRow=new y9.m();currentRow.x=currentOwner;
+  currentRow.Q=new com.apple.android.music.collection.mediaapi.fragment.p(1,demandController,currentOwner);bindSearch(currentRow,demandHolder);
+  reads=ContentLanguageDisplayHooks.projectReads;accepted.set(0);ContentLanguageDisplayHooks.duringProject=()->accepted.incrementAndGet();demand.invoke(null);Handler.drain();
+  equal(reads+1,ContentLanguageDisplayHooks.projectReads,"holder reuse observes only its current ordinary artist row owner");
+  equal(1,accepted.get(),"ordinary search row preserves its own callback source proof");
+  y9.f unrecognized=new y9.f();unrecognized.entity=visibleOwner;bindSearch(unrecognized,demandHolder);reads=ContentLanguageDisplayHooks.projectReads;
+  demand.invoke(null);Handler.drain();equal(reads,ContentLanguageDisplayHooks.projectReads,"unrecognized binder ownership clears a formerly trusted holder record");
+  equal(0,Handler.size(),"search demand adds no render or observation loop");
+  hintsView.shown=false;searchView.shown=false;pageView.shown=false;
+ }
  static void searchSources()throws Exception{
   Handler.drain();MediaEntity owner=new MediaEntity();owner.needsCatalogSource=true;
   SearchResultsEpoxyController search=new SearchResultsEpoxyController(false);
@@ -275,6 +364,35 @@ public final class ContentLanguageRenderFixtureTests {
   replacement.eligible=false;Object custom=fixture.Render.call(page,"buildItemModel",new Class<?>[]{int.class,MediaEntity.class},0,replacement);replacement.eligible=true;
   equal("raw artist • 2024年",((com.airbnb.epoxy.w<?>)custom).credit,"unverified imported or edited item remains original");visible.shown=false;
  }
+ static void pagedInPlace()throws Exception{
+  Handler.drain();
+  com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController page=new com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController();
+  MediaEntity owner=new MediaEntity();owner.id="owned-current-page";owner.target=owner.attributes.raw.clone();
+  page.appendPage(Arrays.asList(owner));Handler.drain();RecyclerView recycler=attach(page);
+  com.airbnb.epoxy.w<?> frozen=page.rows.get(0);int immutableHash=frozen.hashCode();
+  ContentLanguagePagedRows.supportedController=page;owner.target=new String[]{"新歌曲","新歌手","新专辑"};
+  int forced=page.forcedRequests,requests=page.requests,appends=page.pageAppends,refreshes=ContentLanguagePagedRows.refreshes;
+  refresh();
+  equal(forced,page.forcedRequests,"proven owned page must not clear the paged model cache when labels arrive");
+  equal(requests,page.requests,"proven owned page requires no controller model rebuild");
+  equal(refreshes+1,ContentLanguagePagedRows.refreshes,"publication reaches the independent owned binding updater");
+  check(ContentLanguagePagedRows.lastController==page&&ContentLanguagePagedRows.lastAdapter==page.getAdapter(),"in-place decision receives the actual current controller and adapter");
+  check(ContentLanguagePagedRows.lastVisible.contains(recycler),"in-place decision receives the current visible recycler rather than captured page data");
+  check(page.rows.get(0)==frozen,"owned refresh keeps the existing paged model instance");equal(immutableHash,frozen.hashCode(),"owned refresh cannot rewrite immutable model fields");
+  equal(appends,page.pageAppends,"owned refresh does not resubmit any source page");equal(0,page.getAdapter().illegalCalls,"owned refresh cannot bypass the Epoxy notification guard");
+  int validations=ContentLanguagePagedRows.validations;for(int i=0;i<20;i++)recycler.getViewTreeObserver().draw();Handler.drain();
+  equal(validations,ContentLanguagePagedRows.validations,"a completed owned refresh does not create an idle-frame proof loop");
+  com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController other=new com.apple.android.music.room.epoxy.PaginatedPathRoomEpoxyController();
+  MediaEntity unknown=new MediaEntity();unknown.id="unsupported-page-kind";unknown.target=unknown.attributes.raw.clone();
+  other.appendPage(Arrays.asList(unknown));Handler.drain();RecyclerView otherRecycler=attach(other);unknown.target=new String[]{"另一歌曲","另一歌手","另一专辑"};
+  refresh();equal(1,other.forcedRequests,"an unproved page of the same controller class retains the existing refresh fallback");
+  equal("另一歌手 • 2024年",other.rows.get(0).credit,"unsupported pages still receive late official fields through their established path");
+  equal(forced,page.forcedRequests,"another page cannot withdraw the supported page's independent no-build decision");otherRecycler.shown=false;
+  ContentLanguagePagedRows.supportedController=null;refresh();
+  equal(forced+1,page.forcedRequests,"lost current binding proof restores the established fallback for the next publication");
+  equal("新歌手 • 2024年",page.rows.get(0).credit,"withdrawn proof never suppresses the pending language update");
+  recycler.shown=false;
+ }
  static void versionGate(String[] args)throws Exception{
   String version=args[0];boolean deferred=args.length>1;
   android.content.Context context=new android.content.Context(version);
@@ -293,11 +411,15 @@ public final class ContentLanguageRenderFixtureTests {
   equal("6.5.3".equals(version)?1:0,ContentLanguageLibraryDisplayHooks.installs,"library state adapter shares the exact verified release gate");
   equal("6.5.3".equals(version)?1:0,ContentLanguageQueueDisplayHooks.installs,"queue adapter shares the exact verified release gate");
   equal("6.5.3".equals(version)?1:0,ContentLanguageVisibleRows.installs,"visible row adapter shares the exact release gate");
+  equal("6.5.3".equals(version)?1:0,ContentLanguagePagedRows.installs,"owned paged adapter shares the exact release gate");
   if("6.5.3".equals(version))check(ContentLanguageQueueDisplayHooks.context==context,"deferred queue install receives the observed Application context");
+  if("6.5.3".equals(version))check(ContentLanguagePagedRows.context==context,"owned paged install receives the observed Application context independent of hook order");
   System.out.println("Render release gate "+version+(deferred?" deferred":"")+": "+checks+" synthetic assertions");
  }
  public static void main(String[] args)throws Exception{
   Looper.getMainLooper();
+  if(args.length>0&&args[0].equals("reobserve")){HostRuntime.context=new android.content.Context("6.5.3");ContentLanguageRenderHooks.install(ContentLanguageRenderFixtureTests.class.getClassLoader());reobserve();equal(0,ContentLanguageTrace.errors.size(),"current-owner observation has no synthetic failures");System.out.println("Current-owner observation production fixtures: "+checks+" assertions; host/UI acceptance NOT established");return;}
+  if(args.length>0&&args[0].equals("paged-in-place")){HostRuntime.context=new android.content.Context("6.5.3");ContentLanguageRenderHooks.install(ContentLanguageRenderFixtureTests.class.getClassLoader());pagedInPlace();equal(0,ContentLanguageTrace.errors.size(),"owned paged dispatch has no synthetic failures");System.out.println("Owned paged dispatch production fixtures: "+checks+" assertions; actual row ownership and host/UI acceptance are separate gates");return;}
   if(args.length>0&&args[0].equals("search-source")){HostRuntime.context=new android.content.Context("6.5.3");ContentLanguageRenderHooks.install(ContentLanguageRenderFixtureTests.class.getClassLoader());searchSources();equal(0,ContentLanguageTrace.errors.size(),"search source contracts have no synthetic failures");System.out.println("Search source production fixtures: "+checks+" assertions; host/UI acceptance NOT established");return;}
   if(args.length>0){versionGate(args);return;}
   HostRuntime.context=new android.content.Context("6.5.3");ContentLanguageRenderHooks.install(ContentLanguageRenderFixtureTests.class.getClassLoader());int hooks=XposedBridge.hooks.size();ContentLanguageRenderHooks.install(ContentLanguageRenderFixtureTests.class.getClassLoader());equal(hooks,XposedBridge.hooks.size(),"idempotent installation");equal(0,ContentLanguageTrace.errors.size(),"all audited contracts loaded");check(hooks>=14,"render,binder,attributes,recycler installed");
@@ -386,7 +508,9 @@ public final class ContentLanguageRenderFixtureTests {
   ContentLanguageRuntime.audited=false;libraryRefreshes=ContentLanguageLibraryDisplayHooks.refreshes;refresh();
   equal(libraryRefreshes+1,ContentLanguageLibraryDisplayHooks.refreshes,"verified library adapter can withdraw labels before Runtime readiness");ContentLanguageRuntime.audited=true;
   paged();
+  pagedInPlace();
   searchSources();
+  reobserve();
   for(int i=0;i<100;i++){ArtistEpoxyController temp=new ArtistEpoxyController();temp.setData(e,Boolean.FALSE,selected);attach(temp);}Field cs=ContentLanguageRenderHooks.class.getDeclaredField("controllers");cs.setAccessible(true);Field vs=ContentLanguageRenderHooks.class.getDeclaredField("views");vs.setAccessible(true);check(((List<?>)cs.get(null)).size()<=48,"controllers bounded");check(((List<?>)vs.get(null)).size()<=64,"recycler observers bounded");
   equal(0,ContentLanguageTrace.errors.size(),"no silent synthetic contract or refresh failures");equal(RAW,fixture.Render.draw(e),"outside render still raw after all refreshes");
   System.out.println("Content render production fixtures: "+checks+" assertions; synthetic renderer/lifecycle only; real UI acceptance NOT established");

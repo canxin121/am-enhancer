@@ -4,6 +4,23 @@ import java.util.*;
 final class ContentLanguageVisibleQueue {
     static final int LIMIT=32, RECENT_LIMIT=512;
     static final long RETRY_MS=30_000L, NEGATIVE_MS=600_000L;
+    static final long RETRY_MAX_MS=300_000L;
+    static final long VISIBLE_RETRY_MS=1_000L,VISIBLE_RETRY_MAX_MS=5_000L;
+    static final long CAPACITY_RETRY_MS=30_000L;
+    static long retryDelay(int attempt){
+        if(attempt<1)throw new IllegalArgumentException("Invalid retry attempt");
+        return Math.min(RETRY_MAX_MS,RETRY_MS<<Math.min(4,attempt-1));
+    }
+    static long visibleRetryDelay(int attempt){
+        if(attempt<1)throw new IllegalArgumentException("Invalid retry attempt");
+        return attempt<4?VISIBLE_RETRY_MS*attempt:VISIBLE_RETRY_MAX_MS;
+    }
+    // Only the metadata queue for current display owners opts into this cadence.
+    // Existing lyrics/background callers and host-readiness fallback retain 30s.
+    private final boolean fastVisibleRetry;
+    ContentLanguageVisibleQueue(){this(false);}
+    ContentLanguageVisibleQueue(boolean fastVisibleRetry){this.fastVisibleRetry=fastVisibleRetry;}
+    private long delayForAttempt(int attempt){return fastVisibleRetry?visibleRetryDelay(attempt):retryDelay(attempt);}
     static final long HOST_RETRY_MS=100L, HOST_RETRY_MAX_MS=750L;
     static final int HOST_RETRY_LIMIT=8;
     /** Early host startup gets a quick retry; repeated failures stay bounded.
@@ -25,11 +42,13 @@ final class ContentLanguageVisibleQueue {
     private final LinkedHashMap<String,Task> pending=new LinkedHashMap<>();
     private final Set<String> running=new HashSet<>();
     private static final class Recent {
-        final long until,taskSequence;final boolean retryable;
+        long until;final long taskSequence;final boolean retryable;
         final Readiness readiness;final Task capacityDeferred;
+        final int attempt;boolean notified;
         Recent(long until,boolean retryable,long taskSequence){this(until,retryable,taskSequence,null);}
         Recent(long until,boolean retryable,long taskSequence,Readiness readiness){this(until,retryable,taskSequence,readiness,null);}
-        Recent(long until,boolean retryable,long taskSequence,Readiness readiness,Task capacityDeferred){this.until=until;this.retryable=retryable;this.taskSequence=taskSequence;this.readiness=readiness;this.capacityDeferred=capacityDeferred;}
+        Recent(long until,boolean retryable,long taskSequence,Readiness readiness,Task capacityDeferred){this(until,retryable,taskSequence,readiness,capacityDeferred,retryable&&readiness==null?1:0);}
+        Recent(long until,boolean retryable,long taskSequence,Readiness readiness,Task capacityDeferred,int attempt){this.until=until;this.retryable=retryable;this.taskSequence=taskSequence;this.readiness=readiness;this.capacityDeferred=capacityDeferred;this.attempt=attempt;}
     }
     /** Identity of one completed not-ready attempt, never permission to replay
      * its Item. Retaining the notified record preserves its bounded retry budget. */
@@ -102,17 +121,31 @@ final class ContentLanguageVisibleQueue {
     synchronized void finish(Task task,long now,boolean retryable){
         if(task.epoch!=epoch)return;running.remove(task.key);
         if(task.retired)return;
-        recent.put(task.key,new Recent(now+(retryable?RETRY_MS:NEGATIVE_MS),retryable,task.priority,null,retryable&&task.capacityDeferred?task:null));
+        Recent previous=recent.get(task.key);
+        int attempt=retryable?previous!=null&&previous.retryable&&previous.readiness==null?Math.min(5,previous.attempt+1):1:0;
+        long delay=retryable?(task.capacityDeferred?CAPACITY_RETRY_MS:delayForAttempt(attempt)):NEGATIVE_MS;
+        recent.put(task.key,new Recent(now+delay,retryable,task.priority,null,retryable&&task.capacityDeferred?task:null,attempt));
         trimRecent();
     }
-    /** Queue pressure is not a failed request. Only a fresh exact render may
-     * retry it early, after Runtime confirms there is room or an older queued owner. */
-    synchronized void deferForCapacity(Task task){
+    /** The supplement belongs to one finished primary observation. It may move
+     * that attempt's deadline, never complete a newer running/pending attempt. */
+    synchronized void settleSupplement(Task task,long now,boolean retryable){
+        if(task.epoch!=epoch||task.retired||running.contains(task.key)||pending.containsKey(task.key))return;
+        Recent previous=recent.get(task.key);
+        if(previous==null||previous.taskSequence!=task.priority||previous.readiness!=null)return;
+        int attempt=retryable?Math.max(1,previous.attempt):0;
+        recent.put(task.key,new Recent(now+(retryable?delayForAttempt(attempt):NEGATIVE_MS),retryable,task.priority,null,null,attempt));
+    }
+    /** Capacity pressure has its own 30s getter cooldown, including when an old
+     * queued supplement is evicted after its primary retry deadline elapsed.
+     * Only a fresh exact render with available capacity may bypass that delay. */
+    synchronized void deferForCapacity(Task task,long now){
         if(task.epoch!=epoch||task.retired)return;
         task.capacityDeferred=true;
         Recent completed=recent.get(task.key);
         if(completed!=null&&completed.taskSequence==task.priority&&completed.retryable&&completed.readiness==null)
-            recent.put(task.key,new Recent(completed.until,true,completed.taskSequence,null,task));
+            recent.put(task.key,new Recent(Math.max(completed.until,now+CAPACITY_RETRY_MS),true,
+                completed.taskSequence,null,task,completed.attempt));
     }
     private static boolean sameCapacityObservation(Task task,ContentLanguageCache.Item item,long representativeId){
         if(task==null||task.retired||task.representativeId!=representativeId)return false;
@@ -163,10 +196,12 @@ final class ContentLanguageVisibleQueue {
     /** A reconnect permits fresh observations; it never replays hidden rows or negative proofs. */
     synchronized int retryAfterNetwork(long generation){
         if(generation!=epoch)return 0;
-        int released=0;Iterator<Recent> values=recent.values().iterator();
+        int released=0;Iterator<Map.Entry<String,Recent>> values=recent.entrySet().iterator();
         while(values.hasNext()){
-            Recent value=values.next();
-            if(value.retryable&&value.readiness==null){values.remove();released++;}
+            Map.Entry<String,Recent> entry=values.next();Recent value=entry.getValue();
+            if(value.retryable&&value.readiness==null&&!value.notified&&!pending.containsKey(entry.getKey())&&!running.contains(entry.getKey())){
+                value.until=0;value.notified=true;released++;
+            }
         }
         return released;
     }
@@ -174,12 +209,24 @@ final class ContentLanguageVisibleQueue {
      * observe again; no captured task or negative source proof is replayed. */
     synchronized int retryReady(long generation,long now){
         if(generation!=epoch)return 0;
-        int released=0;Iterator<Recent> values=recent.values().iterator();
+        int released=0;Iterator<Map.Entry<String,Recent>> values=recent.entrySet().iterator();
         while(values.hasNext()){
-            Recent value=values.next();
-            if(value.retryable&&value.readiness==null&&now>=value.until){values.remove();released++;}
+            Map.Entry<String,Recent> entry=values.next();Recent value=entry.getValue();
+            if(value.retryable&&value.readiness==null&&!value.notified&&now>=value.until
+                    &&!pending.containsKey(entry.getKey())&&!running.contains(entry.getKey())){value.notified=true;released++;}
         }
         return released;
+    }
+    /** Only unfinished retry deadlines own the single Runtime timer. Released
+     * records retain attempt history without polling owners that are now hidden. */
+    synchronized long nextRetryAt(long generation){
+        if(generation!=epoch)return -1;
+        long next=Long.MAX_VALUE;
+        for(Map.Entry<String,Recent> entry:recent.entrySet()){
+            Recent value=entry.getValue();
+            if(value.retryable&&value.readiness==null&&!value.notified&&!pending.containsKey(entry.getKey())&&!running.contains(entry.getKey()))next=Math.min(next,value.until);
+        }
+        return next==Long.MAX_VALUE?-1:next;
     }
     synchronized int size(){return pending.size();}
     /** Read-only snapshot; each queued row keeps its original admission and guard. */

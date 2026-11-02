@@ -64,18 +64,16 @@ d="cn/cxits/amenhancer/ContentLanguageDisplayHooks.java"
 fixtures[d]=fixtures[d].replace("static final ThreadLocal<Boolean> raw=", """static final ThreadLocal<java.util.ArrayDeque<Boolean>> guards=new ThreadLocal<>();
  static void enterOriginalValues(){java.util.ArrayDeque<Boolean> s=guards.get();if(s==null){s=new java.util.ArrayDeque<>();guards.set(s);}s.push(Boolean.TRUE.equals(raw.get()));raw.set(Boolean.TRUE);}
  static void leaveOriginalValues(){java.util.ArrayDeque<Boolean> s=guards.get();boolean prior=s.pop();if(s.isEmpty())guards.remove();if(prior)raw.set(Boolean.TRUE);else raw.remove();}
- static <T> T withOriginalValues(java.util.concurrent.Callable<T> call)throws Exception{
- Boolean prior=raw.get();raw.set(Boolean.TRUE);try{return call.call();}finally{if(prior==null)raw.remove();else raw.set(prior);}
-}
  static final ThreadLocal<Boolean> raw=""")
 if "static int captures;" not in fixtures[d]:
  fixtures[d]=fixtures[d].replace("static Runnable duringProject;", "static Runnable duringProject;static int captures;")
 if "captures++" not in fixtures[d]:
  fixtures[d]=fixtures[d].replace("static Object captureRenderedIdentity(Object owner,Object attrs){", "static Object captureRenderedIdentity(Object owner,Object attrs){captures++;")
 d="com/apple/android/music/mediaapi/models/MediaEntity.java"
+fixtures[d]=fixtures[d].replace('public String kind="songs";', '').replace('public String getType(){return kind;}', '')
 fixtures[d]=fixtures[d].replace('public String id="resource-A";',r'''
 public String id="101",type="songs";public Long persistent=0L;public Runnable beforeTitle;
-public String getId(){return id;}public String getType(){return type;}public Long getPersistentId(){return persistent;}
+public String getType(){return type;}public Long getPersistentId(){return persistent;}
 public String getTitle(){if(beforeTitle!=null){Runnable r=beforeTitle;beforeTitle=null;r.run();}return (String)fixture.Render.call(fixture.Render.attrs(this),"getName",new Class<?>[0]);}
 public String getSubtitle(){return (String)fixture.Render.call(fixture.Render.attrs(this),"getArtistName",new Class<?>[0]);}
 ''')
