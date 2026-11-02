@@ -2,6 +2,7 @@ package cn.cxits.amenhancer;
 
 import java.lang.ref.WeakReference;
 import java.io.Serializable;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -22,12 +23,14 @@ final class ContentLanguageArtistOriginHooks {
     private static final String PROFILE="com.apple.android.music.profiles.";
     private static final String BEFORE="cn.cxits.amenhancer.artist.catalog.origin.before";
     private static final String SETTER_BEFORE=BEFORE+".setter";
+    private static final String MERGE_SCOPE=BEFORE+".scope";
     private static final String MERGER="A8.C";
     private static final int LIMIT=128,MAX_LABEL=4096;
     private static final Object lock=new Object();
     private static final List<Origin> origins=new ArrayList<>();
     private static final AtomicInteger failures=new AtomicInteger();
     private static final AtomicInteger observations=new AtomicInteger();
+    private static final ThreadLocal<MergeScope> merging=new ThreadLocal<>();
     private static volatile Contract contract;
     private static boolean attempted;
 
@@ -98,6 +101,52 @@ final class ContentLanguageArtistOriginHooks {
                     } catch(Throwable failure){forget(owner);report("after",failure);}
                 }
             });
+            XposedBridge.hookMethod(loaded.repositoryMerge,new XC_MethodHook(){
+                protected void beforeHookedMethod(MethodHookParam q){
+                    MergeScope frame=new MergeScope(merging.get(),ContentLanguageRuntime.sourceGeneration());
+                    q.setObjectExtra(MERGE_SCOPE,frame);merging.set(frame);
+                    try{
+                        if(!current(loaded,frame.epoch)||frame.depth>32||q.args==null||q.args.length!=5)return;
+                        Object owner=q.args[0],input=q.args[1],continuation=q.args[4];
+                        if(continuation!=null&&continuation.getClass()==loaded.resume){
+                            int label=loaded.resumeLabel.getInt(continuation);
+                            if((label&Integer.MIN_VALUE)!=0){
+                                int step=label&Integer.MAX_VALUE;
+                                if(step<1||step>5||q.args[0]!=null||q.args[1]!=null||q.args[2]!=null||q.args[3]!=null)return;
+                                owner=loaded.resumeOwner.get(continuation);input=loaded.resumeInput.get(continuation);
+                            }
+                        }
+                        if(owner==null||owner.getClass()!=loaded.artist||input==null||!loaded.entity.isInstance(input))return;
+                        frame.owner=new WeakReference<>(owner);frame.input=new WeakReference<>(input);
+                        Snapshot entry=read(loaded,owner);
+                        if(entry==null)return;
+                        Object expected=loaded.libraryAttributes.invoke(input);
+                        if(expected==null||!loaded.library.isInstance(expected)||loaded.libraryAttributes.invoke(input)!=expected
+                                ||!current(loaded,frame.epoch))return;
+                        frame.entry=entry;frame.expected=new WeakReference<>(expected);frame.valid=true;
+                    }catch(Throwable failure){frame.valid=false;report("merge_scope_before",failure);}
+                }
+                protected void afterHookedMethod(MethodHookParam q){
+                    Object value=q.getObjectExtra(MERGE_SCOPE);q.setObjectExtra(MERGE_SCOPE,null);
+                    if(!(value instanceof MergeScope)){merging.remove();return;}
+                    MergeScope frame=(MergeScope)value;Object owner=frame.owner.get();
+                    try{
+                        if(q.hasThrowable()||merging.get()!=frame){forget(owner);return;}
+                        if(frame.used){
+                            Snapshot after=read(loaded,owner);
+                            if(after==null||!scopeCurrent(loaded,frame,owner,frame.expected.get())
+                                    ||!frame.entry.sameOriginal(after)||after.decorator.get()!=frame.expected.get())forget(owner);
+                        }
+                    }catch(Throwable failure){forget(owner);report("merge_scope_after",failure);}
+                    finally{
+                        frame.valid=false;
+                        // A suspended invocation is finished on this thread.
+                        // Its next resume must create a new scope from A8.m.
+                        if(merging.get()==frame){if(frame.previous==null)merging.remove();else merging.set(frame.previous);}
+                        else merging.remove();
+                    }
+                }
+            });
             // 6.5.3 A8.C.d assigns the native decorator to its unchanged first
             // (catalog) owner at DEX PC 0x02bf. The setter is synchronous even
             // when the surrounding merger resumed after a suspension.
@@ -108,10 +157,11 @@ final class ContentLanguageArtistOriginHooks {
                         long epoch=ContentLanguageRuntime.sourceGeneration();
                         if(!current(loaded,epoch)||owner==null||owner.getClass()!=loaded.artist
                                 ||q.args==null||q.args.length!=1||q.args[0]==null||!loaded.library.isInstance(q.args[0]))return;
-                        Caller caller=repositoryCaller();
-                        if(caller.state!=1){if(caller.state<0)traceRejected(loaded,owner,"MERGE_CALLER_UNVERIFIED",caller.blocker);return;}
+                        MergeScope frame=merging.get();
+                        if(frame==null||frame.used||!scopeCurrent(loaded,frame,owner,q.args[0]))return;
                         Snapshot before=read(loaded,owner);
-                        if(before==null||!current(loaded,epoch)){
+                        if(before==null||!frame.entry.sameState(before)||!scopeCurrent(loaded,frame,owner,q.args[0])){
+                            frame.valid=false;
                             forget(owner);traceRejected(loaded,owner,"ORIGINAL_STATE_UNAVAILABLE");return;
                         }
                         boolean retained;
@@ -122,7 +172,8 @@ final class ContentLanguageArtistOriginHooks {
                         if(!retained&&(before.decorated||before.persistent!=0||!before.cloud.isEmpty())){
                             traceCandidate(before,before.decorated?"EXISTING_LIBRARY_DECORATOR":before.persistent!=0?"EXISTING_PID":"EXISTING_CLOUD_ALIAS");return;
                         }
-                        q.setObjectExtra(SETTER_BEFORE,new SetterPending(q.args[0],before,epoch));
+                        frame.used=true;
+                        q.setObjectExtra(SETTER_BEFORE,new SetterPending(q.args[0],before,epoch,frame));
                         traceCandidate(before,retained?"VALID_RETAINED_ORIGIN":"UNDECORATED_CATALOG_ORIGIN");
                     }catch(Throwable failure){forget(owner);report("repository_before",failure);}
                 }
@@ -133,10 +184,11 @@ final class ContentLanguageArtistOriginHooks {
                     try {
                         forget(owner);Object expected=pending.expected.get();
                         if(owner==null||expected==null||q.thisObject!=owner||q.hasThrowable()
-                                ||q.args==null||q.args.length!=1||q.args[0]!=expected||!current(loaded,pending.epoch))return;
+                                ||q.args==null||q.args.length!=1||q.args[0]!=expected
+                                ||!scopeCurrent(loaded,pending.frame,owner,expected))return;
                         Snapshot after=read(loaded,owner);
                         if(after==null||after.decorator.get()!=expected||!pending.before.sameOriginal(after)
-                                ||!current(loaded,pending.epoch))return;
+                                ||!scopeCurrent(loaded,pending.frame,owner,expected))return;
                         synchronized(lock){
                             if(!current(loaded,pending.epoch))return;
                             prune(pending.epoch);forgetLocked(owner);
@@ -174,42 +226,17 @@ final class ContentLanguageArtistOriginHooks {
     private static boolean current(Contract value,long epoch) {
         return contract==value&&ContentLanguageRuntime.isAuditedHost()&&epoch==ContentLanguageRuntime.sourceGeneration();
     }
-    /** Only the nearest non-bridge caller counts. An ancestor named d does not
-     * authorize a callback or another host helper that calls this setter. */
-    private static Caller repositoryCaller(){
-        StackTraceElement[] frames=Thread.currentThread().getStackTrace();
-        boolean first=true;String blocker="";
-        for(int n=0;n<frames.length&&n<64;n++){
-            String name=frames[n].getClassName(),method=frames[n].getMethodName();
-            boolean merger=MERGER.equals(name)&&"d".equals(method);
-            if(first){
-                if(bridgeFrame(name,method))continue;
-                if(merger)return new Caller(1,"");
-                first=false;blocker=frameLabel(name,160)+"#"+frameLabel(method,80);
-            }else if(merger)return new Caller(-1,blocker);
-        }
-        return new Caller(0,"");
+    private static boolean scopeCurrent(Contract loaded,MergeScope frame,Object owner,Object expected)throws Exception{
+        if(frame==null||!frame.valid||merging.get()!=frame||!current(loaded,frame.epoch)||owner==null
+                ||frame.owner.get()!=owner||expected==null||frame.expected.get()!=expected)return false;
+        Object input=frame.input.get();
+        return input!=null&&loaded.libraryAttributes.invoke(input)==expected;
     }
-    private static String frameLabel(String value,int limit){
-        if(value==null)return "unknown";
-        StringBuilder clean=new StringBuilder();
-        for(int n=0;n<value.length()&&n<limit;n++){char c=value.charAt(n);clean.append(c<' '||c==127?'_':c);}
-        return clean.toString();
-    }
-    private static final class Caller {
-        final int state;final String blocker;
-        Caller(int state,String blocker){this.state=state;this.blocker=blocker;}
-    }
-    private static boolean bridgeFrame(String name,String method){
-        String own=ContentLanguageArtistOriginHooks.class.getName();
-        return name.equals(own)||name.startsWith(own+"$")
-            ||name.equals("java.lang.Thread")&&method.equals("getStackTrace")
-            ||name.equals("dalvik.system.VMStack")&&method.equals("getThreadStackTrace")
-            ||name.equals(MODEL+"MediaEntity")&&method.equals("setLibraryAttributes")
-            ||name.equals("java.lang.reflect.Method")&&method.equals("invoke")
-            ||name.startsWith("jdk.internal.reflect.")||name.startsWith("sun.reflect.")
-            ||name.startsWith("de.robv.android.xposed.")||name.startsWith("org.lsposed.lspd.")
-            ||name.startsWith("io.github.libxposed.");
+    private static final class MergeScope {
+        final MergeScope previous;final long epoch;final int depth;
+        WeakReference<Object> owner=new WeakReference<>(null),input=new WeakReference<>(null),expected=new WeakReference<>(null);
+        Snapshot entry;boolean valid,used;
+        MergeScope(MergeScope previous,long epoch){this.previous=previous;this.epoch=epoch;depth=previous==null?1:previous.depth+1;}
     }
     private static void traceCandidate(Snapshot value,String reason){
         if(observations.incrementAndGet()>64)return;
@@ -221,9 +248,6 @@ final class ContentLanguageArtistOriginHooks {
             "resource",ContentLanguageTrace.ref("resource","artists:"+value.catalog),"visual_verified","false");
     }
     private static void traceRejected(Contract loaded,Object owner,String reason){
-        traceRejected(loaded,owner,reason,"");
-    }
-    private static void traceRejected(Contract loaded,Object owner,String reason,String caller){
         if(observations.incrementAndGet()>64)return;
         try {
             ContentLanguageDisplayHooks.withOriginalValues(()->{
@@ -236,7 +260,7 @@ final class ContentLanguageArtistOriginHooks {
                     "state",marker==null?"from_library_unknown":marker?"from_library_true":"from_library_false",
                     "field","library_attributes","profile",decorator==null?"none":decorator.getClass().getSimpleName(),
                     "resource",catalog!=null&&catalog.matches("[1-9][0-9]{0,19}")?ContentLanguageTrace.ref("resource","artists:"+catalog):"none",
-                    "caller",caller,"visual_verified","false");return null;
+                    "visual_verified","false");return null;
             });
         }catch(Exception unavailable){ /* A diagnostic cannot change capture eligibility. */ }
     }
@@ -260,8 +284,9 @@ final class ContentLanguageArtistOriginHooks {
             return new Snapshot(owner,attributes,decorator,catalog,new String[]{title,"",""},fromLibrary,pid==null?0:pid,cloud==null?"":cloud);
     }
     private static final class Contract {
-        final Class<?> viewModel,artist,entity,attributeType,library;
-        final Method merge,librarySetter,data,id,type,title,attributes,libraryAttributes,persistent,cloud,fromLibrary;
+        final Class<?> viewModel,artist,entity,attributeType,library,resume;
+        final Method merge,repositoryMerge,librarySetter,data,id,type,title,attributes,libraryAttributes,persistent,cloud,fromLibrary;
+        final Field resumeOwner,resumeInput,resumeLabel;
         Contract(ClassLoader loader)throws Exception {
             entity=Class.forName(MODEL+"MediaEntity",false,loader);
             artist=Class.forName(MODEL+"Artist",false,loader);
@@ -274,11 +299,18 @@ final class ContentLanguageArtistOriginHooks {
             if(merge.getReturnType()!=void.class||Modifier.isStatic(merge.getModifiers()))throw new IllegalStateException("Artist favorite overlay ABI mismatch");
             merge.setAccessible(true);
             Class<?> merger=Class.forName(MERGER,false,loader),continuation=Class.forName("Hg.c",false,loader);
-            Method repositoryMerge=merger.getDeclaredMethod("d",entity,entity,Set.class,Set.class,continuation);
+            repositoryMerge=merger.getDeclaredMethod("d",entity,entity,Set.class,Set.class,continuation);
             int named=0;for(Method method:merger.getDeclaredMethods())if(method.getName().equals("d"))named++;
             int flags=repositoryMerge.getModifiers();
             if(named!=1||repositoryMerge.getReturnType()!=Serializable.class||!Modifier.isPublic(flags)
                     ||!Modifier.isStatic(flags)||!Modifier.isFinal(flags))throw new IllegalStateException("Artist repository merger ABI mismatch");
+            repositoryMerge.setAccessible(true);
+            resume=Class.forName("A8.m",false,loader);
+            if(resume.getSuperclass()!=continuation||!Modifier.isFinal(resume.getModifiers()))throw new IllegalStateException("Artist merger resume ancestry mismatch");
+            resumeOwner=resumeField(resume,"a",entity);resumeInput=resumeField(resume,"b",entity);resumeLabel=resumeField(resume,"k",int.class);
+            Method invoke=resume.getDeclaredMethod("invokeSuspend",Object.class);flags=invoke.getModifiers();
+            if(invoke.getReturnType()!=Object.class||!Modifier.isPublic(flags)||!Modifier.isFinal(flags)||Modifier.isStatic(flags))
+                throw new IllegalStateException("Artist merger resume ABI mismatch");
             librarySetter=entity.getDeclaredMethod("setLibraryAttributes",library);flags=librarySetter.getModifiers();
             if(librarySetter.getReturnType()!=void.class||!Modifier.isPublic(flags)||!Modifier.isFinal(flags)
                     ||Modifier.isStatic(flags))throw new IllegalStateException("Artist library setter ABI mismatch");
@@ -288,6 +320,11 @@ final class ContentLanguageArtistOriginHooks {
             libraryAttributes=getter(entity,"getLibraryAttributes",library);persistent=getter(entity,"getPersistentId",Long.class);
             cloud=getter(entity,"getUniversalCloudLibraryId",String.class);fromLibrary=getter(entity,"isFromLibrary",Boolean.class);
         }
+    }
+    private static Field resumeField(Class<?> owner,String name,Class<?> type)throws Exception{
+        Field field=owner.getDeclaredField(name);int flags=field.getModifiers();
+        if(field.getType()!=type||!Modifier.isPublic(flags)||Modifier.isStatic(flags))throw new IllegalStateException("Artist merger resume field mismatch");
+        field.setAccessible(true);return field;
     }
     private static Method getter(Class<?> owner,String name,Class<?> result)throws Exception {
         Method method=owner.getDeclaredMethod(name);
@@ -336,7 +373,8 @@ final class ContentLanguageArtistOriginHooks {
         final WeakReference<Object> expected;
         final Snapshot before;
         final long epoch;
-        SetterPending(Object expected,Snapshot before,long epoch){this.expected=new WeakReference<>(expected);this.before=before;this.epoch=epoch;}
+        final MergeScope frame;
+        SetterPending(Object expected,Snapshot before,long epoch,MergeScope frame){this.expected=new WeakReference<>(expected);this.before=before;this.epoch=epoch;this.frame=frame;}
     }
     private static Origin find(Object owner){for(Origin value:origins)if(value.owner.get()==owner)return value;return null;}
     private static void prune(long epoch){

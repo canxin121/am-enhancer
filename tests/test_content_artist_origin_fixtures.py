@@ -26,6 +26,7 @@ public class XC_MethodHook {
         public Object getObjectExtra(String key){return extras.get(key);}
         public void setObjectExtra(String key,Object value){extras.put(key,value);}
         public boolean hasThrowable(){return failure!=null;}
+        public Object getResult(){return result;}
     }
 }
 ''',
@@ -39,14 +40,18 @@ public final class XposedBridge {
         if(hooks.put(method,hook)!=null)throw new AssertionError("duplicate hook");return hook;
     }
     public static void invoke(Method method,Object owner,Object argument)throws Exception {
+        invokeArgs(method,owner,new Object[]{argument});
+    }
+    public static Object invokeArgs(Method method,Object owner,Object...arguments)throws Exception {
         XC_MethodHook hook=hooks.get(method);XC_MethodHook.MethodHookParam p=new XC_MethodHook.MethodHookParam();
-        p.thisObject=owner;p.args=new Object[]{argument};
+        p.thisObject=owner;p.args=arguments;
         try {
             if(hook!=null)hook.beforeHookedMethod(p);
             try {method.setAccessible(true);p.result=method.invoke(p.thisObject,p.args);}
             catch(InvocationTargetException failure){p.failure=failure.getCause();}
             if(hook!=null)hook.afterHookedMethod(p);
             if(p.failure!=null)throw p.failure;
+            return p.result;
         }catch(Exception failure){throw failure;}catch(Error failure){throw failure;}
         catch(Throwable failure){throw new RuntimeException(failure);}
     }
@@ -165,6 +170,19 @@ public final class ArtistViewModel extends GenericProfileViewModel {
 package Hg;
 public class c {}
 ''',
+"A8/m.java": r'''
+package A8;
+import com.apple.android.music.mediaapi.models.MediaEntity;
+import de.robv.android.xposed.XposedBridge;
+public final class m extends Hg.c {
+    public MediaEntity a,b;public int k;public Object j;
+    public final Object invokeSuspend(Object value)throws Exception {
+        j=value;k|=Integer.MIN_VALUE;
+        return XposedBridge.invokeArgs(C.class.getDeclaredMethod("d",MediaEntity.class,MediaEntity.class,java.util.Set.class,java.util.Set.class,Hg.c.class),
+            null,new Object[]{null,null,null,null,this});
+    }
+}
+''',
 "A8/C.java": r'''
 package A8;
 import com.apple.android.music.mediaapi.models.*;
@@ -174,12 +192,24 @@ import java.io.Serializable;
 import java.util.Set;
 public final class C {
     public static boolean indirect,unknownBridge,reflect;
+    public static boolean suspend;public static Runnable beforeAssignment,afterAssignment;
+    public static MediaEntity targetOverride;public static LibraryAttributes decoratorOverride;
+    public enum Suspended { INSTANCE }
     public static final Serializable d(MediaEntity catalog,MediaEntity library,Set strategy,Set sources,Hg.c continuation)throws Exception {
+        if(continuation instanceof m&&(((m)continuation).k&Integer.MIN_VALUE)!=0){
+            m state=(m)continuation;state.k&=Integer.MAX_VALUE;catalog=(MediaEntity)state.a;library=(MediaEntity)state.b;
+        }
+        Runnable before=beforeAssignment;beforeAssignment=null;if(before!=null)before.run();
+        if(suspend)return Suspended.INSTANCE;
         LibraryAttributes decorator=library==null?null:library.getLibraryAttributes();
+        if(targetOverride!=null)catalog=targetOverride;
+        if(decoratorOverride!=null)decorator=decoratorOverride;
+        if(catalog==null)return null;
         if(indirect)Indirect.assign(catalog,decorator);
         else if(unknownBridge)UnverifiedBridge.assign(catalog,decorator);
         else if(reflect)org.lsposed.lspd.SyntheticBridge.assign(catalog,decorator);
         else XposedBridge.invoke(MediaEntity.class.getDeclaredMethod("setLibraryAttributes",LibraryAttributes.class),catalog,decorator);
+        Runnable after=afterAssignment;afterAssignment=null;if(after!=null)after.run();
         return catalog;
     }
     /* OVERLOAD_FIXTURE */
@@ -224,7 +254,7 @@ package A8;
 import com.apple.android.music.mediaapi.models.*;
 public final class ContinuationFixture {
     public static void resume(MediaEntity owner,MediaEntity input)throws Exception {
-        C.d(owner,input,java.util.Collections.singleton(1),java.util.Collections.singleton(1),new Hg.c());
+        m state=new m();state.a=owner;state.b=input;state.k=1;state.invokeSuspend(null);
     }
 }
 ''',
@@ -258,7 +288,20 @@ public final class ContentLanguageArtistOriginFixtureTests {
         merge(vm,incoming(owner));equal(false,origin(owner),reason);
     }
     static void repository(Artist owner,Artist input)throws Exception {
-        A8.C.d(owner,input,new LinkedHashSet<>(Arrays.asList(1,2,8)),new LinkedHashSet<>(Arrays.asList(1,2)),null);
+        merger(owner,input,new LinkedHashSet<>(Arrays.asList(1,2,8)),new LinkedHashSet<>(Arrays.asList(1,2)),null);
+    }
+    static Object merger(Object owner,Object input,Object strategy,Object sources,Object continuation)throws Exception {
+        return XposedBridge.invokeArgs(A8.C.class.getDeclaredMethod("d",MediaEntity.class,MediaEntity.class,Set.class,Set.class,Hg.c.class),
+            null,new Object[]{owner,input,strategy,sources,continuation});
+    }
+    static void assign(Artist owner,LibraryAttributes value)throws Exception {
+        XposedBridge.invoke(MediaEntity.class.getDeclaredMethod("setLibraryAttributes",LibraryAttributes.class),owner,value);
+    }
+    static void unchecked(Throwing action){try{action.run();}catch(Exception failure){throw new RuntimeException(failure);}}
+    interface Throwing{void run()throws Exception;}
+    static boolean scoped()throws Exception {
+        Field field=ContentLanguageArtistOriginHooks.class.getDeclaredField("merging");field.setAccessible(true);
+        return ((ThreadLocal<?>)field.get(null)).get()!=null;
     }
     static void repositoryTampered(String reason,Consumer<Artist> mutation)throws Exception {
         Artist owner=artist();owner.onSet=()->mutation.accept(owner);
@@ -281,9 +324,9 @@ public final class ContentLanguageArtistOriginFixtureTests {
             equal(0,XposedBridge.hooks.size(),"failed contract does not partially retry");
             System.out.println(checks+" artist-origin ABI rejection assertions passed; synthetic host");return;
         }
-        equal(2,XposedBridge.hooks.size(),"only the audited favorite overlay and synchronous setter are hooked");
+        equal(3,XposedBridge.hooks.size(),"only favorite overlay, exact merger and synchronous setter are hooked");
         ContentLanguageArtistOriginHooks.installVerified653(ContentLanguageArtistOriginFixtureTests.class.getClassLoader());
-        equal(2,XposedBridge.hooks.size(),"installation is idempotent");
+        equal(3,XposedBridge.hooks.size(),"installation is idempotent");
         Artist owner=artist();ArtistViewModel ownerVm=vm(owner);Artist input=incoming(owner);Attributes attrs=owner.attributes;
         merge(ownerVm,input);
         check(origin(owner),"catalog labels survive added native favorite attributes");
@@ -333,13 +376,13 @@ public final class ContentLanguageArtistOriginFixtureTests {
         repository(repositoryOwner,incoming(repositoryOwner));check(origin(repositoryOwner),"a repeated verified repository overlay can extend an existing token");
         merge(vm(repositoryOwner),incoming(repositoryOwner));check(origin(repositoryOwner),"the later favorite overlay continues the repository origin");
         Artist resumed=artist();A8.ContinuationFixture.resume(resumed,incoming(resumed));
-        check(origin(resumed),"a resumed caller is accepted through its synchronous direct merger without retained coroutine state");
+        check(origin(resumed),"exact continuation resume creates a fresh synchronous merger scope");
         Artist bridged=artist();A8.C.reflect=true;try{repository(bridged,incoming(bridged));}finally{A8.C.reflect=false;}
-        check(origin(bridged),"explicit Xposed and reflection bridge frames preserve the actual nearest host caller");
+        check(origin(bridged),"reflection bridge frames do not affect the bound merger scope");
         Artist indirect=artist();A8.C.indirect=true;try{repository(indirect,incoming(indirect));}finally{A8.C.indirect=false;}
-        equal(false,origin(indirect),"an arbitrary ancestor named d cannot authorize an indirect host callback");
+        check(origin(indirect),"a synchronous helper can only preserve the scope's exact owner and expected decorator");
         Artist unknownBridge=artist();A8.C.unknownBridge=true;try{repository(unknownBridge,incoming(unknownBridge));}finally{A8.C.unknownBridge=false;}
-        equal(false,origin(unknownBridge),"an unrecognized bridge fails closed instead of skipping to a convenient ancestor");
+        check(origin(unknownBridge),"an unknown dynamic bridge cannot prevent the exact scoped setter from retaining origin");
         Artist ordinary=artist();XposedBridge.invoke(MediaEntity.class.getDeclaredMethod("setLibraryAttributes",LibraryAttributes.class),ordinary,new LibraryAttributes(7,"ordinary"));
         equal(false,origin(ordinary),"an ordinary setter invocation creates no repository provenance");
         Artist sameRepositoryId=new Artist(repositoryOwner.id,repositoryOwner.attributes.name);sameRepositoryId.libraryAttributes=repositoryOwner.libraryAttributes;
@@ -367,9 +410,111 @@ public final class ContentLanguageArtistOriginFixtureTests {
         Artist cleared=artist();repository(cleared,incoming(cleared));repository(cleared,null);
         equal(false,origin(cleared),"removing a repository decorator invalidates its prior retained token");
         check(ContentLanguageTrace.values.contains("repository_overlay"),"repository retention has a distinct bounded diagnostic source");
-        check(ContentLanguageTrace.values.contains("MERGE_CALLER_UNVERIFIED"),"indirect and unknown bridge rejection is diagnosed without accepting an ancestor");
-        check(ContentLanguageTrace.values.contains("A8.Indirect#assign")&&ContentLanguageTrace.values.contains("A8.UnverifiedBridge#assign"),
-            "caller rejection records the first blocking class and method without caller arguments");
+        equal(false,scoped(),"successful repository returns leave no merger scope on the thread");
+
+        Artist wrongTarget=artist(),wrongTargetInput=incoming(wrongTarget),otherTarget=artist();
+        A8.C.targetOverride=otherTarget;
+        try{repository(wrongTarget,wrongTargetInput);}finally{A8.C.targetOverride=null;}
+        equal(false,origin(otherTarget),"a synchronous setter for another target cannot borrow the current merger scope");
+        equal(false,origin(wrongTarget),"an untouched target receives no token from a different object's assignment");
+        Artist wrongDecorator=artist();A8.C.decoratorOverride=new LibraryAttributes(51,"unrelated");
+        try{repository(wrongDecorator,incoming(wrongDecorator));}finally{A8.C.decoratorOverride=null;}
+        equal(false,origin(wrongDecorator),"a setter argument different from the captured native decorator cannot acquire origin");
+        Artist driftingNativeOwner=artist(),driftingNativeInput=incoming(driftingNativeOwner);
+        A8.C.beforeAssignment=()->driftingNativeInput.libraryAttributes=new LibraryAttributes(52,"changed-native");
+        repository(driftingNativeOwner,driftingNativeInput);
+        equal(false,origin(driftingNativeOwner),"native decorator replacement between merger entry and setter is rejected");
+        Artist driftingRaw=artist();A8.C.beforeAssignment=()->driftingRaw.attributes.name="Changed before setter";
+        repository(driftingRaw,incoming(driftingRaw));
+        equal(false,origin(driftingRaw),"a new original label between merger entry and setter cannot establish a replacement origin");
+        Artist driftingAttrs=artist();A8.C.beforeAssignment=()->driftingAttrs.attributes=new Attributes(driftingAttrs.attributes.name);
+        repository(driftingAttrs,incoming(driftingAttrs));
+        equal(false,origin(driftingAttrs),"equal text on a replaced attributes object cannot bypass the merger entry snapshot");
+        Artist driftingMarker=artist();A8.C.beforeAssignment=()->driftingMarker.fromLibrary=Boolean.FALSE;
+        repository(driftingMarker,incoming(driftingMarker));
+        equal(false,origin(driftingMarker),"nullable marker drift between entry and setter invalidates this scope");
+        Artist driftingEpoch=artist();A8.C.beforeAssignment=()->ContentLanguageRuntime.sourceEpoch++;
+        repository(driftingEpoch,incoming(driftingEpoch));
+        equal(false,origin(driftingEpoch),"source-generation drift between entry and setter invalidates this scope");
+
+        Artist outer=artist(),outerInput=incoming(outer),inner=artist(),innerInput=incoming(inner);
+        A8.C.beforeAssignment=()->unchecked(()->{
+            repository(inner,innerInput);check(origin(inner),"nested valid merger preserves its own exact owner");
+            check(scoped(),"a completed inner merger restores the active outer scope");
+        });
+        repository(outer,outerInput);check(origin(outer),"the restored outer merger can preserve its own owner");
+        equal(false,scoped(),"nested successful calls release all scopes on final return");
+        Artist masked=artist(),maskedInput=incoming(masked);
+        A8.C.beforeAssignment=()->unchecked(()->{
+            A8.C.targetOverride=masked;A8.C.decoratorOverride=maskedInput.libraryAttributes;
+            try{merger(null,null,null,null,new Hg.c());}
+            finally{A8.C.targetOverride=null;A8.C.decoratorOverride=null;}
+            equal(false,origin(masked),"an invalid nested merger masks the outer target and decorator authority");
+            masked.libraryAttributes=null;check(scoped(),"an invalid nested return still restores the outer scope");
+        });
+        repository(masked,maskedInput);check(origin(masked),"an unchanged outer entry remains usable after its invalid nested call exits");
+        Artist exceptionalOuter=artist(),exceptionalInput=incoming(exceptionalOuter);
+        A8.C.beforeAssignment=()->unchecked(()->{
+            A8.C.targetOverride=exceptionalOuter;A8.C.decoratorOverride=exceptionalInput.libraryAttributes;
+            A8.C.afterAssignment=()->{throw new IllegalStateException("nested merger failure");};
+            try{merger(null,null,null,null,new Hg.c());throw new AssertionError("nested failure lost");}
+            catch(IllegalStateException expected){checks++;}
+            finally{A8.C.targetOverride=null;A8.C.decoratorOverride=null;}
+            equal(false,origin(exceptionalOuter),"a throwing invalid nested merger cannot borrow outer authority");
+            exceptionalOuter.libraryAttributes=null;check(scoped(),"exception cleanup restores the caller's scope");
+        });
+        repository(exceptionalOuter,exceptionalInput);check(origin(exceptionalOuter),"the outer invocation remains independent of a handled nested failure");
+        Artist lateFailure=artist();A8.C.afterAssignment=()->{throw new IllegalStateException("after successful setter");};
+        try{repository(lateFailure,incoming(lateFailure));throw new AssertionError("late failure lost");}catch(IllegalStateException expected){checks++;}
+        equal(false,origin(lateFailure),"a merger exception after the setter revokes its newly published origin");
+        equal(false,scoped(),"a throwing merger leaves no thread-local scope");
+        Artist lateEdit=artist();A8.C.afterAssignment=()->lateEdit.attributes.name="Changed after setter";
+        repository(lateEdit,incoming(lateEdit));equal(false,origin(lateEdit),"merger completion rechecks changes that occur after the setter");
+
+        Artist suspended=artist(),suspendedInput=incoming(suspended);A8.C.suspend=true;
+        try{equal(A8.C.Suspended.INSTANCE,merger(suspended,suspendedInput,Collections.singleton(1),Collections.singleton(1),null),"synthetic merger really returns its suspension marker");}
+        finally{A8.C.suspend=false;}
+        equal(false,scoped(),"a suspended return immediately removes the synchronous scope");
+        assign(suspended,suspendedInput.libraryAttributes);equal(false,origin(suspended),"a setter between suspension and resume cannot reuse a prior scope");
+        for(int label=1;label<=5;label++){
+            Artist resumedOwner=artist(),resumedInput=incoming(resumedOwner);A8.m continuation=new A8.m();
+            continuation.a=resumedOwner;continuation.b=resumedInput;continuation.k=label;
+            continuation.invokeSuspend(null);
+            check(origin(resumedOwner),"audited resume label "+label+" binds a fresh exact owner and native argument");
+            equal(false,scoped(),"resume label "+label+" releases its own synchronous scope");
+        }
+        for(int label:new int[]{0,6}){
+            Artist invalidResume=artist(),invalidInput=incoming(invalidResume);A8.m continuation=new A8.m();
+            continuation.a=invalidResume;continuation.b=invalidInput;continuation.k=label;continuation.invokeSuspend(null);
+            equal(false,origin(invalidResume),"an unverified continuation label cannot supply merger authority");
+            equal(false,scoped(),"invalid resume labels still release their masking scope");
+        }
+        Artist noHighBit=artist(),noHighInput=incoming(noHighBit);A8.m ordinaryContinuation=new A8.m();
+        ordinaryContinuation.a=noHighBit;ordinaryContinuation.b=noHighInput;ordinaryContinuation.k=1;
+        A8.C.targetOverride=noHighBit;A8.C.decoratorOverride=noHighInput.libraryAttributes;
+        try{merger(null,null,null,null,ordinaryContinuation);}finally{A8.C.targetOverride=null;A8.C.decoratorOverride=null;}
+        equal(false,origin(noHighBit),"an ordinary continuation without the resume high bit cannot borrow saved owner fields");
+        Artist partialResume=artist(),partialInput=incoming(partialResume);A8.m nonNullArgs=new A8.m();
+        nonNullArgs.a=partialResume;nonNullArgs.b=partialInput;nonNullArgs.k=Integer.MIN_VALUE|1;
+        merger(artist(),null,null,null,nonNullArgs);
+        equal(false,origin(partialResume),"resume calls require all four leading arguments to be null");
+        Artist unrelatedContinuation=artist(),unrelatedInput=incoming(unrelatedContinuation);
+        A8.C.targetOverride=unrelatedContinuation;A8.C.decoratorOverride=unrelatedInput.libraryAttributes;
+        try{merger(null,null,null,null,new Hg.c());}finally{A8.C.targetOverride=null;A8.C.decoratorOverride=null;}
+        equal(false,origin(unrelatedContinuation),"a different continuation class cannot establish an origin from replacement arguments");
+        Artist threadOwner=artist(),threadInput=incoming(threadOwner);
+        A8.C.beforeAssignment=()->unchecked(()->{
+            Throwable[] failures=new Throwable[1];
+            Thread outsider=new Thread(()->{
+                try{equal(false,scoped(),"the merger scope is not inherited by another thread");assign(threadOwner,threadInput.libraryAttributes);}
+                catch(Throwable failure){failures[0]=failure;}
+            });
+            outsider.start();outsider.join();if(failures[0]!=null)throw new AssertionError(failures[0]);
+            equal(false,origin(threadOwner),"another thread cannot authorize the exact target by reusing its decorator");
+            threadOwner.libraryAttributes=null;
+        });
+        repository(threadOwner,threadInput);check(origin(threadOwner),"the original thread can finish its unchanged own invocation");
+        equal(false,scoped(),"all normal, nested, exceptional and resumed scopes have been released");
 
         tampered("changing the catalog ID during the overlay rejects retention",a->a.id="30001");
         tampered("changing original text during the overlay rejects retention",a->a.attributes.name="Edited during merge");
@@ -445,7 +590,7 @@ public final class ContentLanguageArtistOriginFixtureTests {
 ''',
 }
 
-for mode in ("valid", "bad-abi", "bad-merger-abi", "bad-setter-abi", "overloaded-merger"):
+for mode in ("valid", "bad-abi", "bad-merger-abi", "bad-setter-abi", "overloaded-merger", "bad-resume-abi", "bad-resume-label"):
     src = root / mode / "src"
     classes = root / mode / "classes"
     classes.mkdir(parents=True, exist_ok=True)
@@ -460,6 +605,10 @@ for mode in ("valid", "bad-abi", "bad-merger-abi", "bad-setter-abi", "overloaded
             content = content.replace("final void setLibraryAttributes(", "void setLibraryAttributes(")
         if mode == "overloaded-merger" and name == "A8/C.java":
             content = content.replace("/* OVERLOAD_FIXTURE */", "public static final Serializable d(MediaEntity value){return value;}")
+        if mode == "bad-resume-abi" and name == "A8/m.java":
+            content = content.replace("public MediaEntity a,b;", "public Object a;public MediaEntity b;")
+        if mode == "bad-resume-label" and name == "A8/m.java":
+            content = content.replace("public int k;", "public long k;")
         path = src / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
