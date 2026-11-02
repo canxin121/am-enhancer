@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "recordedAtUtc": "2026-11-02T02:43:42.067753+00:00",
+  "deliveryState": "SIGNED_READY_AWAITING_PAUSED_DEVICE",
+  "settings": {
+    "selectorCountObserved": 2,
+    "labels": [
+      "语言",
+      "地区"
+    ],
+    "readingLanguageObserved": "zh-Hans",
+    "displayRegionObserved": "cn",
+    "revisionObserved": 14,
+    "installedSourceCommit": "f8b4f108543d0b4375947f976b6ef57cb397c574",
+    "installedBuildId": "b09aad324e2b9a8d2c7704d0229e87ebe42ade1d7d03ae7aa98242f6a0c945e0"
+  },
+  "reportedMenuFailure": {
+    "song": "One Last Kiss",
+    "hostVersion": "6.5.3/1599",
+    "originalLanguage": "ja",
+    "pronunciation": {
+      "key": "ja-Latn",
+      "available": true
+    },
+    "targetTranslation": {
+      "language": "zh-Hans",
+      "available": false
+    },
+    "controlsObserved": [
+      {
+        "label": "显示发音",
+        "enabled": false
+      },
+      {
+        "label": "显示翻译",
+        "enabled": false
+      }
+    ],
+    "scope": "current account, request and song edition only"
+  },
+  "candidate": {
+    "sourceCommit": "7760ca2a05c9e4d5c2070f73dba05c1fd88d8f33",
+    "buildId": "e12a4c72c71eb7ce3a05a4258f7875d0adaaabcd69f4c37ddec5f6b0886c9df4",
+    "artifactSha256": "e6bece2ffa7d3b5dc7513519cf523a1fd6e6ecdd109e7d43b061e6543a99fc8c",
+    "certificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "versionName": "0.1.0",
+    "versionCode": 4008,
+    "signedArtifact": "build/device-live/unified-language-20261102/AM-Enhancer-0.1.0-7760ca2-signed.apk",
+    "v2": true,
+    "v3": true,
+    "zipAndElf16KiB": true,
+    "protectedEntriesUnchanged": 30,
+    "redIconEntriesUnchanged": 17,
+    "installed": false,
+    "injected": false,
+    "deviceMenuRoundTripVerified": false
+  },
+  "verification": {
+    "oldProductionFailedNewMenuEnabledAssertion": true,
+    "menuAssertions": 78,
+    "originalDexContractChecks": 38,
+    "preferencesAssertions": 163,
+    "unifiedDispatchAssertions": 815,
+    "automaticLyricAssertions": 14,
+    "policyNativeAssertions": 151,
+    "acquisitionDisplayAssertions": 32,
+    "existingLyricAssertions": 306,
+    "ownershipAssertions": 11,
+    "controlledRefreshOverlapPassed": true,
+    "fullBuildState": "COMPLETE_UNSIGNED",
+    "fullBuildSeconds": 392,
+    "instrumentationApk": "built, not executed",
+    "syntheticTestsAreDeviceEvidence": false
+  },
+  "installationGate": {
+    "mediaStates": [
+      "3"
+    ],
+    "songIsOneLastKiss": true,
+    "speakerVolumeZero": true,
+    "reloadRequiresPausedState": true
+  },
+  "nextStep": "After user pauses, same-certificate update, paused host reload, native connection, actual injected BuildStamp, and native popup hide/reopen/show validation. Restore pronunciation visibility after verification."
+}

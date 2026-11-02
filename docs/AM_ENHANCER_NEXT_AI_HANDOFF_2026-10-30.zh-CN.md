@@ -1,3 +1,21 @@
+> **2026-11-02 UTC+8 追加：语言与地区已简化并安装；歌词小菜单灰色问题另有修复包已构建签名，等待暂停后覆盖验证。**
+>
+> 用户授权统一为“语言 + 地区”，注音按歌曲来源自动选择。首包源码 `f8b4f108543d0b4375947f976b6ef57cb397c574` 已正常同证书覆盖安装，实际宿主 PID14062 的 BuildStamp 为 `b09aad324e2b9a8d2c7704d0229e87ebe42ade1d7d03ae7aa98242f6a0c945e0`。原生设置已实读两个选择项，继承简体中文/中国大陆/revision14；七个旧独立键的原子迁移、逐曲自动策略、统一宿主语言解析已有回归。
+>
+> 用户随后指出《One Last Kiss》的歌词小菜单“显示发音/显示翻译”均灰。原生选材日志实际为 ja-Latn AVAILABLE/count1、zh-Hans OFFICIAL_UNAVAILABLE/count0，UI 两项 enabled=false。此前14个非空Latin注音文字节点和更多菜单能隐藏，只证明显示/隐藏的局部路径，不能代替小菜单重新开启验收。测试期间曾隐藏发音，最终必须恢复显示。
+>
+> 后续生产修复 `7760ca2a05c9e4d5c2070f73dba05c1fd88d8f33`：6.5.3/1599 的小菜单仍直接查询系统脚本和宿主歌词语言，绕过已选素材。仅在已审计 d0.onClick 同步范围投影可信官方 key，保留原生布局/回调/偏好；每次读回检查 VM、fragment指针、账号、epoch、catalog与queue。未知/过期/未管理路径跟随宿主；缺项、重复或setter拒绝不得假启用，borrowed vector不释放。新增 `CONTENT_LYRIC_MENU` 用于随后真机证明。
+>
+> 旧生产在相同新菜单测试的 enabled 行为断言失败；新生产78项菜单、既有14/151/32/306/11项歌词及刷新重叠回归通过。精确SHA原APK的38项DEX契约通过。完整隔离构建392秒，主模块、测试APK、规范封装全部完成；测试APK仅构建，未运行。
+>
+> 待装签名APK：`build/device-live/unified-language-20261102/AM-Enhancer-0.1.0-7760ca2-signed.apk`；SHA-256 `e6bece2ffa7d3b5dc7513519cf523a1fd6e6ecdd109e7d43b061e6543a99fc8c`；BuildStamp `e12a4c72c71eb7ce3a05a4258f7875d0adaaabcd69f4c37ddec5f6b0886c9df4`；证书 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`。独立v2/v3、16KiB ZIP/ELF、固定0.1.0/4008、32条目/30受保护载荷/17红色图标检查通过，native/bridge/更新信任资产不变。
+>
+> **目前新菜单补丁7760ca2尚未安装或实际注入，不能写真机PASS。** 2026-11-02 02:42:28 UTC只读门禁为《One Last Kiss》状态3、speaker音量0，因此未执行新包安装/重载。用户暂停后，运行已有 `install_verified_candidate.py`（commit与signed参数均指向7760ca2），正常原生入口恢复模块连接，核对实际注入BuildStamp，再在歌词小菜单完成“可点击→隐藏→重新打开→显示”并恢复注音。不得主动播放、切歌、改路由或清数据。
+>
+> 证据与当前交付状态：`docs/CONTENT_LANGUAGE_UNIFIED_SETTINGS.zh-CN.md`、`docs/evidence/content-language-unified-settings.json`、`docs/evidence/content-language-lyrics-menu-dex-audit.json`；原始日志/UIAutomator树/回执在Git忽略的 `build/device-live/unified-language-20261102/`。手机当前仍为f8b4f10统一设置包。官方中文译文缺项仅限当前账号/请求/发行版；未新增机器翻译，不扩展离线、USB实际播放或全曲库验收。本轮未推送或发布。
+>
+> **以下均为历史记录；当前包状态以本段及交付JSON为准。**
+
 > **2026-11-01 16:34 UTC 追加：First Love 罗马音已恢复；暂态重试修复已构建签名，手机播放中，尚未覆盖安装。**
 >
 > 用户指定《First Love (Remastered 2014)》。此前 revision11 注音为 zh-Hans/Hans，跟随宿主显示；已保存 revision14：译文 zh-Hans/on、注音 ja-JP/Latn/on。暂停实机成功补取及缓存重解析后，注音 ja-Latn/count1/AVAILABLE，目标页面27个非空Latin注音文字节点；译文count0/OFFICIAL_UNAVAILABLE。仅限当前账号/请求/发行版，不承诺全曲库或机器翻译。
