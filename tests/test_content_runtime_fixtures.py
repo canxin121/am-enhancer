@@ -14,7 +14,7 @@ parser.add_argument("--runtime", default="app/src/main/java/cn/cxits/amenhancer/
 parser.add_argument("--cache", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageCache.java")
 parser.add_argument("--policy", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguagePolicy.java")
 parser.add_argument("--build-dir", default="build/content-runtime-fixtures")
-parser.add_argument("--case", choices=("all", "cache-isolation", "supplement-isolation", "automatic-library", "lyrics"), default="all")
+parser.add_argument("--case", choices=("all", "cache-isolation", "catalog-alias", "supplement-isolation", "automatic-library", "lyrics"), default="all")
 args = parser.parse_args()
 root = Path(args.build_dir)
 src = root / "src"
@@ -220,6 +220,7 @@ final class ContentLanguageHostSource implements Source {
         return pending.completed;
     }
     static final Map<String,Outcome> perItemOutcomes=new ConcurrentHashMap<>();
+    static final Map<String,Result> perItemResults=new ConcurrentHashMap<>();
     static final Set<String> throwingItems=ConcurrentHashMap.newKeySet();
     static final Map<String,AtomicInteger> sourceNotReady=new ConcurrentHashMap<>();
     static final AtomicInteger readinessChecks=new AtomicInteger();
@@ -363,6 +364,7 @@ final class ContentLanguageHostSource implements Source {
         if(throwingItems.contains(i.identityKey()))throw new java.io.IOException("synthetic independent resource failure");
         Outcome selectedOutcome=perItemOutcomes.getOrDefault(i.identityKey(),fetchOutcome);
         if(selectedOutcome!=Outcome.VERIFIED)return Result.unavailable(i,lang,selectedOutcome);
+        Result configured=perItemResults.get(i.identityKey());if(configured!=null)return configured;
         return new Result(Outcome.VERIFIED,i.catalogId,i.storefront.isEmpty()?"us":i.storefront,lang,lang,
             "target-"+i.catalogId+"-"+(i.storefront.isEmpty()?"us":i.storefront),"artist","album","synthetic-runtime",i.resourceType,
             i.storefront.isEmpty()?"us":i.storefront,new Extra(Extra.VERSION,false,"",Collections.emptySet(),"PRESERVED_OFFICIAL_CREDIT","PRESERVED_OFFICIAL_CREDIT","NOT_APPLICABLE"));
@@ -1372,6 +1374,94 @@ public final class ContentLanguageRuntimeFixtureTests {
         selected("");barrier();equal("",alias(artist),"restore-original clears every reverse source projection");
         equal(0,((Map<?,?>)field("activeSources")).size(),"restore-original releases the complete source index");
     }
+    static void catalogAliasReuse() throws Exception {
+        ContentLanguageHostSource.signedOut=false;ContentLanguageHostSource.fetchOutcome=Outcome.VERIFIED;
+        ContentLanguageHostSource.automaticEnabled=false;ContentLanguageLyricsHooks.active=false;
+        android.net.ConnectivityManager.online=true;selected("zh-Hans");barrier();
+        java.io.File aliasRoot=Files.createTempDirectory("am-catalog-alias-fixture-").toFile();
+        work(()->{store().close();setField("store",new Store(aliasRoot,DEFAULT_LIMIT));setField("source",null);setField("job",null);return null;});
+        ContentLanguageRuntime.invalidateAccount();barrier();
+
+        String originalBio="<p>Original official artist biography</p>",targetBio="<p>官方中文艺人简介</p>";
+        Extra biography=new Extra(Extra.VERSION,false,targetBio,new LinkedHashSet<>(Arrays.asList(digest(originalBio),digest(targetBio))),
+            "NOT_APPLICABLE","NOT_APPLICABLE","OFFICIAL_RESPONSE");
+        Item library=typedItem("artists","97401","library:9741","Shared official artist","");
+        Item catalog=typedItem("artists",library.catalogId,"catalog:artists:"+library.catalogId,library.originalTitle,"");
+        String[] sharedRaw={catalog.originalTitle,"",""};
+        representativeSeed(library,"官方艺人","",biography);
+        equal(library.originalTitle,ContentLanguageRuntime.lookupDisplayFields("artists",catalog.catalogId,catalog.sourceId,
+            sharedRaw[0],sharedRaw[1],sharedRaw[2])[0],"a matching library entry alone does not grant a catalog source alias");
+        equal(originalBio,ContentLanguageRuntime.lookupArtistBiography(catalog.catalogId,catalog.sourceId,catalog.originalTitle,"","",originalBio),
+            "catalog biography remains original before its independent alias grant");
+        int fetched=ContentLanguageHostSource.fetches.get(),verified=ContentLanguageHostSource.visibleIdentityCalls.get();
+        ContentLanguageRuntime.observeVisible("artists",catalog.catalogId,catalog.sourceId,sharedRaw,true);barrier();
+        equal(verified+1,ContentLanguageHostSource.visibleIdentityCalls.get(),"same-raw catalog demand must reach source verification before CACHE_READY");
+        equal(fetched,ContentLanguageHostSource.fetches.get(),"source verification reuses the complete official name and biography record without another fetch");
+        equal("官方艺人",ContentLanguageRuntime.lookupDisplayFields("artists",catalog.catalogId,catalog.sourceId,
+            sharedRaw[0],sharedRaw[1],sharedRaw[2])[0],"the newly granted catalog alias projects its complete original group");
+        equal(targetBio,ContentLanguageRuntime.lookupArtistBiography(catalog.catalogId,catalog.sourceId,catalog.originalTitle,"","",originalBio),
+            "the independent biography proof remains usable after the alias grant");
+        Entry joined=work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(catalog.identityKey()));
+        check(joined.allowsSource(catalog.sourceId)&&joined.allowsSource(library.sourceId),"same-raw aliases are durably joined instead of replacing library authorization");
+        equal(targetBio,joined.extra.biography,"joining an alias preserves the completed biography payload");
+        equal(targetBio,ContentLanguageRuntime.lookupArtistBiography(library.catalogId,library.sourceId,library.originalTitle,"","",originalBio),
+            "library display keeps its original independent source grant");
+        for(int n=0;n<12;n++)ContentLanguageRuntime.observeVisible("artists",catalog.catalogId,catalog.sourceId,sharedRaw,true);
+        barrier();
+        equal(verified+1,ContentLanguageHostSource.visibleIdentityCalls.get(),"warm catalog rebinding does not repeatedly verify an already granted alias");
+        equal(fetched,ContentLanguageHostSource.fetches.get(),"warm catalog rebinding cannot start a metadata fetch loop");
+
+        Item nullable=typedItem("artists","97402","library:9742","Legacy catalog original","");
+        representativeSeed(nullable,"旧接口官方艺人","",biography);
+        int nullableVerified=ContentLanguageHostSource.visibleIdentityCalls.get();
+        for(int n=0;n<12;n++)ContentLanguageRuntime.observeVisible("artists",nullable.catalogId,null,new String[]{nullable.originalTitle,"",""},true);
+        barrier();
+        equal("旧接口官方艺人",ContentLanguageRuntime.lookupDisplayFields("artists",nullable.catalogId,null,nullable.originalTitle,"","")[0],
+            "legacy null-source catalog display still reuses the complete matching group");
+        equal(nullableVerified,ContentLanguageHostSource.visibleIdentityCalls.get(),"legacy null-source warm observations do not demand an unnecessary alias grant");
+        equal(fetched,ContentLanguageHostSource.fetches.get(),"legacy null-source display does not acquire new metadata");
+
+        Item nativeVariant=typedItem("artists","97403","library:9743","库内官方原名","");
+        Item catalogVariant=typedItem("artists",nativeVariant.catalogId,"catalog:artists:"+nativeVariant.catalogId,"Catalog official original","");
+        representativeSeed(nativeVariant,"库内官方显示名","",biography);
+        Extra missingBiography=new Extra(Extra.VERSION,false,"",Collections.emptySet(),"NOT_APPLICABLE","NOT_APPLICABLE","OFFICIAL_NOT_FOUND");
+        ContentLanguageHostSource.perItemResults.put(catalogVariant.identityKey(),new Result(Outcome.VERIFIED,catalogVariant.catalogId,"us","zh-Hans","zh-Hans",
+            "在线官方显示名","","","fixture-catalog-variant","artists","us",missingBiography));
+        ContentLanguageHostSource.FetchGate held=new ContentLanguageHostSource.FetchGate();
+        ContentLanguageHostSource.heldFetches.put(catalogVariant.catalogId,held);
+        int variantFetches=ContentLanguageHostSource.fetches.get();
+        try {
+            ContentLanguageRuntime.observeVisible("artists",catalogVariant.catalogId,catalogVariant.sourceId,new String[]{catalogVariant.originalTitle,"",""},true);
+            check(held.entered.await(3,TimeUnit.SECONDS),"different original groups require a fresh catalog resource fetch");
+            equal(targetBio,ContentLanguageRuntime.lookupArtistBiography(nativeVariant.catalogId,nativeVariant.sourceId,nativeVariant.originalTitle,"","",originalBio),
+                "a pending catalog variant does not revoke the still-current library biography");
+            equal(originalBio,ContentLanguageRuntime.lookupArtistBiography(catalogVariant.catalogId,catalogVariant.sourceId,catalogVariant.originalTitle,"","",originalBio),
+                "a pending catalog variant cannot borrow another original group's biography");
+        } finally {held.release.countDown();ContentLanguageHostSource.heldFetches.remove(catalogVariant.catalogId);}
+        try {
+            barrier();equal(variantFetches+1,ContentLanguageHostSource.fetches.get(),"different original groups are fetched once rather than reused as aliases");
+            Entry replacement=work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(catalogVariant.identityKey()));
+            check(replacement.acceptsItem(catalogVariant)&&!replacement.acceptsItem(nativeVariant),"the new disk record retains exactly its own original group");
+            check(replacement.allowsSource(catalogVariant.sourceId)&&!replacement.allowsSource(nativeVariant.sourceId),"different original groups never union their source aliases");
+            equal("",replacement.extra.biography,"a missing biography in a different original group cannot retain the library payload");
+            equal("OFFICIAL_NOT_FOUND",replacement.extra.biographyState,"the missing target biography is not mislabeled as a retained old field");
+            equal("在线官方显示名",ContentLanguageRuntime.lookupDisplayFields("artists",catalogVariant.catalogId,catalogVariant.sourceId,catalogVariant.originalTitle,"","")[0],
+                "the catalog variant projects its own proved name");
+            equal(nativeVariant.originalTitle,ContentLanguageRuntime.lookupDisplayFields("artists",nativeVariant.catalogId,nativeVariant.sourceId,nativeVariant.originalTitle,"","")[0],
+                "replacing a variant withdraws the old library projection without changing its host raw name");
+            equal(originalBio,ContentLanguageRuntime.lookupArtistBiography(catalogVariant.catalogId,catalogVariant.sourceId,catalogVariant.originalTitle,"","",originalBio),
+                "the new catalog record cannot display a previous library biography after replacement");
+            representativeSeed(nativeVariant,"库内官方显示名","",biography);
+            Entry restored=work(()->store().load(ContentLanguageHostSource.currentNamespace(),"zh-Hans").get(nativeVariant.identityKey()));
+            check(restored.allowsSource(nativeVariant.sourceId)&&!restored.allowsSource(catalogVariant.sourceId),"a later independent library publication withdraws the catalog variant alias");
+            equal(catalogVariant.originalTitle,ContentLanguageRuntime.lookupDisplayFields("artists",catalogVariant.catalogId,catalogVariant.sourceId,catalogVariant.originalTitle,"","")[0],
+                "returning to another variant cannot silently borrow the replaced entry");
+            equal(originalBio,ContentLanguageRuntime.lookupArtistBiography(catalogVariant.catalogId,catalogVariant.sourceId,catalogVariant.originalTitle,"","",originalBio),
+                "restoring a library variant cannot leak its biography into the catalog original group");
+            equal(targetBio,ContentLanguageRuntime.lookupArtistBiography(nativeVariant.catalogId,nativeVariant.sourceId,nativeVariant.originalTitle,"","",originalBio),
+                "the newly proved library variant retains its own biography only");
+        } finally {ContentLanguageHostSource.perItemResults.remove(catalogVariant.identityKey());}
+    }
     static void biographyProjection() throws Exception {
         java.io.File bioRoot=Files.createTempDirectory("am-biography-fixture-").toFile();
         work(()->{store().close();setField("store",new Store(bioRoot,DEFAULT_LIMIT));setField("source",null);setField("job",null);return null;});
@@ -1863,6 +1953,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         if(automatic){automaticLibraryProcess("automatic-library-cold".equals(args[0]));return;}
         if(args.length!=0&&"lyrics".equals(args[0])){ContentLanguageAutomaticLyricsRuntimeTests.run();System.out.println(checks+" automatic lyrics recovery assertions passed; synthetic host only");return;}
         if(args.length!=0&&"cache-isolation".equals(args[0])){cacheDisplayIsolation();System.out.println(checks+" cache display isolation assertions passed; synthetic host only");return;}
+        if(args.length!=0&&"catalog-alias".equals(args[0])){catalogAliasReuse();System.out.println(checks+" catalog alias grant and original-group isolation assertions passed; synthetic host, actual Runtime/Store");return;}
         if(args.length!=0&&"supplement-isolation".equals(args[0])){supplementIsolation();supplementScheduling();System.out.println(checks+" supplement isolation assertions passed; synthetic host only");return;}
         selected("");barrier();
         check(ContentLanguageDisplayHooks.refreshes.get()>0,"initial original policy still requests its bounded initial binding");
@@ -2043,6 +2134,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         representativeDisplays();
         hostReadiness();
         trustedSourceIndex();
+        catalogAliasReuse();
         biographyProjection();
         editorialProjection();
         editorialCapabilityWarm();

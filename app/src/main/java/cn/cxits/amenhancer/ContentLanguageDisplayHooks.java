@@ -344,13 +344,39 @@ final class ContentLanguageDisplayHooks {
                 }
                 Object local = pid.invoke(owner);
                 long localId = local instanceof Long ? (Long) local : 0;
-                String alias = localId != 0 ? "library:" + localId : cloudAlias(libraryClass ? ownId : cloud.invoke(owner));
-                if (alias == null && (libraryClass || Boolean.TRUE.equals(fromLibrary.invoke(owner)))) return null;
+                Boolean libraryState = resourceType.equals("artists") ? (Boolean) fromLibrary.invoke(owner) : null;
+                // Online Artist results can carry library membership metadata.
+                // Only the host's explicit false origin separates that catalog
+                // document from a native conversion, whose origin may be null.
+                // Keep a catalog source alias so lookup still requires the whole
+                // official original group and independently authorized source.
+                boolean catalogArtist = !libraryClass && resourceType.equals("artists")
+                    && !catalog.isEmpty() && Boolean.FALSE.equals(libraryState);
+                String alias = catalogArtist ? "catalog:artists:" + catalog
+                    : localId != 0 ? "library:" + localId : cloudAlias(libraryClass ? ownId : cloud.invoke(owner));
+                if (alias == null && (libraryClass || Boolean.TRUE.equals(resourceType.equals("artists")
+                        ? libraryState : fromLibrary.invoke(owner)))) return null;
                 String[] raw = withOriginalValues(() -> {
                     Object attrs = attributes.invoke(owner);
                     return new String[] {(String) title.invoke(owner), resourceType.equals("artists") || resourceType.equals("playlists") ? "" : attrs == null ? null : (String) artistName.invoke(attrs),
                         !resourceType.equals("songs") ? "" : attrs == null ? null : (String) albumName.invoke(attrs)};
                 });
+                if (resourceType.equals("artists")) {
+                    final String traceCatalog=catalog, traceSource=alias;
+                    ContentLanguageTrace.lazy("CONTENT_DISPLAY_IDENTITY", () -> {
+                        String attributesType="unavailable";
+                        if(collectionCatalog.libraryAttributes!=null)try {
+                            Object value=collectionCatalog.libraryAttributes.invoke(owner);
+                            attributesType=value==null?"none":value.getClass().getSimpleName();
+                        } catch(Exception unavailable) { /* Diagnostic only. */ }
+                        return new String[]{"stage","source_state","owner",model.getSimpleName(),"type",resourceType,
+                            "reason",catalogArtist?"EXPLICIT_CATALOG_ARTIST":"EXISTING_SOURCE_GUARD",
+                            "source",traceSource==null?"none":traceSource.startsWith("catalog:")?"catalog":traceSource.startsWith("library:")?"library":"cloud",
+                            "state",libraryState==null?"from_library_unknown":libraryState?"from_library_true":"from_library_false",
+                            "field","library_attributes","profile",attributesType,
+                            "resource",traceCatalog.isEmpty()?"none":ContentLanguageTrace.ref("resource",resourceType+":"+traceCatalog)};
+                    });
+                }
                 if (catalog.isEmpty()) {
                     if (!libraryClass || ((resourceType.equals("albums") || resourceType.equals("artists"))
                             && !collectionCatalog.available())) return null;

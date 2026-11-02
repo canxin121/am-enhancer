@@ -11,6 +11,7 @@ import subprocess
 parser = argparse.ArgumentParser()
 parser.add_argument("--implementation", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageDisplayHooks.java")
 parser.add_argument("--build-dir", default="build/content-display-fixtures")
+parser.add_argument("--case", choices=("all", "artist-source"), default="all")
 args = parser.parse_args()
 root = Path(args.build_dir)
 src = root / "src"
@@ -184,6 +185,9 @@ package cn.cxits.amenhancer;
 final class ContentLanguageRuntime {
     static int visibleObservations, renderedObservations, aliasReads;
     static int libraryObservations, renderedLibraryObservations;
+    static String lastVisibleSource; static String[] lastVisibleRaw;
+    static String artistNativeTitle="original-101:title";
+    static boolean catalogArtistAuthorized=true;
     static long lastRepresentativeObservation,lastRepresentativeLookup;
     static boolean representativeAvailable;
     static String lastLibraryType, lastLibrarySource; static String[] lastLibraryRaw;
@@ -194,7 +198,7 @@ final class ContentLanguageRuntime {
     }
     static boolean aliasAvailable=true, aliasAmbiguous;
     static long displayGeneration;
-    static void observeVisible(String type,String id,String source,String[] raw){visibleObservations++;if(raw==null||raw.length!=3)throw new AssertionError("missing raw observation");}
+    static void observeVisible(String type,String id,String source,String[] raw){visibleObservations++;if(raw==null||raw.length!=3)throw new AssertionError("missing raw observation");lastVisibleSource=source;lastVisibleRaw=raw.clone();}
     static void observeVisible(String type,String id,String source,String[] raw,boolean rendered){observeVisible(type,id,source,raw);if(rendered)renderedObservations++;}
     static void observeVisible(String type,String id,String source,String[] raw,boolean rendered,long representative){
         lastRepresentativeObservation=representative;observeVisible(type,id,source,raw,rendered);
@@ -215,9 +219,12 @@ final class ContentLanguageRuntime {
     static String lookupLibraryResource(String type, String id, String sourceId, String field, String original) {
         if (type.equals("songs")) return lookupLibrary(id, sourceId, field, original);
         boolean allowed = type.equals("albums") && (sourceId.equals("cloud:i.album") || sourceId.equals("library:601"))
-            || type.equals("artists") && (sourceId.equals("cloud:i.artist") || sourceId.equals("library:701") || sourceId.equals("library:-701"))
+            || type.equals("artists") && (sourceId.equals("cloud:i.artist") || sourceId.equals("library:701") || sourceId.equals("library:-701")
+                || catalogArtistAuthorized && sourceId.equals("catalog:artists:101"))
             || type.equals("playlists") && sourceId.equals("cloud:p.followed");
-        return allowed && (id.equals("101")||type.equals("playlists")&&id.equals("pl.101")) && ("original-"+id+":" + field).equals(original)
+        String expected=type.equals("artists")&&sourceId.startsWith("library:")&&field.equals("title")
+            ? artistNativeTitle : "original-"+id+":"+field;
+        return allowed && (id.equals("101")||type.equals("playlists")&&id.equals("pl.101")) && expected.equals(original)
             ? lookupResource(type, id, field, original) : original;
     }
     // BEGIN_RAW_GROUP_FIXTURE
@@ -296,6 +303,74 @@ public final class ContentLanguageDisplayFixtureTests {
         if (!Objects.equals(expected, actual)) throw new AssertionError(label + " expected=" + expected + " actual=" + actual);
     }
     static Object read(Object value, String name) throws Exception { return XposedBridge.read(value, name); }
+
+    static void catalogArtistSourceEvidence() throws Exception {
+        // A catalog response can carry library membership data whose native
+        // title is in a different language. Only its explicit non-library
+        // origin may use the separately authorized, complete catalog group.
+        String nativeTitle=ContentLanguageRuntime.artistNativeTitle;
+        int currentPolicy=ContentLanguageRuntime.currentPolicy;
+        try {
+            ContentLanguageRuntime.artistNativeTitle="native-library-101:title";
+            com.apple.android.music.mediaapi.models.Artist artist=new com.apple.android.music.mediaapi.models.Artist();
+            LibraryAttributes membership=new LibraryAttributes();membership.persistentId=701L;
+            artist.libraryAttributes=membership;artist.fromLibrary=Boolean.FALSE;
+            int libraryObserved=ContentLanguageRuntime.libraryObservations;
+            equal("target-artists-101:title",read(artist,"getTitle"),"explicit catalog artist carrying a PID uses independent official catalog proof");
+            equal("catalog:artists:101",ContentLanguageRuntime.lastVisibleSource,"catalog observation never grants the attached library alias");
+            equal(artist.title,ContentLanguageRuntime.lastVisibleRaw[0],"catalog acquisition retains its actual complete original group");
+            equal("",ContentLanguageRuntime.lastVisibleRaw[1],"catalog artist does not borrow a song artist label");
+            equal("",ContentLanguageRuntime.lastVisibleRaw[2],"catalog artist does not borrow an album label");
+            equal(libraryObserved,ContentLanguageRuntime.libraryObservations,"catalog rendering does not create library-source acquisition");
+            equal(membership,artist.libraryAttributes,"catalog projection retains host membership attributes");
+            equal(Long.valueOf(701L),artist.getPersistentId(),"catalog projection retains the native PID");
+            equal("original-101:title",artist.title,"catalog projection never replaces raw native title");
+            ContentLanguageDisplayHooks.HeaderSnapshot header=ContentLanguageDisplayHooks.captureHeaderSnapshot(artist);
+            equal("target-artists-101:title",header==null?null:header.title,"artist header consumes the same complete catalog proof");
+
+            artist.fromLibrary=null;
+            equal(artist.title,read(artist,"getTitle"),"unknown origin with native membership cannot borrow catalog authority");
+            equal("library:701",ContentLanguageRuntime.lastVisibleSource,"unknown origin retains exact native source validation");
+            equal(false,ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(header),"origin change withdraws the retained catalog header proof");
+            artist.fromLibrary=Boolean.TRUE;
+            equal(artist.title,read(artist,"getTitle"),"explicit library artist with different original title remains unchanged");
+
+            ArtistCollectionItem nativeArtist=new ArtistCollectionItem();nativeArtist.catalog="101";nativeArtist.persistent=701L;
+            com.apple.android.music.mediaapi.models.Artist converted=new com.apple.android.music.mediaapi.models.Artist(nativeArtist);
+            equal(null,converted.fromLibrary,"native artist conversion preserves its unknown origin marker");
+            equal(converted.title,read(converted,"getTitle"),"native-converted catalog-shaped Artist cannot bypass native original proof");
+            equal("library:701",ContentLanguageRuntime.lastVisibleSource,"native-converted Artist remains in the library source namespace");
+            LibraryArtist library=new LibraryArtist();library.id="i.artist";library.fromLibrary=Boolean.FALSE;
+            library.libraryAttributes=membership;library.meta=new Meta();library.meta.catalogIds=new String[]{"101"};
+            equal(library.title,read(library,"getTitle"),"LibraryArtist class cannot claim catalog-only origin even with a false marker");
+            equal("library:701",ContentLanguageRuntime.lastVisibleSource,"LibraryArtist preserves membership proof for its exact catalog association");
+
+            artist.fromLibrary=Boolean.FALSE;artist.title="My artist label";
+            equal(artist.title,read(artist,"getTitle"),"explicit catalog origin still rejects a custom title for the same ID");
+            artist.title="original-101:title";ContentLanguageRuntime.catalogArtistAuthorized=false;
+            equal(artist.title,read(artist,"getTitle"),"catalog ID and marker cannot bypass missing catalog-source authorization");
+            ContentLanguageRuntime.catalogArtistAuthorized=true;ContentLanguageRuntime.accountKnown=false;
+            equal(artist.title,read(artist,"getTitle"),"catalog source respects current account availability");
+            ContentLanguageRuntime.accountKnown=true;ContentLanguageRuntime.currentPolicy++;
+            equal(artist.title,read(artist,"getTitle"),"catalog source respects the selected-language cache namespace");
+            ContentLanguageRuntime.currentPolicy=currentPolicy;
+            artist.id="i.artist";
+            equal(artist.title,read(artist,"getTitle"),"false marker cannot turn an invalid own catalog ID into a catalog resource");
+            artist.id="101";
+            final int[] reads={0};artist.onTitleRead=()->{if(++reads[0]==2){artist.fromLibrary=Boolean.TRUE;artist.onTitleRead=null;}};
+            equal(artist.title,read(artist,"getTitle"),"origin changes during the getter invalidate catalog projection");
+            artist.fromLibrary=Boolean.FALSE;
+            equal("target-artists-101:title",read(artist,"getTitle"),"settled current catalog origin may project again");
+            com.apple.android.music.mediaapi.models.Album album=new com.apple.android.music.mediaapi.models.Album();
+            album.fromLibrary=Boolean.FALSE;album.persistent=602L;
+            equal(album.title,read(album,"getTitle"),"artist-specific origin rule does not relax album membership proof");
+        } finally {
+            ContentLanguageRuntime.artistNativeTitle=nativeTitle;
+            ContentLanguageRuntime.catalogArtistAuthorized=true;
+            ContentLanguageRuntime.accountKnown=true;
+            ContentLanguageRuntime.currentPolicy=currentPolicy;
+        }
+    }
 
     static void collectionEvidence() throws Exception {
         LibraryAlbum nativeAlbum = new LibraryAlbum();
@@ -824,6 +899,10 @@ public final class ContentLanguageDisplayFixtureTests {
 
     public static void main(String[] args) throws Exception {
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
+        if(args.length!=0&&args[0].equals("artist-source")) {
+            catalogArtistSourceEvidence();
+            System.out.println(checks+" artist catalog-source adapter assertions passed; host/UI acceptance NOT tested");return;
+        }
         if(args.length!=0&&args[0].equals("representative-abi")) {
             ClassLoader missing=new ClassLoader(ContentLanguageDisplayFixtureTests.class.getClassLoader()) {
                 @Override protected Class<?> loadClass(String name,boolean resolve)throws ClassNotFoundException {
@@ -843,6 +922,7 @@ public final class ContentLanguageDisplayFixtureTests {
         equal(true, installed > 12, "typed models and raw conversion boundaries installed");
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
         equal(installed, XposedBridge.hooks.size(), "installation idempotence");
+        catalogArtistSourceEvidence();
         playlistSourceEvidence();
         visibleBindingEvidence();
         Song song = new Song();
@@ -1059,6 +1139,10 @@ public final class AlbumLibraryAttributes extends LibraryAttributes {
     public long getRepresentativeItemPersistentId() { return representative; }
 }
 """
+fixtures["com/apple/android/music/mediaapi/models/internals/ArtistLibraryAttributes.java"] = """
+package com.apple.android.music.mediaapi.models.internals;
+public final class ArtistLibraryAttributes extends LibraryAttributes { }
+"""
 fixtures["com/apple/android/music/mediaapi/models/internals/PlaylistLibraryAttributes.java"] = """
 package com.apple.android.music.mediaapi.models.internals;
 public final class PlaylistLibraryAttributes extends LibraryAttributes { public String globalId=""; public String getGlobalId() { return globalId; } }
@@ -1125,6 +1209,18 @@ package com.apple.android.music.mediaapi.models;
 public class Library%s extends %s { public Library%s() { type="library-%s"; id="i.101"; } }
 """ % (kind, kind, kind, resource)
 
+# Native conversion has the same catalog-shaped class and type as a response,
+# but no explicit origin marker. It must keep its independent library proof.
+fixtures["com/apple/android/music/mediaapi/models/Artist.java"] = fixtures["com/apple/android/music/mediaapi/models/Artist.java"].replace(
+    'public Artist() { type="artists"; }',
+    '''public Artist() { type="artists"; }
+    public Artist(com.apple.android.music.model.ArtistCollectionItem nativeItem) {
+        this();id=nativeItem.catalog;title=nativeItem.title;
+        com.apple.android.music.mediaapi.models.internals.ArtistLibraryAttributes mapped=
+            new com.apple.android.music.mediaapi.models.internals.ArtistLibraryAttributes();
+        mapped.persistentId=nativeItem.persistent;libraryAttributes=mapped;
+    }''')
+
 fixtures["com/apple/android/music/mediaapi/models/LibraryAlbum.java"] = """
 package com.apple.android.music.mediaapi.models;
 import com.apple.android.music.mediaapi.models.internals.*;
@@ -1170,5 +1266,6 @@ for name, content in fixtures.items():
     path.write_text(content, encoding="utf-8")
     files.append(str(path))
 subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes), str(Path(args.implementation)), *files], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageDisplayFixtureTests"], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageDisplayFixtureTests", "representative-abi"], check=True)
+subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageDisplayFixtureTests", *([] if args.case=="all" else [args.case])], check=True)
+if args.case=="all":
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageDisplayFixtureTests", "representative-abi"], check=True)

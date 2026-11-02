@@ -751,9 +751,12 @@ final class ContentLanguageRuntime {
         if(catalog.isEmpty())catalog=resolveLibraryCatalog(item.resourceType,item.sourceId,item.originalTitle,item.originalArtist,item.originalAlbum);
         if(catalog.isEmpty())return false;
         ContentLanguageCache.Entry entry=active.get(ContentLanguageCache.identityKey(item.resourceType,catalog));
+        // A catalog identity permits source verification, not an alias grant.
+        // A matching library entry must pass through reuseVisibleResult once
+        // so the verified catalog alias is durably joined to this exact group.
         return entry!=null&&context.current()&&entry.account.equals(context.account)&&entry.language.equals(context.language)
             &&(entry.extra.version==ContentLanguageCache.Extra.VERSION&&!entry.extra.retryable||supplementPending(entry))
-            &&(item.sourceId.equals("catalog:"+item.resourceType+":"+catalog)||allowsSource(entry,item.sourceId))
+            &&allowsSource(entry,item.sourceId)
             &&baselineMask(entry,item.originalTitle,item.originalArtist,item.originalAlbum)==7;
     }
     /** Called only by verified main-thread display identities. No disk, Binder or HTTP here. */
