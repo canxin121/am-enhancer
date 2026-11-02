@@ -11,6 +11,7 @@ import subprocess
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("--build-dir", default="build/content-lyrics-fixtures")
+p.add_argument("--case", choices=("all", "menu"), default="all")
 args = p.parse_args()
 root = Path(args.build_dir)
 src, classes = root / "src", root / "classes"
@@ -46,8 +47,11 @@ public class Handler {static final ConcurrentLinkedQueue<Runnable> tasks=new Con
 public boolean post(Runnable r){tasks.add(r);cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("handler_post","task="+r.getClass().getName()+" queued="+tasks.size());return true;}public static void drain(){for(Runnable r;(r=tasks.poll())!=null;){cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("handler_run","task="+r.getClass().getName()+" remaining="+tasks.size());r.run();}}}
 ''',
 "android/view/View.java": r'''
-package android.view;public class View{public static final int VISIBLE=0,GONE=8;public int visibility=VISIBLE;public boolean selected;
-public void setVisibility(int v){visibility=v;}public void setSelected(boolean s){selected=s;}}
+package android.view;public class View{public static final int VISIBLE=0,GONE=8;public int visibility=VISIBLE;public boolean selected;private boolean enabled=true;private OnClickListener click;
+public interface OnClickListener{void onClick(View view);}
+public void setVisibility(int v){visibility=v;}public void setSelected(boolean s){selected=s;}
+public void setEnabled(boolean v){enabled=v;}public boolean isEnabled(){return enabled;}public void setOnClickListener(OnClickListener l){click=l;}
+public boolean performClick(){if(!enabled||click==null)return false;click.onClick(this);return true;}}
 ''',
 "android/view/Menu.java": r'''package android.view;public class Menu{public boolean visible,selected;}''',
 "androidx/recyclerview/widget/RecyclerView.java": r'''
@@ -145,17 +149,100 @@ public String getCurrentSystemLyricsLanguage(){try{java.lang.reflect.Method m=Pl
 package com.apple.android.music.player.fragment;
 import com.apple.android.music.player.viewmodel.PlayerLyricsViewModel;import com.apple.android.music.ttml.javanative.model.SongInfo.SongInfoPtr;import android.view.View;
 public class PlayerLyricsViewFragment{
-public final PlayerLyricsViewModel h1;public final Adapter i0=new Adapter();public final Binding g0=new Binding();public final Controls a=new Controls();
+public final PlayerLyricsViewModel h1;public SongInfoPtr a1;public final Adapter i0=new Adapter();public final Binding g0=new Binding();public final Controls a=new Controls();
+public FixtureMenu fixtureMenu;public Runnable fixtureDuringMenu;public boolean fixtureThrowMenu;public String fixturePronunciationTarget,fixtureTranslationTarget;
 public PlayerLyricsViewFragment(PlayerLyricsViewModel vm){h1=vm;}
 public static class Adapter{public boolean d,e;public Observable a=new Observable();}public static class Observable{public int notifications;public void b(){notifications++;}}
 public static class Binding{public View j0=new View();public androidx.recyclerview.widget.RecyclerView Y=new androidx.recyclerview.widget.RecyclerView();}public static class Controls{public boolean a0,b0;}
-public void R2(SongInfoPtr p){h1.translationAvailable.setValue(false);h1.pronunciationAvailable.setValue(false);i0.d=false;i0.e=false;g0.j0.setVisibility(View.GONE);}
+public void R2(SongInfoPtr p){a1=p;h1.translationAvailable.setValue(false);h1.pronunciationAvailable.setValue(false);i0.d=false;i0.e=false;g0.j0.setVisibility(View.GONE);}
 public boolean forceTranslationVisible;public boolean F2(SongInfoPtr p){return false;}public boolean G2(SongInfoPtr p){return forceTranslationVisible;}
 public void N2(SongInfoPtr p,boolean untimed){if(untimed){com.apple.android.music.player.M adapter=new com.apple.android.music.player.M();adapter.g=p.get().getAdamId();adapter.e="original first\noriginal second";g0.Y.adapter=adapter;}}
+// Model only the audited callback-to-preference-to-selected-observer relationship.
+// There is no host result publication or native pointer copy during this toggle.
+public void fixtureBindMenuObservers(){
+ com.apple.android.music.utils.AppSharedPreferences.pronunciationObserver=v->h1.pronunciationSelected.setValue(v);
+ com.apple.android.music.utils.AppSharedPreferences.translationObserver=v->h1.translationSelected.setValue(v);
+ h1.pronunciationSelected.listener=v->{i0.e=Boolean.TRUE.equals(v)&&Boolean.TRUE.equals(h1.pronunciationAvailable.getValue());i0.a.b();};
+ h1.translationSelected.listener=v->{i0.d=Boolean.TRUE.equals(v)&&Boolean.TRUE.equals(h1.translationAvailable.getValue());i0.a.b();};
+}
+public static class FixtureMenu{
+ public final FixtureMenuItem pronunciation,translation;
+ public FixtureMenu(PlayerLyricsViewFragment owner,boolean pronounced,boolean translated){
+  boolean p=Boolean.TRUE.equals(owner.h1.pronunciationSelected.getValue()),t=Boolean.TRUE.equals(owner.h1.translationSelected.getValue());
+  pronunciation=new FixtureMenuItem(pronounced,p?"hide pronunciation":"show pronunciation",()->com.apple.android.music.utils.AppSharedPreferences.setLyricsPronunciationSelected(!Boolean.TRUE.equals(owner.h1.pronunciationSelected.getValue())));
+  translation=new FixtureMenuItem(translated,t?"hide translation":"show translation",()->com.apple.android.music.utils.AppSharedPreferences.setLyricsTranslationSelected(!Boolean.TRUE.equals(owner.h1.translationSelected.getValue())));
+ }
+}
+public static class FixtureMenuItem extends View{
+ public final String title;public int callbacks;
+ public FixtureMenuItem(boolean available,String label,Runnable action){title=label;setEnabled(available);setOnClickListener(v->{callbacks++;action.run();});}
+}
 }
 ''',
 "com/apple/android/music/player/M.java": r'''
 package com.apple.android.music.player;public class M{public String e;public long g;public int notifications;public void l(){notifications++;}}
+''',
+"com/apple/android/mediaservices/javanative/common/StringVector.java": r'''
+package com.apple.android.mediaservices.javanative.common;
+import java.util.*;
+public class StringVector{
+ public static class StringVectorNative{
+  private final List<String> values;public boolean dead;
+  public StringVectorNative(String...items){values=Arrays.asList(items);}
+  private void check(){if(dead)throw new IllegalStateException("synthetic string vector used after release");}
+  public long size(){check();return values.size();}public String get(long index){check();return values.get((int)index);}
+  public void deallocate(){dead=true;}
+ }
+}
+''',
+"com/apple/android/music/playback/util/LocaleUtil.java": r'''
+package com.apple.android.music.playback.util;
+import com.apple.android.mediaservices.javanative.common.StringVector.StringVectorNative;
+import de.robv.android.xposed.XposedBridge;
+public class LocaleUtil{
+ public static String fixtureSystemScript="zh-Hani";
+ public static String matchToSystemLyricsScript(StringVectorNative offered){
+  try{java.lang.reflect.Method m=LocaleUtil.class.getDeclaredMethod("matchToSystemLyricsScript",StringVectorNative.class);
+   if(!XposedBridge.isOriginal(m))return (String)XposedBridge.invoke(m,null,offered);
+  }catch(RuntimeException error){throw error;}catch(Exception error){throw new RuntimeException(error);}
+  if(offered!=null)for(long i=0;i<offered.size();i++)if(fixtureSystemScript.equals(offered.get(i)))return offered.get(i);
+  return null;
+ }
+}
+''',
+"com/apple/android/music/player/fragment/d0.java": r'''
+package com.apple.android.music.player.fragment;
+import android.view.View;
+import com.apple.android.mediaservices.javanative.common.StringVector.StringVectorNative;
+import com.apple.android.music.playback.util.LocaleUtil;
+import com.apple.android.music.ttml.javanative.model.SongInfo;
+import de.robv.android.xposed.XposedBridge;
+/** Synthetic model of audited menu dependencies, not a copy of host implementation. */
+public class d0 implements View.OnClickListener{
+ public final PlayerLyricsViewFragment a;
+ public d0(PlayerLyricsViewFragment owner){a=owner;}
+ public void onClick(View trigger){
+  try{java.lang.reflect.Method m=d0.class.getDeclaredMethod("onClick",View.class);
+   if(!XposedBridge.isOriginal(m)){XposedBridge.invoke(m,this,trigger);return;}
+  }catch(RuntimeException error){throw error;}catch(Exception error){throw new RuntimeException(error);}
+  if(a.fixtureDuringMenu!=null)a.fixtureDuringMenu.run();
+  SongInfo.SongInfoNative song=a.a1==null?null:a.a1.get();
+  String pronunciation=null,translation=null;
+  if(song!=null){
+   StringVectorNative candidates=song.getPronunciationLanguages();
+   try{pronunciation=LocaleUtil.matchToSystemLyricsScript(candidates);candidates.size();}finally{candidates.deallocate();}
+   translation=a.h1.getCurrentSystemLyricsLanguage();
+  }
+  a.fixturePronunciationTarget=pronunciation;a.fixtureTranslationTarget=translation;
+  if(a.fixtureThrowMenu)throw new IllegalStateException("synthetic menu construction failure");
+  // Native menu availability reads these material queries, not availability LiveData.
+  a.fixtureMenu=new PlayerLyricsViewFragment.FixtureMenu(a,pronunciation!=null,song!=null&&song.hasTranslation(translation));
+ }
+ public static String fixtureScript(String...offered){
+  StringVectorNative vector=new StringVectorNative(offered);
+  try{String result=LocaleUtil.matchToSystemLyricsScript(vector);vector.size();return result;}finally{vector.deallocate();}
+ }
+}
 ''',
 "com/apple/android/music/lyrics/StaticLyricsViewModel.java": r'''
 package com.apple.android.music.lyrics;public class StaticLyricsViewModel{public String[] lyrics,translations;public void setLyrics(String[] l,String[] t){lyrics=l;translations=t;}}
@@ -178,9 +265,12 @@ public void onResume(){}public void onDestroy(){}
 ''',
 "com/apple/android/music/utils/AppSharedPreferences.java": r'''
 package com.apple.android.music.utils;import de.robv.android.xposed.XposedBridge;
-public class AppSharedPreferences{public static boolean translated=true;public static int writes;
+public class AppSharedPreferences{public static boolean translated=true,pronounced=true;public static int writes,pronunciationWrites;
+public static java.util.function.Consumer<Boolean> pronunciationObserver,translationObserver;
+public static boolean isLyricsPronunciationSelected(){return pronounced;}
+public static void setLyricsPronunciationSelected(boolean value){pronunciationWrites++;pronounced=value;if(pronunciationObserver!=null)pronunciationObserver.accept(value);}
 public static boolean isLyricsTranslationSelected(){try{java.lang.reflect.Method m=AppSharedPreferences.class.getDeclaredMethod("isLyricsTranslationSelected");if(!XposedBridge.isOriginal(m))return (Boolean)XposedBridge.invoke(m,null);}catch(Exception e){throw new RuntimeException(e);}return translated;}
-public static void setLyricsTranslationSelected(boolean value){try{java.lang.reflect.Method m=AppSharedPreferences.class.getDeclaredMethod("setLyricsTranslationSelected",boolean.class);if(!XposedBridge.isOriginal(m)){XposedBridge.invoke(m,null,value);return;}}catch(Exception e){throw new RuntimeException(e);}writes++;translated=value;}}
+public static void setLyricsTranslationSelected(boolean value){try{java.lang.reflect.Method m=AppSharedPreferences.class.getDeclaredMethod("setLyricsTranslationSelected",boolean.class);if(!XposedBridge.isOriginal(m)){XposedBridge.invoke(m,null,value);return;}}catch(Exception e){throw new RuntimeException(e);}writes++;translated=value;if(translationObserver!=null)translationObserver.accept(value);}}
 ''',
 "com/apple/android/music/ttml/javanative/model/SongInfo.java": r'''
 package com.apple.android.music.ttml.javanative.model;
@@ -188,7 +278,7 @@ import java.util.*;
 public class SongInfo{
 public static class Owned{public volatile boolean dead;public void deallocate(){dead=true;}void check(){if(dead)throw new IllegalStateException("synthetic owned pointer used after release");}}
 public static class SongInfoPtr extends Owned{final SongInfoNative song;public volatile java.util.concurrent.CountDownLatch fixtureReleased;public SongInfoPtr(SongInfoNative s){song=s;s.fixturePointer=this;cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("pointer_created","pointer="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(this));}public SongInfoNative get(){check();return song;}public void deallocate(){super.deallocate();java.util.concurrent.CountDownLatch signal=fixtureReleased;if(signal!=null)signal.countDown();cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("pointer_released","pointer="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(this));}}
-public static class Strings extends Owned{final List<String> items;public Strings(String...v){items=Arrays.asList(v);}public long size(){check();return items.size();}public String get(long i){check();return items.get((int)i);}}
+public static class Strings extends com.apple.android.mediaservices.javanative.common.StringVector.StringVectorNative{public Strings(String...v){super(v);}}
 public static class Vector extends Owned{final List<Object> items;public Vector(Object...v){items=Arrays.asList(v);}public long size(){check();return items.size();}public Object get(long i){check();return items.get((int)i);}}
 public static class Ref extends Owned{final Object value;public Ref(Object v){value=v;}public Object get(){check();return value;}}
 public static class Timing extends Owned{final int clock;Timing(int c){clock=c;}public int getBegin(){check();return clock;}public int getEnd(){check();return clock+500;}}
@@ -209,12 +299,12 @@ public void setQueueId(long q){fixtureQueueAssigned=true;queue=data.contains("qu
 public String getLanguage(){if(data.contains("unified-source-ja"))return "ja";if(data.contains("unified-source-ko"))return "ko";if(data.contains("original-script-hant"))return "zh-Hant";if(data.contains("original-script-hans"))return "zh-Hans";if(data.contains("original-script-region"))return "zh-TW";if(data.contains("original-script-malformed"))return "zh_Hant";return "en";}public String getScript(){return script;}public int getDuration(){return 1000;}public long getTiming(){return 1;}public Vector getSections(){return new Vector(new Ref(new Section(data.contains("changed-clock")?99:0)));}
 public String getTranslation(){return translation;}public Strings generateLegacyLyricsLines(String ignored){return new Strings("original first","original second");}
 public Strings generateLegacyLyricsLinesTranslations(String language,String ignored){return hasTranslation(language)?new Strings("translated first","translated second"):new Strings();}
-public Strings getTranslationLanguages(){if(data.contains("unified-no-translation"))return new Strings();if(data.contains("unified-source-"))return new Strings("zh-Hans","en-US");return data.contains("missing")?new Strings("de"):new Strings("fr","en-US");}
-public Strings getScriptLanguages(){if(data.contains("original-script-noextras"))return new Strings();if(data.contains("original-script-hant"))return new Strings("zh-Hans");if(data.contains("original-script-hans"))return new Strings("zh-Hant");return new Strings("en-Latn","zh-Hant");}public Strings getPronunciationLanguages(){if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return new Strings("ja-Latn","ko-Latn");return new Strings("en-Latn");}
-public boolean hasTranslation(String s){if(data.contains("unified-no-translation"))return false;if(data.contains("unified-source-"))return s.equals("zh-Hans")||s.equals("en-US");return !data.contains("missing")&&(s.equals("fr")||s.equals("en-US"));}
-public boolean hasScript(String s){scriptChecks++;if(data.contains("original-script-noextras"))return false;if(data.contains("original-script-hant"))return s.equals("zh-Hans");if(data.contains("original-script-hans"))return s.equals("zh-Hant");return s.equals("en-Latn")||s.equals("zh-Hant");}public boolean hasPronunciation(String s){if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return s.equals("ja-Latn")||s.equals("ko-Latn");return s.equals("en-Latn");}
+public Strings getTranslationLanguages(){if(data.contains("unified-no-translation"))return new Strings();if(data.contains("menu-translation-zh-only"))return new Strings("zh-Hans");if(data.contains("unified-source-"))return new Strings("zh-Hans","en-US");return data.contains("missing")?new Strings("de"):new Strings("fr","en-US");}
+public Strings getScriptLanguages(){if(data.contains("original-script-noextras"))return new Strings();if(data.contains("original-script-hant"))return new Strings("zh-Hans");if(data.contains("original-script-hans"))return new Strings("zh-Hant");return new Strings("en-Latn","zh-Hant");}public Strings getPronunciationLanguages(){if(data.contains("menu-no-pronunciation"))return new Strings();if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return new Strings("ja-Latn","ko-Latn");return new Strings("en-Latn");}
+public boolean hasTranslation(String s){if(data.contains("unified-no-translation"))return false;if(data.contains("menu-translation-zh-only"))return "zh-Hans".equals(s);if(data.contains("unified-source-"))return s.equals("zh-Hans")||s.equals("en-US");return !data.contains("missing")&&(s.equals("fr")||s.equals("en-US"));}
+public boolean hasScript(String s){scriptChecks++;if(data.contains("original-script-noextras"))return false;if(data.contains("original-script-hant"))return s.equals("zh-Hans");if(data.contains("original-script-hans"))return s.equals("zh-Hant");return s.equals("en-Latn")||s.equals("zh-Hant");}public boolean hasPronunciation(String s){if(data.contains("menu-no-pronunciation"))return false;if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return s.equals("ja-Latn")||s.equals("ko-Latn");return s.equals("en-Latn");}
 public boolean setTranslation(String s){translationSets++;if(data.contains("reject"))return false;if(!hasTranslation(s))return false;translation=s;return true;}
-public boolean setScript(String s){scriptSets++;if(s.isEmpty()){scriptResets++;if(data.contains("script-reset-reject"))return false;if(data.contains("script-reset-noeffect"))return true;script="";return true;}if(!hasScript(s))return false;script=s;return true;}public boolean setPronunciation(String s){if(!hasPronunciation(s))return false;pronunciation=s;return true;}
+public boolean setScript(String s){scriptSets++;if(s.isEmpty()){scriptResets++;if(data.contains("script-reset-reject"))return false;if(data.contains("script-reset-noeffect"))return true;script="";return true;}if(!hasScript(s))return false;script=s;return true;}public boolean setPronunciation(String s){if(data.contains("menu-selection-rejected")||!hasPronunciation(s))return false;pronunciation=s;return true;}
 }
 }
 ''',
@@ -265,11 +355,18 @@ module = Path("app/src/main/java/cn/cxits/amenhancer")
 production = [module / (name + ".java") for name in (
     "ContentLanguageTrace", "ContentLanguagePolicy", "ContentLanguageCache", "ContentLanguageLyricsPolicy", "ContentLanguageLyricsCache",
     "ContentLanguageLyricsNative", "ContentLanguageLyricsHooks", "ContentLanguageLyricsStaticHooks")]
-sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java")]
+# The same menu regression can compile against an older production tree that
+# does not contain or install this adapter; it must then fail on menu behavior.
+menu_adapter = module / "ContentLanguageLyricsMenuHooks.java"
+if menu_adapter.exists():
+    production.append(menu_adapter)
+sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java"), Path("tests/ContentLanguageLyricsMenuTests.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
 subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageAutomaticLyricsTests", str(root / "automatic-disk")], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedLyricsTests"], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedAcquisitionTests", str(root / "unified-disk")], check=True)
-subprocess.run(["java", "-Damenhancer.fixtureOverlapRefresh=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics", str(root / "disk")], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsOwnershipTests", str(root / "ownership-disk")], check=True)
+if args.case == "all":
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageAutomaticLyricsTests", str(root / "automatic-disk")], check=True)
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedLyricsTests"], check=True)
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedAcquisitionTests", str(root / "unified-disk")], check=True)
+    subprocess.run(["java", "-Damenhancer.fixtureOverlapRefresh=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics", str(root / "disk")], check=True)
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsOwnershipTests", str(root / "ownership-disk")], check=True)
+subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsMenuTests", str(root / "menu-disk")], check=True)

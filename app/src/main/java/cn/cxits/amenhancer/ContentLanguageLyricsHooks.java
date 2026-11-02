@@ -120,6 +120,8 @@ final class ContentLanguageLyricsHooks {
             ContentLanguageLyricsStaticHooks.install(classLoader);
             HostRuntime.log("CONTENT_LYRICS_HOOK_INSTALLED","native_parser=true per_fragment=true runtime_hits_required=true");
         }catch(Throwable e){fatal(e);nativeApi=null;timelineMethod=null;state="UNSUPPORTED_LYRICS_ABI";lastFailure=e.getClass().getSimpleName();HostRuntime.log("CONTENT_LYRICS_HOOK_UNAVAILABLE",lastFailure);}
+        // Optional popup integration must never withdraw the established lyric adapter.
+        if(nativeApi!=null)ContentLanguageLyricsMenuHooks.install(classLoader);
     }
     static Bundle status(){
         Bundle b=new Bundle();b.putString("state",state);b.putString("failure",lastFailure);b.putBoolean("enabled",enabled());
@@ -474,6 +476,11 @@ final class ContentLanguageLyricsHooks {
         associateNativeWithVm(vm,pointer);Projection p=projection(pointer);
         return p!=null&&p.owner.vm.get()==vm?new NativeSelection(p,selection):null;
     }
+    /** Menu reads use an existing association; opening a popup never selects new native material. */
+    static NativeSelection trustedMenu(Object vm,Object pointer){
+        Projection p=projection(pointer);
+        return p!=null&&p.owner.vm.get()==vm?new NativeSelection(p,selection):null;
+    }
     static final class NativeSelection{
         private final Projection projection;final ContentLanguageLyricsPolicy.Selection wanted;
         private final boolean duplicateTranslation;
@@ -483,6 +490,23 @@ final class ContentLanguageLyricsHooks {
         }
         Object vm(){return projection.owner.vm.get();}Object pointer(){return projection.pointer.get();}
         boolean current(){return ContentLanguageLyricsHooks.projection(pointer())==projection&&wanted.configurationKey().equals(selection.configurationKey());}
+        boolean menuCurrent()throws Exception{
+            Object pointer=pointer();return pointer!=null&&current()&&nativeIdentity(projection.owner,pointer);
+        }
+        /** Null follows the host; empty disables a requested but unavailable menu axis. */
+        String menuTranslation()throws Exception{
+            if(!menuCurrent())return null;
+            if(duplicateTranslation)return "";
+            ContentLanguageLyricsNative.Choice choice=projection.choice;
+            if(choice.translationStatus.equals("FOLLOW_HOST"))return null;
+            return choice.translationAvailable&&choice.translationStatus.equals("AVAILABLE")?choice.translation:"";
+        }
+        String menuPronunciation()throws Exception{
+            if(!menuCurrent())return null;
+            ContentLanguageLyricsNative.Choice choice=projection.choice;
+            if(choice.pronunciationStatus.equals("FOLLOW_HOST"))return null;
+            return choice.pronunciationAvailable&&choice.pronunciationStatus.equals("AVAILABLE")?choice.pronunciation:"";
+        }
         String translation(){
             if(duplicateTranslation)return "";
             if(projection.choice.translationAvailable)return projection.choice.translation;

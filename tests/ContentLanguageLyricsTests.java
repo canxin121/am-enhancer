@@ -355,7 +355,7 @@ public final class ContentLanguageLyricsTests {
     }
     private static void hooks(Path root)throws Exception{
         ContentLanguageLyricsHooks.install(ContentLanguageLyricsTests.class.getClassLoader());
-        check(XposedBridge.hooks.size()==16,"sixteen actual hook callbacks installed");
+        check(XposedBridge.hooks.size()==18,"eighteen actual hook callbacks installed including the scoped native menu");
         ContentLanguageLyricsHooks.onConfig(config(1,"fr-FR","host"));check(ContentLanguageLyricsHooks.enabled(),"lyric targets independent");
         Path path=root.resolve("runtime");ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,10);
         ContentLanguageHostSource source=new ContentLanguageHostSource();response("good","123","syllable-lyrics",RAW,LOCALIZED);

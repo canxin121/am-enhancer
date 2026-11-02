@@ -53,6 +53,7 @@ final class ContentLanguageLyricsStaticHooks {
             });
             XposedBridge.hookMethod(getter,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam p){
                 if(p.hasThrowable())return;
+                if(ContentLanguageLyricsMenuHooks.projectLanguage(p))return;
                 ContentLanguageLyricsHooks.NativeSelection c=current();
                 if(c!=null&&c.vm()==p.thisObject&&!c.wanted.translation.isEmpty()){p.setResult(c.translation());hits.incrementAndGet();}
             }});
