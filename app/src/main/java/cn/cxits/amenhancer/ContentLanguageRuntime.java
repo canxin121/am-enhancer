@@ -1963,7 +1963,7 @@ final class ContentLanguageRuntime {
             throw new IllegalArgumentException("Unknown language action");
         if ("start".equals(action) && !ContentLanguageSourcePolicy.validScope(scope))
             throw new IllegalArgumentException("Unknown language scope");
-        if (!stopping && language.isEmpty() && !ContentLanguageLyricsHooks.enabled()) throw new IllegalStateException("请先保存一种音乐内容语言");
+        if (!stopping && language.isEmpty() && !ContentLanguageLyricsHooks.enabled()) throw new IllegalStateException("请先设置语言与地区");
         final long epoch = ++policyEpoch;
         if("clear".equals(action)){
             automaticLibraryGeneration.incrementAndGet();automaticPausedEpoch=epoch;automaticLibraryComplete=false;wakeAutomaticLibrary();

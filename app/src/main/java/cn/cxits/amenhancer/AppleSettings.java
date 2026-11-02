@@ -17,7 +17,7 @@ final class AppleSettings {
   Page(Activity a,ApplePreferences api,Object root)throws Exception{
    activity=new WeakReference<>(a);this.api=api;this.root=root;Context c=api.context(root);Object previous=api.find.invoke(root,CATEGORY);if(previous!=null)api.remove.invoke(root,previous);
    section=api.category(c,CATEGORY,"AM Enhancer",api.insertionOrder(root,c));device=api.switchItem(c,root,CATEGORY+".usb","USB 独占",0,this::toggle);
-   output=api.item(c,CATEGORY+".device","输出设备",1,this::devices);quality=api.item(c,CATEGORY+".quality","音频信息",2,this::quality);logs=api.item(c,CATEGORY+".logs","日志",5,this::logs);contentLanguages=api.item(c,CATEGORY+".contentLanguages","音乐内容语言",4,this::contentLanguages);formats=api.item(c,CATEGORY+".formats","输出规格",3,()->{Activity owner=alive();if(owner!=null)OutputSettingsPanel.show(owner);});
+    output=api.item(c,CATEGORY+".device","输出设备",1,this::devices);quality=api.item(c,CATEGORY+".quality","音频信息",2,this::quality);logs=api.item(c,CATEGORY+".logs","日志",5,this::logs);contentLanguages=api.item(c,CATEGORY+".contentLanguages","语言与地区",4,this::contentLanguages);formats=api.item(c,CATEGORY+".formats","输出规格",3,()->{Activity owner=alive();if(owner!=null)OutputSettingsPanel.show(owner);});
    checkUpdate=api.item(c,CATEGORY+".checkUpdate","检查更新",6,this::checkForUpdates);
    installUpdate=api.item(c,CATEGORY+".installUpdate","安装更新",7,()->openUpdater("local"));
    projectGithub=api.item(c,CATEGORY+".projectGithub","项目 GitHub",8,()->openLink(EnhancerUpdateChannel.PROJECT_REPO));

@@ -69,6 +69,7 @@ python3 tests/test_content_editorial_recovery_fixtures.py
 python3 tests/test_content_editorial_recovery_diagnostics_fixtures.py
 python3 tests/test_content_editorial_offline_null_fixtures.py
 python3 tests/test_content_preferences_fixtures.py
+python3 tests/test_content_unified_configuration.py
 python3 tests/test_content_display_fixtures.py
 python3 tests/test_content_render_fixtures.py
 python3 tests/test_content_library_display_fixtures.py

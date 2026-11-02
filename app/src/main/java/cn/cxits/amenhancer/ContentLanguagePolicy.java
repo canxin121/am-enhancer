@@ -50,7 +50,7 @@ final class ContentLanguagePolicy {
     static boolean isAuto(String tag){return tag==null||tag.isEmpty();}
     static String label(String tag){
         String normalized=normalize(tag);
-        if(normalized.isEmpty())return "跟随 Apple Music 官方";
+        if(normalized.isEmpty())return "自动（跟随 Apple Music 语言）";
         if(normalized.equals("zh-Hans"))return "简体中文";
         if(normalized.equals("zh-Hant"))return "繁體中文";
         Locale locale=Locale.forLanguageTag(normalized);

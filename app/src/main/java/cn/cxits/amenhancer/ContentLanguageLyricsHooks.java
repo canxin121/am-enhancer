@@ -45,7 +45,9 @@ final class ContentLanguageLyricsHooks {
         Bundle b=state==null?null:state.getBundle("contentLanguages");if(b==null)return;
         long incoming=b.getLong("revision",0);if(incoming<revision)return;
         try{
-            ContentLanguageLyricsPolicy.Selection next=new ContentLanguageLyricsPolicy.Selection(
+            ContentLanguageLyricsPolicy.Selection next="automatic".equals(b.getString("lyricSelectionMode",""))
+                ?ContentLanguageLyricsPolicy.Selection.automatic(b.getString("lyricTranslationLanguage",""))
+                :new ContentLanguageLyricsPolicy.Selection(
                 b.getString("lyricTranslationLanguage",""),b.getString("lyricOriginalScript",""),
                 b.getString("lyricPronunciationLanguage",""),b.getString("lyricPronunciationScript",""),
                 b.getString("lyricTranslationDisplay","host"),b.getString("lyricPronunciationDisplay","host"));
@@ -231,10 +233,12 @@ final class ContentLanguageLyricsHooks {
             try(ContentLanguageLyricsNative.Parsed original=nativeApi.parse(document.ttml,item.catalogId,0,document.lyricsId)){
                 sourceLanguage=Objects.toString(ContentLanguageLyricsNative.call(original.song,"getLanguage"),"");
             }
-            if(!wanted.script.isEmpty()||(!wanted.pronunciationScript.isEmpty()&&wanted.pronunciation.isEmpty())){
-                String sourceTag=ContentLanguageLyricsPolicy.language(sourceLanguage);
-                if(sourceTag.isEmpty())return ContentLanguageCache.Outcome.UNMATCHED;
-                document=fetch(source,item.catalogId,storefront,wanted,sourceTag);check(current);
+            if(wanted.automatic||!wanted.script.isEmpty()||(!wanted.pronunciationScript.isEmpty()&&wanted.pronunciation.isEmpty())){
+                String sourceTag=wanted.automatic?ContentLanguageLyricsPolicy.sourceLanguage(sourceLanguage):ContentLanguageLyricsPolicy.language(sourceLanguage);
+                if(sourceTag.isEmpty()&&!wanted.automatic)return ContentLanguageCache.Outcome.UNMATCHED;
+                if(!wanted.automatic||!Arrays.equals(wanted.requestedScriptTags(""),wanted.requestedScriptTags(sourceTag))){
+                    document=fetch(source,item.catalogId,storefront,wanted,sourceTag);check(current);
+                }
             }
             ContentLanguageLyricsNative.Choice choice;
             try(ContentLanguageLyricsNative.Parsed original=nativeApi.parse(document.ttml,item.catalogId,0,document.lyricsId);
@@ -256,7 +260,7 @@ final class ContentLanguageLyricsHooks {
                 }
             }
             ContentLanguageLyricsCache.Record record=new ContentLanguageLyricsCache.Record(expected,key,item,storefront,
-                document.ttml,document.localizations,document.lyricsId,choice.translation,choice.script,choice.pronunciation,wanted.pronunciationScript,
+                document.ttml,document.localizations,document.lyricsId,choice.translation,choice.script,choice.pronunciation,wanted.forSource(choice.sourceLanguage).pronunciationScript,
                 choice.translationStatus,choice.scriptStatus,choice.pronunciationStatus);
             record=store.commit(record,current);check(current);activate(record,current);rebuilds.incrementAndGet();
             if(!choice.complete())missing.incrementAndGet();
@@ -291,14 +295,10 @@ final class ContentLanguageLyricsHooks {
     }
     private static Document fetch(ContentLanguageHostSource source,String catalog,String storefront,ContentLanguageLyricsPolicy.Selection wanted,String originalLanguage)throws Exception{
         LinkedHashMap<String,String> params=new LinkedHashMap<>();params.put("extend","ttmlLocalizations");
-        String[] languages=wanted.requestedLanguages();if(languages.length!=0)params.put("l[lyrics]",String.join(",",languages));
-        LinkedHashSet<String> scripts=new LinkedHashSet<>();
-        if(!wanted.script.isEmpty()&&!originalLanguage.isEmpty())scripts.add(scriptTag(originalLanguage,wanted.script));
-        if(!wanted.pronunciationScript.isEmpty()){
-            String language=wanted.pronunciation.isEmpty()?originalLanguage:wanted.pronunciation;
-            if(!language.isEmpty())scripts.add(scriptTag(language,wanted.pronunciationScript));
-        }
-        if(!scripts.isEmpty())params.put("l[script]",String.join(",",scripts));
+        ContentLanguageLyricsPolicy.Selection effective=wanted.forSource(originalLanguage);
+        String[] languages=effective.requestedLanguages();if(languages.length!=0)params.put("l[lyrics]",String.join(",",languages));
+        String[] scripts=wanted.requestedScriptTags(originalLanguage);
+        if(scripts.length!=0)params.put("l[script]",String.join(",",scripts));
         StringBuilder path=new StringBuilder("/v1/catalog/").append(storefront).append("/songs/").append(catalog).append("/syllable-lyrics");
         char separator='?';for(Map.Entry<String,String> p:params.entrySet()){
             path.append(separator).append(URLEncoder.encode(p.getKey(),"UTF-8")).append('=').append(URLEncoder.encode(p.getValue(),"UTF-8"));separator='&';
@@ -476,17 +476,22 @@ final class ContentLanguageLyricsHooks {
     }
     static final class NativeSelection{
         private final Projection projection;final ContentLanguageLyricsPolicy.Selection wanted;
-        NativeSelection(Projection p,ContentLanguageLyricsPolicy.Selection selected){projection=p;wanted=selected;}
+        private final boolean duplicateTranslation;
+        NativeSelection(Projection p,ContentLanguageLyricsPolicy.Selection selected){
+            projection=p;wanted=selected.forSource(p.choice.sourceLanguage);
+            duplicateTranslation=sameLanguageTranslation(selected,p.choice);
+        }
         Object vm(){return projection.owner.vm.get();}Object pointer(){return projection.pointer.get();}
         boolean current(){return ContentLanguageLyricsHooks.projection(pointer())==projection&&wanted.configurationKey().equals(selection.configurationKey());}
         String translation(){
+            if(duplicateTranslation)return "";
             if(projection.choice.translationAvailable)return projection.choice.translation;
             if(!wanted.translation.isEmpty())return wanted.translation;
             try{return current()?Objects.toString(ContentLanguageLyricsNative.call(ContentLanguageLyricsNative.call(pointer(),"get"),"getTranslation"),""):"";}
             catch(Exception failure){recordFailure("LYRICS_NATIVE_TRUST",failure);return "";}
         }
         boolean translationAvailable()throws Exception{
-            if(!current())return false;if(!wanted.translation.isEmpty())return projection.choice.translationAvailable;
+            if(!current()||duplicateTranslation)return false;if(!wanted.translation.isEmpty())return projection.choice.translationAvailable;
             Object song=ContentLanguageLyricsNative.call(pointer(),"get");String selected=Objects.toString(ContentLanguageLyricsNative.call(song,"getTranslation"),"");
             return !selected.isEmpty()&&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasTranslation",new Class<?>[]{String.class},selected));
         }
@@ -571,8 +576,9 @@ final class ContentLanguageLyricsHooks {
             ContentLanguageLyricsNative.Choice choice=nativeApi.select(ContentLanguageLyricsNative.call(pointer,"get"),wanted);
             if(token!=epoch.get()||token!=p.epoch||!isCurrent(p.owner))return;
             p.choice=choice;selections.incrementAndGet();
-            boolean trans=availability(vm,p.choice.translationStatus,p.choice.translationAvailable,true),pron=availability(vm,p.choice.pronunciationStatus,p.choice.pronunciationAvailable,false);
-            if(!p.choice.translationStatus.equals("FOLLOW_HOST"))value(ContentLanguageLyricsNative.call(vm,"getTranslationAvailableLiveResult"),trans);
+            boolean duplicateTranslation=sameLanguageTranslation(wanted,p.choice);
+            boolean trans=!duplicateTranslation&&availability(vm,p.choice.translationStatus,p.choice.translationAvailable,true),pron=availability(vm,p.choice.pronunciationStatus,p.choice.pronunciationAvailable,false);
+            if(duplicateTranslation||!p.choice.translationStatus.equals("FOLLOW_HOST"))value(ContentLanguageLyricsNative.call(vm,"getTranslationAvailableLiveResult"),trans);
             if(!p.choice.pronunciationStatus.equals("FOLLOW_HOST"))value(ContentLanguageLyricsNative.call(vm,"getPronunciationAvailableLiveResult"),pron);
             Object adapter=field(fragment,"i0");boolean showT=trans&&selected(vm,true),showP=pron&&selected(vm,false);
             if(adapter!=null){setField(adapter,"d",showT);setField(adapter,"e",showP);Object observable=field(adapter,"a");if(observable!=null)ContentLanguageLyricsNative.call(observable,"b");}
@@ -586,6 +592,7 @@ final class ContentLanguageLyricsHooks {
         try{
             Object vm=field(p.thisObject,"h1");if(vm!=projection.owner.vm.get())return;
             ContentLanguageLyricsNative.Choice c=projection.choice;
+            if(translation&&sameLanguageTranslation(selection,c)){p.setResult(false);return;}
             String status=translation?c.translationStatus:c.pronunciationStatus;
             boolean available=translation?c.translationAvailable:c.pronunciationAvailable;
             if(status.equals("FOLLOW_HOST")){
@@ -598,6 +605,9 @@ final class ContentLanguageLyricsHooks {
     private static boolean availability(Object vm,String status,boolean value,boolean translation)throws Exception{
         return status.equals("FOLLOW_HOST")?Boolean.TRUE.equals(ContentLanguageLyricsNative.call(ContentLanguageLyricsNative.call(vm,
             translation?"getTranslationAvailableLiveResult":"getPronunciationAvailableLiveResult"),"getValue")):value;
+    }
+    private static boolean sameLanguageTranslation(ContentLanguageLyricsPolicy.Selection wanted,ContentLanguageLyricsNative.Choice choice){
+        return wanted.automatic&&!wanted.translation.isEmpty()&&wanted.forSource(choice.sourceLanguage).translation.isEmpty();
     }
     private static boolean selected(Object vm,boolean translation)throws Exception{
         String mode=translation?selection.translationDisplay:selection.pronunciationDisplay;

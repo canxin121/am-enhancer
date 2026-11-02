@@ -18,9 +18,10 @@ import java.util.Set;
  */
 public final class ContentLanguageChecks extends Instrumentation {
     private static final String[] LANGUAGE_FIELDS = {
+        "contentLanguage", "editorialStorefront", "lyricSelectionMode", "lyricOriginalMode",
         "catalogLanguage", "lyricTranslationLanguage", "lyricOriginalScript",
         "lyricPronunciationLanguage", "lyricPronunciationScript",
-        "lyricTranslationDisplay", "lyricPronunciationDisplay", "editorialStorefront"
+        "lyricTranslationDisplay", "lyricPronunciationDisplay"
     };
     private static final String[] ROUTE_FIELDS = {
         "revision", "outputConfigRevision", "mode", "armed", "leased",
@@ -51,8 +52,22 @@ public final class ContentLanguageChecks extends Instrumentation {
         String missing = null;
         for (String field : LANGUAGE_FIELDS)
             if (!value.containsKey(field) || !(value.get(field) instanceof String)) { missing = field; break; }
-        ok(missing == null, "all seven content selections are present" + (missing == null ? "" : ": invalid " + missing));
+        ok(missing == null, "unified settings and compatibility projections are present"
+            + (missing == null ? "" : ": invalid " + missing));
         ok(value.containsKey("revision"), "content settings include their own revision");
+        ok(value.getLong("schema", -1) == 2, "content settings use unified schema 2");
+        ok(Objects.equals(value.getString("contentLanguage"), value.getString("catalogLanguage"))
+                && Objects.equals(value.getString("contentLanguage"), value.getString("lyricTranslationLanguage")),
+            "catalog and lyric translation derive from the same reading language");
+        ok("automatic".equals(value.getString("lyricSelectionMode"))
+                && "official-original".equals(value.getString("lyricOriginalMode")),
+            "lyrics use automatic selection and official original material");
+        ok("".equals(value.getString("lyricOriginalScript"))
+                && "".equals(value.getString("lyricPronunciationLanguage"))
+                && "".equals(value.getString("lyricPronunciationScript"))
+                && "host".equals(value.getString("lyricTranslationDisplay"))
+                && "host".equals(value.getString("lyricPronunciationDisplay")),
+            "retired manual lyric controls cannot override automatic selection or host display");
         return new Bundle(value);
     }
 
@@ -114,7 +129,14 @@ public final class ContentLanguageChecks extends Instrumentation {
     private Bundle change(Bundle previous, String field, String value) {
         Bundle expected = new Bundle(previous);
         expected.putString(field, value);
-        Bundle saved = save(expected);
+        if ("contentLanguage".equals(field)) {
+            expected.putString("catalogLanguage", value);
+            expected.putString("lyricTranslationLanguage", value);
+        }
+        Bundle input = new Bundle();
+        input.putString("contentLanguage", expected.getString("contentLanguage"));
+        input.putString("editorialStorefront", expected.getString("editorialStorefront"));
+        Bundle saved = save(input);
         ok(saved.getLong("revision") == previous.getLong("revision") + 1,
             "changing " + field + " increments only the content revision once");
         sameSettings(expected, saved, false, "independent " + field);
@@ -150,72 +172,90 @@ public final class ContentLanguageChecks extends Instrumentation {
             ok(originalSettings.getLong("revision") < Long.MAX_VALUE - 32,
                 "content revision has capacity for reversible settings regression");
 
-            String catalog = "ja-JP".equals(originalSettings.getString("catalogLanguage")) ? "fr-FR" : "ja-JP";
+            String language = "ja-JP".equals(originalSettings.getString("contentLanguage")) ? "fr-FR" : "ja-JP";
             Bundle expected = new Bundle(originalSettings);
-            expected.putString("catalogLanguage", catalog);
-            expected.putString("lyricTranslationLanguage", "zh-Hans");
-            expected.putString("lyricOriginalScript", "Hans");
-            expected.putString("lyricPronunciationLanguage", "ja-JP");
-            expected.putString("lyricPronunciationScript", "Latn");
-            expected.putString("lyricTranslationDisplay", "off");
-            expected.putString("lyricPronunciationDisplay", "on");
+            expected.putString("contentLanguage", language);
+            expected.putString("catalogLanguage", language);
+            expected.putString("lyricTranslationLanguage", language);
             expected.putString("editorialStorefront", "cn");
-            Bundle mixedCase = new Bundle(expected);
-            mixedCase.putString("catalogLanguage", catalog.toLowerCase(Locale.ROOT));
-            mixedCase.putString("lyricTranslationLanguage", "ZH-hans");
-            mixedCase.putString("lyricOriginalScript", "hANS");
-            mixedCase.putString("lyricPronunciationLanguage", "JA-jp");
-            mixedCase.putString("lyricPronunciationScript", "lATN");
+            Bundle mixedCase = new Bundle();
+            mixedCase.putString("contentLanguage", language.toLowerCase(Locale.ROOT));
             mixedCase.putString("editorialStorefront", "CN");
             restoreRequired = true;
             Bundle current = save(mixedCase);
-            sameSettings(expected, current, false, "all content selections persist with canonical tags");
+            sameSettings(expected, current, false, "two user controls persist with canonical values and derived lyric settings");
             ok(current.getLong("revision") == originalSettings.getLong("revision") + 1,
                 "one changed settings transaction increments the independent content revision once");
-            ok("official-original".equals(current.getString("lyricOriginalMode")),
-                "original lyric mode stays official-original");
 
             sameSettings(current, save(current), true, "saving identical selections is a revision no-op");
-            current = change(current, "lyricOriginalScript", "Hant");
-            current = change(current, "lyricPronunciationLanguage", "ko-KR");
-            current = change(current, "lyricPronunciationScript", "Hang");
-            current = change(current, "lyricTranslationDisplay", "on");
-            current = change(current, "lyricPronunciationDisplay", "off");
-            current = change(current, "lyricTranslationLanguage", "en-US");
             current = change(current, "editorialStorefront", "tw");
-            current = change(current, "catalogLanguage", "ja-JP".equals(catalog) ? "fr-FR" : "ja-JP");
+            current = change(current, "contentLanguage", "ja-JP".equals(language) ? "fr-FR" : "ja-JP");
 
             Bundle oldStyleRequest = new Bundle();
             oldStyleRequest.putString("catalogLanguage", current.getString("catalogLanguage"));
-            oldStyleRequest.putString("lyricTranslationLanguage", current.getString("lyricTranslationLanguage"));
+            oldStyleRequest.putString("lyricTranslationLanguage", "not_a_tag");
             sameSettings(current, save(oldStyleRequest), true,
-                "omitted extended fields retain their prior selections");
+                "old catalog input retains region and cannot restore a separate translation preference");
+
+            Bundle oldChangedRequest = new Bundle();
+            oldChangedRequest.putString("catalogLanguage", "ZH-hans");
+            oldChangedRequest.putString("lyricTranslationLanguage", "ko-KR");
+            expected = new Bundle(current);
+            expected.putString("contentLanguage", "zh-Hans");
+            expected.putString("catalogLanguage", "zh-Hans");
+            expected.putString("lyricTranslationLanguage", "zh-Hans");
+            Bundle compatibility = save(oldChangedRequest);
+            sameSettings(expected, compatibility, false, "old catalog-only client updates the unified language");
+            ok(compatibility.getLong("revision") == current.getLong("revision") + 1,
+                "compatibility save increments only once for the actual unified-language change");
+            current = compatibility;
+
+            Bundle retired = new Bundle(current);
+            retired.putString("catalogLanguage", "../../ignored");
+            retired.putString("lyricTranslationLanguage", "not_a_tag");
+            retired.putString("lyricOriginalScript", "Han");
+            retired.putString("lyricPronunciationLanguage", "x-invalid");
+            retired.putString("lyricPronunciationScript", "Latn-Hans");
+            retired.putString("lyricTranslationDisplay", "true");
+            retired.putString("lyricPronunciationDisplay", "yes");
+            retired.putString("lyricSelectionMode", "manual");
+            retired.putLong("schema", 1);
+            retired.putLong("revision", 0);
+            sameSettings(current, save(retired), true,
+                "canonical language wins and obsolete independent controls cannot alter settings or revision");
 
             String[][] invalid = {
-                {"catalogLanguage", "../../invalid"}, {"lyricTranslationLanguage", "not_a_tag"},
-                {"lyricOriginalScript", "Han"}, {"lyricPronunciationLanguage", "x-invalid"},
-                {"lyricPronunciationScript", "Latn-Hans"}, {"lyricTranslationDisplay", "true"},
-                {"lyricPronunciationDisplay", "yes"}, {"editorialStorefront", "../cn"},
-                {"editorialStorefront", "zz"}
+                {"contentLanguage", "../../invalid"}, {"contentLanguage", "en_US"},
+                {"contentLanguage", "fil-PH"}, {"editorialStorefront", "../cn"},
+                {"editorialStorefront", "zz"}, {"editorialStorefront", " cn"}
             };
             for (String[] item : invalid) {
                 Bundle wrong = new Bundle(current);
                 // A second, valid change must not commit before validation fails.
-                wrong.putString("catalogLanguage", "ja-JP".equals(current.getString("catalogLanguage")) ? "fr-FR" : "ja-JP");
+                wrong.putString("contentLanguage", "ja-JP");
+                wrong.putString("editorialStorefront", "jp");
                 wrong.putString(item[0], item[1]);
                 rejectWithoutMutation(current, wrong, "invalid " + item[0]);
             }
-            for (String required : new String[] {"catalogLanguage", "lyricTranslationLanguage"}) {
-                Bundle incomplete = new Bundle(current);
-                incomplete.remove(required);
-                rejectWithoutMutation(current, incomplete, "missing required " + required);
-            }
+            Bundle badCompatibility = new Bundle();
+            badCompatibility.putString("catalogLanguage", "../../invalid");
+            badCompatibility.putString("editorialStorefront", "jp");
+            rejectWithoutMutation(current, badCompatibility, "invalid old catalog-language alias");
+            Bundle incomplete = new Bundle(current);
+            incomplete.remove("contentLanguage");
+            incomplete.remove("catalogLanguage");
+            rejectWithoutMutation(current, incomplete, "missing canonical language and compatibility alias");
 
-            Bundle official = new Bundle(current);
-            for (String field : LANGUAGE_FIELDS)
-                official.putString(field, field.endsWith("Display") ? "host" : "");
+            Bundle official = new Bundle();
+            official.putString("contentLanguage", "");
+            official.putString("editorialStorefront", "");
+            expected = new Bundle(current);
+            expected.putString("contentLanguage", "");
+            expected.putString("catalogLanguage", "");
+            expected.putString("lyricTranslationLanguage", "");
+            expected.putString("editorialStorefront", "");
             Bundle restoredPolicy = save(official);
-            sameSettings(official, restoredPolicy, false, "all automatic/host policy selections persist");
+            sameSettings(expected, restoredPolicy, false, "two-control reset restores automatic language and account display region");
             ok(restoredPolicy.getLong("revision") == current.getLong("revision") + 1,
                 "returning selections to host policy is one content-only revision");
             log.append("Configuration persistence is not evidence of available translations or active host display.\n");
@@ -247,7 +287,7 @@ public final class ContentLanguageChecks extends Instrumentation {
         if (failure == null) {
             result.putString("stream", log + "\nCONTENT_LANGUAGE_CHECKS_PASSED=" + checks
                 + "\nSETTINGS_ONLY=true HOST_LOCALIZATION_VALIDATED=false\n"
-                + "No host injection, network content, audio playback or device validation was performed.\n");
+                + "No host injection, lyric requests, localized host rendering or audio playback was exercised.\n");
             finish(Activity.RESULT_OK, result);
         } else {
             StringWriter trace = new StringWriter();

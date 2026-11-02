@@ -94,19 +94,27 @@ final class ContentLanguageLyricsNative {
     }
     Choice select(Object song, ContentLanguageLyricsPolicy.Selection selection) throws Exception {
         String sourceLanguage = Objects.toString(call(song, "getLanguage"), "");
+        if (selection.automatic) selection = selection.forSource(sourceLanguage);
         List<String> translations = languages(song, "Translation"), scripts = languages(song, "Script"), pronunciations = languages(song, "Pronunciation");
         String translation = ContentLanguageLyricsPolicy.matchLanguage(selection.translation, translations);
         String originalScript = originalScript(selection.script, sourceLanguage);
-        String script = originalScript.isEmpty() ? ContentLanguageLyricsPolicy.matchScript(selection.script, scripts) : originalScript;
+        String script = originalScript.isEmpty() ? ContentLanguageLyricsPolicy.matchScript(selection, sourceLanguage, scripts) : originalScript;
+        // Automatic mode keeps a known source's natural script unless it requested
+        // an official Chinese glyph alternative. Reuse the same audited reset and
+        // readback boundary; an unknown/multilingual source leaves host structure alone.
+        boolean naturalOriginal = selection.automatic && selection.script.isEmpty()
+            && !ContentLanguageLyricsPolicy.sourceLanguage(sourceLanguage).isEmpty();
         String pronunciation = ContentLanguageLyricsPolicy.matchPronunciation(selection, pronunciations);
         boolean translated = choose(song, "Translation", translation);
-        boolean scripted = originalScript.isEmpty() ? choose(song, "Script", script) : restoreOriginalScript(song);
+        boolean scripted = originalScript.isEmpty() && !naturalOriginal ? choose(song, "Script", script) : restoreOriginalScript(song);
         boolean pronounced = choose(song, "Pronunciation", pronunciation);
+        String scriptStatus = naturalOriginal && !scripted ? "SELECTION_REJECTED" : state(!selection.script.isEmpty(), script, scripted);
         Choice choice = new Choice(sourceLanguage, translation, script, pronunciation,
-            state(!selection.translation.isEmpty(), translation, translated), state(!selection.script.isEmpty(), script, scripted),
+            state(!selection.translation.isEmpty(), translation, translated), scriptStatus,
             state(!selection.pronunciation.isEmpty() || !selection.pronunciationScript.isEmpty(), pronunciation, pronounced), translated, scripted, pronounced);
         traceChoice("translation", translations, selection.translation, "", translation, sourceLanguage, choice.translationStatus, translated, selection.translationDisplay, choice.complete(), "");
-        traceChoice("script", scripts, selection.script, selection.script, script, sourceLanguage, choice.scriptStatus, scripted, "not_applicable", choice.complete(), originalScript.isEmpty() ? "" : "ORIGINAL_SCRIPT");
+        traceChoice("script", scripts, selection.script, selection.script, script, sourceLanguage, choice.scriptStatus, scripted, "not_applicable", choice.complete(),
+            naturalOriginal ? "AUTO_ORIGINAL_SCRIPT" : originalScript.isEmpty() ? "" : "ORIGINAL_SCRIPT");
         traceChoice("pronunciation", pronunciations, selection.pronunciation, selection.pronunciationScript, pronunciation, sourceLanguage, choice.pronunciationStatus, pronounced, selection.pronunciationDisplay, choice.complete(), "");
         return choice;
     }

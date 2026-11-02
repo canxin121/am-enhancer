@@ -114,8 +114,8 @@ package cn.cxits.amenhancer;import java.util.concurrent.Callable;final class Con
 ''',
 "cn/cxits/amenhancer/ContentLanguageHostSource.java": r'''
 package cn.cxits.amenhancer;final class ContentLanguageHostSource{
-String response="good",storefront="us";int calls;Runnable afterRead;boolean missing,auth;String path;
-String currentStorefront(){return storefront;}String readAuthorizedJson(String p,int max)throws Exception{calls++;path=p;if(auth)throw new AuthorizationRequiredException();if(missing)throw new ContentMissingException();if(afterRead!=null)afterRead.run();return response;}
+String response="good",storefront="us";int calls;Runnable afterRead;boolean missing,auth;String path;final java.util.List<String> paths=new java.util.ArrayList<>();
+String currentStorefront(){return storefront;}String readAuthorizedJson(String p,int max)throws Exception{calls++;path=p;paths.add(p);if(auth)throw new AuthorizationRequiredException();if(missing)throw new ContentMissingException();if(afterRead!=null)afterRead.run();return response;}
 static final class AuthorizationRequiredException extends Exception{}static final class ContentMissingException extends Exception{}
 }
 ''',
@@ -206,13 +206,13 @@ public long getAdamId(){if(!fixtureAdamAssigned)throw new AssertionError("uninit
 public long getQueueId(){if(!fixtureQueueAssigned)throw new AssertionError("uninitialized native QueueId read");return queue;}
 public void setAdamId(long id){fixtureAdamAssigned=true;fixtureAdamWrites.incrementAndGet();adam=data.contains("adam-assignment-rejected")?999:id;}
 public void setQueueId(long q){fixtureQueueAssigned=true;queue=data.contains("queue-assignment-rejected")?999:q;com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.atQueue(this,q);}public void setLyricsId(String id){lyricsId=id;}
-public String getLanguage(){if(data.contains("original-script-hant"))return "zh-Hant";if(data.contains("original-script-hans"))return "zh-Hans";if(data.contains("original-script-region"))return "zh-TW";if(data.contains("original-script-malformed"))return "zh_Hant";return "en";}public String getScript(){return script;}public int getDuration(){return 1000;}public long getTiming(){return 1;}public Vector getSections(){return new Vector(new Ref(new Section(data.contains("changed-clock")?99:0)));}
+public String getLanguage(){if(data.contains("unified-source-ja"))return "ja";if(data.contains("unified-source-ko"))return "ko";if(data.contains("original-script-hant"))return "zh-Hant";if(data.contains("original-script-hans"))return "zh-Hans";if(data.contains("original-script-region"))return "zh-TW";if(data.contains("original-script-malformed"))return "zh_Hant";return "en";}public String getScript(){return script;}public int getDuration(){return 1000;}public long getTiming(){return 1;}public Vector getSections(){return new Vector(new Ref(new Section(data.contains("changed-clock")?99:0)));}
 public String getTranslation(){return translation;}public Strings generateLegacyLyricsLines(String ignored){return new Strings("original first","original second");}
 public Strings generateLegacyLyricsLinesTranslations(String language,String ignored){return hasTranslation(language)?new Strings("translated first","translated second"):new Strings();}
-public Strings getTranslationLanguages(){return data.contains("missing")?new Strings("de"):new Strings("fr","en-US");}
-public Strings getScriptLanguages(){if(data.contains("original-script-noextras"))return new Strings();if(data.contains("original-script-hant"))return new Strings("zh-Hans");if(data.contains("original-script-hans"))return new Strings("zh-Hant");return new Strings("en-Latn","zh-Hant");}public Strings getPronunciationLanguages(){return new Strings("en-Latn");}
-public boolean hasTranslation(String s){return !data.contains("missing")&&(s.equals("fr")||s.equals("en-US"));}
-public boolean hasScript(String s){scriptChecks++;if(data.contains("original-script-noextras"))return false;if(data.contains("original-script-hant"))return s.equals("zh-Hans");if(data.contains("original-script-hans"))return s.equals("zh-Hant");return s.equals("en-Latn")||s.equals("zh-Hant");}public boolean hasPronunciation(String s){return s.equals("en-Latn");}
+public Strings getTranslationLanguages(){if(data.contains("unified-no-translation"))return new Strings();if(data.contains("unified-source-"))return new Strings("zh-Hans","en-US");return data.contains("missing")?new Strings("de"):new Strings("fr","en-US");}
+public Strings getScriptLanguages(){if(data.contains("original-script-noextras"))return new Strings();if(data.contains("original-script-hant"))return new Strings("zh-Hans");if(data.contains("original-script-hans"))return new Strings("zh-Hant");return new Strings("en-Latn","zh-Hant");}public Strings getPronunciationLanguages(){if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return new Strings("ja-Latn","ko-Latn");return new Strings("en-Latn");}
+public boolean hasTranslation(String s){if(data.contains("unified-no-translation"))return false;if(data.contains("unified-source-"))return s.equals("zh-Hans")||s.equals("en-US");return !data.contains("missing")&&(s.equals("fr")||s.equals("en-US"));}
+public boolean hasScript(String s){scriptChecks++;if(data.contains("original-script-noextras"))return false;if(data.contains("original-script-hant"))return s.equals("zh-Hans");if(data.contains("original-script-hans"))return s.equals("zh-Hant");return s.equals("en-Latn")||s.equals("zh-Hant");}public boolean hasPronunciation(String s){if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return s.equals("ja-Latn")||s.equals("ko-Latn");return s.equals("en-Latn");}
 public boolean setTranslation(String s){translationSets++;if(data.contains("reject"))return false;if(!hasTranslation(s))return false;translation=s;return true;}
 public boolean setScript(String s){scriptSets++;if(s.isEmpty()){scriptResets++;if(data.contains("script-reset-reject"))return false;if(data.contains("script-reset-noeffect"))return true;script="";return true;}if(!hasScript(s))return false;script=s;return true;}public boolean setPronunciation(String s){if(!hasPronunciation(s))return false;pronunciation=s;return true;}
 }
@@ -265,9 +265,11 @@ module = Path("app/src/main/java/cn/cxits/amenhancer")
 production = [module / (name + ".java") for name in (
     "ContentLanguageTrace", "ContentLanguagePolicy", "ContentLanguageCache", "ContentLanguageLyricsPolicy", "ContentLanguageLyricsCache",
     "ContentLanguageLyricsNative", "ContentLanguageLyricsHooks", "ContentLanguageLyricsStaticHooks")]
-sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java")]
+sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
 subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
 subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageAutomaticLyricsTests", str(root / "automatic-disk")], check=True)
+subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedLyricsTests"], check=True)
+subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedAcquisitionTests", str(root / "unified-disk")], check=True)
 subprocess.run(["java", "-Damenhancer.fixtureOverlapRefresh=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics", str(root / "disk")], check=True)
 subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsOwnershipTests", str(root / "ownership-disk")], check=True)

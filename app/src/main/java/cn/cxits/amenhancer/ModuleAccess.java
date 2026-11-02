@@ -19,7 +19,7 @@ final class ModuleAccess {
     private ModuleAccess(){}
     private static void retryGrant(){grantState.set(new GrantState(false,0));}
     static final class Unavailable extends IllegalStateException {
-        Unavailable(Throwable cause){super("Apple Music 暂时看不到模块服务。请在原生设置中点选“音乐内容语言”或“日志”连接模块；不需要开启 USB 独占。若仍失败，请确认模块与 Apple Music 位于同一用户或工作资料。",cause);}
+        Unavailable(Throwable cause){super("Apple Music 暂时看不到模块服务。请在原生设置中点选“语言与地区”或“日志”连接模块；不需要开启 USB 独占。若仍失败，请确认模块与 Apple Music 位于同一用户或工作资料。",cause);}
     }
     static boolean unavailable(Throwable error){
         for(int i=0;error!=null&&i<6;i++,error=error.getCause()){
