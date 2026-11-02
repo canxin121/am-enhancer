@@ -8,6 +8,7 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 import android.graphics.Rect;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -30,8 +31,10 @@ final class ContentLanguageRenderHooks {
     private static final String ENTITY="com.apple.android.music.mediaapi.models.MediaEntity";
     private static final String ATTRIBUTES="com.apple.android.music.mediaapi.models.internals.Attributes";
     private static final String ENTERED="cn.cxits.amenhancer.render.entered";
+    private static final String CATALOG_SOURCE="cn.cxits.amenhancer.render.catalog_source";
     private static final int MAX_CONTROLLERS=48,MAX_VIEWS=64,MAX_ATTRIBUTES=512;
     private static final Object AMBIGUOUS=new Object();
+    private static final java.util.function.Predicate<Object> SEARCH_SOURCE_REJECTED=owner->false;
     private static final ThreadLocal<Scope> scope=new ThreadLocal<>();
     private static final List<Controller> controllers=new ArrayList<>();
     private static final List<RecyclerObservation> views=new ArrayList<>();
@@ -52,6 +55,7 @@ final class ContentLanguageRenderHooks {
     private static int installed;
     private static boolean attempted, profileResolved;
     private static volatile boolean profileReady,attributeReady;
+    private static SearchSourceContract searchSourceContract;
     private enum Mode { REQUEST, PASSIVE, REBIND, PAGED }
     private static final class Scope {
         int depth=1;
@@ -63,7 +67,11 @@ final class ContentLanguageRenderHooks {
     }
     private static final class LibraryScope {
         final Scope prior,current;
-        LibraryScope(Scope prior,Object owner){this.prior=prior;current=new Scope(owner);}
+        final Object catalogSource;
+        LibraryScope(Scope prior,Object owner){
+            this.prior=prior;current=new Scope(owner);
+            catalogSource=ContentLanguageDisplayHooks.beginCatalogArtistSource(null);
+        }
     }
     private static final class AttributeOwner {
         final Object owner, proof;
@@ -104,6 +112,9 @@ final class ContentLanguageRenderHooks {
         }catch(Throwable e){failure("profile_version",e);return;}
         profileReady=true;
         ContentLanguageDisplayHooks.installRepresentative653(loader);
+        ContentLanguageArtistOriginHooks.installVerified653(loader);
+        try{searchSourceContract=new SearchSourceContract(loader);}
+        catch(Throwable e){failure("search_source_contract",e);}
         try{installRecycler(loader);}catch(Throwable e){failure("recycler_contract",e);}
         try{installAttributes(loader);}catch(Throwable e){failure("attribute_contract",e);}
         ContentLanguageHeaderDisplayHooks.installVerified653(loader);
@@ -181,14 +192,116 @@ final class ContentLanguageRenderHooks {
     }
     private static void hookScope(Method method,Profile profile){
         XposedBridge.hookMethod(method,new XC_MethodHook(){
-            @Override protected void beforeHookedMethod(MethodHookParam p){enter();p.setObjectExtra(ENTERED,Boolean.TRUE);}
+            @Override protected void beforeHookedMethod(MethodHookParam p){
+                enter();p.setObjectExtra(ENTERED,Boolean.TRUE);
+                // Every nested controller/binder masks the outer authority,
+                // including unrelated and untrusted rows.
+                java.util.function.Predicate<Object> source=null;
+                SearchSourceContract contract=searchSourceContract;
+                if(contract!=null)source=contract.source(p.thisObject,profile!=null);
+                p.setObjectExtra(CATALOG_SOURCE,ContentLanguageDisplayHooks.beginCatalogArtistSource(source));
+            }
             @Override protected void afterHookedMethod(MethodHookParam p){
                 if(!Boolean.TRUE.equals(p.getObjectExtra(ENTERED)))return;
                 try{
                     if(!p.hasThrowable()&&profile!=null){remember(p.thisObject,profile);passes.incrementAndGet();ContentLanguageTrace.event("CONTENT_RENDER_SCOPE","stage","complete","owner",profile.name,"visual_verified","false");}
-                }catch(Throwable e){failure("render_completion",e);}finally{leave();}
+                }catch(Throwable e){failure("render_completion",e);}finally{
+                    ContentLanguageDisplayHooks.endCatalogArtistSource(p.getObjectExtra(CATALOG_SOURCE));leave();
+                }
             }
         });
+    }
+    /** The actual row callback carries its controller and exact entity before
+     * the first bind. This grants no persistent owner/ID mapping and schedules
+     * no additional repaint; the existing visible rebind reads this proof anew. */
+    private static final class SearchSourceContract {
+        final Class<?> controllerClass,responseClass;
+        final Field library,response;
+        final Method data;
+        final SearchRow top,standard;
+        SearchSourceContract(ClassLoader loader)throws Exception{
+            controllerClass=type(loader,"com.apple.android.music.search.fragments.viewpager.SearchResultsEpoxyController");
+            responseClass=type(loader,"com.apple.android.music.mediaapi.models.internals.SearchResultsResponse$SearchSectionResultResponse");
+            Class<?> media=type(loader,ENTITY),epoxy=type(loader,"com.airbnb.epoxy.r"),callback=type(loader,"com.airbnb.epoxy.b0");
+            library=sourceField(controllerClass,"mIsLibrarySearchResult",boolean.class,true);
+            response=sourceField(controllerClass,"mAppSearchResultsResponse",responseClass,false);
+            data=responseClass.getDeclaredMethod("getData");
+            if(data.getReturnType()!=List.class||Modifier.isStatic(data.getModifiers()))throw new IllegalStateException("Search response membership contract");
+            data.setAccessible(true);
+            top=new SearchRow(loader,"y9.f","y9.g","S",callback,"C5.t",Object.class,Object.class,media);
+            Class<?> standardCallback=type(loader,"com.apple.android.music.collection.mediaapi.fragment.p");
+            standard=new SearchRow(loader,"y9.l","y9.m","Q",standardCallback,standardCallback.getName(),media,epoxy,media);
+            if(!callback.isAssignableFrom(top.callbackClass)||!callback.isAssignableFrom(standard.callbackClass))throw new IllegalStateException("Search callback ancestry");
+        }
+        java.util.function.Predicate<Object> source(Object owner,boolean controller){
+            try{
+                if(controller)return owner!=null&&owner.getClass()==controllerClass?new SearchSource(this,owner,null,null,null,null):null;
+                SearchRow row=owner!=null&&owner.getClass()==top.modelClass?top:owner!=null&&owner.getClass()==standard.modelClass?standard:null;
+                if(row==null)return null;
+                Object callback=row.callback.get(owner);
+                if(callback==null||callback.getClass()!=row.callbackClass||row.branch.getInt(callback)!=1)return SEARCH_SOURCE_REJECTED;
+                Object entity=row.entity.get(owner),captured=row.capturedOwner.get(callback),host=row.controller.get(callback);
+                if(entity==null||entity!=captured||host==null||host.getClass()!=controllerClass)return SEARCH_SOURCE_REJECTED;
+                return new SearchSource(this,host,row,owner,callback,entity);
+            }catch(Throwable failure){failure("search_source_frame",failure);return SEARCH_SOURCE_REJECTED;}
+        }
+    }
+    private static final class SearchRow {
+        final Class<?> modelClass,callbackClass;
+        final Field entity,callback,branch,capturedOwner,controller;
+        SearchRow(ClassLoader loader,String baseName,String modelName,String callbackField,Class<?> callbackType,
+                String callbackName,Class<?> capturedType,Class<?> controllerType,Class<?> media)throws Exception{
+            Class<?> base=type(loader,baseName);modelClass=type(loader,modelName);callbackClass=type(loader,callbackName);
+            if(modelClass.getSuperclass()!=base||!Modifier.isFinal(modelClass.getModifiers())||!Modifier.isFinal(callbackClass.getModifiers()))
+                throw new IllegalStateException("Search row ancestry");
+            entity=sourceField(base,"x",media,false);callback=sourceField(modelClass,callbackField,callbackType,false);
+            branch=sourceField(callbackClass,"a",int.class,true);
+            capturedOwner=sourceField(callbackClass,"b",capturedType,true);controller=sourceField(callbackClass,"c",controllerType,true);
+        }
+    }
+    private static Field sourceField(Class<?> owner,String name,Class<?> value,boolean immutable)throws Exception{
+        Field field=owner.getDeclaredField(name);
+        if(field.getType()!=value||Modifier.isStatic(field.getModifiers())||immutable&&!Modifier.isFinal(field.getModifiers()))
+            throw new IllegalStateException("Search source field contract");
+        field.setAccessible(true);return field;
+    }
+    private static final class SearchSource implements java.util.function.Predicate<Object> {
+        final SearchSourceContract contract;
+        final Object controller,model,callback,onlyOwner;
+        final SearchRow row;
+        Object currentResponse,currentData;
+        boolean captured,invalid;
+        SearchSource(SearchSourceContract contract,Object controller,SearchRow row,Object model,Object callback,Object owner)throws Exception{
+            this.contract=contract;this.controller=controller;this.row=row;this.model=model;this.callback=callback;onlyOwner=owner;
+            // A build sets/merges its response before visiting entities. A bind
+            // already has that response and must not follow an in-flight swap.
+            if(row!=null){
+                currentResponse=contract.response.get(controller);
+                if(currentResponse==null||currentResponse.getClass()!=contract.responseClass){invalid=true;return;}
+                currentData=contract.data.invoke(currentResponse);captured=true;
+                if(!(currentData instanceof List))invalid=true;
+            }
+        }
+        @Override public boolean test(Object owner){
+            if(invalid||owner==null)return false;
+            try{
+                if(controller.getClass()!=contract.controllerClass||contract.library.getBoolean(controller))return false;
+                if(row!=null&&(owner!=onlyOwner||model.getClass()!=row.modelClass||row.entity.get(model)!=owner
+                        ||row.callback.get(model)!=callback||callback.getClass()!=row.callbackClass||row.branch.getInt(callback)!=1
+                        ||row.capturedOwner.get(callback)!=owner||row.controller.get(callback)!=controller))return false;
+                Object response=contract.response.get(controller);
+                if(response==null||response.getClass()!=contract.responseClass)return false;
+                Object data=contract.data.invoke(response);
+                if(!(data instanceof List))return false;
+                if(captured&&(response!=currentResponse||data!=currentData)){invalid=true;return false;}
+                List<?> rows=(List<?>)data;int size=rows.size(),found=-1;
+                for(int i=0;i<Math.min(size,512);i++)if(rows.get(i)==owner){found=i;break;}
+                if(found<0||rows.size()!=size||rows.get(found)!=owner||contract.response.get(controller)!=response
+                        ||contract.data.invoke(response)!=data)return false;
+                if(!captured){currentResponse=response;currentData=data;captured=true;}
+                return true;
+            }catch(Throwable failure){invalid=true;failure("search_source_owner",failure);return false;}
+        }
     }
     private static void enter(){Scope s=scope.get();if(s==null)scope.set(new Scope());else s.depth++;}
     private static void leave(){Scope s=scope.get();if(s==null||--s.depth==0)scope.remove();}
@@ -201,6 +314,7 @@ final class ContentLanguageRenderHooks {
     static void endLibraryRender(Object value){
         if(!(value instanceof LibraryScope))return;LibraryScope token=(LibraryScope)value;
         if(scope.get()!=token.current)return;
+        ContentLanguageDisplayHooks.endCatalogArtistSource(token.catalogSource);
         if(token.prior==null)scope.remove();else scope.set(token.prior);
     }
     static boolean isScoped(){return scope.get()!=null;}

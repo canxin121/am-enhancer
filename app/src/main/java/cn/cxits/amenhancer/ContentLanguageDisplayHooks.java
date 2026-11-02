@@ -44,6 +44,7 @@ final class ContentLanguageDisplayHooks {
     private static final AtomicBoolean refreshPosted = new AtomicBoolean();
     private static final ThreadLocal<Boolean> insideLookup = new ThreadLocal<>();
     private static final ThreadLocal<Integer> originalValues = new ThreadLocal<>();
+    private static final ThreadLocal<CatalogArtistFrame> catalogArtistFrame = new ThreadLocal<>();
     private static volatile Method notifyChange, entityAttributes;
     private static volatile Class<?> songClass;
     private static Method[] songLabels;
@@ -345,22 +346,29 @@ final class ContentLanguageDisplayHooks {
                 Object local = pid.invoke(owner);
                 long localId = local instanceof Long ? (Long) local : 0;
                 Boolean libraryState = resourceType.equals("artists") ? (Boolean) fromLibrary.invoke(owner) : null;
-                // Online Artist results can carry library membership metadata.
-                // Only the host's explicit false origin separates that catalog
-                // document from a native conversion, whose origin may be null.
-                // Keep a catalog source alias so lookup still requires the whole
-                // official original group and independently authorized source.
-                boolean catalogArtist = !libraryClass && resourceType.equals("artists")
-                    && !catalog.isEmpty() && Boolean.FALSE.equals(libraryState);
-                String alias = catalogArtist ? "catalog:artists:" + catalog
-                    : localId != 0 ? "library:" + localId : cloudAlias(libraryClass ? ownId : cloud.invoke(owner));
-                if (alias == null && (libraryClass || Boolean.TRUE.equals(resourceType.equals("artists")
-                        ? libraryState : fromLibrary.invoke(owner)))) return null;
+                String originalAlias=localId!=0?"library:"+localId:cloudAlias(libraryClass?ownId:cloud.invoke(owner));
+                if(originalAlias==null&&(libraryClass||Boolean.TRUE.equals(resourceType.equals("artists")
+                        ?libraryState:fromLibrary.invoke(owner))))return null;
                 String[] raw = withOriginalValues(() -> {
                     Object attrs = attributes.invoke(owner);
                     return new String[] {(String) title.invoke(owner), resourceType.equals("artists") || resourceType.equals("playlists") ? "" : attrs == null ? null : (String) artistName.invoke(attrs),
                         !resourceType.equals("songs") ? "" : attrs == null ? null : (String) albumName.invoke(attrs)};
                 });
+                // Online Artist results can carry library membership metadata.
+                // An explicit host origin, current search binding, or audited
+                // catalog decoration separates them from a native conversion.
+                // Keep a catalog source alias so lookup still requires the whole
+                // official original group and independently authorized source.
+                boolean artistShape=!libraryClass&&resourceType.equals("artists")&&!catalog.isEmpty();
+                int searchSource=artistShape?catalogArtistScope(owner):0;
+                boolean catalogArtistCandidate=artistShape&&searchSource>=0
+                    &&!catalog.isEmpty()&&!Boolean.TRUE.equals(libraryState);
+                boolean explicitCatalogArtist=catalogArtistCandidate&&Boolean.FALSE.equals(libraryState);
+                boolean searchCatalogArtist=catalogArtistCandidate&&!explicitCatalogArtist&&searchSource>0;
+                boolean retainedCatalogArtist=catalogArtistCandidate&&!explicitCatalogArtist&&!searchCatalogArtist
+                    &&ContentLanguageArtistOriginHooks.isCatalogOrigin(owner,catalog,raw);
+                boolean catalogArtist=explicitCatalogArtist||searchCatalogArtist||retainedCatalogArtist;
+                String alias=catalogArtist?"catalog:artists:"+catalog:originalAlias;
                 if (resourceType.equals("artists")) {
                     final String traceCatalog=catalog, traceSource=alias;
                     ContentLanguageTrace.lazy("CONTENT_DISPLAY_IDENTITY", () -> {
@@ -370,7 +378,7 @@ final class ContentLanguageDisplayHooks {
                             attributesType=value==null?"none":value.getClass().getSimpleName();
                         } catch(Exception unavailable) { /* Diagnostic only. */ }
                         return new String[]{"stage","source_state","owner",model.getSimpleName(),"type",resourceType,
-                            "reason",catalogArtist?"EXPLICIT_CATALOG_ARTIST":"EXISTING_SOURCE_GUARD",
+                            "reason",searchSource<0?"SEARCH_SOURCE_REJECTED":explicitCatalogArtist?"EXPLICIT_CATALOG_ARTIST":searchCatalogArtist?"SCOPED_CATALOG_ARTIST":retainedCatalogArtist?"RETAINED_CATALOG_ARTIST":"EXISTING_SOURCE_GUARD",
                             "source",traceSource==null?"none":traceSource.startsWith("catalog:")?"catalog":traceSource.startsWith("library:")?"library":"cloud",
                             "state",libraryState==null?"from_library_unknown":libraryState?"from_library_true":"from_library_false",
                             "field","library_attributes","profile",attributesType,
@@ -862,6 +870,49 @@ final class ContentLanguageDisplayHooks {
                 && type.equals(b.type) && declaredType.equals(b.declaredType) && Objects.equals(id,b.id)
                 && Objects.equals(cloud,b.cloud) && Arrays.equals(labels,b.labels);
         }
+    }
+    /** Synchronous authority from an audited catalog-search controller/binder.
+     * The guard proves the current host ownership, never a name or ID match.
+     * Originals live only for this call and remain subject to normal cache proof. */
+    private static final class CatalogArtistFrame {
+        final CatalogArtistFrame prior;
+        final java.util.function.Predicate<Object> guard;
+        final long generation=ContentLanguageRuntime.projectionGeneration();
+        final java.util.IdentityHashMap<Object,Object> originals=new java.util.IdentityHashMap<>();
+        CatalogArtistFrame(CatalogArtistFrame prior,java.util.function.Predicate<Object> guard){this.prior=prior;this.guard=guard;}
+    }
+    static Object beginCatalogArtistSource(java.util.function.Predicate<Object> guard){
+        CatalogArtistFrame frame=new CatalogArtistFrame(catalogArtistFrame.get(),guard);
+        catalogArtistFrame.set(frame);return frame;
+    }
+    static void endCatalogArtistSource(Object token){
+        if(!(token instanceof CatalogArtistFrame)||catalogArtistFrame.get()!=token)return;
+        CatalogArtistFrame prior=((CatalogArtistFrame)token).prior;
+        if(prior==null)catalogArtistFrame.remove();else catalogArtistFrame.set(prior);
+    }
+    // Unknown permits independent host/origin evidence. A managed negative
+    // scope must also veto those older proofs for a reused library-search row.
+    private static int catalogArtistScope(Object owner){
+        CatalogArtistFrame frame=catalogArtistFrame.get();
+        if(frame==null||frame.guard==null)return 0;
+        if(originalValuesRequested()||!ContentLanguageRenderHooks.isActive()
+                ||frame.generation!=ContentLanguageRuntime.projectionGeneration())return -1;
+        try{
+            if(!frame.guard.test(owner))return -1;
+            Object previous=frame.originals.get(owner);
+            if(previous==Boolean.FALSE)return -1;
+            HeaderAccess access=headerAccess.get(owner.getClass());
+            HeaderRaw current=access==null?null:withOriginalValues(()->access.read(owner));
+            if(current==null||!"artists".equals(current.declaredType)||catalogId(current.id).isEmpty())return -1;
+            if(previous==null){
+                if(frame.originals.size()>=128)return -1;
+                frame.originals.put(owner,current);
+            }else if(!(previous instanceof HeaderRaw)||!((HeaderRaw)previous).same(current)){
+                frame.originals.put(owner,Boolean.FALSE);return -1;
+            }
+            return frame.guard.test(owner)&&frame.generation==ContentLanguageRuntime.projectionGeneration()
+                &&ContentLanguageRenderHooks.isActive()?1:-1;
+        }catch(Throwable failure){reportFailure("catalog_artist_scope",failure);return -1;}
     }
     static final class HeaderSnapshot {
         private final HeaderRaw raw;

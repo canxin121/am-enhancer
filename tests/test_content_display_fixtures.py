@@ -11,7 +11,7 @@ import subprocess
 parser = argparse.ArgumentParser()
 parser.add_argument("--implementation", default="app/src/main/java/cn/cxits/amenhancer/ContentLanguageDisplayHooks.java")
 parser.add_argument("--build-dir", default="build/content-display-fixtures")
-parser.add_argument("--case", choices=("all", "artist-source"), default="all")
+parser.add_argument("--case", choices=("all", "artist-source", "artist-scope"), default="all")
 args = parser.parse_args()
 root = Path(args.build_dir)
 src = root / "src"
@@ -285,6 +285,16 @@ final class ContentLanguageRuntime {
     }
 }
 ''',
+"cn/cxits/amenhancer/ContentLanguageArtistOriginHooks.java": r'''
+package cn.cxits.amenhancer;
+final class ContentLanguageArtistOriginHooks {
+    static Object authorizedOwner;
+    static void installVerified653(ClassLoader loader) { }
+    static boolean isCatalogOrigin(Object owner,String catalog,String[] raw) {
+        return owner==authorizedOwner&&"101".equals(catalog)&&raw!=null&&raw.length==3&&"original-101:title".equals(raw[0]);
+    }
+}
+''',
 "cn/cxits/amenhancer/ContentLanguageDisplayFixtureTests.java": r'''
 package cn.cxits.amenhancer;
 import com.apple.android.music.model.*;
@@ -369,6 +379,82 @@ public final class ContentLanguageDisplayFixtureTests {
             ContentLanguageRuntime.catalogArtistAuthorized=true;
             ContentLanguageRuntime.accountKnown=true;
             ContentLanguageRuntime.currentPolicy=currentPolicy;
+        }
+    }
+
+    static Object beginCatalogScope(java.util.function.Predicate<Object> guard) throws Exception {
+        try { return ContentLanguageDisplayHooks.class.getDeclaredMethod("beginCatalogArtistSource",java.util.function.Predicate.class).invoke(null,guard); }
+        catch(NoSuchMethodException oldImplementation) { return null; }
+    }
+    static void endCatalogScope(Object scope) throws Exception {
+        if(scope!=null)ContentLanguageDisplayHooks.class.getDeclaredMethod("endCatalogArtistSource",Object.class).invoke(null,scope);
+    }
+    static void catalogArtistScopeEvidence() throws Exception {
+        String nativeTitle=ContentLanguageRuntime.artistNativeTitle;
+        Boolean priorRender=ContentLanguageRenderHooks.active.get();
+        com.apple.android.music.mediaapi.models.Artist artist=new com.apple.android.music.mediaapi.models.Artist();
+        artist.persistent=701L;
+        try {
+            ContentLanguageRuntime.artistNativeTitle="native-library-101:title";
+            ContentLanguageRenderHooks.active.set(Boolean.TRUE);
+            equal(artist.title,read(artist,"getTitle"),"unknown catalog-shaped artist has no unscoped authority");
+            Object scope=beginCatalogScope(owner->owner==artist);
+            try {
+                equal("target-artists-101:title",read(artist,"getTitle"),"audited current search scope projects a null-origin artist without changing the marker");
+                equal(null,artist.fromLibrary,"search authority never writes the host origin marker");
+                equal("catalog:artists:101",ContentLanguageRuntime.lastVisibleSource,"search scope uses independent catalog-source authorization");
+                com.apple.android.music.mediaapi.models.Artist other=new com.apple.android.music.mediaapi.models.Artist();other.persistent=701L;
+                equal(other.title,read(other,"getTitle"),"same ID and names cannot borrow another bound object's scope");
+                other.fromLibrary=Boolean.FALSE;
+                equal(other.title,read(other,"getTitle"),"a nonmember's old explicit catalog marker cannot override the current search frame");
+                Object inner=beginCatalogScope(null);
+                try { equal(artist.title,read(artist,"getTitle"),"untrusted nested scope masks the outer catalog source"); }
+                finally { endCatalogScope(inner); }
+                equal("target-artists-101:title",read(artist,"getTitle"),"outer source is restored after a nested scope");
+                equal(artist.title,ContentLanguageDisplayHooks.withOriginalValues(()->(String)read(artist,"getTitle")),"source proof never overrides raw conversion reads");
+                artist.fromLibrary=Boolean.TRUE;
+                equal(artist.title,read(artist,"getTitle"),"a library origin cannot borrow the active search scope");
+                artist.fromLibrary=null;
+                Attributes original=artist.attributes;artist.attributes=new Attributes();
+                equal(artist.title,read(artist,"getTitle"),"replacement attributes invalidate the captured source original");
+                artist.attributes=original;
+                equal(artist.title,read(artist,"getTitle"),"restoring attributes does not revive an invalidated in-flight scope");
+            } finally { endCatalogScope(scope); }
+            equal(artist.title,read(artist,"getTitle"),"catalog search authority does not survive the synchronous callback");
+            artist.fromLibrary=Boolean.FALSE;
+            scope=beginCatalogScope(owner->false);
+            try { equal(artist.title,read(artist,"getTitle"),"current library-search authority vetoes a reused explicit false marker"); }
+            finally { endCatalogScope(scope); }
+            equal("target-artists-101:title",read(artist,"getTitle"),"independent explicit catalog origin still works outside the negative frame");
+            artist.fromLibrary=null;ContentLanguageArtistOriginHooks.authorizedOwner=artist;
+            scope=beginCatalogScope(owner->false);
+            try { equal(artist.title,read(artist,"getTitle"),"negative search context also vetoes an older retained catalog origin"); }
+            finally { endCatalogScope(scope); }
+            equal("target-artists-101:title",read(artist,"getTitle"),"independent retained origin is not globally revoked by a transient search frame");
+            ContentLanguageArtistOriginHooks.authorizedOwner=null;
+            scope=beginCatalogScope(owner->owner==artist);
+            try {
+                equal("target-artists-101:title",read(artist,"getTitle"),"a new audited binding can prove its current raw owner again");
+                artist.title="My artist label";
+                equal(artist.title,read(artist,"getTitle"),"custom raw title cannot reuse a current artist source snapshot");
+                artist.title="original-101:title";
+                equal(artist.title,read(artist,"getTitle"),"restored title waits for a new host boundary after raw mutation");
+            } finally { endCatalogScope(scope); }
+            scope=beginCatalogScope(owner->owner==artist);
+            try {
+                equal("target-artists-101:title",read(artist,"getTitle"),"fresh settled raw snapshot can project");
+                ContentLanguageRuntime.displayGeneration++;
+                equal(artist.title,read(artist,"getTitle"),"namespace or display-generation changes invalidate the in-flight source");
+            } finally { endCatalogScope(scope); }
+            scope=beginCatalogScope(owner->owner==artist);
+            try { throw new IllegalStateException("synthetic host bind failure"); }
+            catch(IllegalStateException expected) { checks++; }
+            finally { endCatalogScope(scope); }
+            equal(artist.title,read(artist,"getTitle"),"exception cleanup leaves no source proof for later getters");
+        } finally {
+            ContentLanguageRuntime.artistNativeTitle=nativeTitle;
+            ContentLanguageArtistOriginHooks.authorizedOwner=null;
+            if(priorRender==null)ContentLanguageRenderHooks.active.remove();else ContentLanguageRenderHooks.active.set(priorRender);
         }
     }
 
@@ -903,6 +989,10 @@ public final class ContentLanguageDisplayFixtureTests {
             catalogArtistSourceEvidence();
             System.out.println(checks+" artist catalog-source adapter assertions passed; host/UI acceptance NOT tested");return;
         }
+        if(args.length!=0&&args[0].equals("artist-scope")) {
+            catalogArtistScopeEvidence();
+            System.out.println(checks+" artist source-scope adapter assertions passed; host/UI acceptance NOT tested");return;
+        }
         if(args.length!=0&&args[0].equals("representative-abi")) {
             ClassLoader missing=new ClassLoader(ContentLanguageDisplayFixtureTests.class.getClassLoader()) {
                 @Override protected Class<?> loadClass(String name,boolean resolve)throws ClassNotFoundException {
@@ -923,6 +1013,7 @@ public final class ContentLanguageDisplayFixtureTests {
         ContentLanguageDisplayHooks.install(ContentLanguageDisplayFixtureTests.class.getClassLoader());
         equal(installed, XposedBridge.hooks.size(), "installation idempotence");
         catalogArtistSourceEvidence();
+        catalogArtistScopeEvidence();
         playlistSourceEvidence();
         visibleBindingEvidence();
         Song song = new Song();
