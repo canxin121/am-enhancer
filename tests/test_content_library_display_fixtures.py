@@ -40,7 +40,7 @@ for name in ["SearchHintsEpoxyController","SearchLibraryTopHintsEpoxyController"
  fixtures["com/apple/android/music/search/fragments/viewpager/"+name+".java"]="package com.apple.android.music.search.fragments.viewpager;public class "+name+" extends com.airbnb.epoxy.r{public void buildModels(){}}"
 fixtures["com/apple/android/music/search2/RecentlySearchedEpoxyController.java"]="package com.apple.android.music.search2;public class RecentlySearchedEpoxyController extends com.airbnb.epoxy.r{public void buildModels(){}}"
 for name in ["f","l"]:
- fixtures["y9/"+name+".java"]="package y9;public class "+name+"{public void I(c holder){}}"
+ fixtures["y9/"+name+".java"]="package y9;public class "+name+"{public com.apple.android.music.mediaapi.models.MediaEntity x;public void I(c holder){}}"
 fixtures["android/view/ViewTreeObserver.java"]=r'''
 package android.view;
 import java.util.*;

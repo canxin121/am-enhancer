@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real favorite-overlay origin hook against synthetic host objects.
+"""Exercise the real catalog-origin overlay hooks against synthetic host objects.
 
 The fixture reproduces the audited mutation, nullable origin flag and native
 constructor distinction. It does not load Apple code or prove a live hook/UI.
@@ -104,9 +104,9 @@ public final class ArtistLibraryAttributes extends LibraryAttributes {
 "com/apple/android/music/mediaapi/models/MediaEntity.java": r'''
 package com.apple.android.music.mediaapi.models;
 import com.apple.android.music.mediaapi.models.internals.*;
-public class MediaEntity {
+public class MediaEntity implements java.io.Serializable {
     public String id,type;public Attributes attributes;public LibraryAttributes libraryAttributes;
-    public Boolean fromLibrary;public boolean throwTitle;public Runnable onTitle;
+    public Boolean fromLibrary;public boolean throwTitle;public Runnable onTitle,onSet;
     public Long forcedPid;public String forcedCloud;public static int nonOriginalReads;
     public String getId(){return id;}public String getType(){return type;}
     public String getTitle(){
@@ -117,7 +117,7 @@ public class MediaEntity {
     }
     public Attributes getAttributes(){return attributes;}
     public LibraryAttributes getLibraryAttributes(){return libraryAttributes;}
-    public void setLibraryAttributes(LibraryAttributes value){libraryAttributes=value;}
+    public final void setLibraryAttributes(LibraryAttributes value){libraryAttributes=value;if(onSet!=null)onSet.run();}
     public Long getPersistentId(){return forcedPid!=null?forcedPid:libraryAttributes==null?null:Long.valueOf(libraryAttributes.pid);}
     public String getUniversalCloudLibraryId(){return forcedCloud!=null?forcedCloud:libraryAttributes==null?null:libraryAttributes.cloud;}
     public Boolean isFromLibrary(){return fromLibrary;}
@@ -161,6 +161,73 @@ public final class ArtistViewModel extends GenericProfileViewModel {
     }
 }
 ''',
+"Hg/c.java": r'''
+package Hg;
+public class c {}
+''',
+"A8/C.java": r'''
+package A8;
+import com.apple.android.music.mediaapi.models.*;
+import com.apple.android.music.mediaapi.models.internals.*;
+import de.robv.android.xposed.XposedBridge;
+import java.io.Serializable;
+import java.util.Set;
+public final class C {
+    public static boolean indirect,unknownBridge,reflect;
+    public static final Serializable d(MediaEntity catalog,MediaEntity library,Set strategy,Set sources,Hg.c continuation)throws Exception {
+        LibraryAttributes decorator=library==null?null:library.getLibraryAttributes();
+        if(indirect)Indirect.assign(catalog,decorator);
+        else if(unknownBridge)UnverifiedBridge.assign(catalog,decorator);
+        else if(reflect)org.lsposed.lspd.SyntheticBridge.assign(catalog,decorator);
+        else XposedBridge.invoke(MediaEntity.class.getDeclaredMethod("setLibraryAttributes",LibraryAttributes.class),catalog,decorator);
+        return catalog;
+    }
+    /* OVERLOAD_FIXTURE */
+}
+''',
+"A8/Indirect.java": r'''
+package A8;
+import com.apple.android.music.mediaapi.models.*;
+import com.apple.android.music.mediaapi.models.internals.*;
+import de.robv.android.xposed.XposedBridge;
+public final class Indirect {
+    public static void assign(MediaEntity owner,LibraryAttributes value)throws Exception {
+        XposedBridge.invoke(MediaEntity.class.getDeclaredMethod("setLibraryAttributes",LibraryAttributes.class),owner,value);
+    }
+}
+''',
+"A8/UnverifiedBridge.java": r'''
+package A8;
+import com.apple.android.music.mediaapi.models.*;
+import com.apple.android.music.mediaapi.models.internals.*;
+import de.robv.android.xposed.XposedBridge;
+public final class UnverifiedBridge {
+    public static void assign(MediaEntity owner,LibraryAttributes value)throws Exception {
+        XposedBridge.invoke(MediaEntity.class.getDeclaredMethod("setLibraryAttributes",LibraryAttributes.class),owner,value);
+    }
+}
+''',
+"org/lsposed/lspd/SyntheticBridge.java": r'''
+package org.lsposed.lspd;
+import com.apple.android.music.mediaapi.models.*;
+import com.apple.android.music.mediaapi.models.internals.*;
+import de.robv.android.xposed.XposedBridge;
+public final class SyntheticBridge {
+    public static void assign(MediaEntity owner,LibraryAttributes value)throws Exception {
+        XposedBridge.class.getDeclaredMethod("invoke",java.lang.reflect.Method.class,Object.class,Object.class)
+            .invoke(null,MediaEntity.class.getDeclaredMethod("setLibraryAttributes",LibraryAttributes.class),owner,value);
+    }
+}
+''',
+"A8/ContinuationFixture.java": r'''
+package A8;
+import com.apple.android.music.mediaapi.models.*;
+public final class ContinuationFixture {
+    public static void resume(MediaEntity owner,MediaEntity input)throws Exception {
+        C.d(owner,input,java.util.Collections.singleton(1),java.util.Collections.singleton(1),new Hg.c());
+    }
+}
+''',
 "cn/cxits/amenhancer/ContentLanguageArtistOriginFixtureTests.java": r'''
 package cn.cxits.amenhancer;
 import java.lang.ref.WeakReference;
@@ -190,6 +257,13 @@ public final class ContentLanguageArtistOriginFixtureTests {
         Artist owner=artist();ArtistViewModel vm=vm(owner);vm.afterAssignment=()->mutation.accept(owner);
         merge(vm,incoming(owner));equal(false,origin(owner),reason);
     }
+    static void repository(Artist owner,Artist input)throws Exception {
+        A8.C.d(owner,input,new LinkedHashSet<>(Arrays.asList(1,2,8)),new LinkedHashSet<>(Arrays.asList(1,2)),null);
+    }
+    static void repositoryTampered(String reason,Consumer<Artist> mutation)throws Exception {
+        Artist owner=artist();owner.onSet=()->mutation.accept(owner);
+        repository(owner,incoming(owner));equal(false,origin(owner),reason);
+    }
     static List<?> records()throws Exception{Field f=ContentLanguageArtistOriginHooks.class.getDeclaredField("origins");f.setAccessible(true);return (List<?>)f.get(null);}
     static Object recordFor(Artist owner)throws Exception {
         for(Object record:records())for(Class<?> type=record.getClass();type!=Object.class;type=type.getSuperclass())
@@ -199,17 +273,17 @@ public final class ContentLanguageArtistOriginFixtureTests {
     public static void main(String[] args)throws Exception {
         Artist untouched=artist();equal(false,origin(untouched),"a nullable marker alone creates no new retained-origin grant");
         ContentLanguageArtistOriginHooks.installVerified653(ContentLanguageArtistOriginFixtureTests.class.getClassLoader());
-        if(args.length!=0&&args[0].equals("bad-abi")){
-            equal(0,XposedBridge.hooks.size(),"wrong overlay return type is rejected before any hook installs");
+        if(args.length!=0){
+            equal(0,XposedBridge.hooks.size(),"an unverified overlay, merger or setter ABI installs no hook");
             merge(vm(untouched),incoming(untouched));equal(false,origin(untouched),"an unverified ABI cannot retain catalog origin");
             check(ContentLanguageTrace.failures>0,"ABI rejection is diagnosed");
             ContentLanguageArtistOriginHooks.installVerified653(ContentLanguageArtistOriginFixtureTests.class.getClassLoader());
             equal(0,XposedBridge.hooks.size(),"failed contract does not partially retry");
             System.out.println(checks+" artist-origin ABI rejection assertions passed; synthetic host");return;
         }
-        equal(1,XposedBridge.hooks.size(),"only the audited favorite-overlay method is hooked");
+        equal(2,XposedBridge.hooks.size(),"only the audited favorite overlay and synchronous setter are hooked");
         ContentLanguageArtistOriginHooks.installVerified653(ContentLanguageArtistOriginFixtureTests.class.getClassLoader());
-        equal(1,XposedBridge.hooks.size(),"installation is idempotent");
+        equal(2,XposedBridge.hooks.size(),"installation is idempotent");
         Artist owner=artist();ArtistViewModel ownerVm=vm(owner);Artist input=incoming(owner);Attributes attrs=owner.attributes;
         merge(ownerVm,input);
         check(origin(owner),"catalog labels survive added native favorite attributes");
@@ -248,6 +322,54 @@ public final class ContentLanguageArtistOriginFixtureTests {
         Artist falseFlag=artist();falseFlag.fromLibrary=Boolean.FALSE;merge(vm(falseFlag),incoming(falseFlag));
         check(origin(falseFlag),"an explicit catalog marker can retain the same original identity");
         equal(Boolean.FALSE,falseFlag.fromLibrary,"explicit false is never rewritten");
+
+        Artist repositoryOwner=artist();Artist repositoryInput=incoming(repositoryOwner);Attributes repositoryAttrs=repositoryOwner.attributes;
+        repository(repositoryOwner,repositoryInput);
+        check(origin(repositoryOwner),"repository merge preserves the exact undecorated catalog owner before profile binding");
+        check(repositoryOwner.attributes==repositoryAttrs,"repository origin retains the same catalog attributes object");
+        check(repositoryOwner.libraryAttributes==repositoryInput.libraryAttributes,"repository setter keeps its exact native decorator argument");
+        equal(null,repositoryOwner.fromLibrary,"repository preservation never rewrites the host source marker");
+        ContentLanguageRuntime.publishCache();check(origin(repositoryOwner),"cache publication cannot erase repository origin");
+        repository(repositoryOwner,incoming(repositoryOwner));check(origin(repositoryOwner),"a repeated verified repository overlay can extend an existing token");
+        merge(vm(repositoryOwner),incoming(repositoryOwner));check(origin(repositoryOwner),"the later favorite overlay continues the repository origin");
+        Artist resumed=artist();A8.ContinuationFixture.resume(resumed,incoming(resumed));
+        check(origin(resumed),"a resumed caller is accepted through its synchronous direct merger without retained coroutine state");
+        Artist bridged=artist();A8.C.reflect=true;try{repository(bridged,incoming(bridged));}finally{A8.C.reflect=false;}
+        check(origin(bridged),"explicit Xposed and reflection bridge frames preserve the actual nearest host caller");
+        Artist indirect=artist();A8.C.indirect=true;try{repository(indirect,incoming(indirect));}finally{A8.C.indirect=false;}
+        equal(false,origin(indirect),"an arbitrary ancestor named d cannot authorize an indirect host callback");
+        Artist unknownBridge=artist();A8.C.unknownBridge=true;try{repository(unknownBridge,incoming(unknownBridge));}finally{A8.C.unknownBridge=false;}
+        equal(false,origin(unknownBridge),"an unrecognized bridge fails closed instead of skipping to a convenient ancestor");
+        Artist ordinary=artist();XposedBridge.invoke(MediaEntity.class.getDeclaredMethod("setLibraryAttributes",LibraryAttributes.class),ordinary,new LibraryAttributes(7,"ordinary"));
+        equal(false,origin(ordinary),"an ordinary setter invocation creates no repository provenance");
+        Artist sameRepositoryId=new Artist(repositoryOwner.id,repositoryOwner.attributes.name);sameRepositoryId.libraryAttributes=repositoryOwner.libraryAttributes;
+        equal(false,origin(sameRepositoryId),"a repository token never transfers to an equal-ID clone");
+        Artist nativeRepository=Artist.fromNative("21001","Native name",71);repository(nativeRepository,incoming(nativeRepository));
+        equal(false,origin(nativeRepository),"repository merging cannot manufacture a catalog origin for a native constructor");
+        Artist decoratedRepository=artist();decoratedRepository.libraryAttributes=new LibraryAttributes(0,null);repository(decoratedRepository,incoming(decoratedRepository));
+        equal(false,origin(decoratedRepository),"repository first acquisition rejects even a zero-PID preexisting decorator");
+        Artist markedRepository=artist();markedRepository.fromLibrary=Boolean.TRUE;repository(markedRepository,incoming(markedRepository));
+        equal(false,origin(markedRepository),"repository source retention does not override a library marker");
+        Artist pidRepository=artist();pidRepository.forcedPid=44L;repository(pidRepository,incoming(pidRepository));
+        equal(false,origin(pidRepository),"repository first acquisition rejects an independent PID alias");
+        Artist cloudRepository=artist();cloudRepository.forcedCloud="cloud";repository(cloudRepository,incoming(cloudRepository));
+        equal(false,origin(cloudRepository),"repository first acquisition rejects an independent cloud alias");
+        repositoryTampered("repository raw changes during assignment reject the capture",a->a.attributes.name="Custom during setter");
+        repositoryTampered("repository equal-text attribute replacement rejects the capture",a->a.attributes=new Attributes(a.attributes.name));
+        repositoryTampered("repository marker changes during assignment reject the capture",a->a.fromLibrary=Boolean.TRUE);
+        repositoryTampered("repository resource changes during assignment reject the capture",a->a.id="21002");
+        repositoryTampered("repository decorator replacement rejects the exact-argument proof",a->a.libraryAttributes=new LibraryAttributes(9,"other"));
+        repositoryTampered("repository epoch changes during assignment reject the capture",a->ContentLanguageRuntime.sourceEpoch++);
+        Artist failingRepository=artist();failingRepository.onSet=()->{throw new IllegalStateException("synthetic setter failure");};
+        try{repository(failingRepository,incoming(failingRepository));throw new AssertionError("setter exception swallowed");}catch(IllegalStateException expected){checks++;}
+        equal(false,origin(failingRepository),"a throwing repository setter cannot retain origin");
+        Artist recovered=artist();repository(recovered,incoming(recovered));check(origin(recovered),"a failed setter leaves no scope that prevents later independent success");
+        Artist cleared=artist();repository(cleared,incoming(cleared));repository(cleared,null);
+        equal(false,origin(cleared),"removing a repository decorator invalidates its prior retained token");
+        check(ContentLanguageTrace.values.contains("repository_overlay"),"repository retention has a distinct bounded diagnostic source");
+        check(ContentLanguageTrace.values.contains("MERGE_CALLER_UNVERIFIED"),"indirect and unknown bridge rejection is diagnosed without accepting an ancestor");
+        check(ContentLanguageTrace.values.contains("A8.Indirect#assign")&&ContentLanguageTrace.values.contains("A8.UnverifiedBridge#assign"),
+            "caller rejection records the first blocking class and method without caller arguments");
 
         tampered("changing the catalog ID during the overlay rejects retention",a->a.id="30001");
         tampered("changing original text during the overlay rejects retention",a->a.attributes.name="Edited during merge");
@@ -317,13 +439,13 @@ public final class ContentLanguageArtistOriginFixtureTests {
             "diagnostics contain neither artist labels nor the raw catalog ID");
         equal(0,MediaEntity.nonOriginalReads,"every origin snapshot reads host originals inside withOriginalValues");
         equal(false,ContentLanguageDisplayHooks.originals(),"all original-value scopes are released after success and failure");
-        System.out.println(checks+" artist-origin favorite-overlay, revocation and weak-lifetime assertions passed; synthetic host only");
+        System.out.println(checks+" artist-origin repository/favorite overlays, revocation and weak-lifetime assertions passed; synthetic host only");
     }
 }
 ''',
 }
 
-for mode in ("valid", "bad-abi"):
+for mode in ("valid", "bad-abi", "bad-merger-abi", "bad-setter-abi", "overloaded-merger"):
     src = root / mode / "src"
     classes = root / mode / "classes"
     classes.mkdir(parents=True, exist_ok=True)
@@ -332,9 +454,15 @@ for mode in ("valid", "bad-abi"):
         if mode == "bad-abi" and name.endswith("/ArtistViewModel.java"):
             content = content.replace("public void mergeFavoriteAttributes(", "public boolean mergeFavoriteAttributes(")
             content = content.replace("/* FIXTURE_RETURN */", "return true;")
+        if mode == "bad-merger-abi" and name == "A8/C.java":
+            content = content.replace("final Serializable d(", "final Object d(")
+        if mode == "bad-setter-abi" and name.endswith("/MediaEntity.java"):
+            content = content.replace("final void setLibraryAttributes(", "void setLibraryAttributes(")
+        if mode == "overloaded-merger" and name == "A8/C.java":
+            content = content.replace("/* OVERLOAD_FIXTURE */", "public static final Serializable d(MediaEntity value){return value;}")
         path = src / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         files.append(str(path))
     subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes), args.implementation, *files], check=True)
-    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageArtistOriginFixtureTests", *([mode] if mode == "bad-abi" else [])], check=True)
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageArtistOriginFixtureTests", *([mode] if mode != "valid" else [])], check=True)

@@ -1,6 +1,7 @@
 package cn.cxits.amenhancer;
 
 import java.lang.ref.WeakReference;
+import java.io.Serializable;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -8,17 +9,20 @@ import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
-/** Retains an existing catalog Artist origin across the audited favorite overlay.
+/** Retains an existing catalog Artist origin across audited library overlays.
  * This supplies an acquisition identity, never a library alias or display grant. */
 final class ContentLanguageArtistOriginHooks {
     private static final String MODEL="com.apple.android.music.mediaapi.models.";
     private static final String PROFILE="com.apple.android.music.profiles.";
     private static final String BEFORE="cn.cxits.amenhancer.artist.catalog.origin.before";
+    private static final String SETTER_BEFORE=BEFORE+".setter";
+    private static final String MERGER="A8.C";
     private static final int LIMIT=128,MAX_LABEL=4096;
     private static final Object lock=new Object();
     private static final List<Origin> origins=new ArrayList<>();
@@ -94,6 +98,56 @@ final class ContentLanguageArtistOriginHooks {
                     } catch(Throwable failure){forget(owner);report("after",failure);}
                 }
             });
+            // 6.5.3 A8.C.d assigns the native decorator to its unchanged first
+            // (catalog) owner at DEX PC 0x02bf. The setter is synchronous even
+            // when the surrounding merger resumed after a suspension.
+            XposedBridge.hookMethod(loaded.librarySetter,new XC_MethodHook(){
+                protected void beforeHookedMethod(MethodHookParam q) {
+                    q.setObjectExtra(SETTER_BEFORE,null);Object owner=q.thisObject;
+                    try {
+                        long epoch=ContentLanguageRuntime.sourceGeneration();
+                        if(!current(loaded,epoch)||owner==null||owner.getClass()!=loaded.artist
+                                ||q.args==null||q.args.length!=1||q.args[0]==null||!loaded.library.isInstance(q.args[0]))return;
+                        Caller caller=repositoryCaller();
+                        if(caller.state!=1){if(caller.state<0)traceRejected(loaded,owner,"MERGE_CALLER_UNVERIFIED",caller.blocker);return;}
+                        Snapshot before=read(loaded,owner);
+                        if(before==null||!current(loaded,epoch)){
+                            forget(owner);traceRejected(loaded,owner,"ORIGINAL_STATE_UNAVAILABLE");return;
+                        }
+                        boolean retained;
+                        synchronized(lock){
+                            prune(epoch);Origin previous=find(owner);
+                            retained=previous!=null&&previous.matches(before,epoch);forgetLocked(owner);
+                        }
+                        if(!retained&&(before.decorated||before.persistent!=0||!before.cloud.isEmpty())){
+                            traceCandidate(before,before.decorated?"EXISTING_LIBRARY_DECORATOR":before.persistent!=0?"EXISTING_PID":"EXISTING_CLOUD_ALIAS");return;
+                        }
+                        q.setObjectExtra(SETTER_BEFORE,new SetterPending(q.args[0],before,epoch));
+                        traceCandidate(before,retained?"VALID_RETAINED_ORIGIN":"UNDECORATED_CATALOG_ORIGIN");
+                    }catch(Throwable failure){forget(owner);report("repository_before",failure);}
+                }
+                protected void afterHookedMethod(MethodHookParam q) {
+                    Object value=q.getObjectExtra(SETTER_BEFORE);q.setObjectExtra(SETTER_BEFORE,null);
+                    if(!(value instanceof SetterPending))return;
+                    SetterPending pending=(SetterPending)value;Object owner=pending.before.owner.get();
+                    try {
+                        forget(owner);Object expected=pending.expected.get();
+                        if(owner==null||expected==null||q.thisObject!=owner||q.hasThrowable()
+                                ||q.args==null||q.args.length!=1||q.args[0]!=expected||!current(loaded,pending.epoch))return;
+                        Snapshot after=read(loaded,owner);
+                        if(after==null||after.decorator.get()!=expected||!pending.before.sameOriginal(after)
+                                ||!current(loaded,pending.epoch))return;
+                        synchronized(lock){
+                            if(!current(loaded,pending.epoch))return;
+                            prune(pending.epoch);forgetLocked(owner);
+                            while(origins.size()>=LIMIT)origins.remove(0);
+                            origins.add(new Origin(after,pending.epoch));
+                        }
+                        ContentLanguageTrace.event("CONTENT_ARTIST_ORIGIN","stage","retained","source","repository_overlay",
+                            "resource",ContentLanguageTrace.ref("resource","artists:"+after.catalog),"visual_verified","false");
+                    }catch(Throwable failure){forget(owner);report("repository_after",failure);}
+                }
+            });
             synchronized(lock){contract=loaded;}
             ContentLanguageTrace.event("CONTENT_ARTIST_ORIGIN","stage","installed","profile","6.5.3","visual_verified","false");
         } catch(Throwable failure){synchronized(lock){contract=null;origins.clear();}report("install",failure);}
@@ -120,6 +174,43 @@ final class ContentLanguageArtistOriginHooks {
     private static boolean current(Contract value,long epoch) {
         return contract==value&&ContentLanguageRuntime.isAuditedHost()&&epoch==ContentLanguageRuntime.sourceGeneration();
     }
+    /** Only the nearest non-bridge caller counts. An ancestor named d does not
+     * authorize a callback or another host helper that calls this setter. */
+    private static Caller repositoryCaller(){
+        StackTraceElement[] frames=Thread.currentThread().getStackTrace();
+        boolean first=true;String blocker="";
+        for(int n=0;n<frames.length&&n<64;n++){
+            String name=frames[n].getClassName(),method=frames[n].getMethodName();
+            boolean merger=MERGER.equals(name)&&"d".equals(method);
+            if(first){
+                if(bridgeFrame(name,method))continue;
+                if(merger)return new Caller(1,"");
+                first=false;blocker=frameLabel(name,160)+"#"+frameLabel(method,80);
+            }else if(merger)return new Caller(-1,blocker);
+        }
+        return new Caller(0,"");
+    }
+    private static String frameLabel(String value,int limit){
+        if(value==null)return "unknown";
+        StringBuilder clean=new StringBuilder();
+        for(int n=0;n<value.length()&&n<limit;n++){char c=value.charAt(n);clean.append(c<' '||c==127?'_':c);}
+        return clean.toString();
+    }
+    private static final class Caller {
+        final int state;final String blocker;
+        Caller(int state,String blocker){this.state=state;this.blocker=blocker;}
+    }
+    private static boolean bridgeFrame(String name,String method){
+        String own=ContentLanguageArtistOriginHooks.class.getName();
+        return name.equals(own)||name.startsWith(own+"$")
+            ||name.equals("java.lang.Thread")&&method.equals("getStackTrace")
+            ||name.equals("dalvik.system.VMStack")&&method.equals("getThreadStackTrace")
+            ||name.equals(MODEL+"MediaEntity")&&method.equals("setLibraryAttributes")
+            ||name.equals("java.lang.reflect.Method")&&method.equals("invoke")
+            ||name.startsWith("jdk.internal.reflect.")||name.startsWith("sun.reflect.")
+            ||name.startsWith("de.robv.android.xposed.")||name.startsWith("org.lsposed.lspd.")
+            ||name.startsWith("io.github.libxposed.");
+    }
     private static void traceCandidate(Snapshot value,String reason){
         if(observations.incrementAndGet()>64)return;
         Object decorator=value.decorator.get();
@@ -130,6 +221,9 @@ final class ContentLanguageArtistOriginHooks {
             "resource",ContentLanguageTrace.ref("resource","artists:"+value.catalog),"visual_verified","false");
     }
     private static void traceRejected(Contract loaded,Object owner,String reason){
+        traceRejected(loaded,owner,reason,"");
+    }
+    private static void traceRejected(Contract loaded,Object owner,String reason,String caller){
         if(observations.incrementAndGet()>64)return;
         try {
             ContentLanguageDisplayHooks.withOriginalValues(()->{
@@ -142,7 +236,7 @@ final class ContentLanguageArtistOriginHooks {
                     "state",marker==null?"from_library_unknown":marker?"from_library_true":"from_library_false",
                     "field","library_attributes","profile",decorator==null?"none":decorator.getClass().getSimpleName(),
                     "resource",catalog!=null&&catalog.matches("[1-9][0-9]{0,19}")?ContentLanguageTrace.ref("resource","artists:"+catalog):"none",
-                    "visual_verified","false");return null;
+                    "caller",caller,"visual_verified","false");return null;
             });
         }catch(Exception unavailable){ /* A diagnostic cannot change capture eligibility. */ }
     }
@@ -167,7 +261,7 @@ final class ContentLanguageArtistOriginHooks {
     }
     private static final class Contract {
         final Class<?> viewModel,artist,entity,attributeType,library;
-        final Method merge,data,id,type,title,attributes,libraryAttributes,persistent,cloud,fromLibrary;
+        final Method merge,librarySetter,data,id,type,title,attributes,libraryAttributes,persistent,cloud,fromLibrary;
         Contract(ClassLoader loader)throws Exception {
             entity=Class.forName(MODEL+"MediaEntity",false,loader);
             artist=Class.forName(MODEL+"Artist",false,loader);
@@ -179,6 +273,16 @@ final class ContentLanguageArtistOriginHooks {
             merge=viewModel.getDeclaredMethod("mergeFavoriteAttributes",entity);
             if(merge.getReturnType()!=void.class||Modifier.isStatic(merge.getModifiers()))throw new IllegalStateException("Artist favorite overlay ABI mismatch");
             merge.setAccessible(true);
+            Class<?> merger=Class.forName(MERGER,false,loader),continuation=Class.forName("Hg.c",false,loader);
+            Method repositoryMerge=merger.getDeclaredMethod("d",entity,entity,Set.class,Set.class,continuation);
+            int named=0;for(Method method:merger.getDeclaredMethods())if(method.getName().equals("d"))named++;
+            int flags=repositoryMerge.getModifiers();
+            if(named!=1||repositoryMerge.getReturnType()!=Serializable.class||!Modifier.isPublic(flags)
+                    ||!Modifier.isStatic(flags)||!Modifier.isFinal(flags))throw new IllegalStateException("Artist repository merger ABI mismatch");
+            librarySetter=entity.getDeclaredMethod("setLibraryAttributes",library);flags=librarySetter.getModifiers();
+            if(librarySetter.getReturnType()!=void.class||!Modifier.isPublic(flags)||!Modifier.isFinal(flags)
+                    ||Modifier.isStatic(flags))throw new IllegalStateException("Artist library setter ABI mismatch");
+            librarySetter.setAccessible(true);
             data=getter(generic,"getData",entity);id=getter(entity,"getId",String.class);type=getter(entity,"getType",String.class);
             title=getter(entity,"getTitle",String.class);attributes=getter(entity,"getAttributes",attributeType);
             libraryAttributes=getter(entity,"getLibraryAttributes",library);persistent=getter(entity,"getPersistentId",Long.class);
@@ -227,6 +331,12 @@ final class ContentLanguageArtistOriginHooks {
             this.viewModel=new WeakReference<>(viewModel);this.input=new WeakReference<>(input);this.expected=new WeakReference<>(expected);
             this.before=before;this.epoch=epoch;
         }
+    }
+    private static final class SetterPending {
+        final WeakReference<Object> expected;
+        final Snapshot before;
+        final long epoch;
+        SetterPending(Object expected,Snapshot before,long epoch){this.expected=new WeakReference<>(expected);this.before=before;this.epoch=epoch;}
     }
     private static Origin find(Object owner){for(Origin value:origins)if(value.owner.get()==owner)return value;return null;}
     private static void prune(long epoch){
