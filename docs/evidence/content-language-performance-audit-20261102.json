@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 1,
+  "auditDate": "2026-11-02",
+  "timezone": "Asia/Singapore",
+  "sourceCommit": "d2350925c6acffc398bbed41176bf03907022e87",
+  "buildStamp": "4e7d65c776fb746ec8bfd6aaff7299465a3a4c86bc437ed6a46a00f43fc0fd3d",
+  "productionCodeChanged": false,
+  "deviceCaptureReadOnly": true,
+  "androidEmulatorUsed": false,
+  "historicalForeground": {
+    "pid": 16827,
+    "captureObservedEpoch": 1793604298,
+    "samples": [
+      {
+        "event": "CONTENT_VISIBLE_TIMING",
+        "stage": "fetch",
+        "observed": "",
+        "samples": 7,
+        "minMs": 12728,
+        "medianMs": 22956,
+        "maxMs": 40287
+      },
+      {
+        "event": "CONTENT_VISIBLE_TIMING",
+        "stage": "source_verify",
+        "observed": "",
+        "samples": 2,
+        "minMs": 12669,
+        "medianMs": 12834,
+        "maxMs": 12999
+      },
+      {
+        "event": "CONTENT_VISIBLE_TIMING",
+        "stage": "activate",
+        "observed": "",
+        "samples": 3,
+        "minMs": 5,
+        "medianMs": 8,
+        "maxMs": 9
+      },
+      {
+        "event": "CONTENT_VISIBLE_TIMING",
+        "stage": "supplement",
+        "observed": "",
+        "samples": 12,
+        "minMs": 7607,
+        "medianMs": 11698.5,
+        "maxMs": 19101
+      },
+      {
+        "event": "CONTENT_VISIBLE_TIMING",
+        "stage": "supplement_queue",
+        "observed": "true",
+        "samples": 11,
+        "minMs": 5078,
+        "medianMs": 38871,
+        "maxMs": 52741
+      },
+      {
+        "event": "CONTENT_VISIBLE_TIMING",
+        "stage": "supplement_queue",
+        "observed": "false",
+        "samples": 1,
+        "minMs": 21852,
+        "medianMs": 21852,
+        "maxMs": 21852
+      }
+    ],
+    "privateSource": "build/device-live/top-songs-reinstall-d2350925c6ac-1793603918/post-enablement-module-log.txt"
+  },
+  "passiveCurrent": {
+    "pid": 28505,
+    "events": 1893,
+    "snapshotFrames": 40,
+    "firstEpoch": 1793605197.599,
+    "lastEpoch": 1793605303.92,
+    "counterSpanSeconds": 106.32100009918213,
+    "ranges": {
+      "visible_running": [
+        0,
+        0
+      ],
+      "visible_queued": [
+        0,
+        0
+      ],
+      "visible_fetches": [
+        275,
+        275
+      ],
+      "visible_activations": [
+        511,
+        511
+      ],
+      "auto_library_active": [
+        3,
+        8
+      ],
+      "auto_library_fetches": [
+        219,
+        278
+      ],
+      "auto_library_activations": [
+        207,
+        268
+      ],
+      "shared_transport_leases": [
+        2,
+        13
+      ],
+      "shared_transport_peak": [
+        32,
+        32
+      ],
+      "http_active": [
+        2,
+        13
+      ],
+      "http_queued": [
+        0,
+        0
+      ],
+      "http_started": [
+        1751,
+        2030
+      ],
+      "http_completed": [
+        1744,
+        2021
+      ],
+      "cache_snapshot_builds": [
+        252,
+        292
+      ],
+      "cache_restore_ms": [
+        18,
+        18
+      ]
+    },
+    "deltas": {
+      "visible_running": 0,
+      "visible_queued": 0,
+      "visible_fetches": 0,
+      "visible_activations": 0,
+      "auto_library_active": 0,
+      "auto_library_fetches": 59,
+      "auto_library_activations": 61,
+      "shared_transport_leases": 2,
+      "shared_transport_peak": 0,
+      "http_active": 2,
+      "http_queued": 0,
+      "http_started": 279,
+      "http_completed": 277,
+      "cache_snapshot_builds": 40,
+      "cache_restore_ms": 0
+    },
+    "samples": [
+      {
+        "event": "CONTENT_SOURCE_AWAIT",
+        "stage": "completed",
+        "profile": "u8.E",
+        "samples": 58,
+        "minMs": 0,
+        "medianMs": 3934,
+        "p95SampleMs": 7729,
+        "maxMs": 8720
+      },
+      {
+        "event": "CONTENT_SOURCE_READ",
+        "stage": "response_chars",
+        "profile": "",
+        "samples": 59,
+        "minMs": 1,
+        "medianMs": 4290,
+        "p95SampleMs": 8244,
+        "maxMs": 8723
+      },
+      {
+        "event": "CONTENT_FETCH_END",
+        "stage": "",
+        "profile": "",
+        "samples": 14,
+        "minMs": 6202,
+        "medianMs": 11618.5,
+        "p95SampleMs": 15158,
+        "maxMs": 15158
+      }
+    ],
+    "foregroundCountersUnchanged": true,
+    "privateEvidenceRoot": "build/device-live/translation-performance-20261102-1793605213/"
+  },
+  "limitations": [
+    "Timing stages sampled at up to 3 events per 5 seconds, not a full unbiased distribution.",
+    "Separate PIDs are never combined into latency distributions.",
+    "Observed/rendered is a scheduling label, not proof of screen visibility throughout enqueue age.",
+    "Stage samples belong to different tasks; do not add minima/maxima into end-to-end delay.",
+    "Current passive window contains background maintenance, no new foreground primary work.",
+    "Log sink timestamps are not exact business-event timestamps; use duration_ms and cumulative counters.",
+    "No optimization implementation or before/after benchmark performed."
+  ],
+  "privateEvidenceHashes": {
+    "combined-summary.json": "ca3f4e88a87a4c5175517f2f8dcc7af5c847c6dda32fadc5ee226bb84793141f",
+    "prior-foreground-summary.json": "712887b95fb7c7a48118102b3c60a66ad4947750b3120ed656493c8d3197af96"
+  }
+}
