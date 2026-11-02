@@ -1,0 +1,235 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-02",
+  "hostVersionName": "6.5.3",
+  "hostVersionCode": 1599,
+  "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+  "scope": "Static member and instruction contracts used for exact host hooks; no Apple implementations or runtime data embedded.",
+  "runtimeProven": false,
+  "assertions": 41,
+  "passed": true,
+  "audits": {
+    "artist-source-abi-audit.json": {
+      "hostVersion": "6.5.3",
+      "hostVersionCode": 1599,
+      "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+      "checks": 25,
+      "passed": true,
+      "contracts": [
+        {
+          "kind": "field",
+          "owner": "Lcom/apple/android/music/search/fragments/viewpager/SearchResultsEpoxyController;",
+          "name": "mIsLibrarySearchResult",
+          "descriptor": "Z",
+          "access": 18
+        },
+        {
+          "kind": "field",
+          "owner": "Lcom/apple/android/music/search/fragments/viewpager/SearchResultsEpoxyController;",
+          "name": "mAppSearchResultsResponse",
+          "descriptor": "Lcom/apple/android/music/mediaapi/models/internals/SearchResultsResponse$SearchSectionResultResponse;",
+          "access": 2
+        },
+        {
+          "kind": "field",
+          "owner": "Ly9/f;",
+          "name": "x",
+          "descriptor": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "access": 1
+        },
+        {
+          "kind": "field",
+          "owner": "Ly9/g;",
+          "name": "S",
+          "descriptor": "Lcom/airbnb/epoxy/b0;",
+          "access": 1
+        },
+        {
+          "kind": "field",
+          "owner": "Ly9/l;",
+          "name": "x",
+          "descriptor": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "access": 1
+        },
+        {
+          "kind": "field",
+          "owner": "Ly9/m;",
+          "name": "Q",
+          "descriptor": "Lcom/apple/android/music/collection/mediaapi/fragment/p;",
+          "access": 1
+        },
+        {
+          "kind": "field",
+          "owner": "LC5/t;",
+          "name": "a",
+          "descriptor": "I",
+          "access": 4113
+        },
+        {
+          "kind": "field",
+          "owner": "LC5/t;",
+          "name": "b",
+          "descriptor": "Ljava/lang/Object;",
+          "access": 4113
+        },
+        {
+          "kind": "field",
+          "owner": "LC5/t;",
+          "name": "c",
+          "descriptor": "Ljava/lang/Object;",
+          "access": 4113
+        },
+        {
+          "kind": "field",
+          "owner": "Lcom/apple/android/music/collection/mediaapi/fragment/p;",
+          "name": "a",
+          "descriptor": "I",
+          "access": 4113
+        },
+        {
+          "kind": "field",
+          "owner": "Lcom/apple/android/music/collection/mediaapi/fragment/p;",
+          "name": "b",
+          "descriptor": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "access": 4113
+        },
+        {
+          "kind": "field",
+          "owner": "Lcom/apple/android/music/collection/mediaapi/fragment/p;",
+          "name": "c",
+          "descriptor": "Lcom/airbnb/epoxy/r;",
+          "access": 4113
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/mediaapi/models/internals/SearchResultsResponse$SearchSectionResultResponse;",
+          "name": "getData",
+          "descriptor": "()Ljava/util/List;",
+          "access": 17
+        },
+        {
+          "kind": "method",
+          "owner": "Ly9/f;",
+          "name": "I",
+          "descriptor": "(Ly9/c;)V",
+          "access": 17
+        },
+        {
+          "kind": "method",
+          "owner": "Ly9/l;",
+          "name": "I",
+          "descriptor": "(Ly9/c;)V",
+          "access": 17
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/profiles/ArtistViewModel;",
+          "name": "mergeFavoriteAttributes",
+          "descriptor": "(Lcom/apple/android/music/mediaapi/models/MediaEntity;)V",
+          "access": 18
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/profiles/GenericProfileViewModel;",
+          "name": "getData",
+          "descriptor": "()Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "access": 17
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "name": "getId",
+          "descriptor": "()Ljava/lang/String;",
+          "access": 17
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "name": "getType",
+          "descriptor": "()Ljava/lang/String;",
+          "access": 17
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "name": "getTitle",
+          "descriptor": "()Ljava/lang/String;",
+          "access": 1
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "name": "getAttributes",
+          "descriptor": "()Lcom/apple/android/music/mediaapi/models/internals/Attributes;",
+          "access": 17
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "name": "getLibraryAttributes",
+          "descriptor": "()Lcom/apple/android/music/mediaapi/models/internals/LibraryAttributes;",
+          "access": 17
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "name": "getPersistentId",
+          "descriptor": "()Ljava/lang/Long;",
+          "access": 1
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "name": "getUniversalCloudLibraryId",
+          "descriptor": "()Ljava/lang/String;",
+          "access": 17
+        },
+        {
+          "kind": "method",
+          "owner": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+          "name": "isFromLibrary",
+          "descriptor": "()Ljava/lang/Boolean;",
+          "access": 17
+        }
+      ],
+      "scope": "Original DEX ABI only; runtime injection and UI are separate gates."
+    },
+    "artist-merge-abi-audit.json": {
+      "hostVersion": "6.5.3",
+      "hostVersionCode": 1599,
+      "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+      "dexSha256": "25ef6a3d306750495dbe20c702c06af026401bb211991f8fb4eb1401dc87f857",
+      "checks": {
+        "dExactStaticSerializableSignature": true,
+        "qCallsDWithCatalogThenNative": true,
+        "dReadsNativeDecorator": true,
+        "dDecoratesSameCatalogOwner": true,
+        "dKeepsSameAttributes": true,
+        "dReturnsSameOwner": true,
+        "setterExactFinalVoidSignature": true,
+        "setterOnlySameOwnerFieldAssignment": true
+      },
+      "passed": true,
+      "runtimeProven": false,
+      "reviewScope": "Exact synchronous catalog-owner decoration; no coroutine lifetime, clone transfer or source-list authority."
+    },
+    "artist-merge-resume-abi-audit.json": {
+      "hostVersion": "6.5.3",
+      "hostVersionCode": 1599,
+      "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+      "checks": {
+        "exactResumeClassFinal": true,
+        "resumeExtendsExactContinuation": true,
+        "declaredOwnerFieldA": true,
+        "declaredNativeFieldB": true,
+        "declaredLabelFieldK": true,
+        "resumeSetsHighBit": true,
+        "resumeInvokesDWithFourNullsAndSelf": true,
+        "fiveLabelsRestoreExactOwners": true
+      },
+      "passed": true,
+      "runtimeProven": false,
+      "scope": "Each exact d invocation owns a synchronous target/decorator scope; no continuation state survives its return."
+    }
+  }
+}

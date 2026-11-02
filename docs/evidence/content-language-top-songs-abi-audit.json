@@ -1,0 +1,1103 @@
+{
+  "schemaVersion": 1,
+  "hostVersionName": "6.5.3",
+  "hostVersionCode": 1599,
+  "versionBasis": "PINNED_APK_SHA256",
+  "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+  "reviewedApkDigestMatches": true,
+  "runtimeProven": false,
+  "deviceAcceptance": "USER_TEST_PENDING",
+  "networkUsed": false,
+  "vendorCodeExported": false,
+  "parser": "PYTHON_DEX_TABLES",
+  "dexSha256": {
+    "classes.dex": "1ad7a43114c5d20ebe2b9ec887b9daf1efdb503256bdc72e987d916cf81a24bd",
+    "classes2.dex": "25ef6a3d306750495dbe20c702c06af026401bb211991f8fb4eb1401dc87f857",
+    "classes3.dex": "863e787d46782de959c0735b7b7b9d0dc12475832ee0ce74eb78baefa1f6f6aa",
+    "classes4.dex": "987f3ffdf99db77affd103fe17c95356190237d6b9607cd0208662db58aae0c0"
+  },
+  "checks": 63,
+  "passed": true,
+  "contracts": [
+    {
+      "id": "shared_callback_interface",
+      "kind": "class",
+      "owner": "Lcom/airbnb/epoxy/b0;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 1536,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 1537
+    },
+    {
+      "id": "shared_data_binding_class",
+      "kind": "class",
+      "owner": "Landroidx/databinding/ViewDataBinding;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 1024,
+      "forbiddenAccessMask": 512,
+      "observedAccess": 1025
+    },
+    {
+      "id": "shared_binding_root",
+      "kind": "field",
+      "owner": "Landroidx/databinding/ViewDataBinding;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 17,
+      "name": "d",
+      "descriptor": "Landroid/view/View;"
+    },
+    {
+      "id": "shared_binding_variable_dispatch",
+      "kind": "method",
+      "owner": "Landroidx/databinding/ViewDataBinding;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true
+      },
+      "requiredAccessMask": 1025,
+      "forbiddenAccessMask": 264,
+      "observedAccess": 1025,
+      "name": "h0",
+      "descriptor": "(ILjava/lang/Object;)Z",
+      "declared": "Landroidx/databinding/ViewDataBinding;"
+    },
+    {
+      "id": "shared_credit_formatter",
+      "kind": "method",
+      "owner": "Lf9/d$a;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 9,
+      "forbiddenAccessMask": 1280,
+      "observedAccess": 9,
+      "name": "c",
+      "descriptor": "(Lcom/apple/android/music/mediaapi/models/MediaEntity;)Ljava/lang/String;",
+      "declared": "Lf9/d$a;"
+    },
+    {
+      "id": "shared_credit_year_formatter",
+      "kind": "method",
+      "owner": "Lf9/d$a;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 9,
+      "forbiddenAccessMask": 1280,
+      "observedAccess": 9,
+      "name": "l",
+      "descriptor": "(Lcom/apple/android/music/mediaapi/models/MediaEntity;)Ljava/lang/String;",
+      "declared": "Lf9/d$a;"
+    },
+    {
+      "id": "carousel_exact_model",
+      "kind": "class",
+      "owner": "Lcom/apple/android/music/e1;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 1536,
+      "observedAccess": 17,
+      "parent": "Lcom/airbnb/epoxy/l;"
+    },
+    {
+      "id": "carousel_exact_binding",
+      "kind": "class",
+      "owner": "Ln7/Hf;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 1536,
+      "observedAccess": 17,
+      "parent": "Ln7/Gf;"
+    },
+    {
+      "id": "carousel_binding_properties",
+      "kind": "class",
+      "owner": "Ln7/Gf;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 1024,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 1025,
+      "parent": "Landroidx/databinding/ViewDataBinding;"
+    },
+    {
+      "id": "carousel_callback_identity",
+      "kind": "class",
+      "owner": "Lcom/apple/android/music/profiles/d;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "interfaceAncestryMatches": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 4113,
+      "implements": "Lcom/airbnb/epoxy/b0;"
+    },
+    {
+      "id": "carousel_current_artist_controller",
+      "kind": "class",
+      "owner": "Lcom/apple/android/music/profiles/ArtistEpoxyController;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 17,
+      "parent": "Lcom/apple/android/music/profiles/BaseProfileEpoxyController;"
+    },
+    {
+      "id": "carousel_frozen_title",
+      "kind": "field",
+      "owner": "Lcom/apple/android/music/e1;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "L",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "id": "carousel_frozen_credit",
+      "kind": "field",
+      "owner": "Lcom/apple/android/music/e1;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "N",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "id": "carousel_model_callback",
+      "kind": "field",
+      "owner": "Lcom/apple/android/music/e1;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "k",
+      "descriptor": "Lcom/airbnb/epoxy/b0;"
+    },
+    {
+      "id": "carousel_callback_owner",
+      "kind": "field",
+      "owner": "Lcom/apple/android/music/profiles/d;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 4113,
+      "name": "c",
+      "descriptor": "Lcom/apple/android/music/mediaapi/models/MediaEntity;"
+    },
+    {
+      "id": "carousel_callback_controller",
+      "kind": "field",
+      "owner": "Lcom/apple/android/music/profiles/d;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 4113,
+      "name": "a",
+      "descriptor": "Lcom/apple/android/music/profiles/BaseProfileEpoxyController;"
+    },
+    {
+      "id": "carousel_callback_section",
+      "kind": "field",
+      "owner": "Lcom/apple/android/music/profiles/d;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 4113,
+      "name": "b",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "id": "carousel_binding_title_property",
+      "kind": "field",
+      "owner": "Ln7/Gf;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "h0",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "id": "carousel_binding_credit_property",
+      "kind": "field",
+      "owner": "Ln7/Gf;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "j0",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "id": "carousel_current_profile_data",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/profiles/BaseProfileEpoxyController;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "getCurrentData",
+      "descriptor": "()Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+      "declared": "Lcom/apple/android/music/profiles/BaseProfileEpoxyController;"
+    },
+    {
+      "id": "carousel_current_relationships",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "getViews",
+      "descriptor": "()Ljava/util/Map;",
+      "declared": "Lcom/apple/android/music/mediaapi/models/MediaEntity;"
+    },
+    {
+      "id": "carousel_relationship_entities",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/mediaapi/models/internals/Relationship;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 1,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "getEntities",
+      "descriptor": "()[Lcom/apple/android/music/mediaapi/models/MediaEntity;",
+      "declared": "Lcom/apple/android/music/mediaapi/models/internals/Relationship;"
+    },
+    {
+      "id": "carousel_full_bind",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/e1;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "J",
+      "descriptor": "(Landroidx/databinding/ViewDataBinding;)V",
+      "declared": "Lcom/apple/android/music/e1;"
+    },
+    {
+      "id": "carousel_differential_bind",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/e1;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "K",
+      "descriptor": "(Lcom/airbnb/epoxy/w;Landroidx/databinding/ViewDataBinding;)V",
+      "declared": "Lcom/apple/android/music/e1;"
+    },
+    {
+      "id": "carousel_holder_unbind",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/e1;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "H",
+      "descriptor": "(Lcom/airbnb/epoxy/u;)V",
+      "declared": "Lcom/apple/android/music/e1;"
+    },
+    {
+      "id": "carousel_object_unbind",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/e1;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "z",
+      "descriptor": "(Ljava/lang/Object;)V",
+      "declared": "Lcom/apple/android/music/e1;"
+    },
+    {
+      "id": "carousel_execute_binding",
+      "kind": "method",
+      "owner": "Ln7/Hf;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "l",
+      "descriptor": "()V",
+      "declared": "Ln7/Hf;"
+    },
+    {
+      "id": "carousel_set_variable",
+      "kind": "method",
+      "owner": "Ln7/Hf;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "h0",
+      "descriptor": "(ILjava/lang/Object;)Z",
+      "declared": "Ln7/Hf;"
+    },
+    {
+      "id": "paged_exact_model",
+      "kind": "class",
+      "owner": "Lcom/apple/android/music/F0;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 1536,
+      "observedAccess": 17,
+      "parent": "Lcom/airbnb/epoxy/l;"
+    },
+    {
+      "id": "paged_binding_properties",
+      "kind": "class",
+      "owner": "Ln7/Vc;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 1024,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 1025,
+      "parent": "Landroidx/databinding/ViewDataBinding;"
+    },
+    {
+      "id": "paged_wide_binding",
+      "kind": "class",
+      "owner": "Ln7/Wc;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 1536,
+      "observedAccess": 17,
+      "parent": "Ln7/Vc;"
+    },
+    {
+      "id": "paged_compact_binding",
+      "kind": "class",
+      "owner": "Ln7/Xc;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 1536,
+      "observedAccess": 17,
+      "parent": "Ln7/Vc;"
+    },
+    {
+      "id": "paged_callback_identity",
+      "kind": "class",
+      "owner": "Lt9/u;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "interfaceAncestryMatches": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 17,
+      "implements": "Lcom/airbnb/epoxy/b0;"
+    },
+    {
+      "id": "paged_factory_identity",
+      "kind": "class",
+      "owner": "Lt9/x;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 17
+    },
+    {
+      "id": "paged_current_controller",
+      "kind": "class",
+      "owner": "Lcom/apple/android/music/room/epoxy/PaginatedPathRoomEpoxyController;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 17,
+      "parent": "Lcom/airbnb/epoxy/paging/PagedListEpoxyController;"
+    },
+    {
+      "id": "paged_controller_parent",
+      "kind": "class",
+      "owner": "Lcom/airbnb/epoxy/paging/PagedListEpoxyController;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 1024,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 1025,
+      "parent": "Lcom/airbnb/epoxy/r;"
+    },
+    {
+      "id": "paged_current_adapter",
+      "kind": "class",
+      "owner": "Lcom/airbnb/epoxy/s;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 17
+    },
+    {
+      "id": "paged_recycler_platform_parent",
+      "kind": "class",
+      "owner": "Landroidx/recyclerview/widget/RecyclerView;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "directSuperclassMatches": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 0,
+      "observedAccess": 1,
+      "parent": "Landroid/view/ViewGroup;"
+    },
+    {
+      "id": "paged_frozen_title",
+      "kind": "field",
+      "owner": "Lcom/apple/android/music/F0;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "y",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "id": "paged_frozen_credit",
+      "kind": "field",
+      "owner": "Lcom/apple/android/music/F0;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "L",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "id": "paged_model_callback",
+      "kind": "field",
+      "owner": "Lcom/apple/android/music/F0;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "k",
+      "descriptor": "Lt9/u;"
+    },
+    {
+      "id": "paged_callback_owner",
+      "kind": "field",
+      "owner": "Lt9/u;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 4113,
+      "name": "a",
+      "descriptor": "Lcom/apple/android/music/mediaapi/models/MediaEntity;"
+    },
+    {
+      "id": "paged_callback_factory",
+      "kind": "field",
+      "owner": "Lt9/u;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 4113,
+      "name": "d",
+      "descriptor": "Lt9/x;"
+    },
+    {
+      "id": "paged_factory_song_mode",
+      "kind": "field",
+      "owner": "Lt9/x;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 17,
+      "name": "h",
+      "descriptor": "Z"
+    },
+    {
+      "id": "paged_factory_credit_mode",
+      "kind": "field",
+      "owner": "Lt9/x;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 17,
+      "name": "i",
+      "descriptor": "Z"
+    },
+    {
+      "id": "paged_controller_factory",
+      "kind": "field",
+      "owner": "Lcom/apple/android/music/room/epoxy/PaginatedPathRoomEpoxyController;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 18,
+      "name": "mAccumulatorFactory",
+      "descriptor": "Lt9/x;"
+    },
+    {
+      "id": "paged_adapter_controller",
+      "kind": "field",
+      "owner": "Lcom/airbnb/epoxy/s;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 16,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 17,
+      "name": "k",
+      "descriptor": "Lcom/airbnb/epoxy/r;"
+    },
+    {
+      "id": "paged_binding_title_property",
+      "kind": "field",
+      "owner": "Ln7/Vc;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "k0",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "id": "paged_binding_credit_property",
+      "kind": "field",
+      "owner": "Ln7/Vc;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "m0",
+      "descriptor": "Ljava/lang/String;"
+    },
+    {
+      "id": "paged_holder_binding",
+      "kind": "field",
+      "owner": "Lcom/airbnb/epoxy/l$a;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true
+      },
+      "requiredAccessMask": 0,
+      "forbiddenAccessMask": 8,
+      "observedAccess": 1,
+      "name": "a",
+      "descriptor": "Landroidx/databinding/ViewDataBinding;"
+    },
+    {
+      "id": "paged_full_bind",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/F0;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "J",
+      "descriptor": "(Landroidx/databinding/ViewDataBinding;)V",
+      "declared": "Lcom/apple/android/music/F0;"
+    },
+    {
+      "id": "paged_differential_bind",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/F0;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "K",
+      "descriptor": "(Lcom/airbnb/epoxy/w;Landroidx/databinding/ViewDataBinding;)V",
+      "declared": "Lcom/apple/android/music/F0;"
+    },
+    {
+      "id": "paged_holder_unbind",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/F0;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "H",
+      "descriptor": "(Lcom/airbnb/epoxy/u;)V",
+      "declared": "Lcom/apple/android/music/F0;"
+    },
+    {
+      "id": "paged_object_unbind",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/F0;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "z",
+      "descriptor": "(Ljava/lang/Object;)V",
+      "declared": "Lcom/apple/android/music/F0;"
+    },
+    {
+      "id": "paged_wide_execute_binding",
+      "kind": "method",
+      "owner": "Ln7/Wc;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "l",
+      "descriptor": "()V",
+      "declared": "Ln7/Wc;"
+    },
+    {
+      "id": "paged_wide_set_variable",
+      "kind": "method",
+      "owner": "Ln7/Wc;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "h0",
+      "descriptor": "(ILjava/lang/Object;)Z",
+      "declared": "Ln7/Wc;"
+    },
+    {
+      "id": "paged_compact_execute_binding",
+      "kind": "method",
+      "owner": "Ln7/Xc;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "l",
+      "descriptor": "()V",
+      "declared": "Ln7/Xc;"
+    },
+    {
+      "id": "paged_compact_set_variable",
+      "kind": "method",
+      "owner": "Ln7/Xc;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "h0",
+      "descriptor": "(ILjava/lang/Object;)Z",
+      "declared": "Ln7/Xc;"
+    },
+    {
+      "id": "paged_recycler_adapter",
+      "kind": "method",
+      "owner": "Landroidx/recyclerview/widget/RecyclerView;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 1,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 1,
+      "name": "getAdapter",
+      "descriptor": "()Landroidx/recyclerview/widget/RecyclerView$f;",
+      "declared": "Landroidx/recyclerview/widget/RecyclerView;"
+    },
+    {
+      "id": "paged_controller_adapter",
+      "kind": "method",
+      "owner": "Lcom/apple/android/music/room/epoxy/PaginatedPathRoomEpoxyController;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 1,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 1,
+      "name": "getAdapter",
+      "descriptor": "()Lcom/airbnb/epoxy/s;",
+      "declared": "Lcom/airbnb/epoxy/r;"
+    },
+    {
+      "id": "paged_adapter_model_at",
+      "kind": "method",
+      "owner": "Lcom/airbnb/epoxy/s;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "L",
+      "descriptor": "(I)Lcom/airbnb/epoxy/w;",
+      "declared": "Lcom/airbnb/epoxy/s;"
+    },
+    {
+      "id": "paged_adapter_item_count",
+      "kind": "method",
+      "owner": "Lcom/airbnb/epoxy/s;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 17,
+      "forbiddenAccessMask": 1288,
+      "observedAccess": 17,
+      "name": "i",
+      "descriptor": "()I",
+      "declared": "Lcom/airbnb/epoxy/s;"
+    },
+    {
+      "id": "paged_child_adapter_position",
+      "kind": "method",
+      "owner": "Landroidx/recyclerview/widget/RecyclerView;",
+      "passed": true,
+      "facts": {
+        "declaredSignaturePresent": true,
+        "requiredModifiersMatch": true,
+        "forbiddenModifiersAbsent": true,
+        "declaringClassMatches": true,
+        "concreteMethodBodyPresent": true
+      },
+      "requiredAccessMask": 9,
+      "forbiddenAccessMask": 1280,
+      "observedAccess": 9,
+      "name": "M",
+      "descriptor": "(Landroid/view/View;)I",
+      "declared": "Landroidx/recyclerview/widget/RecyclerView;"
+    }
+  ],
+  "scope": "Exact app-bundled reflection ABI for carousel e1 and paged F0 owned labels; no implementation bodies exported.",
+  "notVerified": [
+    "Android platform ViewGroup.getChildCount/getChildAt definitions are supplied by the device framework, not this APK.",
+    "Meaning of binding variable IDs 420/402 and getter/setter instruction semantics.",
+    "Runtime injection, live adapter/owner identity, official localization, or visible scroll-position preservation."
+  ]
+}

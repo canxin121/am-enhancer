@@ -1,0 +1,340 @@
+{
+  "schemaVersion": 1,
+  "preparedDate": "2026-11-02",
+  "status": "SIGNED_AND_VERIFIED_USER_TEST_PENDING",
+  "expectedFinalStatus": "USER_TEST_PENDING",
+  "sourceCommit": "d2350925c6acffc398bbed41176bf03907022e87",
+  "sourceCommitFileCount": 11,
+  "scope": "Owned Top Songs carousel e1 and paged song F0 label updates, current-owner observation and bounded-delay continuous transient retries.",
+  "verificationRule": "Only actual receipts populate PASS. JVM and static DEX checks do not establish Android/LSPosed/device UI acceptance. Do not add overlapping assertion groups into a unique total. Missing build/sign identifiers remain null.",
+  "userRequestedDelivery": {
+    "codeChanges": true,
+    "buildArtifact": true,
+    "deviceTestingBy": "USER",
+    "assistantAutomaticInstallation": false,
+    "assistantDeviceInteraction": false,
+    "androidEmulatorExecution": false,
+    "note": "Latest user direction is code and build only; the user will test on a physical device. Missing phone connectivity is not a pending approval to install later."
+  },
+  "implementation": {
+    "carousel": {
+      "model": "com.apple.android.music.e1",
+      "status": "IMPLEMENTED",
+      "ownership": "Exact current model/callback/controller/parent/top-songs relationship member and binding/root identity.",
+      "unbindMethods": [
+        "H(Lcom/airbnb/epoxy/u;)V",
+        "z(Ljava/lang/Object;)V"
+      ],
+      "holderBindingField": "Lcom/airbnb/epoxy/l$a;.a:Landroidx/databinding/ViewDataBinding;",
+      "genericRootTagMustEqualBinding": true,
+      "weakBoundedRecords": true
+    },
+    "paged": {
+      "model": "com.apple.android.music.F0",
+      "bindings": [
+        "n7.Wc",
+        "n7.Xc"
+      ],
+      "status": "IMPLEMENTED",
+      "ownership": "Current RecyclerView/adapter/controller/factory/position/model/callback owner and binding identity.",
+      "skipForcedBuildOnlyWhenAllCurrentVisibleRowsOwned": true,
+      "unknownOrPartialCoverage": "HOST_FALLBACK",
+      "firstEverHiddenWarmOldLanguageModel": "CONSERVATIVE_HOST_FALLBACK",
+      "globalForcedBuildDisabled": false
+    },
+    "reobserve": {
+      "entry": "ContentLanguageRenderHooks.reobserveAttached",
+      "coalescedCurrentOwnersOnly": true,
+      "capturedHiddenTaskReplay": false,
+      "forcedModelBuildForRetry": false
+    },
+    "transientRetry": {
+      "scope": "CURRENT_VISIBLE_METADATA_QUEUE_ONLY",
+      "delaysAfterFailureCompletionMs": [
+        1000,
+        2000,
+        3000,
+        5000
+      ],
+      "repeatedMaximumDelayMs": 5000,
+      "attemptLimit": null,
+      "sameItemDeduplicated": true,
+      "pendingRequestReissuedConcurrently": false,
+      "supplementSettlementUsesOriginalTaskSequence": true,
+      "supplementDelayStartsAtActualCompletion": true,
+      "successfulPrimaryTitleRetainedDuringSupplementFailure": true,
+      "completeSuccessAdmissionCooldownMs": 600000,
+      "terminalSourceRejectionsEnterOrdinaryRetry": false,
+      "capacityGetterCooldownMs": 30000,
+      "capacityEvictionDeadlineBasedOnActualDeferral": true,
+      "exactRenderedOwnerWithAvailableCapacityMayBypassCapacityDelay": true,
+      "offlineOrNetworkStateErrorTimerFloorMs": 30000,
+      "backgroundRetryConstantMs": 30000,
+      "defaultAndLyricsQueueCadenceChangedByFastOptIn": false,
+      "hostReadinessFastBudgetUnchanged": 8,
+      "hostReadinessFallbackAfterFastBudgetMs": 30000,
+      "httpTimeoutChanged": false,
+      "retryAfterHeaderSupportAdded": false,
+      "retryAfterNote": "The audited current source path has no verified Retry-After signal exposed to this queue; no response-header support is claimed."
+    }
+  },
+  "regressions": [
+    {
+      "id": "runtime_full",
+      "status": "PASS",
+      "exitCode": 0,
+      "runtimeDiskAssertions": 701,
+      "failureIsolationAssertions": 31,
+      "receiptPath": "build/device-live/artist-refresh-20261102/fast-runtime-all-final.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    },
+    {
+      "id": "automatic_library_processes",
+      "status": "PASS",
+      "firstProcessAssertions": 14,
+      "freshProcessAssertions": 35,
+      "receiptPath": "build/device-live/artist-refresh-20261102/fast-runtime-all-final.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    },
+    {
+      "id": "runtime_high_concurrency",
+      "status": "PASS",
+      "modeAssertions": [
+        39,
+        41
+      ],
+      "receiptPath": "build/device-live/artist-refresh-20261102/fast-runtime-all-final.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    },
+    {
+      "id": "visible_fast_retry_capacity",
+      "case": "visible-retry",
+      "status": "PASS",
+      "exitCode": 0,
+      "assertions": 89,
+      "receiptPath": "build/device-live/artist-refresh-20261102/fast-capacity-green.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    },
+    {
+      "id": "e1_owned_rows",
+      "status": "PASS",
+      "topSongsAssertions": 65,
+      "existingVisibleRowAssertions": 59,
+      "versionGateAssertions": 2,
+      "buildGateAssertions": 2,
+      "receiptPath": "build/device-live/artist-refresh-20261102/horizontal-final.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    },
+    {
+      "id": "f0_owned_paged_rows",
+      "status": "PASS",
+      "ordinaryBindAssertions": 78,
+      "attachModeAssertions": 78,
+      "versionGateAssertions": 3,
+      "buildGateAssertions": 3,
+      "brokenAbiGateAssertions": 3,
+      "receiptPath": "build/device-live/artist-refresh-20261102/paged-green.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02",
+      "additionalReceiptPaths": [
+        "build/device-live/artist-refresh-20261102/paged-broken-abi.log"
+      ]
+    },
+    {
+      "id": "render",
+      "status": "PASS",
+      "mainAssertions": 224,
+      "additionalGateAssertions": [
+        10,
+        10,
+        10,
+        13,
+        11
+      ],
+      "receiptPath": "build/device-live/artist-refresh-20261102/render-final.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    },
+    {
+      "id": "library_display",
+      "status": "PASS",
+      "mainAssertions": 96,
+      "additionalGateAssertions": [
+        7,
+        7
+      ],
+      "receiptPath": "build/device-live/artist-refresh-20261102/library-compat-final.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    }
+  ],
+  "redRegressions": [
+    {
+      "id": "fast-red",
+      "status": "EXPECTED_BEHAVIOR_ASSERTION_FAILURE_OBSERVED",
+      "fact": "Old Runtime scheduled the first deadline 29000 ms later than the required one-second deadline.",
+      "expectedBackoffMs": 1000,
+      "observedBackoffMs": 30000,
+      "differenceMs": 29000,
+      "fixtureBoundary": "Executed with the fast-retry fixture before capacity repair; not represented as a direct run of the final fixture against the old Runtime.",
+      "receiptPath": "build/device-live/artist-refresh-20261102/fast-red.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    },
+    {
+      "id": "horizontal-red",
+      "status": "EXPECTED_BEHAVIOR_ASSERTION_FAILURE_OBSERVED",
+      "fact": "Old VisibleRows kept the original label after the translated value arrived.",
+      "fixtureBoundary": "Earlier horizontal-row fixture; final fixture subsequently gained unbind and other negative cases.",
+      "receiptPath": "build/device-live/artist-refresh-20261102/horizontal-red.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    },
+    {
+      "id": "paged-red",
+      "status": "EXPECTED_BEHAVIOR_ASSERTION_FAILURE_OBSERVED",
+      "fact": "Without installing the paged hook, the initial binding did not produce the required owner observation.",
+      "fixtureBoundary": "Without-hook production-path counterfactual.",
+      "receiptPath": "build/device-live/artist-refresh-20261102/paged-red.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    },
+    {
+      "id": "render-page-red",
+      "status": "EXPECTED_BEHAVIOR_ASSERTION_FAILURE_OBSERVED",
+      "fact": "Old Render performed one forced model build when all current visible rows were owned.",
+      "expectedForcedBuilds": 0,
+      "observedForcedBuilds": 1,
+      "fixtureBoundary": "Fully owned current visible page only.",
+      "receiptPath": "build/device-live/artist-refresh-20261102/render-page-red.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    },
+    {
+      "id": "render-reobserve-red",
+      "status": "EXPECTED_BEHAVIOR_ASSERTION_FAILURE_OBSERVED",
+      "fact": "Old current-owner re-observation did not include owned paged rows.",
+      "fixtureBoundary": "Production observation entry coverage.",
+      "receiptPath": "build/device-live/artist-refresh-20261102/render-reobserve-red.log",
+      "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02"
+    }
+  ],
+  "fullSuiteFindings": [
+    {
+      "id": "capacity_offscreen_refetch",
+      "classification": "PRODUCTION_REGRESSION_FIXED",
+      "observedFailure": {
+        "expectedFetches": 96,
+        "actualFetches": 97
+      },
+      "cause": "Late supplement eviction retained an already expired one-second primary deadline.",
+      "resolution": "Independent thirty-second capacity cooldown measured from actual deferral; exact rendered available-capacity bypass retained.",
+      "originalAssertionRetained": true,
+      "wholeCapacityFixtureClockFrozenToHideFailure": false
+    },
+    {
+      "id": "readiness_counter_attribution",
+      "classification": "FIXTURE_EXPECTATION_CORRECTED",
+      "observedFailure": {
+        "expectedGlobalReobservations": 14,
+        "actualGlobalReobservations": 15
+      },
+      "cause": "The old fixture attributed all shared re-observation notifications to host readiness, including the legitimate ordinary one-second timer.",
+      "resolution": "Keep IOException scenario; assert FAILED classification, unchanged exact host-readiness counter, empty readiness records and no readiness timer, plus the 999/1000-ms ordinary deadline boundary.",
+      "productionClassificationChangedForThisAssertion": false
+    }
+  ],
+  "originalHostAbi": {
+    "status": "PASS",
+    "exitCode": 0,
+    "hostVersionName": "6.5.3",
+    "hostVersionCode": 1599,
+    "apkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+    "checks": 63,
+    "runtimeProven": false,
+    "deviceAcceptance": "USER_TEST_PENDING",
+    "toolPath": "tools/audit_content_language_top_songs_abi.py",
+    "toolSha256": "30a5a48e8d2ea04b45d95966cf23cb44542505800036bbe8d92bf5e311def5b2",
+    "privateReceiptPath": "build/device-live/artist-refresh-20261102/top-songs-abi-audit.json",
+    "notVerified": [
+      "Device-framework definitions of ViewGroup.getChildCount/getChildAt",
+      "Binding variable ID 420/402 instruction semantics",
+      "Runtime injection, live ownership, localized output or scrolling behavior"
+    ],
+    "vendorCodeExported": false,
+    "reporter": "root agent, actual Mac JVM regressions and pinned original APK audit, 2026-11-02",
+    "sanitizedReceiptPath": "docs/evidence/content-language-top-songs-abi-audit.json"
+  },
+  "build": {
+    "status": "PASS",
+    "activityReported": "COMPLETE_UNSIGNED",
+    "sourceCommit": "d2350925c6acffc398bbed41176bf03907022e87",
+    "buildRunId": "isolated-d2350925c6ac",
+    "buildStamp": "4e7d65c776fb746ec8bfd6aaff7299465a3a4c86bc437ed6a46a00f43fc0fd3d",
+    "buildReceiptPath": "/Volumes/Rc20/Projects/am_enhance_project/build/device-live/isolated-d2350925c6ac/receipt.json",
+    "fullBuildExitCode": 0,
+    "unsignedApkPath": "/Volumes/Rc20/Projects/am_enhance_project/build/device-live/isolated-d2350925c6ac/capsule/canonical-unsigned.apk",
+    "unsignedApkSha256": "1f567758f194b13cca0525a46601b1cd6fac12239c65ed69f13601ccea296285",
+    "completedAt": "2026-11-02T06:03:27+00:00",
+    "durationSeconds": 479,
+    "instrumentationAssembled": true,
+    "instrumentationExecuted": false,
+    "deviceActions": false
+  },
+  "signing": {
+    "status": "PASS",
+    "signingReceiptPath": "/Volumes/Rc20/Projects/am_enhance_project/build/releases/AM-Enhancer-0.1.0-d2350925c6ac-verification.json",
+    "signingCertificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "signedApkPath": "/Volumes/Rc20/Projects/am_enhance_project/build/releases/AM-Enhancer-0.1.0-d2350925c6ac-signed.apk",
+    "signedApkSha256": "5419d7445d681ee1ac8a2d08788af7746f7c1d7300e52ac7261bde7fd45a36c7",
+    "sameCertificateVerified": true,
+    "signedApkBytes": 5229067,
+    "certificateComparisonBasis": "Matches the same existing development certificate recorded for prior 1d2f; no fresh phone inspection in this round.",
+    "signingProcessExitCode": 0
+  },
+  "candidateVerification": {
+    "status": "PASS",
+    "receiptPath": "/Volumes/Rc20/Projects/am_enhance_project/build/releases/AM-Enhancer-0.1.0-d2350925c6ac-verification.json",
+    "sourceCommitMatches": true,
+    "buildStampMatches": true,
+    "apkSignatureVerified": true,
+    "v2CryptographicallyVerified": true,
+    "v3CryptographicallyVerified": true,
+    "zipalign16KiB": true,
+    "nativeELF16KiB": true,
+    "entriesVerified": 32,
+    "protectedEntriesUnchanged": 30,
+    "redIconEntriesUnchanged": 17,
+    "bridgeUnchanged": true,
+    "updaterTrustAssetUnchanged": true,
+    "deviceExecution": false
+  },
+  "delivery": {
+    "status": "READY_FOR_USER_TEST",
+    "downloadArtifact": null,
+    "artifactSha256": "5419d7445d681ee1ac8a2d08788af7746f7c1d7300e52ac7261bde7fd45a36c7",
+    "automaticInstallStatus": "NOT_PERFORMED_USER_TESTS",
+    "assistantInstalledThisCandidate": false,
+    "localArtifact": "/Volumes/Rc20/Projects/am_enhance_project/build/releases/AM-Enhancer-0.1.0-d2350925c6ac-signed.apk",
+    "artifactBytes": 5229067,
+    "checksumPath": "/Volumes/Rc20/Projects/am_enhance_project/build/releases/AM-Enhancer-0.1.0-d2350925c6ac-signed.apk.sha256",
+    "attachmentResult": "Mac connector attached a local file reference; no public download URL issued."
+  },
+  "deviceAcceptance": {
+    "status": "USER_TEST_PENDING",
+    "testedSourceCommit": null,
+    "assistantExecutedDeviceTests": false,
+    "androidEmulatorStarted": false,
+    "observations": [],
+    "pendingUserSurfaces": [
+      "Visible horizontal e1 delayed-label update",
+      "Visible F0 wide/compact delayed-label update",
+      "Current-page scrolling preservation",
+      "Transient failure recovery",
+      "Unknown or partial page coverage fallback",
+      "First-ever-hidden warm old-language model fallback"
+    ],
+    "prior1d2fArtistPassTransferredToThisCandidate": false
+  },
+  "evidenceHandling": {
+    "publicArtifactScope": "Sanitized implementation facts, actual regression results, static ABI summary and completed build/signature verification identifiers.",
+    "rawLogsCommitted": false,
+    "rawUiDumpsCommitted": false,
+    "vendorImplementationCommitted": false,
+    "apkOrSigningMaterialEmbedded": false,
+    "privateReceiptRoot": "build/device-live/artist-refresh-20261102/"
+  }
+}

@@ -1,3 +1,25 @@
+# 2026-11-02 Top Songs 更新与快速重试：新包已构建签名，待用户真机测试
+
+**当前执行边界：用户要求“不要用虚拟机，你只改代码，构建啥的，最后我来实机测试”。本轮已完成代码与构建交付；不要自动安装、操作手机或启动 Android 模拟器。此最新要求优先于下方历史安装授权，设备连接状态不构成继续安装的授权。**
+
+- 新 APK 源码：`d2350925c6acffc398bbed41176bf03907022e87`（11 个文件）；固定版本 `0.1.0 / 4008`。后续文档提交不改变该包的源码标识。
+- 已签名 APK：`/Volumes/Rc20/Projects/am_enhance_project/build/releases/AM-Enhancer-0.1.0-d2350925c6ac-signed.apk`，5,229,067 字节；SHA-256 `5419d7445d681ee1ac8a2d08788af7746f7c1d7300e52ac7261bde7fd45a36c7`。
+- BuildStamp：`4e7d65c776fb746ec8bfd6aaff7299465a3a4c86bc437ed6a46a00f43fc0fd3d`。隔离完整构建 `COMPLETE_UNSIGNED`、exit 0、479 秒；测试 APK 只组装，没有执行设备测试。
+- 独立校验：v2／v3 密码学校验、16KiB ZIP／ELF、32 条目／30 受保护载荷／17 红色图标、native／bridge／更新信任资产及源码／BuildStamp 均通过。证书 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999` 与此前 1d2f 相同；本轮不重新检查手机。签名流水线 exit 0，`deviceExecution=false`。
+- 已实现：横向 e1 与分页 F0 的受约束原地标签更新、绑定／差量绑定／解绑生命周期保护及当前对象重新观察。只有当前所有可见分页行均通过归属检查，才跳过该次 PAGED forced build；未知或部分覆盖保留宿主回退。首次隐藏且冻结旧语言的特殊模型保守回退。
+- 当前可见元数据普通暂时失败：失败完成后等待 1／2／3／5 秒，之后持续 5 秒，没有次数上限；同项去重，尚未完成的请求不并发重发。容量、离线检查、后台维护和宿主准备回退各自保留 30 秒保护；原快速宿主准备预算不变。HTTP 超时未改，没有新增 Retry-After header 支持。
+- 代码回归：Runtime／磁盘 701，失败隔离 31；自动维护首进程／独立进程 14／35；高并发 39／41；快速重试与容量 89；e1 65＋原可见行 59；F0 两入口各 78；Render 224；Library Display 96，相关版本／构建／ABI 负例均通过。计数存在重叠，不累加为唯一测试数。
+- 原始 Apple Music 6.5.3／1599 APK SHA `94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733` 的 63 项静态 ABI 全 PASS；`runtimeProven=false`。红测对照及 fixture 版本边界完整保留在专项说明中。
+- 最终状态：**USER_TEST_PENDING**。新包没有助手执行的设备验收记录；不得继承此前 1d2f 艺人名称／简介的热进程 PASS。用户待测横向页码／纵向滚动保持、当前页迟到译名和短暂失败恢复。
+
+详细实现与范围：`docs/CONTENT_LANGUAGE_REFRESH_PROGRESS.zh-CN.md`。脱敏回执：`docs/evidence/top-songs-refresh-build-check.json`；静态 ABI：`docs/evidence/content-language-top-songs-abi-audit.json`。
+
+私有构建回执：`build/device-live/isolated-d2350925c6ac/receipt.json`；签名校验：`build/releases/AM-Enhancer-0.1.0-d2350925c6ac-verification.json`；校验和文件与 APK 同目录。已通过连接器提供 Mac 本地文件引用，没有公共下载 URL。没有推送或发布 Release。
+
+上一阶段 1d2f 艺人来源修复的真实证据见 `docs/CONTENT_LANGUAGE_ARTIST_NAMES.zh-CN.md` 与 `docs/evidence/artist-language-device-check.json`；保留热进程 PASS 与冷进程简介未完成前台确认的边界。
+
+## 以下为历史记录，当前交付与设备操作边界以上文为准
+
 > **2026-11-02 UTC+8 最终追加：统一语言/地区和歌词小菜单修复已覆盖安装、实际注入，并完成原生发音开关闭环。**
 >
 > **用户最新授权：安装无需等待用户手动暂停。** 用户明确说“你管我暂不暂停干啥？你装你的就行了呀。”本次已按该授权直接标准覆盖安装并为新代码生效重载宿主，播放状态仅记录，不再将它当成本次安装/重载阻断条件。其余静音、不主动播放/切歌/改路由、不清数据和正常签名更新约束保留。

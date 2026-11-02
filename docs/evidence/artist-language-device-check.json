@@ -1,0 +1,616 @@
+{
+  "schemaVersion": 1,
+  "documentState": "ARTIST_HOT_DEVICE_PASS_REFRESH_BUILD_SIGNED_USER_TEST_PENDING",
+  "preparedDate": "2026-11-02",
+  "scope": "Artist search names, profile title and official biography source handling",
+  "verificationRule": "PASS applies only to the exact recorded candidate and observed device surface. Keep missing receipt paths and unprovided hashes null; a background UI node is not evidence of visible foreground content. The newer d235 refresh candidate has completed build and signing, but its device acceptance remains USER_TEST_PENDING. The latest user instruction requests code/build delivery and user-performed device testing, with no assistant installation, phone operations or emulator use.",
+  "host": {
+    "package": "com.apple.android.music",
+    "auditedVersionName": "6.5.3",
+    "auditedVersionCode": 1599,
+    "finalReadback": null
+  },
+  "reportedEarlierObservations": {
+    "reporter": "root agent, Mac device evidence",
+    "initialModuleSource": "7760ca2",
+    "artistDisplayLabel": "Kenshi Yonezu",
+    "settings": {
+      "schema": 2,
+      "contentLanguage": "zh-Hans",
+      "editorialStorefront": "cn",
+      "revision": 14,
+      "accountStorefront": "tr"
+    },
+    "initialSearchArtistTitleLanguage": "English",
+    "initialSongArtistSubtitleLanguage": "Chinese",
+    "initialProfileTitleLanguage": "English",
+    "initialRenderedBiography": {
+      "characterCount": 589,
+      "cjkCharacterCount": 0,
+      "rawMarkupHash": null,
+      "note": "Rendered text counts do not establish the hash of the raw getArtistBio HTML."
+    },
+    "initialSourceRejection": {
+      "identityMatch": true,
+      "baselineMask": 6,
+      "reason": "COLLECTION_ORIGINAL_GROUP_MISMATCH"
+    },
+    "intermediateModuleSource": "d6a9436",
+    "intermediateObservation": "Explicit-FALSE objects produced PROJECTED events; a new unknown-origin profile Artist carrying ArtistLibraryAttributes still had SOURCE_UNAUTHORIZED for names/biography.",
+    "isFinalCandidateAcceptance": false,
+    "freshSearchQuery": "Kenshi Yonezu",
+    "freshSearchTypesObservedEnglishBeforeClick": [
+      "top_results",
+      "artists"
+    ]
+  },
+  "staticAbiAudits": [
+    {
+      "id": "search_source_contracts",
+      "status": "ROOT_REPORTED_PASS",
+      "assertions": 25,
+      "receiptPath": "docs/evidence/content-language-artist-abi-audit.json",
+      "runtimeProven": false,
+      "receiptAuditKey": "artist-source-abi-audit.json"
+    },
+    {
+      "id": "earlier_artist_catalog_native_merge",
+      "status": "ROOT_REPORTED_PASS",
+      "assertions": 8,
+      "privateReceiptBasename": "artist-merge-abi-audit.json",
+      "receiptPath": "docs/evidence/content-language-artist-abi-audit.json",
+      "auditedFlow": "A8.C.q -> A8.C.d -> same catalog owner.setLibraryAttributes(native decorator)",
+      "sameOwnerAndAttributes": true,
+      "artistContentTypeSixSkipsNativeNameOverwrite": true,
+      "runtimeProven": false,
+      "implementationStatusAtDraft": "6b4 stack-based gate failed with MERGE_CALLER_UNVERIFIED. The exact A8.C.d synchronous scope in 1d2f was installed and retained-origin display plus hot artist pages passed. No source=repository_overlay retained capture event was obtained, so this static report remains runtimeProven=false.",
+      "receiptAuditKey": "artist-merge-abi-audit.json"
+    },
+    {
+      "id": "artist_merge_resume_scope_contracts",
+      "status": "ROOT_REPORTED_PASS",
+      "assertions": 8,
+      "receiptPath": "docs/evidence/content-language-artist-abi-audit.json",
+      "runtimeProven": false,
+      "exactContinuationClass": "A8.m",
+      "resumeFields": {
+        "a": "target MediaEntity",
+        "b": "native input MediaEntity",
+        "k": "label"
+      },
+      "requiredResumeHighBit": "SET",
+      "supportedResumeLabels": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "requiredNullOrdinaryArgumentIndexes": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "note": "Static DEX contracts only. Hot retained-origin display and page acceptance do not establish that every audited resume label executed.",
+      "receiptAuditKey": "artist-merge-resume-abi-audit.json"
+    }
+  ],
+  "reportedSyntheticRegressions": [
+    {
+      "id": "display_scope_old_production",
+      "implementation": "d6 pre-search-scope DisplayHooks",
+      "case": "artist-scope",
+      "status": "EXPECTED_BEHAVIOR_ASSERTION_FAILURE_OBSERVED",
+      "receiptPath": null
+    },
+    {
+      "id": "render_source_old_production",
+      "implementation": "d6 pre-search-scope RenderHooks",
+      "case": "search-source",
+      "status": "EXPECTED_BEHAVIOR_ASSERTION_FAILURE_OBSERVED",
+      "receiptPath": null
+    },
+    {
+      "id": "display_all",
+      "status": "ROOT_REPORTED_PASS",
+      "assertions": 357,
+      "additionalAbiAssertions": 3,
+      "receiptPath": null
+    },
+    {
+      "id": "render_all",
+      "status": "ROOT_REPORTED_PASS",
+      "assertions": 175,
+      "versionAndDeferredGates": "ROOT_REPORTED_PASS",
+      "receiptPath": null
+    },
+    {
+      "id": "runtime_catalog_source_alias",
+      "status": "ROOT_REPORTED_PASS",
+      "assertions": 29,
+      "oldProductionResult": "EXPECTED_BEHAVIOR_ASSERTION_FAILURE_OBSERVED",
+      "receiptPath": null
+    },
+    {
+      "id": "artist_origin_helper_6b4_stack_gate",
+      "status": "PASS",
+      "assertions": 115,
+      "sourceCommit": "6b4daf28d309b8240e41c771cec96553f35e4388",
+      "receiptPath": "build/device-live/artist-language-20261102/artist-repository-origin-green",
+      "additionalAbiAssertions": 20,
+      "candidateRole": "INTERMEDIATE_CANDIDATE_ONLY",
+      "supersededBy": "final_artist_origin_helper"
+    },
+    {
+      "id": "final_artist_origin_helper",
+      "status": "PASS",
+      "assertions": 161,
+      "additionalAbiAssertions": 30,
+      "sourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+      "receiptPath": null,
+      "strategy": "Exact A8.C.d invocation scope and audited A8.m resume shape; no dynamic stack-frame inference.",
+      "abiRejectionGroups": 6,
+      "assertionsPerAbiRejectionGroup": 5,
+      "reporter": "root agent, targeted Mac fixture execution"
+    },
+    {
+      "id": "library_display_shared_fixture_compatibility",
+      "status": "PASS",
+      "change": "The overridden y9.f and y9.l synthetic bases both retain typed MediaEntity x; new g/m fixtures are preserved.",
+      "assertions": 96,
+      "receiptPath": null,
+      "additionalVersionGateAssertions": 14
+    }
+  ],
+  "finalBuild": {
+    "status": "PASS",
+    "sourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+    "buildStamp": "16df091781191800eb27eb75a849bd54e4083086c96e81bb2da0766ee7a508c1",
+    "buildRunId": "isolated-1d2f126371ba",
+    "buildReceiptPath": null,
+    "signedApkSha256": "e13442b7fe1618ab3198602908156de64a917325da560d1adbdfb8691b12b4e3",
+    "signingCertificateSha256": null,
+    "packagingVerificationReceipt": null,
+    "candidateRole": "INSTALLED_ARTIST_SOURCE_FIX_BASELINE",
+    "fullBuildPassed": true,
+    "packagingVerificationPassed": true,
+    "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02"
+  },
+  "finalInstallation": {
+    "status": "PASS",
+    "installReceiptPath": null,
+    "sameCertificateVerified": true,
+    "pulledApkSha256": null,
+    "installedApkMatchesCandidate": null,
+    "hostPid": 29828,
+    "injectedSourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+    "injectedBuildStamp": "16df091781191800eb27eb75a849bd54e4083086c96e81bb2da0766ee7a508c1",
+    "injectedStampMatchesCandidate": true,
+    "injectionReceiptPath": null,
+    "settingsReadback": {
+      "schema": 2,
+      "contentLanguage": "zh-Hans",
+      "editorialStorefront": "cn",
+      "revision": 14
+    },
+    "deviceStateBefore": null,
+    "deviceStateAfter": null,
+    "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02",
+    "hotSession": "af282001d12df161",
+    "note": "Exact candidate installation and active process were reported by the root. Specific private receipt paths, certificate digest and pulled APK hash were not supplied to this checkpoint and remain null."
+  },
+  "finalDeviceCases": [
+    {
+      "id": "search_top_result_before_open",
+      "status": "PASS",
+      "precondition": "Record the actual top-result artist card before clicking it; do not infer its initial source from a marker written by the click callback.",
+      "observedTitle": "米津玄师",
+      "observedSourceReason": null,
+      "sameProcessResourceReference": "1ccb9c2298181594e2c960dd",
+      "uiReceiptPath": null,
+      "diagnosticReceiptPath": null,
+      "sourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+      "hostPid": 29828,
+      "session": "af282001d12df161",
+      "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02",
+      "query": "Kenshi Yonezu",
+      "observedBeforeOpeningArtist": true,
+      "privateUiReceiptLabel": "scope-top-results",
+      "note": "Actual English-query top and ordinary artist-result observations. No specific origin capture branch is inferred from the title alone."
+    },
+    {
+      "id": "search_artist_result_before_open",
+      "status": "PASS",
+      "precondition": "Only fill if this ordinary artist-result row type was actually visited; do not inherit the top-result result.",
+      "observedTitle": "米津玄师",
+      "observedSourceReason": null,
+      "sameProcessResourceReference": "1ccb9c2298181594e2c960dd",
+      "uiReceiptPath": null,
+      "diagnosticReceiptPath": null,
+      "sourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+      "hostPid": 29828,
+      "session": "af282001d12df161",
+      "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02",
+      "query": "Kenshi Yonezu",
+      "observedBeforeOpeningArtist": true,
+      "privateUiReceiptLabel": "scope-artists",
+      "note": "Actual English-query top and ordinary artist-result observations. No specific origin capture branch is inferred from the title alone."
+    },
+    {
+      "id": "artist_profile_title",
+      "status": "PASS",
+      "observedTitle": "米津玄师",
+      "observedSourceReason": "RETAINED_CATALOG_ARTIST",
+      "originCaptureMethod": null,
+      "sameProcessResourceReference": "1ccb9c2298181594e2c960dd",
+      "sameCanonicalResourceAsSearchVerified": true,
+      "uiReceiptPath": null,
+      "diagnosticReceiptPath": null,
+      "sourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+      "hostPid": 29828,
+      "session": "af282001d12df161",
+      "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02",
+      "privateUiReceiptLabel": "scope-profile",
+      "repositoryOverlayRetainedCapture": "NOT_CAPTURED",
+      "note": "Repeated retained-origin display events observed in this hot process; no source=repository_overlay retained capture event was recorded."
+    },
+    {
+      "id": "artist_profile_biography",
+      "status": "PASS",
+      "officialTargetStatus": "OFFICIAL_CHINESE_RENDERED",
+      "sourceAuthorizationStatus": "PROJECTED",
+      "rawBaselineStatus": "MATCHED_BY_RUNTIME",
+      "observedProjectionReason": "PROJECTED",
+      "sameCanonicalResourceAsTitleVerified": true,
+      "rawOriginalMarkupSha256": null,
+      "officialTargetMarkupSha256": null,
+      "renderedTextSha256": "59227966cbfbbc47907a3e2d27b2b2601a02583a0b0deb3fa34db6e2b627b53f",
+      "renderedCharacterCount": 834,
+      "renderedCjkCharacterCount": 576,
+      "uiReceiptPath": null,
+      "diagnosticReceiptPath": null,
+      "note": "Runtime same-resource/source proof and baseline_mask=7 accompany the visible Chinese text. The rendered hash does not substitute for a raw HTML hash; full official text is not embedded.",
+      "sourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+      "hostPid": 29828,
+      "session": "af282001d12df161",
+      "sameProcessResourceReference": "1ccb9c2298181594e2c960dd",
+      "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02",
+      "baselineMask": 7,
+      "changedMask": 1,
+      "privateUiReceiptLabel": "scope-about",
+      "renderedBounds": [
+        [
+          32,
+          332
+        ],
+        [
+          688,
+          565
+        ]
+      ]
+    },
+    {
+      "id": "artist_profile_biography_expanded",
+      "status": "PASS",
+      "sourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+      "hostPid": 29828,
+      "session": "af282001d12df161",
+      "sameProcessResourceReference": "1ccb9c2298181594e2c960dd",
+      "privateUiReceiptLabel": "scope-bio-expanded",
+      "renderedTextUnchanged": true,
+      "renderedTextSha256": "59227966cbfbbc47907a3e2d27b2b2601a02583a0b0deb3fa34db6e2b627b53f",
+      "renderedCharacterCount": 834,
+      "renderedCjkCharacterCount": 576,
+      "collapsedBounds": [
+        [
+          32,
+          332
+        ],
+        [
+          688,
+          565
+        ]
+      ],
+      "expandedBounds": [
+        [
+          32,
+          332
+        ],
+        [
+          688,
+          1360
+        ]
+      ],
+      "uiReceiptPath": null,
+      "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02"
+    },
+    {
+      "id": "cold_process_settings",
+      "status": "PASS",
+      "sourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+      "hostPid": 5761,
+      "settingsReadback": {
+        "schema": 2,
+        "contentLanguage": "zh-Hans",
+        "editorialStorefront": "cn",
+        "revision": 14
+      },
+      "uiReceiptPath": null,
+      "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02"
+    },
+    {
+      "id": "cold_process_artist_title",
+      "status": "PASS",
+      "sourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+      "hostPid": 5761,
+      "observedTitle": "米津玄师",
+      "uiReceiptPath": null,
+      "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02"
+    },
+    {
+      "id": "cold_process_artist_biography",
+      "status": "NOT_VERIFIED_FOREGROUND",
+      "sourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+      "hostPid": 5761,
+      "foregroundSurface": "full_screen_lyrics",
+      "uiReceiptPath": null,
+      "note": "User interaction placed full-screen lyrics in the foreground. Artist nodes still present in the UI XML were background content and do not count as visible biography acceptance.",
+      "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02"
+    }
+  ],
+  "finalConclusion": {
+    "status": "HOT_ARTIST_SURFACES_PASS_REFRESH_USER_TEST_PENDING",
+    "coveredSurfaces": [
+      "English-query top artist result",
+      "English-query ordinary artists result",
+      "hot artist profile title",
+      "hot official Chinese biography",
+      "hot expanded biography with identical rendered text",
+      "cold settings",
+      "cold artist title"
+    ],
+    "remainingLimitations": [
+      "Cold biography was not verified in the foreground; full-screen lyrics was foreground at capture time.",
+      "No source=repository_overlay retained capture event was recorded. Repeated RETAINED_CATALOG_ARTIST display events are separate evidence.",
+      "The later Top Songs refresh follow-up has completed code changes, regression checks, build and signing at d2350925c6acffc398bbed41176bf03907022e87. Its physical-device behavior remains USER_TEST_PENDING; no 1d2f PASS transfers to this candidate.",
+      "The 6b4 intermediate candidate detail-title failure remains in candidateHistory and is not rewritten as a pass.",
+      "The external Mac project volume and USB phone disconnected after the early 42-assertion retry regression. Those observations describe a historical execution blocker and the then-installed 1d2f candidate. They are not a current build/delivery blocker; the signed d235 candidate is ready for user testing, without assistant installation or a new phone-state observation."
+    ],
+    "notClaimed": [
+      "Whole user task complete",
+      "Physical-device acceptance that all Top Songs labels in the signed d235 candidate refresh in place without scrolling reset",
+      "Cold biography visible acceptance",
+      "Direct observation of repository_overlay origin capture",
+      "Every audited coroutine resume label executed on device",
+      "All artists, accounts, storefronts or languages have localized official biographies",
+      "Offline, USB playback or whole-library acceptance"
+    ]
+  },
+  "evidenceHandling": {
+    "publicArtifactScope": "Sanitized facts, verification state and local receipt references only",
+    "doNotEmbed": [
+      "Account credentials or tokens",
+      "Full official biography or lyrics",
+      "Apple implementation/decompiled source",
+      "Raw device logs or UI dumps",
+      "APK or signing key material"
+    ]
+  },
+  "candidateHistory": [
+    {
+      "id": "candidate_6b4daf2_stack_gate",
+      "sourceCommit": "6b4daf28d309b8240e41c771cec96553f35e4388",
+      "role": "INTERMEDIATE_CANDIDATE",
+      "outcome": "SEARCH_CHINESE_TITLES_OBSERVED_PROFILE_UNRESOLVED",
+      "isFinalCandidateAcceptance": false,
+      "build": {
+        "status": "ROOT_REPORTED_BUILT_AND_SIGNED",
+        "sourceCommit": "6b4daf28d309b8240e41c771cec96553f35e4388",
+        "buildStamp": null,
+        "buildRunId": "isolated-6b4daf28d309",
+        "buildReceiptPath": "build/device-live/isolated-6b4daf28d309/receipt.json",
+        "signedApkSha256": null,
+        "signingCertificateSha256": null,
+        "packagingVerificationReceipt": null,
+        "buildStampPrefix": "2785fc64",
+        "signedApkSha256Prefix": "37e90cdf",
+        "identifierNote": "Only prefixes were supplied in the update. Full identifiers and verification receipts remain unfilled."
+      },
+      "installation": {
+        "status": "ROOT_REPORTED_INSTALLED_AND_INJECTED",
+        "installReceiptPath": null,
+        "sameCertificateVerified": null,
+        "pulledApkSha256": null,
+        "installedApkMatchesCandidate": null,
+        "hostPid": null,
+        "injectedSourceCommit": "6b4daf28d309b8240e41c771cec96553f35e4388",
+        "injectedBuildStamp": null,
+        "injectedStampMatchesCandidate": null,
+        "injectionReceiptPath": null,
+        "settingsReadback": null,
+        "deviceStateBefore": null,
+        "deviceStateAfter": null,
+        "injectedBuildStampPrefix": "2785fc64",
+        "note": "Intermediate candidate, not final acceptance. The report establishes installation/injection; receipt-specific hash comparisons remain null."
+      },
+      "originRegressionId": "artist_origin_helper_6b4_stack_gate",
+      "deviceObservations": [
+        {
+          "id": "search_top_result",
+          "query": "米津玄师",
+          "status": "PASS",
+          "observedTitleLanguage": "Chinese",
+          "observedTitle": null,
+          "observedBeforeOpeningArtist": null,
+          "sourceProjectionVerified": null,
+          "uiReceiptPath": null,
+          "diagnosticReceiptPath": null,
+          "acceptanceScope": "Chinese-query title observation for this intermediate candidate only; no source-hook or English-query inference."
+        },
+        {
+          "id": "search_artists_result",
+          "query": "米津玄师",
+          "status": "PASS",
+          "observedTitleLanguage": "Chinese",
+          "observedTitle": null,
+          "observedBeforeOpeningArtist": null,
+          "sourceProjectionVerified": null,
+          "uiReceiptPath": null,
+          "diagnosticReceiptPath": null,
+          "acceptanceScope": "Chinese-query title observation for this intermediate candidate only; no source-hook or English-query inference."
+        },
+        {
+          "id": "artist_profile_title",
+          "status": "FAIL",
+          "observedTitleLanguage": "English",
+          "observedTitle": null,
+          "originRejectionReason": "MERGE_CALLER_UNVERIFIED",
+          "uiReceiptPath": null,
+          "diagnosticReceiptPath": null,
+          "acceptanceScope": "The intermediate candidate still displayed an English profile title."
+        },
+        {
+          "id": "artist_profile_biography",
+          "status": "NOT_SEPARATELY_RECORDED_FOR_THIS_CANDIDATE",
+          "renderedCharacterCount": null,
+          "renderedCjkCharacterCount": null,
+          "uiReceiptPath": null,
+          "diagnosticReceiptPath": null,
+          "note": "Do not copy the earlier 589-character biography observation into this candidate."
+        }
+      ],
+      "failureAnalysis": "The stack-based caller gate rejected an unknown dynamic framework stack. It did not authorize an unproven origin, but the detail-title defect remained.",
+      "interpretationLimit": "Observed Chinese titles are limited to the actual Chinese query and two visited result types; they do not by themselves prove an English-query first render or a specific source hook.",
+      "replacementStrategy": "Exact synchronous A8.C.d invocation scope in 1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd; 161 functional plus 30 ABI rejection assertions passed, full build/verification/same-certificate installation passed, and scoped hot artist surfaces passed. Later Top Songs refresh follow-up remains open.",
+      "privateDeviceReceiptBasename": "6b4daf2-device-partial-summary.json"
+    }
+  ],
+  "currentOriginStrategy": {
+    "status": "INSTALLED_RETAINED_ORIGIN_DISPLAY_AND_HOT_DEVICE_PASS",
+    "entryMethod": "A8.C.d",
+    "scopeLifetime": "ONE_SYNCHRONOUS_INVOCATION",
+    "callerRecognition": "Exact hooked method; no inference from dynamic stack-frame names.",
+    "requiredProofs": [
+      "exact target object",
+      "native input object",
+      "exact expected decorator object",
+      "unchanged original Attributes, ID, type and complete raw name group",
+      "current sourceGeneration"
+    ],
+    "resumeContract": {
+      "class": "A8.m",
+      "targetField": "a",
+      "nativeInputField": "b",
+      "labelField": "k",
+      "requiredHighBit": "SET",
+      "labels": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "ordinaryArgumentsRequiredNull": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "exitRule": "Release this invocation scope on every return, including SUSPENDED; a resume creates and validates a new scope.",
+    "crossSuspensionThreadLocalRetention": "NOT_ALLOWED",
+    "finalSourceCommit": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+    "finalRuntimeVerified": null,
+    "retainedOriginDisplayVerified": true,
+    "repositoryOverlayRetainedCapture": "NOT_CAPTURED",
+    "runtimeVerificationNote": "Repeated RETAINED_CATALOG_ARTIST display events and scoped artist title/biography projection passed in hot process 29828. No event was captured identifying source=repository_overlay; the specific origin capture branch is not asserted as directly observed."
+  },
+  "combinedStaticAbiAudit": {
+    "receiptPath": "docs/evidence/content-language-artist-abi-audit.json",
+    "status": "PASS",
+    "assertions": 41,
+    "componentAssertions": [
+      25,
+      8,
+      8
+    ],
+    "auditedApkSha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+    "runtimeProven": false,
+    "note": "Original host DEX contracts only; separate from synthetic rejection gates and final installation/UI acceptance."
+  },
+  "acceptedCandidateScope": "Installed 1d2f artist-source fix baseline; not final completion of the later Top Songs refresh report.",
+  "deviceEvidenceContext": {
+    "hostPid": 29828,
+    "session": "af282001d12df161",
+    "resourceHmac": "1ccb9c2298181594e2c960dd",
+    "observedSourceReason": "RETAINED_CATALOG_ARTIST",
+    "observedSourceReasonRepeated": true,
+    "biographyProjection": {
+      "reason": "PROJECTED",
+      "baselineMask": 7,
+      "changedMask": 1
+    },
+    "repositoryOverlayRetainedCapture": "NOT_CAPTURED",
+    "reporter": "root agent, actual Mac build/install and device evidence, 2026-11-02"
+  },
+  "refreshFollowUp": {
+    "status": "USER_TEST_PENDING",
+    "documentPath": "docs/CONTENT_LANGUAGE_REFRESH_PROGRESS.zh-CN.md",
+    "userReportedSymptoms": [
+      "Top Songs scrolling resets",
+      "Some translations appear only after page re-entry"
+    ],
+    "runtimeRegression": {
+      "case": "visible-retry",
+      "reporter": "root agent, actual Mac fixture execution",
+      "oldRuntimeResult": "EXPECTED_BEHAVIOR_ASSERTION_FAILURE_OBSERVED",
+      "oldRuntimeFailure": "ordinary transient failure must own a current-page retry timer",
+      "oldRuntimeReceiptPath": "build/device-live/artist-refresh-20261102/visible-retry-red.log",
+      "newRuntimeResult": "PASS",
+      "assertions": 42,
+      "newRuntimeReceiptPath": "build/device-live/artist-refresh-20261102/visible-retry-green.log",
+      "realDeviceProven": false
+    },
+    "mergedBuildStatus": "PASS",
+    "newSourceCommit": "d2350925c6acffc398bbed41176bf03907022e87",
+    "newBuildStamp": "4e7d65c776fb746ec8bfd6aaff7299465a3a4c86bc437ed6a46a00f43fc0fd3d",
+    "newSignedApkSha256": "5419d7445d681ee1ac8a2d08788af7746f7c1d7300e52ac7261bde7fd45a36c7",
+    "newInstallationStatus": "NOT_REQUESTED_USER_WILL_TEST",
+    "topSongsDeviceAcceptance": "USER_TEST_PENDING",
+    "environmentBlocker": {
+      "reporter": "root agent, actual Mac disk and ADB enumeration, 2026-11-02",
+      "externalProjectVolumePresent": false,
+      "externalPhysicalDiskEnumerated": false,
+      "usbPhoneConnected": false,
+      "installedCandidateUnchanged": "1d2f126371baf5c9d3ef8f866cfd3bf7572b4ebd",
+      "sourceSnapshotPreserved": true,
+      "syncedToMacBeforeDisconnect": [
+        "ContentLanguageRuntime.java",
+        "ContentLanguageVisibleQueue.java",
+        "test_content_runtime_fixtures.py"
+      ],
+      "runtimeRedGreenCompletedBeforeDisconnect": true,
+      "uiChangesLocationStatus": "LOCAL_SOURCE_SNAPSHOT_ONLY_NOT_YET_SYNCED_OR_COMPILED_ON_MAC",
+      "note": "No private device serial is embedded. At this historical checkpoint, disconnection blocked execution and the UI source snapshot had not yet been synchronized or compiled. The later d235 candidate is now built and signed. User testing is pending by the latest instruction; no assistant installation or device operation is requested.",
+      "status": "HISTORICAL_ONLY_NO_CURRENT_DELIVERY_BLOCKER",
+      "isCurrentDeliveryBlocker": false,
+      "observationScope": "After the early 42-assertion regression and before the later completed d235 build. Device and sync fields in this object are historical observations, not a current enumeration."
+    },
+    "signingStatus": "PASS",
+    "newSignedApkPath": "/Volumes/Rc20/Projects/am_enhance_project/build/releases/AM-Enhancer-0.1.0-d2350925c6ac-signed.apk",
+    "buildCheckDocumentPath": "docs/evidence/top-songs-refresh-build-check.json",
+    "buildAndSigningReporter": "root agent, completed build and signing reported for exact d235 candidate",
+    "regressionEvidenceScope": "The 42-assertion runtimeRegression below is the preserved early-stage red/green record. Later final regressions and build receipts are recorded separately in the refresh documentation; this historical case is not presented as the final fixture run.",
+    "latestUserInstruction": {
+      "deliveryScope": "CODE_AND_BUILD",
+      "deviceTestingBy": "USER",
+      "assistantAutomaticInstall": false,
+      "assistantPhoneOperations": false,
+      "assistantEmulatorUse": false,
+      "deviceConnectionRequiredForDelivery": false
+    },
+    "newAssistantInstallationPerformed": false,
+    "newAssistantDeviceAcceptancePerformed": false
+  }
+}
