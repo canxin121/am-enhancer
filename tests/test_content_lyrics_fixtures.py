@@ -150,7 +150,7 @@ public PlayerLyricsViewFragment(PlayerLyricsViewModel vm){h1=vm;}
 public static class Adapter{public boolean d,e;public Observable a=new Observable();}public static class Observable{public int notifications;public void b(){notifications++;}}
 public static class Binding{public View j0=new View();public androidx.recyclerview.widget.RecyclerView Y=new androidx.recyclerview.widget.RecyclerView();}public static class Controls{public boolean a0,b0;}
 public void R2(SongInfoPtr p){h1.translationAvailable.setValue(false);h1.pronunciationAvailable.setValue(false);i0.d=false;i0.e=false;g0.j0.setVisibility(View.GONE);}
-public boolean F2(SongInfoPtr p){return false;}public boolean G2(SongInfoPtr p){return false;}
+public boolean forceTranslationVisible;public boolean F2(SongInfoPtr p){return false;}public boolean G2(SongInfoPtr p){return forceTranslationVisible;}
 public void N2(SongInfoPtr p,boolean untimed){if(untimed){com.apple.android.music.player.M adapter=new com.apple.android.music.player.M();adapter.g=p.get().getAdamId();adapter.e="original first\noriginal second";g0.Y.adapter=adapter;}}
 }
 ''',

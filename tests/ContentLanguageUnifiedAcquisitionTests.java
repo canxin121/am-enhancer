@@ -105,7 +105,8 @@ public final class ContentLanguageUnifiedAcquisitionTests {
         ContentLanguageLyricsHooks.onConfig(configuration(2,"en-US"));
         ContentLanguageLyricsHooks.ready(Paths.get(args[0]).toFile(),ACCOUNT,10);
         equal(ContentLanguageCache.Outcome.VERIFIED,acquire(source,vm,song("789",93,74)),"same-language reading policy completes without requiring duplicate translation");
-        ptr=pointer(vm);ptr.get().translation="en-US";display(fragment,ptr);
+        ptr=pointer(vm);ptr.get().translation="en-US";fragment.forceTranslationVisible=true;
+        check(fragment.G2(ptr),"synthetic host would show its existing same-language translation without the hook");display(fragment,ptr);
         check(!visible(fragment,ptr,true),"native host candidate cannot reintroduce a same-language duplicate translation");
         ContentLanguageLyricsHooks.NativeSelection trusted=ContentLanguageLyricsHooks.trustedNative(vm,ptr);
         check(trusted!=null&&!trusted.translationAvailable()&&trusted.translation().isEmpty(),"untimed and static projections share the same duplicate suppression");
