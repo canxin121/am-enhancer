@@ -1,3 +1,7 @@
+> **2026-11-02 后续安装追记：** 用户随后要求安装，并明确同意卸载旧 AM Enhancer 模块。已按正常 Android 流程仅卸载模块、安装 d235 新包，回拉 APK 的 SHA 与签名校验通过。Apple Music 新进程 PID 16827 有 533 条事件同时匹配完整源码提交与 BuildStamp，确认实际加载。未卸载或清除 Apple Music，也未使用模拟器。用户已在设备上操作模块启用及语言地区设置，不将这些点击归因于助手。Top Songs 的页码、滚动和重试功能仍待用户测试。下文此前“只构建、不安装”的边界已被后续明确授权更新。
+
+私有安装与加载回执位于 `build/device-live/top-songs-reinstall-d2350925c6ac-1793603918/installation.json` 与 `activation-check.json`。源码提交仍为 `d2350925c6acffc398bbed41176bf03907022e87`，APK SHA-256 为 `5419d7445d681ee1ac8a2d08788af7746f7c1d7300e52ac7261bde7fd45a36c7`，BuildStamp 为 `4e7d65c776fb746ec8bfd6aaff7299465a3a4c86bc437ed6a46a00f43fc0fd3d`。
+
 # 当前页名称刷新与重试：实现与验证记录
 
 > 2026-11-02。源码已提交为 `d2350925c6acffc398bbed41176bf03907022e87`，该提交包含 11 个文件。实现、代码回归、原始 APK 静态 ABI 审计、隔离完整构建及签名校验均已完成。用户最新要求是修改代码、构建后由用户自行真机测试：本轮不启动模拟器、不操作手机、不自动安装。最终验收状态为 **USER_TEST_PENDING**，不能把代码回归写成真机页面已经通过。

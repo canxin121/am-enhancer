@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "preparedDate": "2026-11-02",
-  "status": "SIGNED_AND_VERIFIED_USER_TEST_PENDING",
+  "status": "INSTALLED_AND_INJECTED_USER_TEST_PENDING",
   "expectedFinalStatus": "USER_TEST_PENDING",
   "sourceCommit": "d2350925c6acffc398bbed41176bf03907022e87",
   "sourceCommitFileCount": 11,
@@ -11,10 +11,11 @@
     "codeChanges": true,
     "buildArtifact": true,
     "deviceTestingBy": "USER",
-    "assistantAutomaticInstallation": false,
-    "assistantDeviceInteraction": false,
+    "assistantAutomaticInstallation": true,
+    "assistantDeviceInteraction": true,
     "androidEmulatorExecution": false,
-    "note": "Latest user direction is code and build only; the user will test on a physical device. Missing phone connectivity is not a pending approval to install later."
+    "note": "Earlier code/build-only scope is historical; current user authorized module replacement. Functional page testing remains with user.",
+    "latestAuthorization": "User subsequently requested installation and explicitly approved uninstalling only the old AM Enhancer module."
   },
   "implementation": {
     "carousel": {
@@ -303,11 +304,11 @@
     "deviceExecution": false
   },
   "delivery": {
-    "status": "READY_FOR_USER_TEST",
+    "status": "INSTALLED_AND_INJECTED_USER_TEST_PENDING",
     "downloadArtifact": null,
     "artifactSha256": "5419d7445d681ee1ac8a2d08788af7746f7c1d7300e52ac7261bde7fd45a36c7",
-    "automaticInstallStatus": "NOT_PERFORMED_USER_TESTS",
-    "assistantInstalledThisCandidate": false,
+    "automaticInstallStatus": "PERFORMED_WITH_EXPLICIT_AUTHORIZATION",
+    "assistantInstalledThisCandidate": true,
     "localArtifact": "/Volumes/Rc20/Projects/am_enhance_project/build/releases/AM-Enhancer-0.1.0-d2350925c6ac-signed.apk",
     "artifactBytes": 5229067,
     "checksumPath": "/Volumes/Rc20/Projects/am_enhance_project/build/releases/AM-Enhancer-0.1.0-d2350925c6ac-signed.apk.sha256",
@@ -327,7 +328,8 @@
       "Unknown or partial page coverage fallback",
       "First-ever-hidden warm old-language model fallback"
     ],
-    "prior1d2fArtistPassTransferredToThisCandidate": false
+    "prior1d2fArtistPassTransferredToThisCandidate": false,
+    "note": "Installation and live injected BuildStamp verified. Functional Top Songs page/scroll/retry acceptance remains with the user."
   },
   "evidenceHandling": {
     "publicArtifactScope": "Sanitized implementation facts, actual regression results, static ABI summary and completed build/signature verification identifiers.",
@@ -336,5 +338,24 @@
     "vendorImplementationCommitted": false,
     "apkOrSigningMaterialEmbedded": false,
     "privateReceiptRoot": "build/device-live/artist-refresh-20261102/"
+  },
+  "installation": {
+    "status": "PASS",
+    "sourceCommit": "d2350925c6acffc398bbed41176bf03907022e87",
+    "apkSha256": "5419d7445d681ee1ac8a2d08788af7746f7c1d7300e52ac7261bde7fd45a36c7",
+    "signingCertificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "oldCertificateSha256": "e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5",
+    "oldModuleUninstallExplicitlyAuthorized": true,
+    "uninstalledPackage": "cn.cxits.amenhancer",
+    "appleMusicUninstalledOrCleared": false,
+    "installedApkPulledAndHashVerified": true,
+    "currentHostPid": "16827",
+    "currentPidMatchingCommitAndBuildEvents": 533,
+    "injectedSourceCommit": "d2350925c6acffc398bbed41176bf03907022e87",
+    "injectedBuildStamp": "4e7d65c776fb746ec8bfd6aaff7299465a3a4c86bc437ed6a46a00f43fc0fd3d",
+    "privateReceiptPath": "build/device-live/top-songs-reinstall-d2350925c6ac-1793603918/installation.json",
+    "privateActivationReceiptPath": "build/device-live/top-songs-reinstall-d2350925c6ac-1793603918/activation-check.json",
+    "androidEmulatorUsed": false,
+    "functionalDeviceAcceptance": "USER_TEST_PENDING"
   }
 }
