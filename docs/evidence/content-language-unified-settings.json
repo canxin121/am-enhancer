@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "recordedAtUtc": "2026-11-02T02:43:42.067753+00:00",
-  "deliveryState": "SIGNED_READY_AWAITING_PAUSED_DEVICE",
+  "recordedAtUtc": "2026-11-02T03:07:08.699031+00:00",
+  "deliveryState": "INSTALLED_INJECTED_NATIVE_MENU_VERIFIED",
   "settings": {
     "selectorCountObserved": 2,
     "labels": [
@@ -11,8 +11,8 @@
     "readingLanguageObserved": "zh-Hans",
     "displayRegionObserved": "cn",
     "revisionObserved": 14,
-    "installedSourceCommit": "f8b4f108543d0b4375947f976b6ef57cb397c574",
-    "installedBuildId": "b09aad324e2b9a8d2c7704d0229e87ebe42ade1d7d03ae7aa98242f6a0c945e0"
+    "installedSourceCommit": "7760ca2a05c9e4d5c2070f73dba05c1fd88d8f33",
+    "installedBuildId": "e12a4c72c71eb7ce3a05a4258f7875d0adaaabcd69f4c37ddec5f6b0886c9df4"
   },
   "reportedMenuFailure": {
     "song": "One Last Kiss",
@@ -51,9 +51,9 @@
     "zipAndElf16KiB": true,
     "protectedEntriesUnchanged": 30,
     "redIconEntriesUnchanged": 17,
-    "installed": false,
-    "injected": false,
-    "deviceMenuRoundTripVerified": false
+    "installed": true,
+    "injected": true,
+    "deviceMenuRoundTripVerified": true
   },
   "verification": {
     "oldProductionFailedNewMenuEnabledAssertion": true,
@@ -73,12 +73,101 @@
     "syntheticTestsAreDeviceEvidence": false
   },
   "installationGate": {
-    "mediaStates": [
+    "userAuthorizedInstallationRegardlessOfPlayback": true,
+    "authorizationSource": "2026-11-02 user explicitly requested installation regardless of pause state",
+    "beforeMediaStates": [
       "3"
     ],
-    "songIsOneLastKiss": true,
+    "afterReloadMediaStates": [
+      "2"
+    ],
     "speakerVolumeZero": true,
-    "reloadRequiresPausedState": true
+    "reloadRequiresPausedState": false
   },
-  "nextStep": "After user pauses, same-certificate update, paused host reload, native connection, actual injected BuildStamp, and native popup hide/reopen/show validation. Restore pronunciation visibility after verification."
+  "nextStep": "Installation and the current-song native menu round trip are complete. Official translation availability remains specific to the current account, request and edition.",
+  "deviceVerification": {
+    "hostPid": 29266,
+    "actualSourceCommit": "7760ca2a05c9e4d5c2070f73dba05c1fd88d8f33",
+    "actualBuildId": "e12a4c72c71eb7ce3a05a4258f7875d0adaaabcd69f4c37ddec5f6b0886c9df4",
+    "installedApkSha256": "e6bece2ffa7d3b5dc7513519cf523a1fd6e6ecdd109e7d43b061e6543a99fc8c",
+    "song": "Never Let Go (Remastered 2014)",
+    "readyMenu": [
+      {
+        "label": "显示发音",
+        "enabled": true
+      },
+      {
+        "label": "显示翻译",
+        "enabled": false
+      }
+    ],
+    "hideMenu": [
+      {
+        "label": "隐藏发音",
+        "enabled": true
+      },
+      {
+        "label": "显示翻译",
+        "enabled": false
+      }
+    ],
+    "reopenedMenu": [
+      {
+        "label": "显示发音",
+        "enabled": true
+      },
+      {
+        "label": "显示翻译",
+        "enabled": false
+      }
+    ],
+    "pronunciationNonemptyBefore": 0,
+    "pronunciationNonemptyShown": 25,
+    "pronunciationNonemptyHidden": 0,
+    "pronunciationNonemptyRestored": 25,
+    "restoredLatinPronunciationNodes": 25,
+    "pronunciationLeftVisible": true,
+    "translationUnavailableRemainsDisabled": true,
+    "actualMenuEvents": [
+      {
+        "field": "pronunciation",
+        "negotiated_language": "ja-Latn",
+        "state": "AVAILABLE",
+        "reason": "SCOPED_NATIVE_MATERIAL"
+      },
+      {
+        "field": "translation",
+        "negotiated_language": "unavailable",
+        "state": "UNAVAILABLE",
+        "reason": "SCOPED_NATIVE_MATERIAL"
+      },
+      {
+        "field": "pronunciation",
+        "negotiated_language": "ja-Latn",
+        "state": "AVAILABLE",
+        "reason": "SCOPED_NATIVE_MATERIAL"
+      },
+      {
+        "field": "translation",
+        "negotiated_language": "unavailable",
+        "state": "UNAVAILABLE",
+        "reason": "SCOPED_NATIVE_MATERIAL"
+      },
+      {
+        "field": "pronunciation",
+        "negotiated_language": "ja-Latn",
+        "state": "AVAILABLE",
+        "reason": "SCOPED_NATIVE_MATERIAL"
+      },
+      {
+        "field": "translation",
+        "negotiated_language": "unavailable",
+        "state": "UNAVAILABLE",
+        "reason": "SCOPED_NATIVE_MATERIAL"
+      }
+    ],
+    "oneLastKissRecheckedOnFinalBuild": false,
+    "firstLoveRecheckedOnFinalBuild": false,
+    "verificationSource": "native UIAutomator enabled states, actual native clicks, and matching injected menu events; no screenshot claim"
+  }
 }

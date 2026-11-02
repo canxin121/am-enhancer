@@ -1,20 +1,22 @@
-> **2026-11-02 UTC+8 追加：语言与地区已简化并安装；歌词小菜单灰色问题另有修复包已构建签名，等待暂停后覆盖验证。**
+> **2026-11-02 UTC+8 最终追加：统一语言/地区和歌词小菜单修复已覆盖安装、实际注入，并完成原生发音开关闭环。**
 >
-> 用户授权统一为“语言 + 地区”，注音按歌曲来源自动选择。首包源码 `f8b4f108543d0b4375947f976b6ef57cb397c574` 已正常同证书覆盖安装，实际宿主 PID14062 的 BuildStamp 为 `b09aad324e2b9a8d2c7704d0229e87ebe42ade1d7d03ae7aa98242f6a0c945e0`。原生设置已实读两个选择项，继承简体中文/中国大陆/revision14；七个旧独立键的原子迁移、逐曲自动策略、统一宿主语言解析已有回归。
+> **用户最新授权：安装无需等待用户手动暂停。** 用户明确说“你管我暂不暂停干啥？你装你的就行了呀。”本次已按该授权直接标准覆盖安装并为新代码生效重载宿主，播放状态仅记录，不再将它当成本次安装/重载阻断条件。其余静音、不主动播放/切歌/改路由、不清数据和正常签名更新约束保留。
 >
-> 用户随后指出《One Last Kiss》的歌词小菜单“显示发音/显示翻译”均灰。原生选材日志实际为 ja-Latn AVAILABLE/count1、zh-Hans OFFICIAL_UNAVAILABLE/count0，UI 两项 enabled=false。此前14个非空Latin注音文字节点和更多菜单能隐藏，只证明显示/隐藏的局部路径，不能代替小菜单重新开启验收。测试期间曾隐藏发音，最终必须恢复显示。
+> 最终APK源码 `7760ca2a05c9e4d5c2070f73dba05c1fd88d8f33`，BuildStamp `e12a4c72c71eb7ce3a05a4258f7875d0adaaabcd69f4c37ddec5f6b0886c9df4`，SHA-256 `e6bece2ffa7d3b5dc7513519cf523a1fd6e6ecdd109e7d43b061e6543a99fc8c`。候选路径 `build/device-live/unified-language-20261102/AM-Enhancer-0.1.0-7760ca2-signed.apk`。固定0.1.0/4008，v2/v3、16KiB ZIP/ELF、32条目/30受保护载荷/17红色图标独立核验通过，native/bridge/更新信任资产不变。
 >
-> 后续生产修复 `7760ca2a05c9e4d5c2070f73dba05c1fd88d8f33`：6.5.3/1599 的小菜单仍直接查询系统脚本和宿主歌词语言，绕过已选素材。仅在已审计 d0.onClick 同步范围投影可信官方 key，保留原生布局/回调/偏好；每次读回检查 VM、fragment指针、账号、epoch、catalog与queue。未知/过期/未管理路径跟随宿主；缺项、重复或setter拒绝不得假启用，borrowed vector不释放。新增 `CONTENT_LYRIC_MENU` 用于随后真机证明。
+> 当前安装证书与候选均重新读回为 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`。正常 `adb install -r` 成功，回拉APK SHA与签名产物一致，PID14062→29266；安装前状态3，重载后状态2，speaker音量始终0。通过原生设置入口恢复模块连接；实际新PID的选材及 `CONTENT_LYRIC_MENU` 事件均携带上述源码提交和BuildStamp，不能只看固定版本号。
 >
-> 旧生产在相同新菜单测试的 enabled 行为断言失败；新生产78项菜单、既有14/151/32/306/11项歌词及刷新重叠回归通过。精确SHA原APK的38项DEX契约通过。完整隔离构建392秒，主模块、测试APK、规范封装全部完成；测试APK仅构建，未运行。
+> **设置真机PASS：** 原生“语言与地区”实际仅两个Spinner，仍为简体中文/中国大陆，revision14。首包f8b4f10已完成旧独立设置迁移，最终包保留该结果。注音由歌曲原文语言派生，译文跟随统一阅读语言，原生显示开关继续由用户控制。
 >
-> 待装签名APK：`build/device-live/unified-language-20261102/AM-Enhancer-0.1.0-7760ca2-signed.apk`；SHA-256 `e6bece2ffa7d3b5dc7513519cf523a1fd6e6ecdd109e7d43b061e6543a99fc8c`；BuildStamp `e12a4c72c71eb7ce3a05a4258f7875d0adaaabcd69f4c37ddec5f6b0886c9df4`；证书 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`。独立v2/v3、16KiB ZIP/ELF、固定0.1.0/4008、32条目/30受保护载荷/17红色图标检查通过，native/bridge/更新信任资产不变。
+> **原生歌词小菜单真机闭环PASS：** 安装时当前曲目为《Never Let Go (Remastered 2014)》，没有主动切换曲目。原文ja、ja-Latn素材可用；小菜单“显示发音”enabled=true，“显示翻译”enabled=false。实际点击显示→隐藏→重新打开→显示，非空Latin注音文字节点25→0→25，隐藏后“显示发音”仍可点击；最后已恢复显示。新PID对应三次菜单共六条投影事件，发音AVAILABLE、目标译文UNAVAILABLE。字词节点数不是歌词行数。以UI标题确定曲目，旧辅助脚本中的firstLove布尔会匹配专辑名，不作为歌曲身份依据。
 >
-> **目前新菜单补丁7760ca2尚未安装或实际注入，不能写真机PASS。** 2026-11-02 02:42:28 UTC只读门禁为《One Last Kiss》状态3、speaker音量0，因此未执行新包安装/重载。用户暂停后，运行已有 `install_verified_candidate.py`（commit与signed参数均指向7760ca2），正常原生入口恢复模块连接，核对实际注入BuildStamp，再在歌词小菜单完成“可点击→隐藏→重新打开→显示”并恢复注音。不得主动播放、切歌、改路由或清数据。
+> 《One Last Kiss》原始灰色故障在f8包已实读：有ja-Latn但小菜单两项enabled=false。最终补丁修复同一6.5.3/1599菜单路径，仅在同步、可信VM/指针/账号/epoch/catalog/queue范围投影实际选材；缺项或setter拒绝不假启用，borrowed vector不释放，原生回调/偏好不变。**本次最终包实际菜单闭环使用Never Let Go，未主动切回One Last Kiss或First Love，不将其他曲目结果冒称为两首指定歌曲的最终包逐曲重验。** 中文译文缺项仅限实际账号/请求/发行版，未引入机器翻译。
 >
-> 证据与当前交付状态：`docs/CONTENT_LANGUAGE_UNIFIED_SETTINGS.zh-CN.md`、`docs/evidence/content-language-unified-settings.json`、`docs/evidence/content-language-lyrics-menu-dex-audit.json`；原始日志/UIAutomator树/回执在Git忽略的 `build/device-live/unified-language-20261102/`。手机当前仍为f8b4f10统一设置包。官方中文译文缺项仅限当前账号/请求/发行版；未新增机器翻译，不扩展离线、USB实际播放或全曲库验收。本轮未推送或发布。
+> 旧生产运行相同新增菜单用例准确失败；新生产78项菜单回归通过，原有14/151/32/306/11项歌词与刷新重叠回归同时通过。原APK SHA固定的38项DEX契约通过。完整隔离构建392秒，主模块、测试APK及规范封装完成；测试APK仅构建未执行，合成回归不替代上面的实际菜单点击证据。
 >
-> **以下均为历史记录；当前包状态以本段及交付JSON为准。**
+> 状态已写入 `docs/evidence/content-language-unified-settings.json` 和本地 `build/device-live/unified-language-20261102/menu-delivery-state.json`，为 `INSTALLED_INJECTED_NATIVE_MENU_VERIFIED`。安装回执 `install-7760ca2-authorized.json`，独立签名回执 `menu-signed-verification.json`，菜单UI/诊断为同目录menu-*文件。原始设备日志、UI树、Apple实现、APK及签名材料均不入Git。未扩展离线、USB实际播放或全曲库验收，本轮未推送或发布。
+>
+> **以下均为历史记录；不再沿用之前“等待暂停安装”的状态。**
 
 > **2026-11-01 16:34 UTC 追加：First Love 罗马音已恢复；暂态重试修复已构建签名，手机播放中，尚未覆盖安装。**
 >
@@ -175,7 +177,7 @@
 
 1. **签名授权已更新：不再要求历史原证书。** 用户允许使用当前合法可用的开发签名证书，或正常生成的新开发证书为新的 AM Enhancer APK 签名。历史原证书 `e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5` **不是前置条件**。不要因为新证书与它不同就将整个研发阻断。
 2. **不要误解 Android 的更新机制。** 已安装模块与新 APK 不兼容签名时，同包名普通覆盖安装会被 Android 正常拒绝。优先通过合法可用的**当前安装证书**生成可覆盖安装的包以保留模块数据。换用新证书也允许，但若必须先卸载**模块**才能安装，必须先解释模块偏好设置与 LSPosed 作用域可能丢失的后果，并取得用户对卸载这一步的明确同意。不要绕过系统签名校验、篡改 PackageManager、伪造证书，也不要把签名不匹配描述为“已安装成功”。
-3. **强制静音：所有设备操作前、中、后确保当前媒体音量为 0，并读回。禁止主动播放、切歌、恢复播放，不随意切换音频路由。如果当前 Apple Music 仍在播放，不得为加载 Hook 强制结束它；先处理不需要重载宿主的部分，必要时请用户手动暂停。**
+3. **强制静音：所有设备操作前、中、后确保当前媒体音量为0并读回；不主动播放、切歌、恢复播放或随意改路由。2026-11-02用户明确更新本次安装授权：直接安装，不以是否暂停为前置条件；允许为本次修复生效正常重载Apple Music。该最新授权覆盖此前“等待用户手动暂停”的安装限制，不再重复索取同一授权。**
 4. 不运行 `pm clear`；不卸载、清除或修改 Apple Music 的账号、下载、DRM、原始歌词 TTML 或私人资料。签名变更也不授权破坏这些内容。无论何种证书，签名私钥和口令都不得导出、发到聊天、提交 Git 或上传到不应接收它们的工具。
 5. 包名固定 `cn.cxits.amenhancer`；`versionName=0.1.0`、`versionCode=4008` 不变。保留红色音符图标、Apple Music **原生设置入口**以及已有 USB 独占输出、Sound Check、音量键、音频路由所有权、后台播放和自动 USB 功能。内容语言 revision 不得冒充 USB route/output revision。不修改 Android 全局 Locale、Apple Music 界面语言、账号地区或播放授权。
 6. 仓库保持 PRIVATE，不发公开 Release；不提交 Apple APK、反编译实现、签名材料、Cookie、Token、账号信息、完整歌词、私人日志、下载媒体、SDK/NDK 或设备敏感数据。仍未完成的其它工作树尤其 updater 不要触碰。
@@ -207,7 +209,7 @@
 
 1. **静音安全门控和工作区核验。** 发现当前 `mac_agena` 的操作名/真实 schema，读 `AGENTS.md`、上述项目记录；检查 `git status/log`、规范未签名 APK 的 SHA、BuildStamp，设备在线性和当前媒体路由/媒体音量/暂停状态。先执行可用的正常音量 0 设置，再 readback；不得播放、切歌或自动恢复。
 2. **正常签名，不要求历史原证书。** 读取现装模块公钥证书指纹，使用系统允许且确实有权使用的签名设施。优先选择与现装模块兼容的合法签名身份，避免卸载和数据损失；若不可用，可用用户新授权的其它正常开发证书生成候选 APK。**绝不输出、传输或上传私钥/口令**；不规避工具拒绝。签名后核对 v2/v3、证书 SHA、包名、固定版本、ZIP 16 KiB 对齐、build-info.json、DEX 内真实 Commit+BuildStamp、17 图标及所有签名前后 ZIP 载荷和受保护 native/bridge 一致性。保留已签名文件的真实 Mac 路径与 SHA。
-3. **正常 Android 安装与 LSPosed 重载。** 只使用允许的 Android 安装方式；签名兼容时可走标准更新流程且不得清 Apple Music 数据。签名不兼容时不得假装 `install -r` 能成功，也不得未经用户确认直接卸载旧模块。若用户同意可能导致模块数据丢失的卸载，先按允许的正常方式保留可迁移的非敏感模块配置，然后进行正常新安装和 LSPosed 作用域恢复；不移除 Apple Music。任何 UI 刷新、宿主重新加载只能在确认**当前不播放**时进行，不能在播放中杀进程。
+3. **正常 Android 安装与 LSPosed 重载。** 只使用允许的 Android 安装方式；签名兼容时可走标准更新流程且不得清 Apple Music 数据。签名不兼容时不得假装 `install -r` 能成功，也不得未经用户确认直接卸载旧模块。若用户同意可能导致模块数据丢失的卸载，先按允许的正常方式保留可迁移的非敏感模块配置，然后进行正常新安装和 LSPosed 作用域恢复；不移除 Apple Music。本次安装与必要宿主重载按2026-11-02用户最新明确授权进行，不再以播放状态阻断；记录实际安装和注入结果。
 4. **确认实际新 DEX 注入。** 固定 `versionCode=4008` 不能证明已经加载新代码，必须在宿主事件中确认生产提交 `2d80012…` 和 BuildStamp `3a2e83…`，而不只是安装包清单。若签名、安装或注入失败，清楚保留已完成阶段，不能写成通过。
 5. **连续采集脱敏证据。** 先启动 `tools/capture_content_language.py` 的 rootless Provider 或 AMEnhancer 标签采集；也可用 `adb -s FE7LRWHUSGJ759DM shell content call --uri content://cn.cxits.amenhancer.config/control --method contentDiagnostics`。采集器 manifest 的 sourceCommit 不是宿主注入版本；每条事件的 `commit` / `build` 才是证据。不抓完整 HTTP 正文、歌词、Cookie、账号、私人曲库标签或其它应用日志。日志放 Git 忽略目录。
 6. **性能与页面功能真机验收。** 同一批可见歌曲和专辑的冷、暖缓存分别记录：可见行排队时间、实际请求阶段耗时、第一条目标语言出现时间、屏幕全部可用语言字段完成时间、HTTP 请求数/复用率、真实在途峰值、错误/退避和是否正确回退。以旧版与新版可比实验数据检验 16/32 并发是否真实提速，不用线程数或 HTTP 200 代替 UI 证据。重点测试“李荣浩”搜索、Mama & Papa、Top Songs 首屏及连续翻页、专辑标题/艺人/折叠与展开介绍、资料库最近添加/专辑/歌单/下载、队列/历史的局部刷新和稳定滚动、当前暂停歌曲、迷你播放器、歌词原脚本/官方译文/注音、广播与新发现的独立地区。**不要为验收而主动播放或切歌**，无法安全覆盖的场景标记未测。
