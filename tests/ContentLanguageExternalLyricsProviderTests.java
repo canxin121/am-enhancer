@@ -17,6 +17,7 @@ public final class ContentLanguageExternalLyricsProviderTests {
     }
     private static JSONObject lyric(String text){return new JSONObject().put("lyric",text);}
     private static final String ORIGINAL="[00:01.00]こんにちは\n[00:03.00]世界です\n[00:05.00]さようなら";
+    private static final String WRONG="[00:01.00]別の歌です\n[00:03.00]まったく違う\n[00:05.00]無関係";
     private static final String TRANSLATED="[00:01.00]你好\n[00:03.00]这是世界\n[00:05.00]再见";
     private static final String PRONOUNCED="[00:01.00]konnichiwa\n[00:03.00]sekai desu\n[00:05.00]sayounara";
     private static JSONObject fake(String url,JSONObject body){
@@ -24,19 +25,28 @@ public final class ContentLanguageExternalLyricsProviderTests {
             JSONObject artist=new JSONObject().put("name","Synthetic Artist");
             JSONObject song=new JSONObject().put("id",100001).put("name","Synthetic Song").put("duration",256000)
                 .put("album",new JSONObject().put("name","Synthetic Album")).put("artists",new JSONArray().put(artist));
-            return new JSONObject().put("code",200).put("result",new JSONObject().put("songs",new JSONArray().put(song)));
+            JSONObject alternate=new JSONObject().put("id",100002).put("name","異なるタイトル")
+                .put("duration",254000).put("album",new JSONObject().put("name","Translation Album"))
+                .put("artists",new JSONArray().put(new JSONObject().put("name","不同語言的演唱者")));
+            return new JSONObject().put("code",200).put("result",new JSONObject().put("songs",
+                new JSONArray().put(song).put(alternate)));
         }
         if(url.contains("163.com/api/song/lyric?"))
-            return new JSONObject().put("code",200).put("lrc",lyric(ORIGINAL))
+            return new JSONObject().put("code",200).put("lrc",
+                    lyric(url.contains("id=100002")?ORIGINAL:WRONG))
                 .put("tlyric",lyric(TRANSLATED)).put("romalrc",lyric(PRONOUNCED));
         if(url.contains("c.y.qq.com/soso/")){
             JSONObject song=new JSONObject().put("songmid","001QQQTEST00000").put("songname","Synthetic Song").put("interval",256)
                 .put("albumname","Synthetic Album").put("singer",new JSONArray().put(new JSONObject().put("name","Synthetic Artist")));
-            return new JSONObject().put("code",0).put("data",new JSONObject().put("song",new JSONObject().put("list",new JSONArray().put(song))));
+            JSONObject alternate=new JSONObject().put("songmid","002QQQLowCandidate1").put("songname","Synthetic Song (Live Version)")
+                .put("interval",254).put("albumname","Live Album")
+                .put("singer",new JSONArray().put(new JSONObject().put("name","Alternative Performer")));
+            return new JSONObject().put("code",0).put("data",new JSONObject().put("song",
+                new JSONObject().put("list",new JSONArray().put(song).put(alternate))));
         }
         if(url.contains("u.y.qq.com/cgi-bin/musicu.fcg"))
             return new JSONObject().put("req_1",new JSONObject().put("code",0)
-                .put("data",new JSONObject().put("lyric",ORIGINAL).put("trans",TRANSLATED).put("roma",PRONOUNCED)));
+                .put("data",new JSONObject().put("lyric",WRONG).put("trans",TRANSLATED).put("roma",PRONOUNCED)));
         throw new IllegalArgumentException("Unexpected endpoint");
     }
     public static void main(String[] args)throws Exception {
@@ -57,21 +67,57 @@ public final class ContentLanguageExternalLyricsProviderTests {
         ContentLanguageExternalLyrics.ready(root,account);
         AtomicInteger updates=new AtomicInteger();
         ContentLanguageExternalLyrics.observe(current,256,updates::incrementAndGet);
-        until(()->ContentLanguageExternalLyrics.options(current,true).size()==2
-            &&ContentLanguageExternalLyrics.options(current,true).stream().allMatch(o->o.ready));
-        check(bothEntered.getCount()==0&&searches.get()==2,"both providers search concurrently without first-provider head-of-line blocking");
+        until(()->ContentLanguageExternalLyrics.options(current,true).size()==4
+            &&searches.get()==4&&ContentLanguageExternalLyrics.options(current,true).stream().allMatch(o->o.ready));
+        check(bothEntered.getCount()==0&&searches.get()==4,"two search strategies per provider overlap across NetEase and QQ");
+        check(ContentLanguageExternalLyrics.options(current,true).stream().anyMatch(o->o.key.equals("netease:100002")&&o.score<50),
+            "different Japanese title and unrelated artist remain visible as low-confidence manual candidates");
+        check(ContentLanguageExternalLyrics.options(current,true).stream().anyMatch(o->o.key.equals("qq:002QQQLowCandidate1")),
+            "live versions remain in the manual list instead of being filtered by title");
+        String official="<?xml version=\"1.0\"?><tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\""+
+            ContentLanguageExternalLyricsDocument.ITUNES+"\"><head></head><body><div>"+
+            "<p itunes:key=\"A1\" begin=\"00:00:01.000\">こんにちは</p>"+
+            "<p itunes:key=\"A2\" begin=\"00:00:03.000\">世界です</p>"+
+            "<p itunes:key=\"A3\" begin=\"00:00:05.000\">さようなら</p></div></body></tt>";
+        ContentLanguageExternalLyrics.Projection byLyrics=ContentLanguageExternalLyrics.project(
+            current,official,"zh-Hans","ja",false,false);
+        check("netease:100002".equals(byLyrics.translationSource),
+            "original lyric overlap outranks higher metadata scores and accepts a translated title/artist");
+        check(byLyrics.ttml.contains("<translations>")&&byLyrics.ttml.contains("for=\"A3\""),
+            "low metadata score with a similar original still produces aligned Apple-style translation");
         check(updates.get()>0,"successful provider material signals current lyric owner");
         int afterFirstSearch=calls.get();
         ContentLanguageExternalLyrics.observe(current,256,updates::incrementAndGet);
         Thread.sleep(100);
         check(calls.get()==afterFirstSearch,"a warm positive cache avoids requerying the same provider on lyric reopen");
         check(ContentLanguageExternalLyrics.options(current,false).stream().allMatch(o->o.pronunciation),"independent phonetic tracks preserved");
-        check(ContentLanguageExternalLyricsProvider.score(current,"Different Song","Synthetic Artist","Synthetic Album",0,0)==0,
-            "wrong title never receives a candidate score");
-        check(ContentLanguageExternalLyricsProvider.score(current,"Synthetic Song","Other Singer","Synthetic Album",0,0)==0,
-            "wrong artist never receives a candidate score");
-        check(ContentLanguageExternalLyricsProvider.score(current,"Synthetic Song","Synthetic Artist","Synthetic Album",300,280)==0,
-            "different known durations reject alternate releases");
+        int strong=ContentLanguageExternalLyricsProvider.score(current,"Synthetic Song","Synthetic Artist","Synthetic Album",256,256);
+        check(ContentLanguageExternalLyricsProvider.score(current,"Different Song","Synthetic Artist","Synthetic Album",256,256)<strong,
+            "different titles rank lower without being silently hidden from manual choices");
+        check(ContentLanguageExternalLyricsProvider.score(current,"Synthetic Song","Other Singer","Synthetic Album",256,256)<strong,
+            "different-language or wrong artists rank lower but remain inspectable");
+        check(ContentLanguageExternalLyricsProvider.score(current,"Synthetic Song","Synthetic Artist","Synthetic Album",300,280)<strong,
+            "duration differences reduce confidence rather than deleting a user-selectable candidate");
+        ContentLanguageCache.Item utada=new ContentLanguageCache.Item("catalog:songs:903","903","jp",false,false,
+            "One Last Kiss","宇多田光","One Last Kiss");
+        check(ContentLanguageExternalLyricsProvider.score(utada,"One Last Kiss","宇多田ヒカル","One Last Kiss",252,252)>=105,
+            "NetEase Japanese artist spelling matches the same verified Utada release");
+        check(ContentLanguageExternalLyricsProvider.score(utada,"One Last Kiss (最后一吻)",
+            "宇多田光 (宇多田ヒカル)","One Last Kiss",252,252)>=105,
+            "QQ Music Chinese subtitle and bilingual singer credit match One Last Kiss");
+        check(ContentLanguageExternalLyricsProvider.score(utada,"One Last Kiss","Hikaru Utada",
+            "One Last Kiss",252,252)>=105,"official Latin artist alias matches without a general fuzzy-name shortcut");
+        int studio=ContentLanguageExternalLyricsProvider.score(utada,"One Last Kiss","宇多田ヒカル","One Last Kiss",252,252);
+        check(ContentLanguageExternalLyricsProvider.score(utada,"One Last Kiss (Live Version)",
+            "宇多田ヒカル","One Last Kiss",248,252)<studio,"Live Version is penalized, not dropped from manual results");
+        check(ContentLanguageExternalLyricsProvider.score(utada,"One Last Kiss (Instrumental)",
+            "宇多田光","One Last Kiss",252,252)<studio,"instrumental remains selectable but ranks behind studio");
+        check(ContentLanguageExternalLyricsProvider.score(utada,"One Last Kiss (现场版)",
+            "宇多田光","One Last Kiss",252,252)<studio,"Chinese live-version qualifier is penalized");
+        check(ContentLanguageExternalLyricsProvider.score(utada,"One Last Kiss",
+            "其他歌手","One Last Kiss",252,252)<studio,"other singers do not rank like confirmed credits");
+        check(ContentLanguageExternalLyricsProvider.score(utada,"One Last Kiss",
+            "宇多田光","One Last Kiss",230,252)<studio,"different-length recording remains a lower-ranked selectable item");
         ContentLanguageExternalLyrics.Projection auto=ContentLanguageExternalLyrics.project(current,"","zh-Hans","ja",false,false);
         check(auto.ttml!=null&&auto.ttml.contains("<translations>")&&auto.ttml.contains("<transliterations>"),
             "parallel sources produce one Apple-style TTML with translation and pronunciation");
@@ -84,12 +130,18 @@ public final class ContentLanguageExternalLyricsProviderTests {
         ContentLanguageExternalLyrics.Projection partial=ContentLanguageExternalLyrics.project(current,"","zh-Hans","ja",false,false);
         check(partial.ttml.contains("<translations>")&&!partial.ttml.contains("<transliterations>"),
             "switching off pronunciation cannot revoke translation");
+        ContentLanguageExternalLyrics.select(current,true,"netease:100002");
+        check("netease:100002".equals(ContentLanguageExternalLyrics.selected(current,true)),
+            "manual selection accepts a differently named, low-score candidate with matching lyric text");
+        check(ContentLanguageExternalLyrics.project(current,"","zh-Hans","ja",false,false).ttml.contains("<translations>"),
+            "a manually chosen candidate is applied by its lyric material, not rejected by metadata score");
+        ContentLanguageExternalLyrics.select(current,true,qq);
         ContentLanguageExternalLyrics.invalidateAccount();
         ContentLanguageExternalLyrics.ready(root,account);
         ContentLanguageExternalLyrics.observe(current,256,updates::incrementAndGet);
         until(()->qq.equals(ContentLanguageExternalLyrics.selected(current,true)));
-        check(ContentLanguageExternalLyrics.options(current,true).size()==2,
-            "persistent source cache recovers both providers on a fresh in-memory account");
+        check(ContentLanguageExternalLyrics.options(current,true).size()==4,
+            "persistent source cache recovers both full and low-score candidates on a fresh in-memory account");
         ContentLanguageCache.Item different=new ContentLanguageCache.Item("catalog:songs:902","902","us",false,false,
             "Different Song","Synthetic Artist","Synthetic Album");
         check(ContentLanguageExternalLyrics.selected(different,true).equals(ContentLanguageExternalLyrics.AUTO),

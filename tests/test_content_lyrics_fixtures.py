@@ -63,9 +63,10 @@ import java.util.function.BooleanSupplier;
 /** UI spy only; actual Android rows are compiled in the APK. */
 final class ContentLanguageExternalLyricsUi{
  static int installed,stale;static String lastSong="";
- static void attach(Object popup,ContentLanguageCache.Item item,BooleanSupplier current){
-  if(!(popup instanceof android.widget.PopupWindow)||item==null||!current.getAsBoolean()){stale++;return;}
+ static boolean attach(Object popup,ContentLanguageCache.Item item,BooleanSupplier current){
+  if(!(popup instanceof android.widget.PopupWindow)||item==null||!current.getAsBoolean()){stale++;return false;}
   installed++;lastSong=item.catalogId;((android.widget.PopupWindow)popup).sourceRows=2;
+  return true;
  }
 }
 ''',

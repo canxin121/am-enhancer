@@ -42,7 +42,15 @@ public final class ContentLanguageExternalLyricsDocumentTests {
         check(wrong.equals(BASE),"different lyric text cannot acquire Apple timing anchor");
         wrong=ContentLanguageExternalLyricsDocument.merge(BASE,"zh-Hans",
             new ContentLanguageExternalLyricsDocument.Material("[00:31.00]こんにちは\n[00:33.00]世界です\n[00:35.00]さようなら",TRANS,""),"",null);
-        check(wrong.equals(BASE),"same words with a displaced timeline are rejected");
+        check(!wrong.equals(BASE),"same original words can be aligned despite different intro lengths");
+        check(ContentLanguageExternalLyricsDocument.originalSimilarity(BASE,ORIGINAL)>=90,
+            "a direct Apple/external Japanese original scores as the same song");
+        check(ContentLanguageExternalLyricsDocument.originalSimilarity(BASE,
+            "[00:04.00]こん にちは\n[00:06.00]世界です\n[00:08.00]さようなら")>=60,
+            "small line differences and a shifted timeline still count as a similar recording");
+        check(ContentLanguageExternalLyricsDocument.originalSimilarity(BASE,
+            "[00:02.00]違う歌\n[00:04.00]違う歌詞\n[00:06.00]違う")<40,
+            "completely different original text stays dissimilar");
         String appMeta="<head><metadata><iTunesMetadata xmlns=\""+ContentLanguageExternalLyricsDocument.ITUNES
             +"\"><translations><translation xml:lang=\"en\"><text for=\"L1\">Hello</text>"
             +"</translation></translations></iTunesMetadata></metadata></head>";

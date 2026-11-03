@@ -97,6 +97,19 @@ public final class ContentLanguageLyricsMenuTests {
         equal(null, d0.fixtureScript("ja-Latn", "ko-Latn"), stage + ": script lookup remains the system lookup outside menu scope");
         equal("en-US", vm.getCurrentSystemLyricsLanguage(), stage + ": VM getter retains the host language outside menu scope");
     }
+    private static void hostOwnedPopupWithoutModuleSelection(Ready ready)throws Exception{
+        bindCurrent(ready);
+        java.lang.reflect.Field projections=ContentLanguageLyricsHooks.class.getDeclaredField("pointers");
+        projections.setAccessible(true);
+        ((java.util.List<?>)projections.get(null)).clear();
+        int before=ContentLanguageExternalLyricsUi.installed;
+        open(ready.fragment);
+        equal(before+1,ContentLanguageExternalLyricsUi.installed,
+            "Apple-owned lyric pointer without module-sidecar projection still has source chooser");
+        equal(2,ready.fragment.g1.sourceRows,
+            "two external source rows exist even if the host lacks a translation language");
+        bindCurrent(ready);
+    }
     private static void toggleRoundTrip(Ready ready) {
         ready.fragment.fixtureBindMenuObservers();
         check(Boolean.TRUE.equals(ready.vm.pronunciationAvailable.getValue()), "setup has real native pronunciation availability");
@@ -264,6 +277,7 @@ public final class ContentLanguageLyricsMenuTests {
         ContentLanguageLyricsHooks.ready(Paths.get(args[0]).toFile(), ACCOUNT, 10);
         Ready primary = acquire("menu-ja", "123", 91, "ja", false, true);
         toggleRoundTrip(primary);
+        hostOwnedPopupWithoutModuleSelection(primary);
         Ready nested = acquire("menu-ko", "456", 92, "ko", true, true);
         scopes(primary, nested);
         unmanagedMenu();
