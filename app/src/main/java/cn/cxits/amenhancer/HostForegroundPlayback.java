@@ -29,6 +29,8 @@ final class HostForegroundPlayback {
         public void onActivityCreated(Activity a,Bundle b){}public void onActivityStarted(Activity a){synchronized(visible){visible.add(a);}}public void onActivityStopped(Activity a){synchronized(visible){visible.remove(a);}}public void onActivitySaveInstanceState(Activity a,Bundle b){}
     });}
     static boolean visible(){synchronized(visible){return !visible.isEmpty();}}
+    /** True only for a still-owned USB playback intent, never mere app launch. */
+    static boolean userPlaybackIntent(){return playIntent&&nativePlaying;}
     static boolean foreground(){Service s=service.get();try{return s!=null&&(s.getForegroundServiceType()&ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)!=0;}catch(Throwable e){return false;}}
     static boolean retaining(){return playIntent&&!PlaybackSafety.blocked()&&(nativePlaying||(leaseOwned&&SystemClock.elapsedRealtime()<bufferingUntil)||SystemClock.elapsedRealtime()<preparingUntil);}
     static void created(Service s){if(!isHostService(s))return;service=new WeakReference<>(s);HostRuntime.log("HOST_FGS_SERVICE_CREATED","actual Apple MediaPlaybackService");if(retaining())main.post(HostForegroundPlayback::ensure);}

@@ -13,7 +13,18 @@ final class ExternalPlaybackActivity implements AutoCloseable {
   try{getId=AudioPlatformAccess.method(AudioPlaybackConfiguration.class,"getPlayerInterfaceId");isActive=AudioPlatformAccess.method(AudioPlaybackConfiguration.class,"isActive");bridge=PlatformPlayerBridge.open(context,(name,args)->control.post(()->command(name,args)));playerId=bridge.id();phase="registered_idle";HostRuntime.log("PLATFORM_PLAYER_REGISTERED","piid="+playerId+" uid="+android.os.Process.myUid()+" pid="+android.os.Process.myPid()+" type=external_proxy no_AudioTrack=true");}
   catch(Throwable failure){phase="unavailable";error=failure.getClass().getSimpleName()+": "+failure.getMessage();HostRuntime.log("PLATFORM_PLAYER_UNAVAILABLE",error+"; existing FGS retained; no dummy audio fallback");}
  }
- void started(){synchronized(lock){if(closed)return;lifecycle.started(SystemClock.elapsedRealtime());publish(PlatformPlayerBridge.STARTED,"active");}}
+ /** A user/host play request may release only a leftover focus fade. */
+ void hostPlayRequested(){
+  control.post(()->{
+   if(closed||!UsbFocusRuntime.eligible())return;
+   if(envelope.forget(UsbFocusCoexistence.SYSTEM_FOCUS_FADE_ID)){
+    HostRuntime.log("USB_FOCUS_FADE_RECOVERED","stale focus fade removed on host play; user gain and system mute retained");
+    control.removeCallbacks(volumeTick);
+    volumeTick.run();
+   }
+  });
+ }
+ void started(){synchronized(lock){if(closed)return;lifecycle.started(SystemClock.elapsedRealtime());publish(PlatformPlayerBridge.STARTED,"active");}hostPlayRequested();}
  void progress(boolean playing,boolean nativeRunning,long completed){synchronized(lock){if(closed)return;boolean active=lifecycle.progress(SystemClock.elapsedRealtime(),playing,nativeRunning,completed);publish(active?PlatformPlayerBridge.STARTED:PlatformPlayerBridge.PAUSED,active?"active":playing?"stalled":"paused");}verifyVisible();}
  void paused(){synchronized(lock){if(closed)return;lifecycle.paused();publish(PlatformPlayerBridge.PAUSED,"paused");}observed=false;}
  private void publish(int state,String next){PlatformPlayerBridge b=bridge;if(b==null)return;try{int previous=b.state();b.state(state);phase=next;if(previous!=state)HostRuntime.log("PLATFORM_PLAYER_STATE","piid="+playerId+" state="+next+" transport_tied=true");}catch(Throwable e){phase="unavailable";error=e.getClass().getSimpleName()+": "+e.getMessage();b.close();bridge=null;observed=false;HostRuntime.log("PLATFORM_PLAYER_STATE_FAILED",error);}}
@@ -37,7 +48,21 @@ final class ExternalPlaybackActivity implements AutoCloseable {
   if(!oc.isInstance(op))op=AudioPlatformAccess.method(oc,"fromParcelable",rawOperation.getClass()).invoke(null,rawOperation);
   int id=(Integer)AudioPlatformAccess.method(cc,"getId").invoke(config),type=(Integer)AudioPlatformAccess.method(cc,"getType").invoke(config);
   int flags=AudioPlatformAccess.field(oc,"mFlags").getInt(op),replace=AudioPlatformAccess.field(oc,"mReplaceId").getInt(op);float offset=AudioPlatformAccess.field(oc,"mXOffset").getFloat(op);
-  VolumeShaper.Configuration c=(VolumeShaper.Configuration)config;envelope.apply(id,type,type==1?c.getTimes():null,type==1?c.getVolumes():null,type==1?c.getDuration():1,type==1?(Integer)AudioPlatformAccess.method(cc,"getOptionFlags").invoke(c):0,flags,replace,offset,SystemClock.elapsedRealtime());
+  // AOSP shape id 2 is exclusively the automatic focus fade. In
+   // user-authorized native USB coexistence it must not silently mute the
+   // physical DAC when another media app takes Android's focus. Call mute
+   // (setVolume), other fade/duck shapes and direct IPlayer.pause still work.
+   if(UsbFocusCoexistence.skipFocusFade(UsbFocusRuntime.eligible(),id)){
+    if(envelope.forget(id))HostRuntime.log("USB_FOCUS_FADE_RECOVERED","prior focus fade cleared");
+    HostRuntime.log("USB_FOCUS_FADE_BYPASSED","system_focus_shape="+id+" usb_physical_owner=true");
+    return;
+   }
+   // A delayed reverse after an ignored fade must not be classified as a
+   // transport failure and pause Apple. No actual shape was installed.
+   if(id==UsbFocusCoexistence.SYSTEM_FOCUS_FADE_ID && !envelope.contains(id)
+           && ((flags&3)!=0 || type==0))return;
+   VolumeShaper.Configuration c=(VolumeShaper.Configuration)config;
+   envelope.apply(id,type,type==1?c.getTimes():null,type==1?c.getVolumes():null,type==1?c.getDuration():1,type==1?(Integer)AudioPlatformAccess.method(cc,"getOptionFlags").invoke(c):0,flags,replace,offset,SystemClock.elapsedRealtime());
  }
  private void pauseOnControl(String why){if(closed)return;paused();output.systemPause(why);}
  Bundle status(){Bundle s=new Bundle();s.putString("phase",phase);s.putString("type","external_proxy");s.putInt("piid",playerId);s.putInt("uid",android.os.Process.myUid());s.putInt("pid",android.os.Process.myPid());s.putBoolean("registered",bridge!=null&&!closed);s.putBoolean("observedActive",observed);s.putFloat("systemGain",gain);s.putString("error",LogPrivacy.clean(error,300));s.putBoolean("audioTrackCreated",false);s.putBoolean("freezerPolicyChanged",false);synchronized(lock){s.putLong("progressAgeMs",lifecycle.age(SystemClock.elapsedRealtime()));}return s;}

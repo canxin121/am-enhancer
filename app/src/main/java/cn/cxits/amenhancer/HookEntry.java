@@ -75,7 +75,20 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         }catch(Throwable e){HostRuntime.log("HOST_FGS_HOOK_UNAVAILABLE",e.getClass().getSimpleName()+": "+e.getMessage());}
         try{
             Class<?> controller=Class.forName("com.apple.android.music.playback.controller.LocalMediaPlayerController",false,p.classLoader);
-            XposedBridge.hookAllMethods(controller,"onAudioFocusChange",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){int change=(Integer)q.args[0];HostRuntime.log("HOST_AUDIO_FOCUS","change="+change+" appVisible="+HostForegroundPlayback.visible()+" foregroundService="+HostForegroundPlayback.foreground()+" respected=true");if(change==-1||change==-2)HostForegroundPlayback.playerIntent(false);}});
+            XposedBridge.hookAllMethods(controller,"onAudioFocusChange",new XC_MethodHook(){
+                protected void beforeHookedMethod(MethodHookParam q){
+                    if(q.args.length==0||!(q.args[0] instanceof Integer))return;
+                    int change=(Integer)q.args[0];
+                    boolean coexist=UsbFocusCoexistence.keepOnFocusLoss(UsbFocusRuntime.eligible(),change);
+                    HostRuntime.log("HOST_AUDIO_FOCUS","change="+change+" appVisible="+HostForegroundPlayback.visible()
+                        +" foregroundService="+HostForegroundPlayback.foreground()+" usbCoexist="+coexist+" respected="+!coexist);
+                    if(coexist){
+                        // Skip only this verified Apple media-focus pause; do not block
+                        // MediaSession/user pause, phone mode, platform mute, or local output.
+                        q.setResult(null);
+                    }else if(change==-1||change==-2)HostForegroundPlayback.playerIntent(false);
+                }
+            });
             RuntimeIdentity.focusHook=true;
         }catch(Throwable e){HostRuntime.log("FOCUS_TRACE_UNAVAILABLE",e.getClass().getSimpleName());}
         XposedBridge.hookAllMethods(android.view.View.class,"performClick",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){if(QualityBadgeUi.clicked((android.view.View)q.thisObject))q.setResult(true);}});

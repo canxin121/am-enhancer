@@ -26,6 +26,8 @@ javac -parameters --release 8 -cp build/test-java -d build/test-java app/src/mai
 java -cp build/test-java cn.cxits.amenhancer.UsbVolumeScaleTests
 javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/AudioActivityState.java app/src/main/java/cn/cxits/amenhancer/SystemGainEnvelope.java tests/AudioActivityPolicyTests.java
 java -cp build/test-java cn.cxits.amenhancer.AudioActivityPolicyTests
+javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/SystemGainEnvelope.java app/src/main/java/cn/cxits/amenhancer/UsbFocusCoexistence.java tests/UsbFocusCoexistenceTests.java
+java -cp build/test-java cn.cxits.amenhancer.UsbFocusCoexistenceTests
 javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/PcmOutputPolicy.java tests/PcmOutputPolicyTests.java
 java -cp build/test-java cn.cxits.amenhancer.PcmOutputPolicyTests
 javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/LogPrivacy.java tests/LogPrivacyTests.java

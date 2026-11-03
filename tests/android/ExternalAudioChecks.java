@@ -35,6 +35,20 @@ public final class ExternalAudioChecks extends Instrumentation {
   if(!shape.getParameterTypes()[0].isInstance(raw))raw=platform(VolumeShaper.Configuration.class,"toParcelable").invoke(raw);if(!shape.getParameterTypes()[1].isInstance(op))op=platform(VolumeShaper.Operation.class,"toParcelable").invoke(op);
   send("applyVolumeShaper",raw,op);Thread.sleep(180);ok(Math.abs(applied.get()-.2f)<.001f,"framework duck envelope reaches intended bounded gain");pcm(.2f);
   Object reverse=VolumeShaper.Operation.REVERSE;if(!shape.getParameterTypes()[1].isInstance(reverse))reverse=platform(VolumeShaper.Operation.class,"toParcelable").invoke(reverse);send("applyVolumeShaper",raw,reverse);Thread.sleep(180);ok(Math.abs(applied.get()-1f)<.001f,"framework unduck restores unity without extra sample processing");pcm(1f);
+  // Without an authorized physical USB owner, AudioService's system fade
+  // must still attenuate and recover; the exception cannot leak.
+  VolumeShaper.Configuration.Builder fadeBuilder=new VolumeShaper.Configuration.Builder()
+      .setCurve(new float[]{0,1},new float[]{1,0}).setDuration(90);
+  platform(VolumeShaper.Configuration.Builder.class,"setId",int.class).invoke(fadeBuilder,2);
+  Object fade=fadeBuilder.build();
+  if(!shape.getParameterTypes()[0].isInstance(fade))fade=platform(VolumeShaper.Configuration.class,"toParcelable").invoke(fade);
+  send("applyVolumeShaper",fade,op);Thread.sleep(140);
+  ok(applied.get()==0f,"system focus fade still applies without authorized physical USB ownership");
+  pcm(0f);
+  send("applyVolumeShaper",fade,reverse);Thread.sleep(140);
+  ok(Math.abs(applied.get()-1f)<.001f,"system focus fade reverses normally outside USB coexistence");
+  send("setVolume",0f);ok(applied.get()==0f,"system direct mute always wins");
+  send("setVolume",1f);ok(applied.get()==1f,"system unmute restores native output gain");
   int before=callbacks.get();event(3);awaitActive(false);for(int retry=0;retry<40&&callbacks.get()==before;retry++)Thread.sleep(25);ok(callbacks.get()>before,"standard playback observers receive pause notification");
   event(2);pcm(1f);awaitActive(true);Thread.sleep(3200);call(activity,registration,"progress",new Class<?>[]{boolean.class,boolean.class,long.class},true,true,completed);awaitActive(false);ok(state().getString("phase").equals("stalled"),"stalled native progress cannot claim indefinitely-active playback");pcm(1f);awaitActive(true);ok(true,"fresh completed frames restore truthful activity");
   getUiAutomation().adoptShellPermissionIdentity("android.permission.MODIFY_AUDIO_ROUTING");

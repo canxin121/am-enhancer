@@ -23,6 +23,23 @@ public final class RendererArbitrationTests {
  public static void main(String[] args)throws Exception{
   Hardware hw=new Hardware();List<String> events=new ArrayList<>();PcmArbiter arb=new PcmArbiter(hw::open,(name,detail)->events.add(name));
   PcmFormat f16=new PcmFormat(2,2,44100,null,0,0),f24=new PcmFormat(21,2,44100,null,0,0);
+  // A competing media app may previously have paused Apple. A later genuine
+  // Play must reuse the same physical USB lease and continue the PCM clock;
+  // no UI USB toggle, duplicate owner or invented completed frames.
+  Hardware resumeHw=new Hardware();PcmArbiter resumeArb=new PcmArbiter(resumeHw::open,(event,detail)->{});
+  Transport resuming=resumeArb.open(f16);resuming.play();enqueue(resuming,data(f16,1200,89));resumeArb.tick(0);
+  resumeHw.advance();resumeArb.tick(12);
+  long resumeBefore=resuming.completed();ok(resumeBefore>0&&resumeBefore<1200,"initial physical output advanced before focus interruption");
+  resuming.pause();resumeArb.tick(24);
+  ok(resumeHw.opens==1&&resumeHw.owners==1&&!resumeHw.current.playing,"temporary pause retains exactly one USB lease");
+  resumeHw.advance();resumeArb.tick(36);
+  ok(resuming.completed()==resumeBefore,"paused interval does not fake sample completion");
+  resuming.play();resumeArb.tick(48);
+  ok(resumeHw.opens==1&&resumeHw.current.playing,"explicit Play resumes in the same USB session without toggling");
+  for(int i=0;i<20&&resuming.pending();i++){resumeHw.advance();resumeArb.tick(60+i*12);}
+  ok(resuming.completed()==1200&&resuming.failure()==null,"all queued PCM completes after same-session playback recovery");
+  resuming.close();resumeArb.tick(500);
+  ok(resumeHw.owners==0,"recovered session still releases USB after explicit stop");
   Transport a=arb.open(f16);a.play();ByteBuffer ab=data(f16,1000,1);enqueue(a,ab);arb.tick(0);ok(hw.owners==1,"first renderer owns DAC");
   Transport b=arb.open(f24);b.setVolume(0);b.play();ByteBuffer bb=data(f24,1000,2);enqueue(b,bb);for(int i=0;i<10;i++){arb.tick(i*12);hw.advance();}
   ok(b.accepted()==1000&&b.completed()==0&&b.pending(),"muted next renderer primes and becomes ready without claiming hardware progress");ok(hw.opens==1&&a.failure()==null&&b.failure()==null,"next-renderer warmup neither opens second DAC nor faults active output");

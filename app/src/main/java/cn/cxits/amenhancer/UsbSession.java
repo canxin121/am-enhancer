@@ -167,9 +167,17 @@ final class UsbSession implements ReconfigurableTransport,UsbVolumeController.Ou
     private void startIfNeeded(){
         if(!stream.needsStart())return;
         long h=require();if(!NativeUsb.nativePlayPlayerPcm(h)){fail("Cannot start USB PCM stream: "+NativeUsb.nativeRuntimeReport(h));throw new IllegalStateException(fault);}
-        stream.started();if(platformActivity!=null)platformActivity.started();HostForegroundPlayback.nativeState(true);progress.reset();if(wake!=null&&!wake.isHeld())wake.acquire(600000);
+        stream.started();HostForegroundPlayback.nativeState(true);if(platformActivity!=null)platformActivity.started();progress.reset();if(wake!=null&&!wake.isHeld())wake.acquire(600000);
     }
-    public synchronized void play(){require();stream.play();progress.reset();startIfNeeded();}
+    public synchronized void play(){
+        require();stream.play();progress.reset();
+        // A real play request (including an explicit resume after another app
+        // stole audio focus) clears only a stale focus-fade envelope, not a
+        // user's pause, system call mute, or any USB authorization state.
+        ExternalPlaybackActivity registry=platformActivity;
+        if(registry!=null)registry.hostPlayRequested();
+        startIfNeeded();
+    }
     public synchronized void pause(){
         boolean wasRunning=stream.running();stream.pause();if(platformActivity!=null)platformActivity.paused();HostForegroundPlayback.nativeState(false);progress.reset();
         long h=handle.get();if(h!=0&&wasRunning&&!NativeUsb.nativePausePlayerPcm(h))fail("USB pause failed");
@@ -179,7 +187,11 @@ final class UsbSession implements ReconfigurableTransport,UsbVolumeController.Ou
         long h=require();if(!NativeUsb.nativeFlushPlayerPcm(h)){fail("USB flush failed");throw new IllegalStateException(fault);}
         // nativeFlushPlayerPcm stops the USB engine. Preserve requested playback, but clear started.
         // The first accepted post-seek frame starts the native engine again without an extra play().
-        drained=false;stream.flushed();if(platformActivity!=null)platformActivity.paused();progress.reset();lastReportedCompleted=0;
+        drained=false;stream.flushed();if(platformActivity!=null)platformActivity.paused();
+        // The native engine is stopped by flush even when the user still
+        // intends to play. Do not advertise active PCM or override focus
+        // until the first post-seek frame actually restarts the native stream.
+        HostForegroundPlayback.nativeState(false);progress.reset();lastReportedCompleted=0;
     }
     private float effectiveVolume(){return UsbVolumeScale.combine(volume,usbLevel)*platformGain;}
     public void systemPause(String why){if(controlledStop||handle.get()==0||LiveRouteState.get().local)return;pause();PlaybackSafety.pauseFromAudioService(why);}

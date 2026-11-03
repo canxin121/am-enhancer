@@ -4,6 +4,8 @@ import java.util.*;
 final class SystemGainEnvelope {
  private final LinkedHashMap<Integer,Shape> shapes=new LinkedHashMap<>();private float volume=1f;
  private static final class Shape {final float[] time,value;final long duration;double position;long at;int direction=1;boolean deferred;Shape(float[] t,float[] v,long d){time=t;value=v;duration=d;}}
+ boolean contains(int id){return shapes.containsKey(id);}
+ boolean forget(int id){return shapes.remove(id)!=null;}
  void volume(float v){if(!Float.isFinite(v)||v<0)throw new IllegalArgumentException("Invalid system volume");volume=Math.min(1f,v);}
  void apply(int id,int type,float[] times,float[] values,long duration,int options,int flags,int replaceId,float offset,long now){
   if(id<0||id>100000||(flags&~31)!=0)throw new IllegalArgumentException("Unsupported volume-shape operation");
