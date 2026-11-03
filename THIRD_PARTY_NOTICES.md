@@ -2,6 +2,23 @@
 
 The combined APK and this corresponding-source distribution are GPL-3.0-only. New integration code is also offered under GPL-3.0-only. The copyright and license notices in third-party files continue to apply. This is an independent project, not affiliated with Apple.
 
+## QQ Music QRC compatibility codec
+
+The optional QQ Music encrypted-lyrics reader includes a Java implementation
+of a nonstandard QRC data decoder, derived in part from
+`qrc-decoder` version 1.0.2 by apoint123 (2025).
+Upstream npm package: https://www.npmjs.com/package/qrc-decoder
+License: MIT; the corresponding full notice is retained in
+`third_party/QQMusicQrc/LICENSE`. QQ Music does not endorse this module.
+The code is for lyric-data interoperability only, not security encryption;
+its implementation is not used to decrypt playback media.
+
+The NetEase Cloud Music and QQ Music lyric search endpoints used by this
+module are unofficial, anonymous community-observed interfaces. Their
+technical accessibility is not a grant of lyrics rights or a service
+availability guarantee. Apple Music is not involved in either external
+request, and Apple account credentials are never supplied to them.
+
 ## NeriPlayer
 
 Upstream: https://github.com/cwuom/NeriPlayer

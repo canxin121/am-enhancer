@@ -59,6 +59,7 @@ final class ContentLanguageLyricsHooks {
         }catch(IllegalArgumentException invalid){lastFailure="INVALID_LYRIC_POLICY";}
     }
     static synchronized void invalidateAccount(){
+        ContentLanguageExternalLyrics.invalidateAccount();
         account="";hostEpoch=-1;epoch.incrementAndGet();lastClear=null;active=Collections.emptyMap();conflicts=Collections.emptySet();revokedSources=Collections.emptySet();pointers.clear();state="ACCOUNT_CHANGED";
         // Do not reload an old account's item during sign out. New host load calls establish fresh owners.
         owners.clear();
@@ -67,6 +68,7 @@ final class ContentLanguageLyricsHooks {
     static void ready(File root,String namespace,long sourceEpoch)throws Exception{
         if(!enabled()||sourceEpoch!=ContentLanguageRuntime.sourceGeneration())return;
         if(namespace==null||!namespace.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Hashed lyric namespace required");
+        ContentLanguageExternalLyrics.ready(root,namespace);
         synchronized(ContentLanguageLyricsHooks.class){
             if(!account.isEmpty()&&!namespace.equals(account)){
                 account="";epoch.incrementAndGet();lastClear=null;active=Collections.emptyMap();conflicts=Collections.emptySet();revokedSources=Collections.emptySet();pointers.clear();owners.clear();
@@ -156,6 +158,7 @@ final class ContentLanguageLyricsHooks {
         try{
             ContentLanguageLyricsCache.ClearResult result=store.clearSelected(namespace,key,current);
             if(!current.current())throw new ContentLanguageLyricsCache.CancelledException(result);
+            ContentLanguageExternalLyrics.clearSelected(root,namespace);
             synchronized(ContentLanguageLyricsHooks.class){check(current);lastClear=result;state="CLEARED";lastFailure="";}
             return clearReport(result);
         }catch(ContentLanguageLyricsCache.CancelledException cancelled){
@@ -343,8 +346,25 @@ final class ContentLanguageLyricsHooks {
             Object item=p.args[0];ContentLanguageCache.Item identity=identity(item);if(identity==null){forget(p.thisObject);return;}
             long queue=((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue();
             Owner owner=observe(p.thisObject,item,identity,queue);loads.incrementAndGet();
+            long durationSeconds=0;
+            try{
+                long raw=((Number)ContentLanguageLyricsNative.call(item,"getPlaybackDuration")).longValue();
+                durationSeconds=raw>1800?Math.round(raw/1000.0):raw;
+                if(durationSeconds<20||durationSeconds>1800)durationSeconds=0;
+            }catch(Exception absent){/* Unknown duration cannot authorize an automatic fallback. */}
+            // The original host load never waits for network enrichment.
+            // Two provider readers search the current song in parallel.
+            ContentLanguageExternalLyrics.observe(identity,durationSeconds,()->externalResultReady(identity));
             ContentLanguageLyricsCache.Reference ref=active.get(identity.sourceId+"\n"+identity.catalogId);
             if(ref==null||!ref.accepts(identity)||account.isEmpty()){
+                ContentLanguageExternalLyrics.Projection external=ContentLanguageExternalLyrics.project(identity,"",
+                    selection.forSource("").translation,"",false,false);
+                if(external.ttml!=null&&!external.ttml.isEmpty()){
+                    owner.moduleManaged=true;p.setResult(null);
+                    final long token=epoch.get();
+                    worker.execute(()->publishExternal(owner,external,token,original));
+                    return;
+                }
                 ContentLanguageRuntime.observeVisibleLyrics(identity);return;
             }
             final long token=epoch.get();final String namespace=account,key=selection.key();
@@ -358,13 +378,81 @@ final class ContentLanguageLyricsHooks {
                     loadTrace("CACHE_READ",owner,"READ");phase="LYRICS_CACHE_PARSE";
                     parsed=parseRecord(record,queue);phase="LYRICS_CACHE_SELECT";
                     ContentLanguageLyricsNative.Choice choice=nativeApi.select(parsed.song,selection);check(current);
+                    String official=record.localizations.isEmpty()?record.ttml:record.localizations;
+                    String wanted=selection.forSource(choice.sourceLanguage).translation;
+                    ContentLanguageExternalLyrics.Projection overlay=ContentLanguageExternalLyrics.project(identity,official,wanted,
+                        choice.sourceLanguage,choice.translationAvailable,choice.pronunciationAvailable);
+                    if(overlay.ttml!=null&&!overlay.ttml.equals(official)){
+                        ContentLanguageLyricsNative.Parsed combined=null;
+                        try{
+                            combined=nativeApi.parse(overlay.ttml,identity.catalogId,queue,record.lyricsId);
+                            ContentLanguageLyricsNative.Choice selected=nativeApi.select(combined.song,selection);
+                            check(current);
+                            if(!nativeApi.timeline(parsed.song).equals(nativeApi.timeline(combined.song)))
+                                throw new IOException("External TTML changed the verified Apple lyric timeline");
+                            // Only native acceptance authorizes publishing external
+                            // material. A valid XML envelope alone is not sufficient.
+                            if((overlay.translationSource.isEmpty()||selected.translationAvailable)
+                                    &&(overlay.pronunciationSource.isEmpty()||selected.pronunciationAvailable)){
+                                parsed.close();parsed=combined;combined=null;choice=selected;
+                            }
+                        }catch(Exception rejected){recordFailure("EXTERNAL_LYRIC_NATIVE_REJECTED",rejected);}
+                        finally{if(combined!=null)combined.close();}
+                    }
                     loadTrace("NATIVE_SELECTION",owner,"SELECTED");
-                    final ContentLanguageLyricsNative.Parsed ready=parsed;parsed=null;
-                    new Handler(Looper.getMainLooper()).post(()->publish(owner,ready,choice,current,original));
+                    final ContentLanguageLyricsNative.Parsed ready=parsed;
+                    final ContentLanguageLyricsNative.Choice selectedChoice=choice;
+                    parsed=null;
+                    new Handler(Looper.getMainLooper()).post(()->publish(owner,ready,selectedChoice,current,original));
                 }catch(Exception failure){recordFailure(phase,failure);fallback(owner,current,original);}
                 finally{if(parsed!=null)parsed.close();}
             });
         }catch(Throwable failure){fatal(failure);recordFailure("LYRICS_LOAD",failure);}
+    }
+    private static void publishExternal(Owner owner,ContentLanguageExternalLyrics.Projection external,long token,Method original){
+        ContentLanguageLyricsCache.Guard current=()->token==epoch.get()&&account.equals(owner.namespace)&&isCurrent(owner);
+        ContentLanguageLyricsNative.Parsed parsed=null;
+        try{
+            check(current);
+            parsed=nativeApi.parse(external.ttml,owner.identity.catalogId,owner.queue,"external-lyrics");
+            ContentLanguageLyricsNative.Choice choice=nativeApi.select(parsed.song,selection);
+            check(current);
+            // A syntactically accepted TTML is not enough: at least one
+            // requested auxiliary axis must be recognized by Apple's native
+            // selection before replacing a host fallback lyric result.
+            if(!(choice.translationAvailable&&!external.translationSource.isEmpty())
+                    &&!(choice.pronunciationAvailable&&!external.pronunciationSource.isEmpty()))
+                throw new IOException("External lyric sidecar not accepted by native parser");
+            final ContentLanguageLyricsNative.Parsed ready=parsed;parsed=null;
+            new Handler(Looper.getMainLooper()).post(()->publish(owner,ready,choice,current,original));
+        }catch(Exception invalid){recordFailure("EXTERNAL_LYRIC_PUBLISH",invalid);fallback(owner,current,original);}
+        finally{if(parsed!=null)parsed.close();}
+    }
+    /** A new external lyric result must reload warm Apple lyrics, too; ordinary
+     * refreshIfNeeded deliberately skips cached official lyric owners. */
+    private static final Set<String> externalReloadQueued=ConcurrentHashMap.newKeySet();
+    static void externalResultReady(ContentLanguageCache.Item changed){
+        if(changed==null)return;
+        String marker=changed.sourceId+"\n"+changed.catalogId;
+        if(!externalReloadQueued.add(marker))return;
+        new Handler(Looper.getMainLooper()).post(()->{
+            externalReloadQueued.remove(marker);
+            if(!enabled()||loadMethod==null||!ContentLanguageRuntime.isAuditedHost())return;
+            java.util.List<Owner> current;
+            synchronized(ContentLanguageLyricsHooks.class){current=new ArrayList<>(owners);}
+            for(Owner owner:current){
+                try{
+                    if(owner.generation!=epoch.get()||!account.equals(owner.namespace)||!isCurrent(owner))continue;
+                    if(!same(owner.identity,changed))continue;
+                    Object vm=owner.vm.get(),item=owner.item.get();
+                    if(vm==null||item==null)continue;
+                    ContentLanguageCache.Item observed=identity(item);
+                    if(observed==null||!same(observed,owner.identity))continue;
+                    if(((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue()!=owner.queue)continue;
+                    loadMethod.invoke(vm,item);
+                }catch(Throwable invalid){fatal(invalid);recordFailure("EXTERNAL_LYRIC_RELOAD",invalid);}
+            }
+        });
     }
     private static void publish(Owner owner,ContentLanguageLyricsNative.Parsed parsed,ContentLanguageLyricsNative.Choice choice,
                                 ContentLanguageLyricsCache.Guard guard,Method original){
@@ -489,6 +577,7 @@ final class ContentLanguageLyricsHooks {
             duplicateTranslation=sameLanguageTranslation(selected,p.choice);
         }
         Object vm(){return projection.owner.vm.get();}Object pointer(){return projection.pointer.get();}
+        ContentLanguageCache.Item item(){return projection.owner.identity;}
         boolean current(){return ContentLanguageLyricsHooks.projection(pointer())==projection&&wanted.configurationKey().equals(selection.configurationKey());}
         boolean menuCurrent()throws Exception{
             Object pointer=pointer();return pointer!=null&&current()&&nativeIdentity(projection.owner,pointer);
@@ -606,7 +695,11 @@ final class ContentLanguageLyricsHooks {
             if(!p.choice.pronunciationStatus.equals("FOLLOW_HOST"))value(ContentLanguageLyricsNative.call(vm,"getPronunciationAvailableLiveResult"),pron);
             Object adapter=field(fragment,"i0");boolean showT=trans&&selected(vm,true),showP=pron&&selected(vm,false);
             if(adapter!=null){setField(adapter,"d",showT);setField(adapter,"e",showP);Object observable=field(adapter,"a");if(observable!=null)ContentLanguageLyricsNative.call(observable,"b");}
-            Object binding=field(fragment,"g0");if(binding!=null){Object button=field(binding,"j0");if(button instanceof View){((View)button).setVisibility(trans||pron?View.VISIBLE:View.GONE);((View)button).setSelected(showT||showP);}}
+            Object binding=field(fragment,"g0");if(binding!=null){Object button=field(binding,"j0");if(button instanceof View){
+                // The native popup retains both show/hide items and also exposes
+                // source selection even when Apple's own variants are absent.
+                ((View)button).setVisibility(View.VISIBLE);((View)button).setSelected(showT||showP);
+            }}
             Object controls=field(fragment,"a");if(controls!=null){setField(controls,"a0",trans);setField(controls,"b0",pron);}
             ContentLanguageLyricsStaticHooks.refreshUntimed(fragment,pointer);
         }catch(Throwable failure){fatal(failure);recordFailure("LYRICS_DISPLAY_SELECTION",failure);}

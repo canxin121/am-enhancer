@@ -3,6 +3,7 @@ package cn.cxits.amenhancer;
 import android.content.pm.PackageInfo;
 import java.lang.reflect.*;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.atomic.AtomicLong;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -17,7 +18,7 @@ final class ContentLanguageLyricsMenuHooks {
     private static final String VECTOR="com.apple.android.mediaservices.javanative.common.StringVector$StringVectorNative";
     private static final ThreadLocal<Frame> frames=new ThreadLocal<>();
     private static final AtomicLong failures=new AtomicLong();
-    private static Field fragmentField,pointerField,vmField;
+    private static Field fragmentField,pointerField,vmField,popupField;
     private static boolean installed;
     private static volatile boolean ready;
     private ContentLanguageLyricsMenuHooks(){}
@@ -40,9 +41,21 @@ final class ContentLanguageLyricsMenuHooks {
                 throw new NoSuchMethodException("Lyric popup ABI");
             fragment.setAccessible(true);song.setAccessible(true);owner.setAccessible(true);
             fragmentField=fragment;pointerField=song;vmField=owner;
+            // The source-picker is optional. Exact 6.5.3 menu construction
+            // stores its PopupWindow in g1, while the original two callbacks
+            // and their preference setters must be left intact.
+            try{
+                Field popup=player.getDeclaredField("g1");
+                if(popup.getType()==Class.forName("android.widget.PopupWindow",false,loader)){
+                    popup.setAccessible(true);popupField=popup;
+                }
+            }catch(Exception notSupported){popupField=null;}
             XposedBridge.hookMethod(onClick,new XC_MethodHook(){
                 protected void beforeHookedMethod(MethodHookParam p){enter(p.thisObject);}
-                protected void afterHookedMethod(MethodHookParam p){leave();}
+                protected void afterHookedMethod(MethodHookParam p){
+                    try{if(!p.hasThrowable())appendSources();}
+                    finally{leave();}
+                }
             });
             XposedBridge.hookMethod(match,new XC_MethodHook(){
                 protected void afterHookedMethod(MethodHookParam p){projectPronunciation(p);}
@@ -87,6 +100,20 @@ final class ContentLanguageLyricsMenuHooks {
     private static void leave(){
         Frame current=frames.get();
         if(current==null||current.previous==null)frames.remove();else frames.set(current.previous);
+    }
+    private static void appendSources(){
+        Frame frame=frames.get();
+        try{
+            if(frame==null||frame.selection==null||popupField==null||!frame.current())return;
+            Object popup=popupField.get(frame.fragment);
+            if(popup==null)return;
+            Class<?> ui=Class.forName("cn.cxits.amenhancer.ContentLanguageExternalLyricsUi",false,
+                ContentLanguageLyricsMenuHooks.class.getClassLoader());
+            Method attach=ui.getDeclaredMethod("attach",Object.class,ContentLanguageCache.Item.class,BooleanSupplier.class);
+            attach.setAccessible(true);
+            BooleanSupplier stillCurrent=()->{try{return frame.current();}catch(Exception ended){return false;}};
+            attach.invoke(null,popup,frame.selection.item(),stillCurrent);
+        }catch(Throwable failure){report(failure);}
     }
 
     /** Called by the existing VM-language hook, so static/untimed bindings keep their own scope. */
