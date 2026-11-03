@@ -54,6 +54,21 @@ public void setVisibility(int v){visibility=v;}public void setSelected(boolean s
 public void setEnabled(boolean v){enabled=v;}public boolean isEnabled(){return enabled;}public void setOnClickListener(OnClickListener l){click=l;}
 public boolean performClick(){if(!enabled||click==null)return false;click.onClick(this);return true;}}
 ''',
+"android/widget/PopupWindow.java": r'''
+package android.widget;public class PopupWindow{public int sourceRows;}
+''',
+"cn/cxits/amenhancer/ContentLanguageExternalLyricsUi.java": r'''
+package cn.cxits.amenhancer;
+import java.util.function.BooleanSupplier;
+/** UI spy only; actual Android rows are compiled in the APK. */
+final class ContentLanguageExternalLyricsUi{
+ static int installed,stale;static String lastSong="";
+ static void attach(Object popup,ContentLanguageCache.Item item,BooleanSupplier current){
+  if(!(popup instanceof android.widget.PopupWindow)||item==null||!current.getAsBoolean()){stale++;return;}
+  installed++;lastSong=item.catalogId;((android.widget.PopupWindow)popup).sourceRows=2;
+ }
+}
+''',
 "android/view/Menu.java": r'''package android.view;public class Menu{public boolean visible,selected;}''',
 "androidx/recyclerview/widget/RecyclerView.java": r'''
 package androidx.recyclerview.widget;public class RecyclerView{public static class D{}public Object adapter;public Object getAdapter(){return adapter;}}
@@ -74,11 +89,15 @@ public class JSONObject {public static final Map<String,JSONObject> documents=ne
  public JSONObject(){}public JSONObject(String token){JSONObject found=documents.get(token);if(found==null)throw new IllegalArgumentException("synthetic JSON fixture missing");map.putAll(found.map);}
  public JSONObject put(String k,Object v){map.put(k,v);return this;}public JSONArray optJSONArray(String k){return map.get(k) instanceof JSONArray?(JSONArray)map.get(k):null;}
  public JSONObject optJSONObject(String k){return map.get(k) instanceof JSONObject?(JSONObject)map.get(k):null;}
- public String optString(String k,String d){return map.get(k) instanceof String?(String)map.get(k):d;}}
+ public String optString(String k,String d){return map.get(k) instanceof String?(String)map.get(k):d;}
+ public int optInt(String k,int d){return map.get(k) instanceof Number?((Number)map.get(k)).intValue():d;}
+ public long optLong(String k,long d){return map.get(k) instanceof Number?((Number)map.get(k)).longValue():d;}
+ public String toString(){String token="fixture-json:"+java.util.UUID.randomUUID();documents.put(token,this);return token;}}
 ''',
 "org/json/JSONArray.java": r'''
 package org.json;import java.util.*;public class JSONArray{final List<JSONObject> values=new ArrayList<>();public JSONArray put(JSONObject o){values.add(o);return this;}
-public int length(){return values.size();}public JSONObject getJSONObject(int i){return values.get(i);}}
+public int length(){return values.size();}public JSONObject getJSONObject(int i){return values.get(i);}
+public JSONObject optJSONObject(int i){return i>=0&&i<values.size()?values.get(i):null;}}
 ''',
 "de/robv/android/xposed/XC_MethodHook.java": r'''
 package de.robv.android.xposed;public class XC_MethodHook{
@@ -150,7 +169,7 @@ public String getCurrentSystemLyricsLanguage(){try{java.lang.reflect.Method m=Pl
 package com.apple.android.music.player.fragment;
 import com.apple.android.music.player.viewmodel.PlayerLyricsViewModel;import com.apple.android.music.ttml.javanative.model.SongInfo.SongInfoPtr;import android.view.View;
 public class PlayerLyricsViewFragment{
-public final PlayerLyricsViewModel h1;public SongInfoPtr a1;public final Adapter i0=new Adapter();public final Binding g0=new Binding();public final Controls a=new Controls();
+public final PlayerLyricsViewModel h1;public SongInfoPtr a1;public android.widget.PopupWindow g1;public final Adapter i0=new Adapter();public final Binding g0=new Binding();public final Controls a=new Controls();
 public FixtureMenu fixtureMenu;public Runnable fixtureDuringMenu;public boolean fixtureThrowMenu;public String fixturePronunciationTarget,fixtureTranslationTarget;
 public PlayerLyricsViewFragment(PlayerLyricsViewModel vm){h1=vm;}
 public static class Adapter{public boolean d,e;public Observable a=new Observable();}public static class Observable{public int notifications;public void b(){notifications++;}}
@@ -238,6 +257,7 @@ public class d0 implements View.OnClickListener{
   if(a.fixtureThrowMenu)throw new IllegalStateException("synthetic menu construction failure");
   // Native menu availability reads these material queries, not availability LiveData.
   a.fixtureMenu=new PlayerLyricsViewFragment.FixtureMenu(a,pronunciation!=null,song!=null&&song.hasTranslation(translation));
+  a.g1=new android.widget.PopupWindow();
  }
  public static String fixtureScript(String...offered){
   StringVectorNative vector=new StringVectorNative(offered);
@@ -355,23 +375,30 @@ for name, text in fixtures.items():
 module = Path("app/src/main/java/cn/cxits/amenhancer")
 production = [module / (name + ".java") for name in (
     "ContentLanguageTrace", "ContentLanguagePolicy", "ContentLanguageCache", "ContentLanguageLyricsPolicy", "ContentLanguageLyricsCache",
-    "ContentLanguageLyricsNative", "ContentLanguageLyricsHooks", "ContentLanguageLyricsStaticHooks")]
+    "ContentLanguageLyricsNative", "ContentLanguageLyricsHooks", "ContentLanguageLyricsStaticHooks",
+    "ContentLanguageExternalLyricsDocument", "ContentLanguageExternalLyricsQrcCodec",
+    "ContentLanguageExternalLyricsProvider", "ContentLanguageExternalLyrics")]
 # The same menu regression can compile against an older production tree that
 # does not contain or install this adapter; it must then fail on menu behavior.
 menu_adapter = module / "ContentLanguageLyricsMenuHooks.java"
 if menu_adapter.exists():
     production.append(menu_adapter)
-sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java"), Path("tests/ContentLanguageLyricsMenuTests.java")]
+sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java"), Path("tests/ContentLanguageLyricsMenuTests.java"), Path("tests/ContentLanguageExternalLyricsDocumentTests.java"), Path("tests/ContentLanguageExternalLyricsProviderTests.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
 subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
 # A cache hit from an earlier fixture run must never masquerade as an
 # uncached first-load result. Keep one fresh, isolated disk per invocation.
 with tempfile.TemporaryDirectory(prefix="lyrics-test-", dir=root) as scratch:
     test_disk = Path(scratch)
+    subprocess.run(["java", "-Damenhancer.externalLyrics.disableNetwork=true", "-cp", str(classes),
+                    "cn.cxits.amenhancer.ContentLanguageExternalLyricsDocumentTests"], check=True)
+    subprocess.run(["java", "-cp", str(classes),
+                    "cn.cxits.amenhancer.ContentLanguageExternalLyricsProviderTests",
+                    str(test_disk / "provider-disk")], check=True)
     if args.case == "all":
-        subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageAutomaticLyricsTests", str(test_disk / "automatic-disk")], check=True)
-        subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedLyricsTests"], check=True)
-        subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedAcquisitionTests", str(test_disk / "unified-disk")], check=True)
-        subprocess.run(["java", "-Damenhancer.fixtureOverlapRefresh=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics", str(test_disk / "disk")], check=True)
-        subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsOwnershipTests", str(test_disk / "ownership-disk")], check=True)
-    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsMenuTests", str(test_disk / "menu-disk")], check=True)
+        subprocess.run(["java", "-Damenhancer.externalLyrics.disableNetwork=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageAutomaticLyricsTests", str(test_disk / "automatic-disk")], check=True)
+        subprocess.run(["java", "-Damenhancer.externalLyrics.disableNetwork=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedLyricsTests"], check=True)
+        subprocess.run(["java", "-Damenhancer.externalLyrics.disableNetwork=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedAcquisitionTests", str(test_disk / "unified-disk")], check=True)
+        subprocess.run(["java", "-Damenhancer.externalLyrics.disableNetwork=true", "-Damenhancer.fixtureOverlapRefresh=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics", str(test_disk / "disk")], check=True)
+        subprocess.run(["java", "-Damenhancer.externalLyrics.disableNetwork=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsOwnershipTests", str(test_disk / "ownership-disk")], check=True)
+    subprocess.run(["java", "-Damenhancer.externalLyrics.disableNetwork=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsMenuTests", str(test_disk / "menu-disk")], check=True)

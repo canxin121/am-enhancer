@@ -105,7 +105,14 @@ public final class ContentLanguageLyricsMenuTests {
         int requests = ready.source.calls, preferenceWrites = AppSharedPreferences.pronunciationWrites;
         int translationWrites = AppSharedPreferences.writes;
         SongInfo.SongInfoPtr initial = pointer(ready);
+        int inserts=ContentLanguageExternalLyricsUi.installed;
         open(ready.fragment);
+        equal(inserts+1,ContentLanguageExternalLyricsUi.installed,
+            "trusted native popup adds the source chooser without replacing host controls");
+        check(ready.fragment.g1!=null&&ready.fragment.g1.sourceRows==2,
+            "translation and pronunciation source actions are added to the native popup");
+        equal(ready.song.id,ContentLanguageExternalLyricsUi.lastSong,
+            "source selection is bound to the current verified catalog song");
         check(ready.fragment.fixtureMenu.pronunciation.isEnabled(),
             "available source pronunciation enables the actual native menu despite a different system script");
         check(!ready.fragment.fixtureMenu.translation.isEnabled(), "missing translation remains disabled independently");
