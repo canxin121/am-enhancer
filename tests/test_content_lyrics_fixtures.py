@@ -8,6 +8,7 @@ from pathlib import Path
 import argparse
 import shutil
 import subprocess
+import tempfile
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("--build-dir", default="build/content-lyrics-fixtures")
@@ -363,10 +364,14 @@ if menu_adapter.exists():
 sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java"), Path("tests/ContentLanguageLyricsMenuTests.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
 subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
-if args.case == "all":
-    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageAutomaticLyricsTests", str(root / "automatic-disk")], check=True)
-    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedLyricsTests"], check=True)
-    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedAcquisitionTests", str(root / "unified-disk")], check=True)
-    subprocess.run(["java", "-Damenhancer.fixtureOverlapRefresh=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics", str(root / "disk")], check=True)
-    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsOwnershipTests", str(root / "ownership-disk")], check=True)
-subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsMenuTests", str(root / "menu-disk")], check=True)
+# A cache hit from an earlier fixture run must never masquerade as an
+# uncached first-load result. Keep one fresh, isolated disk per invocation.
+with tempfile.TemporaryDirectory(prefix="lyrics-test-", dir=root) as scratch:
+    test_disk = Path(scratch)
+    if args.case == "all":
+        subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageAutomaticLyricsTests", str(test_disk / "automatic-disk")], check=True)
+        subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedLyricsTests"], check=True)
+        subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageUnifiedAcquisitionTests", str(test_disk / "unified-disk")], check=True)
+        subprocess.run(["java", "-Damenhancer.fixtureOverlapRefresh=true", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics", str(test_disk / "disk")], check=True)
+        subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsOwnershipTests", str(test_disk / "ownership-disk")], check=True)
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsMenuTests", str(test_disk / "menu-disk")], check=True)
