@@ -89,6 +89,15 @@ public final class ContentLanguageLyricsOwnershipTests {
                 System.out.println("Legacy lyric fixture reproduction: GC collected temporary item; publication callback unreachable; production guard preserved");
                 return;
             }
+            // Native lyric publication posts to the main Handler. The worker's
+            // FIFO completion does not imply the main callback was already
+            // dispatched at the exact instant Handler.drain() ran. Wait for
+            // the observed setter, not a race between two fixture threads.
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+            while(refused.get()==null&&System.nanoTime()<deadline){
+                Handler.drain();Thread.sleep(5);
+            }
+            Handler.drain();
             check(refused.get()!=null,"account-change test reaches the real publication setter after forced GC");
             check(vm.lyrics.value==null,"account invalidation still rejects publication");
             check(refused.get().dead,"rejected publication still releases the untransferred native pointer");
