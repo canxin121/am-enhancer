@@ -37,8 +37,8 @@ public final class ContentLanguageMaterialConcurrencyTests {
     }
     private static void settle()throws Exception {
         long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
-        while(slots()!=2&&System.nanoTime()<end)Thread.sleep(5);
-        check(slots()==2,"actual completed transports return both bounded slots");
+        while(slots()!=ContentLanguageConcurrency.BACKGROUND_RELATED_THREADS&&System.nanoTime()<end)Thread.sleep(5);
+        check(slots()==ContentLanguageConcurrency.BACKGROUND_RELATED_THREADS,"actual completed transports return every bounded background related lease");
     }
     private static final class OwnerMap extends LinkedHashMap<String,Object> {
         private void owner(){if(Thread.currentThread().getName().equals("AMEnhancer-content-read"))throw new AssertionError("IO thread touched owner cache");}
@@ -84,7 +84,7 @@ public final class ContentLanguageMaterialConcurrencyTests {
             catch(InterruptedException failure){throw new AssertionError(failure);}finally{active.decrementAndGet();}
         };
         Result result=source.fetch(ITEM,"zh-Hans",false);
-        check(overlap.get()&&maximum.get()==2,"independent official artist and album reads overlap before either source response is released");
+        check(overlap.get()&&maximum.get()>=2,"independent official artist and album reads overlap before either source response is released");
         correct(result);check(calls.get()==4&&scopes.size()==4,"four exact related documents retain distinct request scopes with no duplicate HTTP");
         for(ContentLanguageRequestHooks.Scope scope:scopes)check(scope.closed,"each actual read closes only its own request scope");
         check(NativeInventory.reads==0,"parallel material stage performs no native inventory reads");
@@ -120,22 +120,25 @@ public final class ContentLanguageMaterialConcurrencyTests {
         ContentLanguageHostSource source=fresh();
         Field executorField=ContentLanguageHostSource.class.getDeclaredField("materialIo");executorField.setAccessible(true);
         ThreadPoolExecutor executor=(ThreadPoolExecutor)executorField.get(null);
-        CountDownLatch occupied=new CountDownLatch(2),release=new CountDownLatch(1);
-        Runnable previous=()->{occupied.countDown();try{release.await(5,TimeUnit.SECONDS);}catch(InterruptedException failure){throw new AssertionError(failure);}};
-        Future<?> first=executor.submit(previous),second=executor.submit(previous);
-        check(occupied.await(3,TimeUnit.SECONDS),"both retained material workers are finishing prior tasks");
+        int workers=executor.getCorePoolSize();
+        check(workers>=32,"experimental related worker pool admits at least 32 concurrent reads");
+        CountDownLatch occupied=new CountDownLatch(workers),release=new CountDownLatch(1);
+        Runnable previous=()->{occupied.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException failure){throw new AssertionError(failure);}};
+        List<Future<?>> blockers=new ArrayList<>();
+        for(int n=0;n<workers;n++)blockers.add(executor.submit(previous));
+        check(occupied.await(5,TimeUnit.SECONDS),"all retained material workers are finishing prior tasks");
         AtomicInteger reads=new AtomicInteger();Server.onRaw=url->{if(related(url))reads.incrementAndGet();};
         AtomicReference<Result> result=new AtomicReference<>();AtomicReference<Throwable> failure=new AtomicReference<>();
         Thread owner=new Thread(()->{try{result.set(source.fetch(ITEM,"zh-Hans",false));}catch(Throwable error){failure.set(error);}},"synthetic-warm-owner");
         owner.start();long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
         try {
-            // Both real workers remain occupied above. Observe all four
+            // All real workers remain occupied above. Observe all four
             // admitted tasks directly, independently of the owner's waiting
             // primitive (individual futures or a completion queue).
             while(executor.getQueue().size()!=4&&owner.isAlive()&&System.nanoTime()<deadline)Thread.sleep(5);
-            check(owner.isAlive()&&executor.getQueue().size()==4,"owner admits the complete four-document batch while both material workers remain occupied");
+            check(owner.isAlive()&&executor.getQueue().size()==4,"owner admits the complete four-document batch while all material workers remain occupied");
             check(reads.get()==0,"queued related requests cannot bypass the occupied material workers");
-        }finally {release.countDown();first.get(3,TimeUnit.SECONDS);second.get(3,TimeUnit.SECONDS);owner.join(3000);}
+        }finally {release.countDown();for(Future<?> blocker:blockers)blocker.get(5,TimeUnit.SECONDS);owner.join(5000);}
         check(!owner.isAlive()&&failure.get()==null,"warm worker handover completes without owner failure");
         correct(result.get());
         check(reads.get()==4,"warm worker handover cannot drop the two target-language related documents");
@@ -215,7 +218,9 @@ public final class ContentLanguageMaterialConcurrencyTests {
             check(!owner.isAlive()&&failure.get()!=null&&result.get()==null,"changed "+boundary+" ends the owner wait without a display result");
             check(failure.get() instanceof CancellationException||failure.get() instanceof ContentLanguageHostSource.AccountChangedException||failure.get() instanceof InterruptedException,
                 "changed "+boundary+" reports a controlled invalidation boundary");
-            check(slots()==0&&relatedRequests.get()==2,"cancelled wait retains both in-flight slots until real host responses complete");
+            int inFlight=relatedRequests.get();
+            check(inFlight>=2&&inFlight<=4&&slots()==ContentLanguageConcurrency.BACKGROUND_RELATED_THREADS-inFlight,
+                "cancelled wait retains each in-flight transport slot until its real host response completes");
             noLateFields(source);
         }finally {
             for(Runnable completion:completions)completion.run();if(owner.isAlive()){owner.interrupt();owner.join(3000);}
@@ -248,14 +253,16 @@ public final class ContentLanguageMaterialConcurrencyTests {
     private static void release(Queue<Runnable> completions){Runnable completion;while((completion=completions.poll())!=null)completion.run();}
     private static void maintenanceOwners(boolean cancel)throws Exception {
         fresh();ThreadPoolExecutor pool=maintenancePool();long before=pool.getTaskCount();Semaphore transports=sharedTransports();
-        check(transports.availablePermits()==32,"previous physical shared requests have completed before maintenance starts");
+        final int physicalBudget=ContentLanguageConcurrency.VISIBLE_TRANSPORTS;
+        check(pool.getCorePoolSize()>=32,"maintenance related readers have at least 32 concurrent positions");
+        check(transports.availablePermits()==physicalBudget,"previous physical shared requests have completed before maintenance starts");
         ContentLanguageHostSource[] readers=new ContentLanguageHostSource[8];Thread[] owners=new Thread[8];
         Result[] results=new Result[8];Throwable[] failures=new Throwable[8];AtomicBoolean allowed=new AtomicBoolean(true);
         Queue<Runnable> background=new ConcurrentLinkedQueue<>(),foreground=new ConcurrentLinkedQueue<>();
         AtomicInteger backgroundReads=new AtomicInteger(),foregroundReads=new AtomicInteger(),documents=new AtomicInteger();
         AtomicBoolean budgeted=new AtomicBoolean(true);CountDownLatch start=new CountDownLatch(1);
         Server.onTyped=key->{
-            if(transports.availablePermits()==32)budgeted.set(false);
+            if(transports.availablePermits()==physicalBudget)budgeted.set(false);
             if(Thread.currentThread().getName().equals("AMEnhancer-content-maintenance-document"))documents.incrementAndGet();
         };
         Server.onRawInvoke=(url,callback,response)->{
@@ -280,15 +287,15 @@ public final class ContentLanguageMaterialConcurrencyTests {
             start.countDown();
             boolean admitted=within(()->pool.getTaskCount()-before==32,3000);
             check(admitted,"eight maintenance owners admit all 32 related tasks; accepted="+(pool.getTaskCount()-before)+" instead of local capacity field failures");
-            check(within(()->backgroundReads.get()==16,3000),"maintenance makes sixteen actual related requests before any held response completes");
-            check(pool.getQueue().size()==16,"the other sixteen frozen materials remain in the bounded maintenance queue");
-            check(documents.get()==8&&budgeted.get(),"maintenance target documents and owner calls share the same physical 32 permits");
+            check(within(()->backgroundReads.get()==32,5000),"maintenance makes all 32 related requests concurrently before any held response completes");
+            check(pool.getQueue().isEmpty(),"32-way maintenance reads do not stall in the related executor queue");
+            check(documents.get()==8&&budgeted.get(),"maintenance target documents and owner calls acquire physical shared permits");
             if(cancel){
                 allowed.set(false);for(Thread owner:owners)owner.join(3000);
                 for(int n=0;n<8;n++)check(!owners[n].isAlive()&&results[n]==null&&failures[n] instanceof CancellationException,
                     "scope withdrawal cancels each waiting maintenance owner without a partial display result");
                 check(within(()->pool.getQueue().isEmpty(),3000),"withdrawal purges every not-started maintenance material");
-                check(backgroundReads.get()==16&&transports.availablePermits()==16,"cancelled waits retain physical leases until all sixteen real responses arrive");
+                check(backgroundReads.get()==32&&transports.availablePermits()==physicalBudget-32,"cancelled waits retain all 32 physical leases until real responses arrive");
                 for(ContentLanguageHostSource reader:readers)noLateFields(reader);
             }else{
                 ContentLanguageHostSource visible=new ContentLanguageHostSource(ContentLanguageMaterialConcurrencyTests.class.getClassLoader(),"synthetic-priority",null).forkVisibleReader(0);
@@ -296,7 +303,7 @@ public final class ContentLanguageMaterialConcurrencyTests {
                 visibleOwner=new Thread(()->{try{visibleResult.set(visible.fetch(ITEM,"zh-Hans",false));}catch(Throwable failure){visibleFailure.set(failure);}},"synthetic-foreground-owner");
                 visibleOwner.setDaemon(true);visibleOwner.start();
                 check(within(()->foregroundReads.get()==4,3000),"independent foreground workers start while all maintenance materials remain held");
-                check(transports.availablePermits()==12,"foreground and maintenance account for their twenty actual requests in one shared budget");
+                check(transports.availablePermits()==physicalBudget-36,"foreground and maintenance account for 36 actual in-flight related requests in one shared budget");
                 release(foreground);visibleOwner.join(3000);
                 check(!visibleOwner.isAlive()&&visibleFailure.get()==null,"foreground completion does not wait for the maintenance queue");correct(visibleResult.get());
                 long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
@@ -311,7 +318,7 @@ public final class ContentLanguageMaterialConcurrencyTests {
             release(background);release(foreground);for(Thread owner:owners)owner.join(3000);
             if(visibleOwner!=null)visibleOwner.join(3000);
             release(background);release(foreground);Server.onRawInvoke=null;Server.onTyped=null;
-            check(within(()->transports.availablePermits()==32,3000),"only actual host completion returns every shared transport permit");
+            check(within(()->transports.availablePermits()==physicalBudget,3000),"only actual host completion returns every shared transport permit");
         }
         if(cancel)for(ContentLanguageHostSource reader:readers)noLateFields(reader);
     }

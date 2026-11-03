@@ -30,26 +30,26 @@ public final class ContentLanguageVisibleQueueTests {
   ContentLanguageVisibleQueue full=new ContentLanguageVisibleQueue();
   for(int i=1;i<=LIMIT;i++)full.offer(11,item(i,"catalog:songs:"+i,"original"),i);
   Task running=full.poll(11);
-  check(rendered(full,11,item(99,"catalog:songs:99","visible"),99).name().equals("REPLACED"),"full getter backlog cannot reject newly rendered resource");
+  check(rendered(full,11,item(LIMIT+99,"catalog:songs:"+(LIMIT+99),"visible"),99).name().equals("REPLACED"),"full getter backlog cannot reject newly rendered resource");
   check(full.size()==LIMIT-1,"capacity includes the in-flight owner after replacing only a pending getter");
   List<ContentLanguageCache.Item> pending=full.snapshot(11,LIMIT);
-  check(pending.get(0).catalogId.equals("99"),"replacement is first current candidate for verified batch");
+  check(pending.get(0).catalogId.equals(Integer.toString(LIMIT+99)),"replacement is first current candidate for verified batch");
   check(pending.stream().noneMatch(i->i.catalogId.equals("2")),"only oldest unstarted low-priority observation is displaced");
-  check(full.offer(11,item(100,"catalog:songs:100","later"),100)==Admission.FULL,"generic observations cannot displace rendered work");
+  check(full.offer(11,item(LIMIT+100,"catalog:songs:"+(LIMIT+100),"later"),100)==Admission.FULL,"generic observations cannot displace rendered work");
   check(rendered(full,11,running.item,100)==Admission.COALESCED,"full queue never cancels or replaces the in-flight source verification");
-  full.finish(running,100,true);Task visible=full.poll(11);check(visible.item.catalogId.equals("99"),"current task survives unrelated completion");
+  full.finish(running,100,true);Task visible=full.poll(11);check(visible.item.catalogId.equals(Integer.toString(LIMIT+99)),"current task survives unrelated completion");
   full.finish(visible,101,false);check(full.offer(11,item(2,"catalog:songs:2","original"),102)==Admission.ADDED,"displaced observation is not treated as failed or negatively cached");
 
   ContentLanguageVisibleQueue protectedQueue=new ContentLanguageVisibleQueue();
   for(int i=1;i<=LIMIT;i++)rendered(protectedQueue,12,item(i,"catalog:songs:"+i,"raw"),i);
-  check(rendered(protectedQueue,12,item(99,"catalog:songs:99","raw"),99)==Admission.REPLACED,"new current render supersedes the oldest pending page observation");
+  check(rendered(protectedQueue,12,item(LIMIT+99,"catalog:songs:"+(LIMIT+99),"raw"),99)==Admission.REPLACED,"new current render supersedes the oldest pending page observation");
   check(protectedQueue.size()==LIMIT,"replacing an old rendered observation preserves the queue bound");
   check(protectedQueue.snapshot(12,LIMIT).stream().noneMatch(i->i.catalogId.equals("1")),"render replacement removes the least recently observed pending row");
   Task old=protectedQueue.poll(12);
-  check(old.item.catalogId.equals("99"),"most recently rendered demand is serviced before older page observations");
-  check(rendered(protectedQueue,13,item(100,"library:100","raw"),100)==Admission.ADDED,"new policy clears old render priority and keeps original source alias");
+  check(old.item.catalogId.equals(Integer.toString(LIMIT+99)),"most recently rendered demand is serviced before older page observations");
+  check(rendered(protectedQueue,13,item(LIMIT+100,"library:"+(LIMIT+100),"raw"),100)==Admission.ADDED,"new policy clears old render priority and keeps original source alias");
   protectedQueue.finish(old,100,false);
-  check(protectedQueue.size()==1&&protectedQueue.poll(13).item.sourceId.equals("library:100"),"late old-policy finish cannot revoke new source work");
+  check(protectedQueue.size()==1&&protectedQueue.poll(13).item.sourceId.equals("library:"+(LIMIT+100)),"late old-policy finish cannot revoke new source work");
   check(rendered(protectedQueue,12,item(101,"catalog:songs:101","raw"),101)==Admission.STALE,"stale strong evidence cannot cross policy boundary");
   ContentLanguageVisibleQueue originals=new ContentLanguageVisibleQueue();
   originals.offer(14,item(5,"library:5","raw"),1);
@@ -152,7 +152,7 @@ public final class ContentLanguageVisibleQueueTests {
   check(q.offer(1,first,1)==Admission.STALE,"late old-language getter rejected");
   check(q.poll(1)==null,"old worker cannot take new task");
   for(int i=2;i<=LIMIT;i++)check(q.offer(2,item(i,"catalog:songs:"+i,"original"),1)==Admission.ADDED,"bounded queue admission");
-  check(q.offer(2,item(99,"catalog:songs:99","original"),1)==Admission.FULL,"queue saturation never grows memory unbounded");
+  check(q.offer(2,item(LIMIT+99,"catalog:songs:"+(LIMIT+99),"original"),1)==Admission.FULL,"queue saturation never grows memory unbounded");
   for(int i=0;i<1000;i++){Task next=q.poll(2);if(next!=null)q.finish(next,10,false);q.offer(2,item(1000+i,"catalog:songs:"+(1000+i),"original"),11);}
   check(q.recentSize()<=RECENT_LIMIT,"negative cache is bounded");
   check(q.poll(3)==null&&q.size()==0,"policy invalidation cannot leave a busy reschedule loop");

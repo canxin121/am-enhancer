@@ -622,11 +622,12 @@ public final class ContentLanguageRuntimeFixtureTests {
         ContentLanguageVisibleQueue queue=new ContentLanguageVisibleQueue();long epoch=55;
         Item running=item("catalog:songs:894000","894000","us",false);queue.offer(epoch,running,0,true);ContentLanguageVisibleQueue.Task retained=queue.poll(epoch);
         for(int n=1;n<ContentLanguageVisibleQueue.LIMIT;n++)queue.offer(epoch,item("catalog:songs:"+(894000+n),Integer.toString(894000+n),"us",false),n,true);
-        Item latest=item("catalog:songs:894099","894099","us",false);
+        String latestId=Integer.toString(894000+ContentLanguageVisibleQueue.LIMIT+99);
+        Item latest=item("catalog:songs:"+latestId,latestId,"us",false);
         equal(ContentLanguageVisibleQueue.Admission.REPLACED,queue.offer(epoch,latest,100,true),"new page demand replaces the oldest pending rendered row when full");
         equal(ContentLanguageVisibleQueue.Admission.COALESCED,queue.offer(epoch,running,101,true),"new page admission never cancels an in-flight owner");
-        equal("894099",queue.poll(epoch).item.catalogId,"newest actual rendered demand outranks the old page backlog");
-        boolean oldestPresent=false;for(Item candidate:queue.snapshot(epoch,32))if(candidate.catalogId.equals("894001"))oldestPresent=true;
+        equal(latestId,queue.poll(epoch).item.catalogId,"newest actual rendered demand outranks the old page backlog");
+        boolean oldestPresent=false;for(Item candidate:queue.snapshot(epoch,ContentLanguageVisibleQueue.LIMIT))if(candidate.catalogId.equals("894001"))oldestPresent=true;
         check(!oldestPresent,"oldest pending page item was evicted without a negative result");
         Item revisited=item("catalog:songs:894002","894002","us",false);queue.offer(epoch,revisited,102,true);
         equal("894002",queue.poll(epoch).item.catalogId,"returning visible owner promotes its existing pending request without duplication");
@@ -1802,9 +1803,9 @@ public final class ContentLanguageRuntimeFixtureTests {
             check(pending!=null&&pending.extra.retryable&&"PENDING".equals(pending.extra.artistState),"pending owner names survive actual Store decode and remain supplement-retryable");
             int before=ContentLanguageHostSource.fetches.get();for(int n=0;n<10;n++)renderedVisible("897100",raw);barrier();
             equal(before,ContentLanguageHostSource.fetches.get(),"visible pending supplement owns its retry without duplicating primary requests");
-            check(within(()->gates.stream().filter(g->g.entered.getCount()==0).count()==8,3000),
-                "eight slow supplements start before any completes while the seventeenth primary is already displayed");
-            check(gates.stream().allMatch(g->g.release.getCount()==1),"all supplemental completions remain held at the eight-worker boundary");
+            check(within(()->gates.stream().filter(g->g.entered.getCount()==0).count()==ContentLanguageConcurrency.VISIBLE_SUPPLEMENT_LANES,3000),
+                "all bounded supplement workers start before any completes while the next primary is already displayed");
+            check(gates.stream().allMatch(g->g.release.getCount()==1),"all supplemental completions remain held at the configured worker boundary");
             String race="897190";ContentLanguageHostSource.FetchGate raceGate=new ContentLanguageHostSource.FetchGate();gates.add(raceGate);
             ContentLanguageHostSource.heldSupplements.put(race,raceGate);
             ContentLanguageHostSource.afterVisibleOwner.put(race,()->{
@@ -1854,57 +1855,60 @@ public final class ContentLanguageRuntimeFixtureTests {
     }
     static void supplementScheduling()throws Exception{
         selected("zh-Hans");until(()->"READY".equals(state()),"supplement scheduling prepared");barrier();
+        final int lanes=ContentLanguageConcurrency.VISIBLE_SUPPLEMENT_LANES,limit=ContentLanguageConcurrency.VISIBLE_SUPPLEMENT_LIMIT,capacityBase=897500;
         String[] raw={"original","artist","album"};List<ContentLanguageHostSource.FetchGate> gates=new ArrayList<>();final List<ContentLanguageHostSource.FetchGate> priorityGates=gates;
         try{
-            for(int n=0;n<8;n++){String id=String.valueOf(897200+n);heldSupplement(id,gates);renderedVisible(id,raw);}
-            check(within(()->priorityGates.stream().allMatch(g->g.entered.getCount()==0),3000),"eight active supplements own their unchanged lifetimes");
-            ContentLanguageHostSource.FetchGate first=heldSupplement("897220",gates);renderedVisible("897220",raw);
-            until(()->supplementTasks().containsKey("897220"),"oldest queued supplement admitted");
-            ContentLanguageHostSource.FetchGate rebound=heldSupplement("897221",gates);renderedVisible("897221",raw);
-            until(()->supplementTasks().containsKey("897221"),"rebound candidate admitted");
-            ContentLanguageHostSource.FetchGate newest=heldSupplement("897222",gates);renderedVisible("897222",raw);
-            until(()->supplementTasks().containsKey("897222"),"newest queued supplement admitted");barrier();
-            int requests=ContentLanguageHostSource.fetches.get();renderedVisible("897221",raw);barrier();
+            for(int n=0;n<lanes;n++){String id=String.valueOf(897200+n);heldSupplement(id,gates);renderedVisible(id,raw);}
+            check(within(()->priorityGates.stream().allMatch(g->g.entered.getCount()==0),3000),"all active supplements own their unchanged lifetimes");
+            String firstId=String.valueOf(897200+lanes+20),reboundId=String.valueOf(897200+lanes+21),newestId=String.valueOf(897200+lanes+22);
+            ContentLanguageHostSource.FetchGate first=heldSupplement(firstId,gates);renderedVisible(firstId,raw);
+            until(()->supplementTasks().containsKey(firstId),"oldest queued supplement admitted");
+            ContentLanguageHostSource.FetchGate rebound=heldSupplement(reboundId,gates);renderedVisible(reboundId,raw);
+            until(()->supplementTasks().containsKey(reboundId),"rebound candidate admitted");
+            ContentLanguageHostSource.FetchGate newest=heldSupplement(newestId,gates);renderedVisible(newestId,raw);
+            until(()->supplementTasks().containsKey(newestId),"newest queued supplement admitted");barrier();
+            int requests=ContentLanguageHostSource.fetches.get();renderedVisible(reboundId,raw);barrier();
             equal(requests,ContentLanguageHostSource.fetches.get(),"rebinding a pending row reprioritizes without repeating owner HTTP");
             gates.get(0).release.countDown();
             check(rebound.entered.await(3,TimeUnit.SECONDS),"a newly rebound row passes older offscreen supplemental work");
             check(first.entered.getCount()==1&&newest.entered.getCount()==1,"only the promoted continuation starts in the released slot");
             gates.get(1).release.countDown();check(newest.entered.await(3,TimeUnit.SECONDS),"next newest visible supplement outranks older queued page");
             check(first.entered.getCount()==1,"FIFO backlog no longer precedes newer page demand");
-            for(int n=2;n<8;n++)check(gates.get(n).guard.getAsBoolean(),"promotion preserves already running supplement permission");
+            for(int n=2;n<lanes;n++)check(gates.get(n).guard.getAsBoolean(),"promotion preserves already running supplement permission");
         }finally{releaseSupplements(gates);}
         gates=new ArrayList<>();final List<ContentLanguageHostSource.FetchGate> capacityGates=gates;
         try{
-            for(int n=0;n<8;n++){String id=String.valueOf(897300+n);heldSupplement(id,gates);renderedVisible(id,raw);}
-            check(within(()->capacityGates.stream().allMatch(g->g.entered.getCount()==0),3000),"capacity fixture holds all eight active continuations");
-            for(int start=8;start<64;start+=8){
-                int target=Math.min(64,start+8);
-                for(int n=start;n<target;n++){String id=String.valueOf(897300+n);heldSupplement(id,gates);renderedVisible(id,raw);}
+            for(int n=0;n<lanes;n++){String id=String.valueOf(capacityBase+n);heldSupplement(id,gates);renderedVisible(id,raw);}
+            check(within(()->capacityGates.stream().allMatch(g->g.entered.getCount()==0),3000),"capacity fixture holds all configured active continuations");
+            for(int start=lanes;start<limit;start+=8){
+                int target=Math.min(limit,start+8);
+                for(int n=start;n<target;n++){String id=String.valueOf(capacityBase+n);heldSupplement(id,gates);renderedVisible(id,raw);}
                 until(()->ContentLanguageRuntime.status().getInt("visibleQueued",0)==0&&ContentLanguageRuntime.status().getInt("visibleRunning",0)==0,"capacity owners finish in bounded waves");
                 equal(target,supplementTasks().size(),"supplement ownership remains exactly bounded during concurrent admission");
             }
             ThreadPoolExecutor executor=(ThreadPoolExecutor)field("visibleSupplementWorker");
-            equal(56,executor.getQueue().size(),"64 total owners include eight running and 56 queued");
-            ContentLanguageHostSource.FetchGate deferred=heldSupplement("897390",gates);
-            ContentLanguageRuntime.observeVisible("songs","897390",null,raw);barrier();
-            equal(64,supplementTasks().size(),"full supplement queue rejects speculative overflow without expanding");
-            check(!supplementTasks().containsKey("897390"),"speculative overflow has no hidden queued task");
+            equal(limit-lanes,executor.getQueue().size(),"bounded owners include configured running and queued continuations");
+            String overflow=String.valueOf(capacityBase+limit+90),oldestQueued=String.valueOf(capacityBase+lanes);
+            ContentLanguageHostSource.FetchGate deferred=heldSupplement(overflow,gates);
+            ContentLanguageRuntime.observeVisible("songs",overflow,null,raw);barrier();
+            equal(limit,supplementTasks().size(),"full supplement queue rejects speculative overflow without expanding");
+            check(!supplementTasks().containsKey(overflow),"speculative overflow has no hidden queued task");
             int requests=ContentLanguageHostSource.fetches.get();
-            for(int n=0;n<8;n++)ContentLanguageRuntime.observeVisible("songs","897390",null,raw);barrier();
+            for(int n=0;n<8;n++)ContentLanguageRuntime.observeVisible("songs",overflow,null,raw);barrier();
             equal(requests,ContentLanguageHostSource.fetches.get(),"getters retain normal backoff after capacity deferral");
-            renderedVisible("897390",raw);
-            check(within(()->supplementTasks().containsKey("897390"),3000),"an exact real render retries capacity deferral before the 30-second network backoff");
-            equal(64,supplementTasks().size(),"new visible demand atomically replaces one queued owner at capacity");
-            equal(56,executor.getQueue().size(),"priority queue stays bounded after replacement");
-            check(!supplementTasks().containsKey("897308"),"the oldest queued observation yields capacity");
-            equal("target-897308-us",ContentLanguageRuntime.lookupResource("songs","897308","title",raw[0]),"replaced continuation leaves its ready cached name intact");
-            for(int n=0;n<8;n++)check(gates.get(n).guard.getAsBoolean(),"capacity replacement never cancels active HTTP");
+            renderedVisible(overflow,raw);
+            check(within(()->supplementTasks().containsKey(overflow),3000),"an exact real render retries capacity deferral before the 30-second network backoff");
+            equal(limit,supplementTasks().size(),"new visible demand atomically replaces one queued owner at capacity");
+            equal(limit-lanes,executor.getQueue().size(),"priority queue stays bounded after replacement");
+            check(!supplementTasks().containsKey(oldestQueued),"the oldest queued observation yields capacity");
+            equal("target-"+oldestQueued+"-us",ContentLanguageRuntime.lookupResource("songs",oldestQueued,"title",raw[0]),"replaced continuation leaves its ready cached name intact");
+            for(int n=0;n<lanes;n++)check(gates.get(n).guard.getAsBoolean(),"capacity replacement never cancels active HTTP");
             gates.get(0).release.countDown();check(deferred.entered.await(3,TimeUnit.SECONDS),"current deferred row starts before old queued supplements");
-            requests=ContentLanguageHostSource.fetches.get();ContentLanguageRuntime.observeVisible("songs","897308",null,raw);barrier();
+            requests=ContentLanguageHostSource.fetches.get();ContentLanguageRuntime.observeVisible("songs",oldestQueued,null,raw);barrier();
             equal(requests,ContentLanguageHostSource.fetches.get(),"evicted offscreen getter cannot restart owner-name polling");
-            renderedVisible("897308",raw);
-            check(within(()->supplementTasks().containsKey("897308"),3000),"a newly visible evicted row can use available supplemental capacity immediately");
-            check(supplementTasks().size()<=64&&executor.getQueue().size()<=56,"eviction recovery preserves strict bounds");
+            renderedVisible(oldestQueued,raw);
+            check(within(()->supplementTasks().containsKey(oldestQueued),3000),"a newly visible evicted row can use available supplemental capacity immediately");
+            check(supplementTasks().size()<=limit&&executor.getQueue().size()<=limit-lanes,"eviction recovery preserves strict bounds");
         }finally{releaseSupplements(gates);}
         capacityBackoffIdentity();supplementFieldProgress();
     }
@@ -2085,7 +2089,7 @@ public final class ContentLanguageRuntimeFixtureTests {
             foreground.release.countDown();
         }
         check(within(()->held.stream().allMatch(g->g.entered.getCount()==0),4000),"eight independent background owners start before any held second-page request completes");
-        equal(8,ContentLanguageHostSource.automaticPeak.get(),"automatic metadata work is concurrent and bounded to eight fixed owners");
+        equal(8,ContentLanguageHostSource.automaticPeak.get(),"all eight second-page resources run concurrently within the configured automatic-library lane budget");
         check(ContentLanguageHostSource.fetchOrder.stream().noneMatch(id->id.equals("970000")||id.equals("970001")),"complete cached names never refetch for known or newly proved aliases");
         Map<String,String> checkpoint=work(()->store().readProofArchive(ContentLanguageHostSource.currentNamespace(),automaticProfile())
             .get(digest("library\nzh-Hans")));

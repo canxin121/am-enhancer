@@ -129,7 +129,7 @@ public final class ContentLanguageConcurrentDocumentTests {
         check(artistReads.get()==4,"expired artist documents are fetched exactly once per language on the next lookup");Server.onRaw=null;
     }
     private static void transports()throws Exception {
-        ContentLanguageHostSource parent=fresh();int limit=32;
+        ContentLanguageHostSource parent=fresh();int limit=ContentLanguageConcurrency.VISIBLE_TRANSPORTS;
         List<Runnable> completions=new CopyOnWriteArrayList<>();List<Thread> threads=new ArrayList<>();
         AtomicInteger issued=new AtomicInteger(),active=new AtomicInteger(),peak=new AtomicInteger(),done=new AtomicInteger();
         AtomicReference<Throwable> failure=new AtomicReference<>();CountDownLatch entered=new CountDownLatch(limit),extra=new CountDownLatch(1);
@@ -146,12 +146,12 @@ public final class ContentLanguageConcurrentDocumentTests {
                 ContentLanguageHostSource reader=parent.forkVisibleReader(i%2);
                 Thread thread=new Thread(()->{try{reader.readAuthorizedJson(path,4096);done.incrementAndGet();}catch(Throwable t){failure.compareAndSet(null,t);}},"synthetic-http-"+i);
                 thread.setDaemon(true);threads.add(thread);
-                if(i==limit){check(entered.await(3,TimeUnit.SECONDS),"thirty-two independent foreground transports enter before any callback completes");}
+                if(i==limit){check(entered.await(3,TimeUnit.SECONDS),"all physical foreground transports enter before any callback completes");}
                 thread.start();
             }
-            check(!extra.await(200,TimeUnit.MILLISECONDS),"thirty-third transport waits for actual capacity rather than exceeding it");
+            check(!extra.await(200,TimeUnit.MILLISECONDS),"the first request beyond the physical shared capacity waits without exceeding the lease budget");
             completions.get(0).run();check(extra.await(2,TimeUnit.SECONDS),"actual completion immediately admits the next transport");
-            check(peak.get()==limit,"actual active continuation peak is thirty-two");
+            check(peak.get()==limit,"actual active continuation peak equals the configured physical transport limit");
         } finally {
             for(Runnable complete:completions)complete.run();
             if(entered.getCount()!=0)ContentLanguageRuntime.generation++;

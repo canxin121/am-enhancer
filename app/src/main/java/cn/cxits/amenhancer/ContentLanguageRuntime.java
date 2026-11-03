@@ -37,9 +37,10 @@ final class ContentLanguageRuntime {
     private static long visibleRetryTimerAt=-1,visibleRetrySerial,visibleRetryTimerEpoch=-1;
     private static final VisibleLane[] visibleLanes=createVisibleLanes();
     // A slow related artist/album document never owns a primary visible lane.
-    // Eight continuations can fill the 16 related workers for album source/
-    // target artist pairs. All requests still share the 32-transport budget.
-    private static final int VISIBLE_SUPPLEMENT_LANES=8,VISIBLE_SUPPLEMENT_LIMIT=64;
+    // Keep field continuations separate from primary lanes. Both now admit 32
+    // owners; their actual HTTP requests remain bounded by real completion.
+    private static final int VISIBLE_SUPPLEMENT_LANES=ContentLanguageConcurrency.VISIBLE_SUPPLEMENT_LANES,
+        VISIBLE_SUPPLEMENT_LIMIT=ContentLanguageConcurrency.VISIBLE_SUPPLEMENT_LIMIT;
     private static final Object supplementGate=new Object();
     private static final ConcurrentMap<String,VisibleSupplementWork> visibleSupplements=new ConcurrentHashMap<>();
     private static final ThreadPoolExecutor visibleSupplementWorker=createVisibleSupplementWorker();
@@ -48,7 +49,7 @@ final class ContentLanguageRuntime {
     private static final AtomicLong visibleHostWaits=new AtomicLong();
     // Automatic library completion has its own scanner and fixed reader owners.
     // A published display snapshot never waits for this work or its checkpoints.
-    private static final int AUTOMATIC_LIBRARY_LANES=8;
+    private static final int AUTOMATIC_LIBRARY_LANES=ContentLanguageConcurrency.AUTOMATIC_LIBRARY_LANES;
     private static final String AUTOMATIC_LIBRARY_PROFILE="autolibrary_v2";
     private static final ScheduledExecutorService automaticLibraryCoordinator=Executors.newSingleThreadScheduledExecutor(r->{
         Thread t=new Thread(r,"AMEnhancer-content-library-scan");t.setDaemon(true);return t;
@@ -167,7 +168,7 @@ final class ContentLanguageRuntime {
     }
     private static ThreadPoolExecutor createVisibleSupplementWorker(){
         // Admission and queued replacement are atomic under supplementGate.
-        // Every queued task owns one of at most 64 map slots; a promotion must
+        // Every queued task owns a bounded map slot; a promotion must
         // remove the queued instance before changing its rank or resubmitting it.
         ThreadPoolExecutor executor=new ThreadPoolExecutor(VISIBLE_SUPPLEMENT_LANES,VISIBLE_SUPPLEMENT_LANES,30,TimeUnit.SECONDS,
             new PriorityBlockingQueue<>(VISIBLE_SUPPLEMENT_LIMIT,(a,b)->supplementOrder((VisibleSupplementWork)a,(VisibleSupplementWork)b)),

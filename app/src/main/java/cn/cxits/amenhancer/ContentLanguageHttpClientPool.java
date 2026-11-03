@@ -20,14 +20,14 @@ import de.robv.android.xposed.XposedBridge;
 
 /**
  * Apple 6.5.3-only metadata HTTP dispatch isolation. Its audited dispatcher
- * hard-codes a five-call per-host limit. Eight normal client copies retain the
+ * hard-codes a five-call per-host limit. Sixteen normal client copies retain the
  * existing connection pool, authentication, interceptors, TLS and timeouts,
  * while each receives a new independent dispatcher. The original client and
  * dispatcher are never changed. Existing foreground transport limits remain
  * authoritative. No request, callback, response or audio object is rewritten.
  */
 final class ContentLanguageHttpClientPool {
-    private static final int CLIENTS = 8, BASES = 4;
+    private static final int CLIENTS = 16, BASES = 4;
     private static final Pattern UUID_TOKEN = Pattern.compile(
         "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Object gate = new Object();

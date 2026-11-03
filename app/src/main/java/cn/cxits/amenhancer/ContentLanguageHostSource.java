@@ -53,16 +53,16 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     // then release it when that fetch returns; force starts a fresh scope.
     private final ThreadLocal<RawReadReuse> rawReadReuse=new ThreadLocal<>();
     private static final int MATERIAL_BATCH_LIMIT=4;
-    private static final Semaphore materialTransports=new Semaphore(2,true);
+    private static final Semaphore materialTransports=new Semaphore(ContentLanguageConcurrency.BACKGROUND_RELATED_THREADS,true);
     private static final Semaphore visibleTransports=new Semaphore(ContentLanguageConcurrency.VISIBLE_TRANSPORTS,true);
     private static final AtomicInteger foregroundLeasePeak=new AtomicInteger();
     // Visible and automatic maintenance work share one real transport budget.
     // Their worker pools remain independent; no per-resource multiplier.
     private static final Semaphore visibleMaterialTransports=visibleTransports;
     private static final Semaphore backgroundDocumentTransports=new Semaphore(ContentLanguageConcurrency.BACKGROUND_DOCUMENT_THREADS,true);
-    private static final ThreadPoolExecutor materialIo=newReadExecutor(2,MATERIAL_BATCH_LIMIT,"AMEnhancer-content-read");
+    private static final ThreadPoolExecutor materialIo=newReadExecutor(ContentLanguageConcurrency.BACKGROUND_RELATED_THREADS,ContentLanguageConcurrency.BACKGROUND_RELATED_QUEUE,"AMEnhancer-content-read");
     private static final ThreadPoolExecutor visibleMaterialIo=newReadExecutor(ContentLanguageConcurrency.RELATED_THREADS,ContentLanguageConcurrency.RELATED_QUEUE,"AMEnhancer-content-visible-read");
-    private static final ThreadPoolExecutor documentIo=newReadExecutor(ContentLanguageConcurrency.BACKGROUND_DOCUMENT_THREADS,16,"AMEnhancer-content-document");
+    private static final ThreadPoolExecutor documentIo=newReadExecutor(ContentLanguageConcurrency.BACKGROUND_DOCUMENT_THREADS,ContentLanguageConcurrency.BACKGROUND_DOCUMENT_QUEUE,"AMEnhancer-content-document");
     private static final ThreadPoolExecutor visibleDocumentIo=newReadExecutor(ContentLanguageConcurrency.DOCUMENT_THREADS,ContentLanguageConcurrency.DOCUMENT_QUEUE,"AMEnhancer-content-visible-document");
     // Eight maintenance owners may each freeze four related reads. The queue
     // also admits that full batch while completed workers are still returning.

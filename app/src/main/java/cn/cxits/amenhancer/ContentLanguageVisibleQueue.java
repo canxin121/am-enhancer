@@ -2,7 +2,7 @@ package cn.cxits.amenhancer;
 import java.util.*;
 /** Memory-only admission from display getters; the runtime owns all worker/network activity. */
 final class ContentLanguageVisibleQueue {
-    static final int LIMIT=32, RECENT_LIMIT=512;
+    static final int LIMIT=128, RECENT_LIMIT=512;
     static final long RETRY_MS=30_000L, NEGATIVE_MS=600_000L;
     static final long RETRY_MAX_MS=300_000L;
     static final long VISIBLE_RETRY_MS=1_000L,VISIBLE_RETRY_MAX_MS=5_000L;

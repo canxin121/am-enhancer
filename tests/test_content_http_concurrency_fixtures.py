@@ -201,12 +201,12 @@ public final class HttpFixtureMain {
     check(call.client.connectionPool==original.connectionPool&&call.client.cookies==original.cookies&&call.client.authenticator==original.authenticator
       &&call.client.eventListener==original.eventListener&&call.client.tls==original.tls&&call.client.interceptors==original.interceptors&&call.client.timeout==original.timeout,"copy preserves the existing client configuration");
    }
-   check(copies.size()==8,"exactly eight copies are reused for one base identity");
+   check(copies.size()==16,"exactly sixteen copies are reused for one base identity");
    check(n("created")==created+32&&n("active")==0&&n("started")==started,"newCall results are not running HTTP");
    ContentLanguageHttpConcurrency.mark(calls.get(0));check(n("created")==created+32,"duplicate mark does not duplicate ownership");
    for(Ki.e call:calls)send(call,null);
    check(fixture.Server.entered.await(4,TimeUnit.SECONDS),"all 32 isolated metadata calls actually execute");
-   check(fixture.Server.peak.get()>=16,"legacy shared-five bottleneck is removed");
+   check(fixture.Server.peak.get()>=32,"legacy shared-five bottleneck is removed");
    check(n("active")==32&&n("peak")>=32&&n("started")==started+32,"observer counts actual dispatcher workers, not queued calls");
    System.out.println("ISOLATED_ACTUAL_RUNNING="+fixture.Server.peak.get());
   }finally{fixture.Server.hold.countDown();}
