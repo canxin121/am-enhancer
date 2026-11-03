@@ -15,16 +15,22 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         HostRuntime.log("HOOK_LOADED","0.1.0 build="+BuildStamp.ID+" commit="+BuildStamp.COMMIT+" protocol="+BuildStamp.PROTOCOL+" process="+p.processName);
         // Content metadata/lyrics language hooks are host-scoped and do not change
         // Android Locale, subscription storefront or audio playback internals.
-        ContentLanguageHooks.install(p.classLoader);
+        // A failure in one enhancement must not prevent settings, configuration
+        // polling, and the other host-scoped hooks from being installed.
+        initializeSafely("CONTENT_HOOK_BOOTSTRAP_FAILED",()->ContentLanguageHooks.install(p.classLoader));
         XposedHelpers.findAndHookMethod(Application.class,"attach",Context.class,new XC_MethodHook(){
             protected void afterHookedMethod(MethodHookParam q){
-                if(q.hasThrowable())return;HostRuntime.context=(Context)q.args[0];
-                UsbVolumeController.initialize(HostRuntime.context,(Application)q.thisObject);
-                HostForegroundPlayback.initialize((Application)q.thisObject);
-                QualityBadgeUi.initialize((Application)q.thisObject);
-                HostOutputRoute.initialize((Application)q.thisObject);
-                HostRuntime.startConfigPolling(); // Must keep retrying even if first lookup is hidden by package visibility.
-                try{HostRuntime.applyConfiguration(HostRuntime.read());HostRuntime.startConfigPolling();HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
+                if(q.hasThrowable())return;
+                Context host=(Context)q.args[0];Application app=(Application)q.thisObject;
+                HostRuntime.context=host;
+                // This must start before any optional initializer. A failure in
+                // lifecycle/volume/UI setup cannot strand the initial config.
+                HostRuntime.startConfigPolling();
+                initializeSafely("USB_VOLUME_INIT_FAILED",()->UsbVolumeController.initialize(host,app));
+                initializeSafely("HOST_FOREGROUND_INIT_FAILED",()->HostForegroundPlayback.initialize(app));
+                initializeSafely("QUALITY_BADGE_INIT_FAILED",()->QualityBadgeUi.initialize(app));
+                initializeSafely("HOST_ROUTE_INIT_FAILED",()->HostOutputRoute.initialize(app));
+                try{HostRuntime.applyConfiguration(HostRuntime.read());HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
                 catch(Throwable e){HostRuntime.log("CONFIG_UNAVAILABLE","请在 Apple Music 设置 → AM Enhancer 中连接模块服务："+e.getClass().getSimpleName());}
             }
         });
@@ -124,6 +130,14 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         HostRuntime.log(installed>0?"AUDIO_COMPAT_PROBE_READY":"AUDIO_COMPAT_PROBE_UNAVAILABLE",
             "candidates="+installed+" "+discovered.reason+"; unknown release labels use the same ABI checks");
         RuntimeIdentity.liveRouteHook=installed>0;
+    }
+
+    private static void initializeSafely(String event,Runnable task){
+        try{task.run();}
+        catch(Throwable error){
+            if(error instanceof VirtualMachineError||error instanceof ThreadDeath)throw (Error)error;
+            HostRuntime.log(event,error.getClass().getSimpleName()+": "+error.getMessage());
+        }
     }
 
     private static void installAudioRouter(HostAudioCompatibility.Candidate candidate,Object renderer){

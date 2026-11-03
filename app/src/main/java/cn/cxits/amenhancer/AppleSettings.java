@@ -5,17 +5,89 @@ import android.app.*;import android.content.*;import android.os.*;import android
 final class AppleSettings {
  static final String CATEGORY="cn.cxits.amenhancer.settings";
  private static final Map<Object,Page> pages=Collections.synchronizedMap(new WeakHashMap<>());
+ private static final Map<Object,PendingOpen> pendingOpens=Collections.synchronizedMap(new WeakHashMap<>());
  private AppleSettings(){}
  static Bundle request(Context c,String op,Bundle input){Bundle command=input==null?new Bundle():new Bundle(input);command.putString("op",op);ModuleAccess.call(c,"runtimeHello",RuntimeIdentity.hello());Bundle value=ModuleAccess.call(c,"hostSettings",command);if("stop".equals(op)||"automaticUsb".equals(op)||"contentLanguages".equals(op))HostRuntime.applyConfiguration(value);return value;}
- static void opened(Object fragment){try{Page old=pages.get(fragment);if(old!=null&&old.attached(fragment)){old.resume();return;}if(old!=null){old.close();pages.remove(fragment);}ApplePreferences api=new ApplePreferences(fragment.getClass().getClassLoader());Object root=api.root(fragment);if(root==null)return;Activity a=(Activity)fragment.getClass().getMethod("getActivity").invoke(fragment);if(!UiStyle.alive(a))return;Page p=new Page(a,api,root);p.fragment=new WeakReference<>(fragment);pages.put(fragment,p);p.resume();}catch(Throwable e){HostRuntime.log("HOST_SETTINGS_UNSUPPORTED",e.getClass().getSimpleName()+": "+e.getMessage());}}
- static void paused(Object fragment){Page p=pages.get(fragment);if(p!=null)p.pause();}
- static void closed(Object fragment){Page p=pages.remove(fragment);if(p!=null)p.close();}
+
+ /** onResume can precede Apple's asynchronous preference-screen population. */
+ static void opened(Object fragment){
+  if(fragment==null)return;
+  PendingOpen prior=pendingOpens.get(fragment);if(prior!=null)prior.cancel();
+  PendingOpen request=new PendingOpen(fragment);pendingOpens.put(fragment,request);
+  attemptOpen(fragment,request);
+ }
+ private static void attemptOpen(Object fragment,PendingOpen request){
+  if(!request.active()||pendingOpens.get(fragment)!=request)return;
+  try{
+   Page old=pages.get(fragment);
+   if(old!=null&&old.attached(fragment)){request.finish();old.resume();return;}
+   ApplePreferences api=new ApplePreferences(fragment.getClass().getClassLoader());
+   Object root=api.root(fragment);
+   if(root==null){request.retry("preference_screen_not_ready");return;}
+   Activity a=(Activity)fragment.getClass().getMethod("getActivity").invoke(fragment);
+   if(!UiStyle.alive(a)){request.retry("host_activity_not_ready");return;}
+   if(old!=null){old.close();pages.remove(fragment);}
+   Page page=new Page(a,api,root);
+   page.fragment=new WeakReference<>(fragment);
+   pages.put(fragment,page);
+   int deferred=request.policy.retries();
+   request.finish();
+   HostRuntime.log("HOST_SETTINGS_ATTACHED","retries="+deferred+" class="+fragment.getClass().getName());
+   page.resume();
+  }catch(ScreenNotReady error){
+   request.retry(error.getMessage());
+  }catch(Throwable error){
+   request.finish();
+   if(error instanceof VirtualMachineError||error instanceof ThreadDeath)throw (Error)error;
+   HostRuntime.log("HOST_SETTINGS_UNSUPPORTED",error.getClass().getSimpleName()+": "+error.getMessage());
+  }
+ }
+ private static final class PendingOpen implements Runnable {
+  final WeakReference<Object> owner;
+  final NativeSettingsOpenPolicy policy=new NativeSettingsOpenPolicy();
+  PendingOpen(Object fragment){owner=new WeakReference<>(fragment);}
+  boolean active(){return policy.active();}
+  void retry(String reason){
+   int delay=policy.nextDelayMs();
+   if(delay<0){
+    HostRuntime.log("HOST_SETTINGS_ATTACH_TIMEOUT",reason+" retries="+policy.retries());
+    finish();
+    return;
+   }
+   if(policy.retries()==1)HostRuntime.log("HOST_SETTINGS_ATTACH_DEFERRED",reason);
+   UiCalls.main.removeCallbacks(this);
+   UiCalls.main.postDelayed(this,delay);
+  }
+  void finish(){
+   policy.cancel();
+   UiCalls.main.removeCallbacks(this);
+   Object fragment=owner.get();
+   if(fragment!=null&&pendingOpens.get(fragment)==this)pendingOpens.remove(fragment);
+  }
+  void cancel(){finish();}
+  public void run(){
+   Object fragment=owner.get();
+   if(fragment!=null)attemptOpen(fragment,this);
+   else finish();
+  }
+ }
+ static void paused(Object fragment){
+  PendingOpen request=pendingOpens.remove(fragment);if(request!=null)request.cancel();
+  Page page=pages.get(fragment);if(page!=null)page.pause();
+ }
+ static void closed(Object fragment){
+  PendingOpen request=pendingOpens.remove(fragment);if(request!=null)request.cancel();
+  Page page=pages.remove(fragment);if(page!=null)page.close();
+ }
+ private static final class ScreenNotReady extends IllegalStateException {
+  ScreenNotReady(String reason){super(reason);}
+ }
  static final class Page {
   final WeakReference<Activity> activity;final ApplePreferences api;final Object root,section,device,output,quality,logs,formats,contentLanguages,checkUpdate,installUpdate,projectGithub,releaseGithub,authorGithub,blog;final AtomicBoolean loading=new AtomicBoolean();
   WeakReference<Object> fragment=new WeakReference<>(null);Bundle state=Bundle.EMPTY;Dialog visibleDialog;boolean resumed,closed,needsAccess,busy;
   final Runnable poll=new Runnable(){public void run(){if(!resumed||closed)return;Object owner=fragment.get();if(owner!=null&&!attached(owner)){AppleSettings.closed(owner);AppleSettings.opened(owner);return;}refresh();UiCalls.main.postDelayed(this,1400);}};
   Page(Activity a,ApplePreferences api,Object root)throws Exception{
-   activity=new WeakReference<>(a);this.api=api;this.root=root;Context c=api.context(root);Object previous=api.find.invoke(root,CATEGORY);if(previous!=null)api.remove.invoke(root,previous);
+   activity=new WeakReference<>(a);this.api=api;this.root=root;Context c=api.context(root);
    section=api.category(c,CATEGORY,"AM Enhancer",api.insertionOrder(root,c));device=api.switchItem(c,root,CATEGORY+".usb","USB 独占",0,this::toggle);
     output=api.item(c,CATEGORY+".device","输出设备",1,this::devices);quality=api.item(c,CATEGORY+".quality","音频信息",2,this::quality);logs=api.item(c,CATEGORY+".logs","日志",5,this::logs);contentLanguages=api.item(c,CATEGORY+".contentLanguages","语言与地区",4,this::contentLanguages);formats=api.item(c,CATEGORY+".formats","输出规格",3,()->{Activity owner=alive();if(owner!=null)OutputSettingsPanel.show(owner);});
    checkUpdate=api.item(c,CATEGORY+".checkUpdate","检查更新",6,this::checkForUpdates);
@@ -24,10 +96,29 @@ final class AppleSettings {
    releaseGithub=api.item(c,CATEGORY+".releaseGithub","APK 发布仓库",9,()->openLink(EnhancerUpdateChannel.PUBLIC_REPO));
    authorGithub=api.item(c,CATEGORY+".authorGithub","作者 GitHub",10,()->openLink(EnhancerUpdateChannel.AUTHOR));
    blog=api.item(c,CATEGORY+".blog","作者博客",11,()->openLink(EnhancerUpdateChannel.BLOG));
-   api.add.invoke(root,section);for(Object row:new Object[]{device,output,quality,formats,contentLanguages,logs,checkUpdate,installUpdate,projectGithub,releaseGithub,authorGithub,blog})api.add.invoke(section,row);api.summary(device,"自动接管 DAC · 默认启动由 Android USB 弹窗决定");api.summary(output,"自动选择已连接的 DAC");api.summary(quality,"点击查看音源与输出");api.summary(logs,"查看与导出");api.summary(contentLanguages,ContentLanguagePanel.summary(state));
+   // Commit only after constructing every row; roll back partial insertion.
+    try{
+     Object previous=api.find.invoke(root,CATEGORY);
+     if(previous!=null){
+      Object removed=api.remove.invoke(root,previous);
+      if(Boolean.FALSE.equals(removed)||api.find.invoke(root,CATEGORY)==previous)
+       throw new ScreenNotReady("stale_section_not_detached");
+     }
+     Object added=api.add.invoke(root,section);
+     if(Boolean.FALSE.equals(added)||api.find.invoke(root,CATEGORY)!=section)
+      throw new ScreenNotReady("native_screen_refused_section");
+     for(Object row:new Object[]{device,output,quality,formats,contentLanguages,logs,checkUpdate,installUpdate,projectGithub,releaseGithub,authorGithub,blog})
+      if(Boolean.FALSE.equals(api.add.invoke(section,row)))
+       throw new ScreenNotReady("native_screen_refused_row");
+    api.summary(device,"自动接管 DAC · 默认启动由 Android USB 弹窗决定");api.summary(output,"自动选择已连接的 DAC");api.summary(quality,"点击查看音源与输出");api.summary(logs,"查看与导出");api.summary(contentLanguages,ContentLanguagePanel.summary(state));
    api.summary(checkUpdate,"当前 0.1.0 · 检查签名发布通道");api.summary(installUpdate,"选择 APK 并验证签名后安装");
    api.summary(projectGithub,"github.com/canxin121/am-enhancer · 私有源码");api.summary(releaseGithub,"github.com/canxin121/am-enhancer-releases · 公开 APK");api.summary(authorGithub,"github.com/canxin121");api.summary(blog,"blog.cxits.cn");
    Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
+   }catch(Exception failure){
+    try{api.remove.invoke(root,section);}
+    catch(Exception cleanup){HostRuntime.log("HOST_SETTINGS_ROLLBACK_FAILED",cleanup.getClass().getSimpleName());}
+    throw failure;
+   }
   }
   boolean attached(Object owner){try{return api.root(owner)==root&&api.find.invoke(root,CATEGORY)==section;}catch(Throwable e){return false;}}
   Activity alive(){Activity a=activity.get();return UiStyle.alive(a)?a:null;}

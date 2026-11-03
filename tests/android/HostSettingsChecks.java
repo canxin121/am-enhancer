@@ -54,8 +54,18 @@ public final class HostSettingsChecks extends Instrumentation {
   for(Class<?> t=realFragment;t!=null;t=t.getSuperclass())for(Field f:t.getDeclaredFields())if(f.getType()==manager.getClass()){f.setAccessible(true);f.set(fragment,manager);}
   ok(call(api.getClass(),api,"root",new Class<?>[]{Object.class},fragment)==root,"real SettingsFragment preference-manager discovery succeeds");
   for(String method:new String[]{"onResume","onPause","onStop"})ok(realFragment.getDeclaredMethod(method)!=null,"actual settings lifecycle hook exists: "+method);
-  Class<?> group=Class.forName("androidx.preference.PreferenceGroup",true,apple),pref=Class.forName("androidx.preference.Preference",true,apple);Method find=group.getMethod("Q",CharSequence.class);Object section=find.invoke(root,"cn.cxits.amenhancer.settings");ok(section!=null,"native host settings category added to preference screen");
-  Field children=group.getDeclaredField("m0");children.setAccessible(true);ok(((List<?>)children.get(section)).size()==12,"twelve direct native settings rows including signed updates, private project, public APK, author and blog");
+   Class<?> group=Class.forName("androidx.preference.PreferenceGroup",true,apple),pref=Class.forName("androidx.preference.Preference",true,apple);Method find=group.getMethod("Q",CharSequence.class);
+   Object firstSection=find.invoke(root,"cn.cxits.amenhancer.settings"),firstPage=page;
+   ok(firstSection!=null,"native host settings category added to preference screen");
+   // Simulate the host rebuilding its preference tree during one Activity lifetime.
+   ui(()->{Constructor<?> ctor=page.getClass().getDeclaredConstructor(Activity.class,api.getClass(),Object.class);ctor.setAccessible(true);page=ctor.newInstance(activity,api,root);});
+   Object section=find.invoke(root,"cn.cxits.amenhancer.settings");
+   Field children=group.getDeclaredField("m0");children.setAccessible(true);
+   ok(section!=null&&section!=firstSection,"second attachment replaces stale settings section");
+   ok(!((List<?>)children.get(root)).contains(firstSection)&&Collections.frequency((List<?>)children.get(root),section)==1,"native root retains exactly one module section");
+   ui(()->call(firstPage.getClass(),firstPage,"close",new Class<?>[0]));
+   ok(find.invoke(root,"cn.cxits.amenhancer.settings")==section,"stale page cleanup cannot remove newer section");
+   ok(((List<?>)children.get(section)).size()==12,"twelve direct native settings rows including signed updates, private project, public APK, author and blog");
   for(String suffix:new String[]{"usb","device","quality","formats","contentLanguages","logs","checkUpdate","installUpdate","projectGithub","releaseGithub","authorGithub","blog"}){Object row=find.invoke(root,"cn.cxits.amenhancer.settings."+suffix);ok(row!=null&&pref.isInstance(row),"native preference row "+suffix);Field context=pref.getDeclaredField("a");context.setAccessible(true);ok(context.get(row)==activity,"row retains host theme/context "+suffix);Field click=pref.getDeclaredField(suffix.equals("usb")?"e":"f");click.setAccessible(true);ok(click.get(row)!=null,"native preference click callback installed "+suffix);}
   Class<?> channel=Class.forName("cn.cxits.amenhancer.EnhancerUpdateChannel",true,moduleLoader);
   for(String[] row:new String[][]{{"projectGithub","https://github.com/canxin121/am-enhancer"},{"releaseGithub","https://github.com/canxin121/am-enhancer-releases"},{"authorGithub","https://github.com/canxin121"},{"blog","https://blog.cxits.cn"}}){
