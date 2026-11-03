@@ -84,6 +84,77 @@ final class ContentLanguageExternalLyricsDocument {
         String nfkc=Normalizer.normalize(text,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
         return nfkc.replaceAll("[\\p{P}\\p{S}\\p{Z}\\s]+","");
     }
+    /** A comparison is deliberately tolerant of omitted/repeated lines,
+     * punctuation, short ad-libs and alternate written forms. Never compares
+     * translated text with an original-language lyric track. */
+    static int textSimilarity(String left,String right){
+        String a=normalized(left),b=normalized(right);
+        if(a.isEmpty()||b.isEmpty())return 0;
+        if(a.equals(b))return 100;
+        int shorter=Math.min(a.length(),b.length()),longer=Math.max(a.length(),b.length());
+        if(shorter>=4&&(a.contains(b)||b.contains(a)))
+            return Math.max(55,Math.round(95f*shorter/longer));
+        if(shorter<2)return 0;
+        Map<String,Integer> grams=new HashMap<>();
+        int na=0,nb=0,matched=0;
+        for(int i=0;i<a.length()-1;i++){
+            String g=a.substring(i,i+2);grams.put(g,grams.getOrDefault(g,0)+1);na++;
+        }
+        for(int i=0;i<b.length()-1;i++){
+            nb++;String g=b.substring(i,i+2);Integer count=grams.get(g);
+            if(count!=null&&count>0){matched++;grams.put(g,count-1);}
+        }
+        return na+nb==0?0:Math.round(200f*matched/(na+nb));
+    }
+    private static List<String> distinctText(List<String> input){
+        List<String> results=new ArrayList<>();Set<String> observed=new LinkedHashSet<>();
+        for(String text:input){
+            String clean=normalized(text);
+            if(clean.length()<2||clean.length()>250||!observed.add(clean))continue;
+            results.add(clean);if(results.size()>=150)break;
+        }
+        return results;
+    }
+    private static List<String> appleText(String apple){
+        if(apple==null||apple.isEmpty())return Collections.emptyList();
+        try{
+            Document doc=xml(apple);NodeList nodes=doc.getElementsByTagNameNS("*","p");
+            List<String> out=new ArrayList<>();
+            for(int i=0;i<nodes.getLength()&&out.size()<200;i++){
+                StringBuilder text=new StringBuilder();
+                appendOriginal(nodes.item(i),text);
+                if(text.length()>0)out.add(text.toString());
+            }
+            return distinctText(out);
+        }catch(Exception malformed){return Collections.emptyList();}
+    }
+    private static List<String> sourceText(String lrc){
+        List<String> texts=new ArrayList<>();
+        for(Line line:lines(lrc))texts.add(line.text);
+        return distinctText(texts);
+    }
+    private static int orderedSimilarity(List<String> original,List<String> external){
+        if(original.size()<2||external.size()<2)return 0;
+        int[] previous=new int[external.size()+1],current=new int[external.size()+1];
+        for(int a=1;a<=original.size();a++){
+            for(int b=1;b<=external.size();b++){
+                int quality=textSimilarity(original.get(a-1),external.get(b-1));
+                current[b]=Math.max(previous[b],current[b-1]);
+                if(quality>=60)current[b]=Math.max(current[b],previous[b-1]+quality);
+            }
+            int[] swap=previous;previous=current;current=swap;Arrays.fill(current,0);
+        }
+        int base=Math.min(original.size(),external.size());
+        return Math.min(100,Math.round(previous[external.size()]/(float)base));
+    }
+    /** 0..100 in-language, ordered original-lyric overlap independent of
+     * Apple/QQ/NetEase title/artist spelling and fixed clock offsets. */
+    static int originalSimilarity(String appleTtml,String externalOriginal){
+        return orderedSimilarity(appleText(appleTtml),sourceText(externalOriginal));
+    }
+    static int sourceSimilarity(String first,String second){
+        return orderedSimilarity(sourceText(first),sourceText(second));
+    }
     private static Document xml(String text)throws Exception{
         if(text.length()>MAX_TEXT||text.contains("<!DOCTYPE")||text.contains("<!ENTITY"))throw new IllegalArgumentException("Unsafe XML");
         DocumentBuilderFactory f=DocumentBuilderFactory.newInstance();
@@ -163,33 +234,58 @@ final class ContentLanguageExternalLyricsDocument {
         return String.format(Locale.ROOT,"%02d:%02d:%02d.%03d",
             ms/3_600_000,(ms/60000)%60,(ms/1000)%60,ms%1000);
     }
-    /** Reject alternate releases whose line times or original words fail to match Apple. */
+    /** Map approximately matching lines in stable order to original Apple
+     * anchors. A recording can differ by line/intro offsets without changing
+     * the underlying song; only matched Apple line IDs receive sidecars. */
     private static Map<String,Long> align(List<Anchor> apple,List<Line> source){
         if(apple.size()<2||source.size()<2)return Collections.emptyMap();
-        Map<String,Long> pairs=new LinkedHashMap<>();Set<Integer> taken=new HashSet<>();
+        Map<String,Long> pairs=new LinkedHashMap<>();int previous=-1;
         for(Anchor a:apple){
-            int best=-1;long delta=Long.MAX_VALUE;
-            for(int i=0;i<source.size();i++){
-                Line candidate=source.get(i);long diff=Math.abs(candidate.ms-a.ms);
-                if(taken.contains(i)||diff>2300||!a.text.equals(normalized(candidate.text)))continue;
-                if(diff<delta){delta=diff;best=i;}
+            int best=-1;double quality=0;
+            for(int i=previous+1;i<source.size();i++){
+                Line candidate=source.get(i);
+                int similarity=textSimilarity(a.text,candidate.text);
+                if(similarity<64)continue;
+                long drift=Math.abs(candidate.ms-a.ms);
+                // Prefer nearby timing and exact phrases, but do not assume a
+                // fixed offset between an Apple TTML and external QRC/LRC.
+                double value=similarity-Math.min(25,drift/3000.0);
+                if(value>quality){quality=value;best=i;}
+                if(similarity==100&&drift<2000)break;
             }
-            if(best>=0){taken.add(best);pairs.put(a.key,source.get(best).ms);}
+            if(best>=0){previous=best;pairs.put(a.key,source.get(best).ms);}
         }
-        if(pairs.size()<2||pairs.size()<Math.ceil(apple.size()*.68)
-            ||pairs.size()<Math.ceil(source.size()*.55))return Collections.emptyMap();
+        if(pairs.size()<Math.min(3,apple.size())
+            ||pairs.size()<Math.ceil(apple.size()*.40)
+            ||pairs.size()<Math.ceil(source.size()*.30))return Collections.emptyMap();
         return pairs;
     }
     static boolean matchesAppleOriginal(String apple,String source){
-        return !align(appleAnchors(apple),lines(source)).isEmpty();
+        return originalSimilarity(apple,source)>=43;
     }
-    private static String additions(String group,String element,String lang,Map<String,Long> anchors,List<Line> extra){
+    /** Some providers publish an unchanged line list with a different global
+     * introduction offset for their auxiliary LRC. Infer only a consistent
+     * whole-track offset, never stretch individual words or Apple's clocks. */
+    private static long auxiliaryOffset(List<Line> original,List<Line> extra){
+        if(original.size()<2||extra.size()<2)return 0;
+        int smaller=Math.min(original.size(),extra.size()),larger=Math.max(original.size(),extra.size());
+        if(smaller<larger*.85)return 0;
+        int sampled=Math.min(12,smaller);long[] differences=new long[sampled];
+        for(int i=0;i<sampled;i++)differences[i]=extra.get(i).ms-original.get(i).ms;
+        Arrays.sort(differences);long median=differences[sampled/2];
+        int consistent=0;
+        for(long diff:differences)if(Math.abs(diff-median)<=1300)consistent++;
+        return consistent>=Math.ceil(sampled*.70)?median:0;
+    }
+    private static String additions(String group,String element,String lang,Map<String,Long> anchors,
+                                    List<Line> original,List<Line> extra){
         if(anchors.isEmpty()||extra.isEmpty()||lang==null||lang.isEmpty())return "";
+        long offset=auxiliaryOffset(original,extra);
         StringBuilder b=new StringBuilder();int accepted=0;Set<Integer> used=new HashSet<>();
         for(Map.Entry<String,Long> anchor:anchors.entrySet()){
             Line closest=null;long distance=Long.MAX_VALUE;int selected=-1;
             for(int i=0;i<extra.size();i++){
-                Line line=extra.get(i);long diff=Math.abs(line.ms-anchor.getValue());
+                Line line=extra.get(i);long diff=Math.abs(line.ms-anchor.getValue()-offset);
                 if(!used.contains(i)&&diff<=1400&&diff<distance){closest=line;selected=i;distance=diff;}
             }
             if(closest==null||closest.text.trim().isEmpty())continue;
@@ -214,10 +310,12 @@ final class ContentLanguageExternalLyricsDocument {
                         String pronunciationLang,Material pronunciation){
         if(apple==null||apple.isEmpty()||apple.length()>MAX_TEXT)return apple;
         List<Anchor> anchor=appleAnchors(apple);if(anchor.isEmpty())return apple;
+        List<Line> originalT=translation==null?Collections.emptyList():lines(translation.original);
+        List<Line> originalP=pronunciation==null?Collections.emptyList():lines(pronunciation.original);
         String trans=translation==null?"":additions("translations","translation",translationLang,
-            align(anchor,lines(translation.original)),lines(translation.translation));
+            align(anchor,originalT),originalT,lines(translation.translation));
         String roma=pronunciation==null?"":additions("transliterations","transliteration",pronunciationLang,
-            align(anchor,lines(pronunciation.original)),lines(pronunciation.pronunciation));
+            align(anchor,originalP),originalP,lines(pronunciation.pronunciation));
         if(trans.isEmpty()&&roma.isEmpty())return apple;
         // Preserve the exact native lyric body/word timings. Insert sidecars
         // only within head/metadata/iTunesMetadata, as Apple-style TTML expects.

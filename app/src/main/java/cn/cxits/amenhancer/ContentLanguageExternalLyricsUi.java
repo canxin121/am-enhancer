@@ -2,6 +2,8 @@ package cn.cxits.amenhancer;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
@@ -16,18 +18,22 @@ final class ContentLanguageExternalLyricsUi {
      * Called only while the audited d0.onClick is constructing its PopupWindow.
      * Do not replace the host controls or their callbacks; append two rows.
      */
-    static void attach(Object popup,ContentLanguageCache.Item song,BooleanSupplier current){
-        if(!(popup instanceof PopupWindow)||song==null||current==null||!current.getAsBoolean())return;
+    static boolean attach(Object popup,ContentLanguageCache.Item song,BooleanSupplier current){
+        if(!(popup instanceof PopupWindow)||song==null||current==null||!current.getAsBoolean())return false;
         PopupWindow window=(PopupWindow)popup;
         View view=window.getContentView();
-        if(!(view instanceof LinearLayout))return;
+        if(!(view instanceof LinearLayout))return false;
         LinearLayout parent=(LinearLayout)view;
-        if(parent.getChildCount()!=2||inserted.putIfAbsent(window,Boolean.TRUE)!=null)return;
+        // Native menu builds two original item rows; some 6.5.3 themes add
+        // surrounding rows during inflation. Do not require exactly two.
+        if(parent.getChildCount()<2||parent.getChildCount()>16)return false;
+        if(inserted.putIfAbsent(window,Boolean.TRUE)!=null)return true;
         try{
             parent.addView(button(parent,"选择翻译来源…",song,true,window,current));
             parent.addView(button(parent,"选择注音来源…",song,false,window,current));
             if(window.isShowing())window.update();
-        }catch(RuntimeException failure){inserted.remove(window);}
+            return true;
+        }catch(RuntimeException failure){inserted.remove(window);return false;}
     }
     private static int dp(Context ctx,int value){return (int)(ctx.getResources().getDisplayMetrics().density*value+.5f);}
     private static TextView button(LinearLayout parent,String text,ContentLanguageCache.Item song,boolean translation,
@@ -62,24 +68,13 @@ final class ContentLanguageExternalLyricsUi {
     }
     private static void choose(Context ctx,ContentLanguageCache.Item song,boolean translation,BooleanSupplier current){
         ContentLanguageExternalLyrics.observe(song,()->ContentLanguageLyricsHooks.externalResultReady(song));
-        List<ContentLanguageExternalLyrics.Option> options=ContentLanguageExternalLyrics.options(song,translation);
-        String picked=ContentLanguageExternalLyrics.selected(song,translation);
         List<String> ids=new ArrayList<>(),labels=new ArrayList<>();
-        ids.add(ContentLanguageExternalLyrics.AUTO);labels.add("自动匹配 · 优先保留 Apple 官方素材");
-        ids.add(ContentLanguageExternalLyrics.OFF);labels.add("不使用外部"+(translation?"翻译":"注音"));
-        for(ContentLanguageExternalLyrics.Option candidate:options){
-            ids.add(candidate.key);
-            String status=candidate.ready?((translation?candidate.translation:candidate.pronunciation)?"可用":"无对应轨"):"选择后获取";
-            labels.add(candidate.label+" · "+status);
-        }
-        if(options.isEmpty()){ids.add("");labels.add("候选正在搜索或暂不可用（可稍后重试）");}
-        String[] displayed=new String[labels.size()];
-        for(int i=0;i<labels.size();i++)displayed[i]=(ids.get(i).equals(picked)?"✓ ":"  ")+labels.get(i);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(ctx,android.R.layout.simple_list_item_1,labels);
         AlertDialog dialog=new AlertDialog.Builder(ctx)
             .setTitle(translation?"选择翻译来源":"选择注音来源")
-            .setMessage("优先保留 Apple 已提供的正式歌词轨道；选择的外部来源用于补齐缺失轨道，且必须通过原文和时间轴校验。")
-            .setItems(displayed,(d,index)->{
+            .setAdapter(adapter,(d,index)->{
                 if(!current.getAsBoolean())return;
+                if(index<0||index>=ids.size())return;
                 String choice=ids.get(index);if(choice.isEmpty())return;
                 ContentLanguageExternalLyrics.select(song,translation,choice);
                 Toast.makeText(ctx,"已保存当前歌曲的候选来源",Toast.LENGTH_SHORT).show();
@@ -92,5 +87,46 @@ final class ContentLanguageExternalLyricsUi {
                 }
             }).create();
         dialog.show();
+        // The sources search in parallel after the lyrics page opens. Keep
+        // the already-open choice list live as candidates and sidecars arrive;
+        // a static one-shot snapshot made manual selection appear empty.
+        Handler main=new Handler(Looper.getMainLooper());
+        Runnable refresh=new Runnable(){
+            private String previous="";
+            public void run(){
+                if(!dialog.isShowing()||!current.getAsBoolean())return;
+                List<String> nextIds=new ArrayList<>(),nextLabels=new ArrayList<>();
+                nextIds.add(ContentLanguageExternalLyrics.AUTO);
+                nextLabels.add("自动匹配 · 优先 Apple 官方");
+                nextIds.add(ContentLanguageExternalLyrics.OFF);
+                nextLabels.add("不使用外部"+(translation?"翻译":"注音"));
+                List<ContentLanguageExternalLyrics.Option> options=ContentLanguageExternalLyrics.options(song,translation);
+                String picked=ContentLanguageExternalLyrics.selected(song,translation);
+                for(ContentLanguageExternalLyrics.Option candidate:options){
+                    nextIds.add(candidate.key);
+                    boolean available=translation?candidate.translation:candidate.pronunciation;
+                    String status=!candidate.ready?"点击后获取":
+                        available?"已获取":"未提供这类歌词";
+                    String rank=candidate.score>=85?"高相关":candidate.score>=50?"可能匹配":"待核对";
+                    nextLabels.add(candidate.label+" · "+rank+" · "+status);
+                }
+                if(options.isEmpty()){
+                    nextIds.add("");
+                    nextLabels.add(ContentLanguageExternalLyrics.searching(song)
+                        ?"正在搜索网易云和 QQ，结果会自动出现…":"暂无候选，可以点击「重新搜索」");
+                }
+                List<String> rendered=new ArrayList<>();
+                for(int i=0;i<nextLabels.size();i++)
+                    rendered.add((nextIds.get(i).equals(picked)?"✓ ":"   ")+nextLabels.get(i));
+                String fingerprint=rendered.toString();
+                if(!fingerprint.equals(previous)){
+                    previous=fingerprint;ids.clear();ids.addAll(nextIds);
+                    adapter.clear();adapter.addAll(rendered);adapter.notifyDataSetChanged();
+                }
+                main.postDelayed(this,650);
+            }
+        };
+        dialog.setOnDismissListener(d->main.removeCallbacks(refresh));
+        refresh.run();
     }
 }

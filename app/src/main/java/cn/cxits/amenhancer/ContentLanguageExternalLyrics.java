@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.*;
 
 /**
@@ -17,6 +18,8 @@ final class ContentLanguageExternalLyrics {
     private static final long SEARCH_TTL=24L*3600_000,NEGATIVE_TTL=30L*60_000;
     private static final long MAX_DISK_BYTES=12L*1024*1024;
     private static final int MAX_RECORDS=64,MAX_ENTRIES=16;
+    private static final AtomicInteger diagnostics=new AtomicInteger();
+    private static final String MATCH_REVISION="lyric-overlap-search-v2";
     private static final ThreadPoolExecutor readers=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(24),r->{Thread t=new Thread(r,"AMEnhancer-external-lyrics");t.setDaemon(true);return t;},
         new ThreadPoolExecutor.AbortPolicy());
@@ -40,13 +43,14 @@ final class ContentLanguageExternalLyrics {
         final ContentLanguageCache.Item item;final String hash,namespace;final File root;
         final Map<String,ContentLanguageExternalLyricsProvider.Candidate> candidates=new LinkedHashMap<>();
         long searchedAt,retryAt,revision,durationSeconds;
+        String nativeOriginal="";
         int outstanding;
         volatile Runnable onUpdate=()->{};
         String choiceT=AUTO,choiceP=AUTO;
         boolean loaded,loading,searching;
         Entry(ContentLanguageCache.Item item,String namespace,File root){
             this.item=item;this.namespace=namespace;this.root=root;
-            hash=ContentLanguageCache.digest(namespace+"\n"+item.sourceId+"\n"+item.catalogId+"\n"+item.originalTitle+"\n"+item.originalArtist+"\n"+item.originalAlbum);
+            hash=ContentLanguageCache.digest(MATCH_REVISION+"\n"+namespace+"\n"+item.sourceId+"\n"+item.catalogId+"\n"+item.originalTitle+"\n"+item.originalArtist+"\n"+item.originalAlbum);
         }
         String selected(boolean translation){return translation?choiceT:choiceP;}
     }
@@ -68,7 +72,7 @@ final class ContentLanguageExternalLyrics {
     private static synchronized Entry find(ContentLanguageCache.Item item,boolean create){
         if(item==null||item.preserveOriginal||!"songs".equals(item.resourceType)||item.originalTitle.isEmpty()
                 ||item.originalArtist.isEmpty()||account.isEmpty()||directory==null)return null;
-        String hash=ContentLanguageCache.digest(account+"\n"+item.sourceId+"\n"+item.catalogId+"\n"+item.originalTitle+"\n"+item.originalArtist+"\n"+item.originalAlbum);
+        String hash=ContentLanguageCache.digest(MATCH_REVISION+"\n"+account+"\n"+item.sourceId+"\n"+item.catalogId+"\n"+item.originalTitle+"\n"+item.originalArtist+"\n"+item.originalAlbum);
         Entry entry=memory.get(hash);
         if(entry==null&&create){
             entry=new Entry(item,account,directory);memory.put(hash,entry);
@@ -101,6 +105,15 @@ final class ContentLanguageExternalLyrics {
     static void refresh(ContentLanguageCache.Item item){
         Entry e=find(item,false);if(e!=null)searchIfNeeded(e,true);
     }
+    static boolean searching(ContentLanguageCache.Item item){
+        Entry e=find(item,false);
+        if(e==null)return false;
+        synchronized(e){return e.loading||e.searching;}
+    }
+    private static void trace(String provider,String result,int candidates){
+        if(diagnostics.incrementAndGet()<=48)HostRuntime.log("CONTENT_EXTERNAL_LYRICS_SEARCH",
+            "provider="+provider+" result="+result+" candidates="+candidates);
+    }
     private static void searchIfNeeded(Entry e,boolean force){
         if(Boolean.getBoolean("amenhancer.externalLyrics.disableNetwork"))return;
         synchronized(e){
@@ -116,19 +129,27 @@ final class ContentLanguageExternalLyrics {
                     // and at most one speculative material fetch per observed song.
                     List<ContentLanguageExternalLyricsProvider.Candidate> found=
                         ContentLanguageExternalLyricsProvider.search(provider,e.item,e.durationSeconds);
-                    if(!found.isEmpty()&&found.get(0).score>=90){
-                        try{ContentLanguageExternalLyricsProvider.fetch(found.get(0));}
-                        catch(Exception unavailable){/* Candidate remains selectable and retryable. */}
-                    }
-                    boolean material=false;
+                    trace(provider,"COMPLETE",found.size());
                     if(current(e))synchronized(e){
                         for(ContentLanguageExternalLyricsProvider.Candidate candidate:found)e.candidates.put(candidate.key(),candidate);
-                        for(ContentLanguageExternalLyricsProvider.Candidate candidate:found)
-                            if(candidate.available(true)||candidate.available(false))material=true;
                         e.revision++;
                     }
-                    if(material)notifyUpdate(e);
+                    notifyUpdate(e);
+                    // Prefetch a small, ranked group so lyric overlap can
+                    // rescue alternate languages/titles during auto matching.
+                    // Remaining results stay in the manual list and are
+                    // fetched only when explicitly selected.
+                    for(int index=0;index<Math.min(4,found.size());index++){
+                        if(!current(e))break;
+                        ContentLanguageExternalLyricsProvider.Candidate candidate=found.get(index);
+                        try{
+                            ContentLanguageExternalLyricsProvider.fetch(candidate);
+                            synchronized(e){e.revision++;}
+                            notifyUpdate(e);
+                        }catch(Exception unavailable){/* Keep candidate selectable. */}
+                    }
                 }catch(Exception failure){
+                    trace(provider,"FAILED_"+failure.getClass().getSimpleName(),0);
                     synchronized(e){e.retryAt=Math.max(e.retryAt,System.currentTimeMillis()+NEGATIVE_TTL);}
                 }finally{
                     synchronized(e){
@@ -156,7 +177,7 @@ final class ContentLanguageExternalLyrics {
             for(ContentLanguageExternalLyricsProvider.Candidate c:e.candidates.values()){
                 String name=c.provider.equals("qq")?"QQ 音乐":"网易云音乐";
                 String label=name+" · "+c.title+" / "+c.artist
-                    +(c.album.isEmpty()?"":" · "+c.album)+" ("+c.score+")";
+                    +(c.album.isEmpty()?"":" · "+c.album)+(c.durationSeconds>0?" · "+c.durationSeconds+"秒":"");
                 out.add(new Option(c.key(),label,c.score,c.available(true),c.available(false),c.fetched));
             }
         }
@@ -188,28 +209,49 @@ final class ContentLanguageExternalLyrics {
         if(OFF.equals(selected))return null;
         if(!AUTO.equals(selected)){
             ContentLanguageExternalLyricsProvider.Candidate c=e.candidates.get(selected);
-            return c!=null&&c.score>=90&&c.available(translation)
+            // Explicit per-song user choices are not hidden for title/artist
+            // or version spelling differences. Apply-time alignment still
+            // guards the actual Apple lyric document.
+            return c!=null&&c.available(translation)
                 &&(apple==null||apple.isEmpty()
-                    ||ContentLanguageExternalLyricsDocument.matchesAppleOriginal(apple,c.original))?c:null;
+                    ||ContentLanguageExternalLyricsDocument.originalSimilarity(apple,c.original)>=30)?c:null;
         }
         ContentLanguageExternalLyricsProvider.Candidate best=null;
+        int bestWeight=Integer.MIN_VALUE;
         for(ContentLanguageExternalLyricsProvider.Candidate candidate:e.candidates.values()){
-            if(candidate.score<90||!candidate.available(translation))continue;
-            if(apple!=null&&!apple.isEmpty()
-                &&!ContentLanguageExternalLyricsDocument.matchesAppleOriginal(apple,candidate.original))continue;
-            if(best==null||candidate.score>best.score
-                ||candidate.score==best.score&&prefer(candidate,translation)>prefer(best,translation))
-                best=candidate;
+            if(!candidate.available(translation))continue;
+            int overlap=apple==null||apple.isEmpty()?-1:
+                ContentLanguageExternalLyricsDocument.originalSimilarity(apple,candidate.original);
+            if(overlap>=0&&overlap<43)continue;
+            if(overlap<0&&!fallbackIdentity(e,candidate))continue;
+            int weight=candidate.score+(overlap<0?0:overlap*2);
+            if(best==null||weight>bestWeight
+                ||weight==bestWeight&&prefer(candidate,translation)>prefer(best,translation)){
+                best=candidate;bestWeight=weight;
+            }
         }
         // Without an Apple body, equal-confidence alternative recordings
         // with different words or timing are ambiguous, not an auto pick.
         if(best!=null&&(apple==null||apple.isEmpty())){
             for(ContentLanguageExternalLyricsProvider.Candidate c:e.candidates.values()){
                 if(c!=best&&c.score==best.score&&c.available(translation)
-                    &&!originalSignature(c).equals(originalSignature(best)))return null;
+                    &&ContentLanguageExternalLyricsDocument.sourceSimilarity(c.original,best.original)<45)return null;
             }
         }
         return best;
+    }
+    private static boolean fallbackIdentity(Entry e,ContentLanguageExternalLyricsProvider.Candidate candidate){
+        long seconds=e.durationSeconds,duration=candidate.durationSeconds;
+        boolean time=seconds>=20&&duration>=20&&Math.abs(seconds-duration)<=12;
+        if(!time)return false;
+        boolean album=ContentLanguageExternalLyricsDocument.textSimilarity(e.item.originalAlbum,candidate.album)>=65;
+        if(album&&candidate.score>=55)return true;
+        for(ContentLanguageExternalLyricsProvider.Candidate other:e.candidates.values()){
+            if(other==candidate||other.provider.equals(candidate.provider)||other.original.isEmpty())continue;
+            if(ContentLanguageExternalLyricsDocument.sourceSimilarity(candidate.original,other.original)>=57
+                    &&other.durationSeconds>0&&Math.abs(other.durationSeconds-duration)<=14)return true;
+        }
+        return false;
     }
     private static int prefer(ContentLanguageExternalLyricsProvider.Candidate c,boolean translation){
         // Stable and independent tie-break order, not response completion order.
@@ -227,6 +269,8 @@ final class ContentLanguageExternalLyrics {
         Entry e=find(item,false);if(e==null)return new Projection(apple,"","");
         ContentLanguageExternalLyricsProvider.Candidate t,p;
         synchronized(e){
+            if(apple!=null&&!apple.isEmpty()&&apple.length()<ContentLanguageExternalLyricsDocument.MAX_TEXT)
+                e.nativeOriginal=apple;
             t=nativeTranslation?null:pick(e,true,apple);
             p=nativePronunciation?null:pick(e,false,apple);
         }
@@ -242,10 +286,7 @@ final class ContentLanguageExternalLyrics {
             ContentLanguageExternalLyricsProvider.Candidate base=t!=null?t:p;
             boolean manuallyChosen=(t!=null&&!AUTO.equals(e.choiceT))||(p!=null&&!AUTO.equals(e.choiceP));
             if(base==null)return new Projection(apple,"","");
-            if(!manuallyChosen&&(e.durationSeconds<20||base.durationSeconds<20
-                    ||Math.abs(e.durationSeconds-base.durationSeconds)>3
-                    ||!ContentLanguageExternalLyricsDocument.normalized(base.album).equals(
-                        ContentLanguageExternalLyricsDocument.normalized(e.item.originalAlbum))))
+            if(!manuallyChosen&&!fallbackIdentity(e,base))
                 return new Projection(apple,"","");
         }
         String from=ContentLanguageLyricsPolicy.sourceLanguage(nativeSourceLanguage);
@@ -295,7 +336,7 @@ final class ContentLanguageExternalLyrics {
             synchronized(e){
                 e.searchedAt=json.optLong("searched",0);e.retryAt=json.optLong("retry",0);
                 e.choiceT=json.optString("translation",AUTO);e.choiceP=json.optString("pronunciation",AUTO);
-                if(items!=null)for(int i=0;i<Math.min(24,items.length());i++){
+                if(items!=null)for(int i=0;i<Math.min(48,items.length());i++){
                     JSONObject item=items.optJSONObject(i);if(item==null)continue;
                     String provider=item.optString("provider",""),id=item.optString("id","");
                     if(!provider.equals("qq")&&!provider.equals("netease"))continue;
@@ -304,7 +345,6 @@ final class ContentLanguageExternalLyrics {
                         album=item.optString("album","");
                     long duration=item.optLong("duration",0);
                     int score=ContentLanguageExternalLyricsProvider.score(e.item,title,artist,album,duration,e.durationSeconds);
-                    if(score<75)continue;
                     ContentLanguageExternalLyricsProvider.Candidate c=new ContentLanguageExternalLyricsProvider.Candidate(
                         provider,id,title,artist,album,duration,score);
                     c.original=ContentLanguageExternalLyricsDocument.bounded(item.optString("original",""));
@@ -332,7 +372,7 @@ final class ContentLanguageExternalLyrics {
                     .put("translation",e.choiceT).put("pronunciation",e.choiceP);
                 int count=0;
                 for(ContentLanguageExternalLyricsProvider.Candidate c:e.candidates.values()){
-                    if(count++>=24)break;
+                    if(count++>=48)break;
                     items.put(new JSONObject().put("provider",c.provider).put("id",c.id).put("title",c.title)
                         .put("artist",c.artist).put("album",c.album).put("duration",c.durationSeconds)
                         .put("score",c.score).put("original",c.original).put("tlyric",c.translation).put("romalrc",c.pronunciation));

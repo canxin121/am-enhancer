@@ -569,6 +569,44 @@ final class ContentLanguageLyricsHooks {
         Projection p=projection(pointer);
         return p!=null&&p.owner.vm.get()==vm?new NativeSelection(p,selection):null;
     }
+    /** The source picker must also work for a current host-owned lyric pointer
+     * that has no module-managed translation. This does not authorize native
+     * language overrides or a third-party lyric publication. */
+    static ExternalMenuSong trustedExternalMenu(Object vm,Object pointer){
+        if(vm==null||!enabled()||account.isEmpty()||!ContentLanguageRuntime.isAuditedHost())return null;
+        Owner candidate=null;
+        synchronized(ContentLanguageLyricsHooks.class){
+            for(Owner owner:owners)if(owner.vm.get()==vm&&owner.generation==epoch.get()
+                    &&account.equals(owner.namespace)&&isCurrent(owner)){candidate=owner;break;}
+        }
+        if(candidate==null)return null;
+        ExternalMenuSong result=new ExternalMenuSong(candidate,vm,pointer);
+        return result.current()?result:null;
+    }
+    static final class ExternalMenuSong {
+        final Owner owner;
+        final WeakReference<Object> vm,pointer;
+        final boolean hasPointer;
+        ExternalMenuSong(Owner owner,Object vm,Object pointer){
+            this.owner=owner;this.vm=new WeakReference<>(vm);
+            this.pointer=new WeakReference<>(pointer);hasPointer=pointer!=null;
+        }
+        ContentLanguageCache.Item item(){return owner.identity;}
+        boolean current(){
+            if(!enabled()||account.isEmpty()||!account.equals(owner.namespace)
+                    ||owner.generation!=epoch.get()||!isCurrent(owner)
+                    ||owner.vm.get()!=vm.get()||vm.get()==null)return false;
+            Object playback=owner.item.get(),nativePointer=pointer.get();
+            if(playback==null||hasPointer&&nativePointer==null)return false;
+            try{
+                ContentLanguageCache.Item now=identity(playback);
+                if(now==null||!same(now,owner.identity)
+                        ||owner.queue!=((Number)ContentLanguageLyricsNative.call(playback,"getQueueId")).longValue())
+                    return false;
+                return !hasPointer||nativeIdentity(owner,nativePointer);
+            }catch(Exception stale){return false;}
+        }
+    }
     static final class NativeSelection{
         private final Projection projection;final ContentLanguageLyricsPolicy.Selection wanted;
         private final boolean duplicateTranslation;
@@ -682,7 +720,19 @@ final class ContentLanguageLyricsHooks {
             &&owner.queue==((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue();
     }
     private static void afterSelection(Object fragment,Object pointer){
-        Projection p=projection(pointer);if(p==null)return;
+        Projection p=projection(pointer);
+        if(p==null){
+            try{
+                Object vm=field(fragment,"h1");
+                ExternalMenuSong option=trustedExternalMenu(vm,pointer);
+                if(option!=null&&option.current()){
+                    Object binding=field(fragment,"g0");
+                    Object button=binding==null?null:field(binding,"j0");
+                    if(button instanceof View)((View)button).setVisibility(View.VISIBLE);
+                }
+            }catch(Throwable failure){fatal(failure);recordFailure("EXTERNAL_LYRIC_MENU_BUTTON",failure);}
+            return;
+        }
         try{
             Object vm=field(fragment,"h1");if(vm!=p.owner.vm.get())return;
             long token=epoch.get();ContentLanguageLyricsPolicy.Selection wanted=selection;

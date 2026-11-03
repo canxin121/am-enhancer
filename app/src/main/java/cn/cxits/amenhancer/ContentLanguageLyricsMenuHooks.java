@@ -18,6 +18,7 @@ final class ContentLanguageLyricsMenuHooks {
     private static final String VECTOR="com.apple.android.mediaservices.javanative.common.StringVector$StringVectorNative";
     private static final ThreadLocal<Frame> frames=new ThreadLocal<>();
     private static final AtomicLong failures=new AtomicLong();
+    private static final AtomicLong sourceMenuEvents=new AtomicLong();
     private static Field fragmentField,pointerField,vmField,popupField;
     private static boolean installed;
     private static volatile boolean ready;
@@ -74,27 +75,36 @@ final class ContentLanguageLyricsMenuHooks {
         final Frame previous;
         final Object fragment,vm,pointer;
         final ContentLanguageLyricsHooks.NativeSelection selection;
-        Frame(Frame previous,Object fragment,Object vm,Object pointer,ContentLanguageLyricsHooks.NativeSelection selection){
-            this.previous=previous;this.fragment=fragment;this.vm=vm;this.pointer=pointer;this.selection=selection;
+        final ContentLanguageLyricsHooks.ExternalMenuSong external;
+        Frame(Frame previous,Object fragment,Object vm,Object pointer,
+                ContentLanguageLyricsHooks.NativeSelection selection,ContentLanguageLyricsHooks.ExternalMenuSong external){
+            this.previous=previous;this.fragment=fragment;this.vm=vm;this.pointer=pointer;
+            this.selection=selection;this.external=external;
         }
         boolean current()throws Exception{
             return selection!=null&&vm!=null&&pointer!=null
                 &&vmField.get(fragment)==vm&&pointerField.get(fragment)==pointer
                 &&selection.vm()==vm&&selection.pointer()==pointer&&selection.menuCurrent();
         }
+        boolean externalCurrent()throws Exception{
+            return external!=null&&fragment!=null&&vm!=null
+                &&vmField.get(fragment)==vm&&pointerField.get(fragment)==pointer&&external.current();
+        }
     }
     private static void enter(Object click){
         Frame previous=frames.get();
         // Even an untrusted nested menu masks the outer frame until its own return.
-        frames.set(new Frame(previous,null,null,null,null));
+        frames.set(new Frame(previous,null,null,null,null,null));
         try{
             if(!auditedHost())return;
             Object fragment=fragmentField.get(click);
             if(fragment==null)return;
             Object vm=vmField.get(fragment),pointer=pointerField.get(fragment);
             ContentLanguageLyricsHooks.NativeSelection selected=ContentLanguageLyricsHooks.trustedMenu(vm,pointer);
-            Frame frame=new Frame(previous,fragment,vm,pointer,selected);
-            if(frame.current())frames.set(frame);
+            ContentLanguageLyricsHooks.ExternalMenuSong external=ContentLanguageLyricsHooks.trustedExternalMenu(vm,pointer);
+            Frame frame=new Frame(previous,fragment,vm,pointer,selected,external);
+            if(frame.current()||frame.externalCurrent())frames.set(frame);
+            else sourceMenuState("NO_CURRENT_SONG");
         }catch(Throwable failure){report(failure);}
     }
     private static void leave(){
@@ -104,16 +114,23 @@ final class ContentLanguageLyricsMenuHooks {
     private static void appendSources(){
         Frame frame=frames.get();
         try{
-            if(frame==null||frame.selection==null||popupField==null||!frame.current())return;
+            if(frame==null||popupField==null||!frame.externalCurrent()){
+                sourceMenuState("UNAVAILABLE");return;
+            }
             Object popup=popupField.get(frame.fragment);
             if(popup==null)return;
             Class<?> ui=Class.forName("cn.cxits.amenhancer.ContentLanguageExternalLyricsUi",false,
                 ContentLanguageLyricsMenuHooks.class.getClassLoader());
             Method attach=ui.getDeclaredMethod("attach",Object.class,ContentLanguageCache.Item.class,BooleanSupplier.class);
             attach.setAccessible(true);
-            BooleanSupplier stillCurrent=()->{try{return frame.current();}catch(Exception ended){return false;}};
-            attach.invoke(null,popup,frame.selection.item(),stillCurrent);
+            BooleanSupplier stillCurrent=()->{try{return frame.externalCurrent();}catch(Exception ended){return false;}};
+            Object applied=attach.invoke(null,popup,frame.external.item(),stillCurrent);
+            sourceMenuState(Boolean.TRUE.equals(applied)?"ATTACHED":"POPUP_LAYOUT_UNSUPPORTED");
         }catch(Throwable failure){report(failure);}
+    }
+    private static void sourceMenuState(String state){
+        if(sourceMenuEvents.incrementAndGet()<=16)
+            HostRuntime.log("CONTENT_EXTERNAL_LYRIC_MENU","state="+state);
     }
 
     /** Called by the existing VM-language hook, so static/untimed bindings keep their own scope. */

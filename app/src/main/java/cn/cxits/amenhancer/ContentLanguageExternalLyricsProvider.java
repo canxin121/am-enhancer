@@ -5,6 +5,7 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.regex.*;
 import org.json.*;
 
 /**
@@ -14,10 +15,15 @@ import org.json.*;
  */
 final class ContentLanguageExternalLyricsProvider {
     static final String NETEASE="netease", QQ="qq";
-    static final int MAX_RESPONSE=768*1024,MAX_RESULTS=8;
+    static final int MAX_RESPONSE=768*1024,MAX_RESULTS=12,MAX_CANDIDATES=24;
     private static final String AGENT="AMEnhancer/0.1 (https://github.com/canxin121/am-enhancer; lyrics-only)";
     private static final Map<String,Long> backoff=new ConcurrentHashMap<>();
     private static final Map<String,Long> lastRequest=new ConcurrentHashMap<>();
+    // A Chinese subtitle after an otherwise identical Latin title is a
+    // translation label, not a different recording. Never strip Live,
+    // Instrumental, Remix or other version tags to force an identity match.
+    private static final Pattern TRANSLATED_TITLE=Pattern.compile("^(.+?)\\s*[（(]([\\p{IsHan}\\s·，。！!？?、：:]{2,40})[）)]\\s*$");
+    private static final String[] DISTINCT_VERSIONS={"现场","现场版","演唱会","伴奏","纯音乐","混音","重制","翻唱","版本","试听","剪辑","器乐","原声","卡拉ok"};
     private ContentLanguageExternalLyricsProvider(){}
     interface Transport{JSONObject request(String url,JSONObject body)throws Exception;}
     static volatile Transport transport=ContentLanguageExternalLyricsProvider::request;
@@ -41,42 +47,74 @@ final class ContentLanguageExternalLyricsProvider {
     static String clean(String value){
         return ContentLanguageExternalLyricsDocument.normalized(value);
     }
+    /** Only human-readable translations of an already identical Latin title
+     * may be discarded. A live/remix/instrumental suffix always stays. */
+    static String comparableTitle(String title){
+        if(title==null)return "";
+        Matcher m=TRANSLATED_TITLE.matcher(title);
+        if(!m.matches()||!m.group(1).matches(".*[A-Za-z].*"))return clean(title);
+        String suffix=clean(m.group(2));
+        for(String version:DISTINCT_VERSIONS)if(suffix.contains(clean(version)))return clean(title);
+        return clean(m.group(1));
+    }
+    /** Known aliases help ranking, but not admission: users may inspect and
+     * select candidates with unknown transliterations or language scripts. */
+    private static String artistIdentity(String name){
+        String value=clean(name);
+        if(value.contains("宇多田光")||value.contains("宇多田ヒカル")
+                ||value.contains("utadahikaru")||value.contains("hikaruutada"))
+            return "utada-hikaru";
+        return value;
+    }
+    private static boolean artistMatches(String original,String candidate){
+        String wanted=clean(original),offered=clean(candidate);
+        if(wanted.isEmpty()||offered.isEmpty())return false;
+        if(artistIdentity(original).equals(artistIdentity(candidate)))return true;
+        if(artistIdentity(original).equals("utada-hikaru")
+                &&artistIdentity(candidate).equals("utada-hikaru"))return true;
+        return offered.equals(wanted)
+            ||wanted.length()>=4&&offered.contains(wanted)
+            ||offered.length()>=4&&wanted.contains(offered);
+    }
     static int score(ContentLanguageCache.Item target,String title,String artist,String album,long seconds,long duration){
-        String wantTitle=clean(target.originalTitle),wantArtist=clean(target.originalArtist);
-        if(wantTitle.isEmpty()||wantArtist.isEmpty()||!wantTitle.equals(clean(title)))return 0;
-        String candidateArtist=clean(artist);
-        if(candidateArtist.isEmpty()||!(candidateArtist.equals(wantArtist)
-                ||candidateArtist.contains(wantArtist)&&wantArtist.length()>=4
-                ||wantArtist.contains(candidateArtist)&&candidateArtist.length()>=4))return 0;
-        int points=90;
-        if(clean(target.originalAlbum).equals(clean(album))&&!clean(album).isEmpty())points+=10;
+        String wantedTitle=comparableTitle(target.originalTitle),candidateTitle=comparableTitle(title);
+        int titleSimilarity=ContentLanguageExternalLyricsDocument.textSimilarity(wantedTitle,candidateTitle);
+        int artistSimilarity=artistMatches(target.originalArtist,artist)?100:
+            ContentLanguageExternalLyricsDocument.textSimilarity(target.originalArtist,artist);
+        int albumSimilarity=ContentLanguageExternalLyricsDocument.textSimilarity(target.originalAlbum,album);
+        int points=Math.round(titleSimilarity*.68f+artistSimilarity*.25f+albumSimilarity*.07f);
         if(duration>0&&seconds>0){
             long delta=Math.abs(seconds-duration);
-            if(delta<=2)points+=15;
-            else if(delta<=5)points+=4;
-            else if(delta>=9)return 0;
+            if(delta<=3)points+=15;
+            else if(delta<=10)points+=6;
+            else if(delta<=25)points-=8;
+            else points-=22;
         }
-        return points;
+        // An alternate live/instrumental/remix version remains visible, but
+        // ranks below the ordinary recording until lyric evidence agrees.
+        String versions="live instrumental karaoke cover remix acoustic alternate edition 现场 伴奏 翻唱 混音";
+        String requested=clean(target.originalTitle),offered=clean(title);
+        for(String token:versions.split(" ")){
+            if(offered.contains(clean(token))&&!requested.contains(clean(token))){points-=19;break;}
+        }
+        return Math.max(0,Math.min(120,points));
     }
     static List<Candidate> search(String provider,ContentLanguageCache.Item target,long seconds)throws Exception{
-        String query=target.originalTitle+" "+target.originalArtist;
-        if(query.length()>155||query.isEmpty())return Collections.emptyList();
-        JSONArray results;
-        if(NETEASE.equals(provider)){
-            String url="https://music.163.com/api/search/get/web?type=1&limit=8&s="+url(query);
-            JSONObject result=transport.request(url,null);
-            if(result.optInt("code",-1)!=200)return Collections.emptyList();
-            JSONObject box=result.optJSONObject("result");results=box==null?null:box.optJSONArray("songs");
-        }else if(QQ.equals(provider)){
-            String url="https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&p=1&n=8&w="+url(query);
-            JSONObject result=transport.request(url,null);
-            if(result.optInt("code",-1)!=0)return Collections.emptyList();
-            JSONObject data=result.optJSONObject("data"),song=data==null?null:data.optJSONObject("song");
-            results=song==null?null:song.optJSONArray("list");
-        }else throw new IllegalArgumentException("Unknown provider");
-        if(results==null)return Collections.emptyList();
-        List<Candidate> found=new ArrayList<>();
-        for(int i=0;i<Math.min(results.length(),MAX_RESULTS);i++){
+        if(target.originalTitle.isEmpty())return Collections.emptyList();
+        // The second title-only query is essential for mixed Chinese/Japanese
+        // artist names, transliterations, honorifics and featured credits.
+        String[] queries={target.originalTitle+" "+target.originalArtist,target.originalTitle};
+        Map<String,Candidate> combined=new LinkedHashMap<>();
+        for(String query:queries){
+            if(query.length()>155||query.isEmpty())continue;
+            JSONArray results;
+            try{results=searchPage(provider,query);}
+            catch(Exception unavailable){
+                if(combined.isEmpty())throw unavailable;
+                continue;
+            }
+            if(results==null)continue;
+            for(int i=0;i<Math.min(results.length(),MAX_RESULTS);i++){
             JSONObject entry=results.optJSONObject(i);if(entry==null)continue;
             String id,title,artist,album;long duration;
             if(NETEASE.equals(provider)){
@@ -94,10 +132,30 @@ final class ContentLanguageExternalLyricsProvider {
                 duration=entry.optLong("interval",0);
             }
             if(!id.matches(NETEASE.equals(provider)?"[1-9][0-9]{0,17}":"[a-zA-Z0-9]{8,24}"))continue;
+            if(title.isEmpty()||title.length()>230||artist.length()>230||album.length()>230)continue;
             int score=score(target,title,artist,album,duration,seconds);
-            if(score>=75)found.add(new Candidate(provider,id,title,artist,album,duration,score));
+            // All plausible search-returned IDs remain in the manual list,
+            // including zero-score alternate languages and versions.
+            combined.putIfAbsent(provider+":"+id,new Candidate(provider,id,title,artist,album,duration,score));
+            }
+            if(combined.size()>=MAX_CANDIDATES)break;
         }
+        List<Candidate> found=new ArrayList<>(combined.values());
         found.sort((a,b)->Integer.compare(b.score,a.score));return found;
+    }
+    private static JSONArray searchPage(String provider,String query)throws Exception{
+        if(NETEASE.equals(provider)){
+            JSONObject result=transport.request("https://music.163.com/api/search/get/web?type=1&limit=12&s="+url(query),null);
+            if(result.optInt("code",-1)!=200)return null;
+            JSONObject box=result.optJSONObject("result");return box==null?null:box.optJSONArray("songs");
+        }
+        if(QQ.equals(provider)){
+            JSONObject result=transport.request("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&p=1&n=12&w="+url(query),null);
+            if(result.optInt("code",-1)!=0)return null;
+            JSONObject data=result.optJSONObject("data"),song=data==null?null:data.optJSONObject("song");
+            return song==null?null:song.optJSONArray("list");
+        }
+        throw new IllegalArgumentException("Unknown provider");
     }
     private static String string(JSONObject value,String key){return value==null?"":value.optString(key,"");}
     private static String names(JSONArray list,String key){
