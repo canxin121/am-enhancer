@@ -74,6 +74,26 @@ public final class ContentLanguageExternalLyricsProviderTests {
             "different Japanese title and unrelated artist remain visible as low-confidence manual candidates");
         check(ContentLanguageExternalLyrics.options(current,true).stream().anyMatch(o->o.key.equals("qq:002QQQLowCandidate1")),
             "live versions remain in the manual list instead of being filtered by title");
+        java.util.List<ContentLanguageExternalLyrics.DisplayOption> withoutApple=
+            ContentLanguageExternalLyrics.displayOptions(current,true,"netease:100002",false);
+        check(withoutApple.size()==4&&withoutApple.stream().noneMatch(o->o.apple),
+            "do not invent Apple Music localization when the unmodified native song has no official track");
+        check(withoutApple.stream().noneMatch(o->o.key.equals(ContentLanguageExternalLyrics.AUTO)
+                ||o.key.equals(ContentLanguageExternalLyrics.OFF)),
+            "the visible source picker has neither automatic-mode nor disable-external fake providers");
+        check(withoutApple.stream().anyMatch(o->o.key.equals("netease:100002")
+                &&o.applied&&o.title.equals("異なるタイトル")&&o.artist.equals("不同語言的演唱者")
+                &&o.album.equals("Translation Album")),
+            "an applied candidate has separate artist/title/album fields for polished cards");
+        java.util.List<ContentLanguageExternalLyrics.DisplayOption> officialRows=
+            ContentLanguageExternalLyrics.displayOptions(current,true,ContentLanguageExternalLyrics.APPLE,true);
+        check(officialRows.size()==5&&officialRows.get(0).apple&&officialRows.get(0).applied
+                &&officialRows.stream().filter(o->o.applied).count()==1,
+            "verified Apple native track appears as a comparable provider card and is highlighted only when in use");
+        ContentLanguageExternalLyrics.select(current,true,ContentLanguageExternalLyrics.APPLE);
+        check(ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyrics.selected(current,true)),
+            "explicit selection of a verified Apple provider is persisted like other real sources");
+        ContentLanguageExternalLyrics.select(current,true,ContentLanguageExternalLyrics.AUTO);
         String official="<?xml version=\"1.0\"?><tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\""+
             ContentLanguageExternalLyricsDocument.ITUNES+"\"><head></head><body><div>"+
             "<p itunes:key=\"A1\" begin=\"00:00:01.000\">こんにちは</p>"+

@@ -180,10 +180,15 @@ import java.util.function.BooleanSupplier;
 final class ContentLanguageExternalLyricsUi{
  static int installed;
  static BooleanSupplier lastGuard;
+ static java.util.function.Function<Boolean,String> lastActualSource;
+ static java.util.function.Function<Boolean,Boolean> lastOfficial;
  static boolean attach(Object popup,ContentLanguageCache.Item song,
-   BooleanSupplier current,Runnable refresh){
+   BooleanSupplier current,Runnable refresh,java.util.function.Function<Boolean,String> actual,
+   java.util.function.Function<Boolean,Boolean> official){
   if(!current.getAsBoolean())return false;
   lastGuard=current;
+  lastActualSource=actual;
+  lastOfficial=official;
   installed++;((android.widget.PopupWindow)popup).sourceRows=2;
   return true;
  }
@@ -261,6 +266,22 @@ public final class AppleMusic700SyntheticTests{
   new a0(fragment).onClick(new android.view.View());
   check(ContentLanguageExternalLyricsUi.installed==1&&fragment.l1.sourceRows==2,
     "v7 native lyrics a0 click has two independent external source rows");
+  check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
+    "the source picker reports native-accepted NetEase translation, not the AUTO strategy or Apple");
+  check(!ContentLanguageExternalLyricsUi.lastOfficial.apply(true),
+    "the source picker never offers an Apple translation when unmodified Apple lyrics have no nonempty translation");
+  SongInfoPtr secondary=parser.songInfoFromTTML(apple);
+  check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
+    "another native parse for the same song cannot erase the actual source of the still-visible lyric pointer");
+  fragment.F2(secondary);
+  check(ContentLanguageExternalLyricsUi.lastGuard.getAsBoolean(),
+    "a new native pointer for the same song does not invalidate the open source picker");
+  check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
+    "the picker follows a reloaded native pointer and highlights the provider actually applied");
+  fragment.F2(ptr);
+  secondary.deallocate();
+  check(!ContentLanguageExternalLyricsUi.lastActualSource.apply(false).isEmpty(),
+    "the source picker reports an accepted pronunciation track independently");
   check(fragment.nativeMenuTranslation,
     "v7 native menu enables translation using verified zh-Hans, not system en-US");
   check(fragment.nativeMenuPronunciation,"native menu enables actual ja-Latn pronunciation");
@@ -279,6 +300,8 @@ public final class AppleMusic700SyntheticTests{
   vm.loadLyrics(next);
   check(!ContentLanguageExternalLyricsUi.lastGuard.getAsBoolean(),
     "old song's manual source popup is revoked immediately on track change");
+  check(ContentLanguageExternalLyricsUi.lastActualSource.apply(true).isEmpty(),
+    "stale song source cannot remain displayed as applied after changing tracks");
   SongInfoPtr changed=parser.songInfoFromTTML(unrelated);
   check(!changed.get().data.contains("<translations>"),
     "same player VM cannot apply old song's translation to a new unrelated original");
