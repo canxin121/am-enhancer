@@ -65,6 +65,10 @@ public final class ContentLanguageExternalLyricsDocumentTests {
             "Word-timed Apple original receives pronunciation spans in the TTML namespace using its exact line interval");
         check(wordRoma.substring(wordRoma.indexOf("<body>")).equals(wordApple.substring(wordApple.indexOf("<body>"))),
             "word-timed pronunciation sidecar never changes Apple's original word or line timestamps");
+        String withUnmatched=wordApple.replace("</div></body>","<p begin=\"00:00:07.000\" end=\"00:00:08.000\" itunes:key=\"L4\">追加の声</p></div></body>");
+        String paddedRoma=ContentLanguageExternalLyricsDocument.merge(withUnmatched,"",null,"ja-Latn",sourceP);
+        check(paddedRoma.contains("&#x200B;")&&paddedRoma.split("<text for=",-1).length-1==4,
+            "unmatched native karaoke keys retain an invisible timed token without invented romanization");
         check(!result.contains("<span xmlns=\"http://www.w3.org/ns/ttml\" begin="),
             "line-timed originals retain simple line pronunciation text rather than fabricated syllable timing");
         String implicitWord=BASE.replace(" itunes:timing=\"Line\"", "")

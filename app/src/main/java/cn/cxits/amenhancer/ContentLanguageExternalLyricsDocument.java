@@ -387,14 +387,19 @@ final class ContentLanguageExternalLyricsDocument {
             if(!emitted.add(line.key))continue;
             String value=mapped.getOrDefault(line.key," ");
             b.append("<text for=\"").append(escape(line.key)).append("\">");
-            if(timedRomanization&&!value.trim().isEmpty()){
+            if(timedRomanization){
                 // Apple's Word-timed native parser requires pronunciation
                 // word spans. The source offers a line, not proven syllable
                 // timing: represent one line-sized token with Apple's exact
                 // line begin/end rather than invent per-syllable clocks.
                 b.append("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"")
                     .append(time(line.ms)).append("\" end=\"").append(time(line.end))
-                    .append("\">").append(escape(value)).append("</span>");
+                    .append("\">");
+                // Native Word pronunciation requires a token vector for each
+                // body key. A formatting-only zero-width placeholder carries
+                // no guessed phonetics and renders no text for an unmatched
+                // line, but preserves the track's native key coverage.
+                b.append(value.trim().isEmpty()?"&#x200B;":escape(value)).append("</span>");
             }else b.append(escape(value));
             b.append("</text>");
         }

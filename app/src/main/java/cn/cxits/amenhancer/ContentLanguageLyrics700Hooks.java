@@ -295,7 +295,7 @@ final class ContentLanguageLyrics700Hooks {
                             try{
                                 Object line=call(ptr,"get");total++;
                                 if(!str(call(line,"getHtmlTranslationLineText")).trim().isEmpty())translated++;
-                                if(!str(call(line,"getHtmlPronunciationLineText")).trim().isEmpty())pronounced++;
+                                if(!str(call(line,"getHtmlPronunciationLineText")).replace("\u200B","").trim().isEmpty())pronounced++;
                                 Object romanWords=call(line,"getPronunciationWords");
                                 try{pronunciationWords+=Math.max(0,Math.min(4096,
                                     ((Number)call(romanWords,"size")).intValue()));}
