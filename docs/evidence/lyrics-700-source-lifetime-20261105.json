@@ -1,0 +1,298 @@
+{
+  "schema": 1,
+  "recordedAtUtc": "2026-11-04T18:38:22.200861+00:00",
+  "status": "source-committed-full-build-signed-installed-and-7.0-native-source-switching-verified",
+  "sourceCommit": "3a12bbaee49f007b5b8f80f4b77a332135dc8081",
+  "branch": "fix/lyrics-actual-source-v7",
+  "stableMainCommit": "2fe40d88197a64c6ed251dd6e19ed37cf26a10c3",
+  "build": {
+    "sourceCommit": "3a12bbaee49f007b5b8f80f4b77a332135dc8081",
+    "command": "AMHIFI_UNSIGNED_ONLY=1 bash build.sh",
+    "exitCode": 0,
+    "elapsedSeconds": 497.34,
+    "log": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-700-followup-20261105/full-build-3a12bba.log"
+  },
+  "keyBuildGates": [
+    "AM Enhancer core: 12468 assertions passed",
+    "Log privacy: 115 assertions passed",
+    "ADB diagnostic privacy and bounds: 51 assertions",
+    "100% tests passed out of 2",
+    "AM_ENHANCER_ICON_RESOURCES_PASSED=17"
+  ],
+  "artifact": {
+    "sourceCommit": "3a12bbaee49f007b5b8f80f4b77a332135dc8081",
+    "stamp": {
+      "schema": 1,
+      "buildId": "48bc3cda3db22c14f8216fe3dc56c3026e8dc99394d13a686b2d4ce217b08be2",
+      "buildEpoch": 1793816577,
+      "sourceCommit": "3a12bbaee49f007b5b8f80f4b77a332135dc8081",
+      "versionName": "0.1.0",
+      "versionCode": 4008
+    },
+    "unsignedSha256": "28a12a0b99a27b7ed5f25007dc0b63f33dc9d66ae3a4a4022c9dc7aa9e0d30ef",
+    "signedApk": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-700-followup-20261105/AM-Enhancer-0.1.0-3a12bba-signed.apk",
+    "signedSha256": "70e75636f67f00882cebe1b966bf954702b2231d43262e1209e25bbf008a2f74",
+    "certificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "v2VerifiedAtSdk24To27": true,
+    "v3Verified": true,
+    "zipAlignment": 16384,
+    "buildStampMatchesDex": true,
+    "signedPayloadUnchanged": true,
+    "nativePayloadUnchangedFromBaseline": true,
+    "bridgePayloadUnchangedFromBaseline": true,
+    "native": [
+      {
+        "abi": "arm64-v8a",
+        "sha256": "bdb3688354695c8ea25ae8ccd900033f682b07d4ef8491749176c65d270a0ac0",
+        "zipOffset": 1212416
+      },
+      {
+        "abi": "armeabi-v7a",
+        "sha256": "81effd5b587cd26b3a78c0158208be2b4d005f675be71d09444518227c76f4d2",
+        "zipOffset": 2637824
+      },
+      {
+        "abi": "x86_64",
+        "sha256": "736d50b3394665de59660bc63eb859e06ba390ee125f4c3b6ab4b25d65b4f7f8",
+        "zipOffset": 3604480
+      }
+    ],
+    "noLauncher": true,
+    "iconResourcesPresent": true,
+    "versionUnchanged": true
+  },
+  "installation": {
+    "installedAtUtc": "2026-11-04T18:32:37.559180+00:00",
+    "device": "RMX3125",
+    "androidSdk": 30,
+    "appleMusic": "7.0.0 (1614)",
+    "sourceCommit": "3a12bbaee49f007b5b8f80f4b77a332135dc8081",
+    "buildId": "48bc3cda3db22c14f8216fe3dc56c3026e8dc99394d13a686b2d4ce217b08be2",
+    "versionName": "0.1.0",
+    "versionCode": 4008,
+    "previousBuildId": "77188769ac1ab0f68e9e68a9e8281b16fc7623fef2fe2ccd2013fe3904d8a547",
+    "signedApkSha256": "70e75636f67f00882cebe1b966bf954702b2231d43262e1209e25bbf008a2f74",
+    "installedMatchesCandidateBytes": true,
+    "sameSignerVerified": true,
+    "dataPreserved": true,
+    "uninstalled": false,
+    "appDataCleared": false,
+    "hostRestarted": true,
+    "hostPid": 31413,
+    "injectionVerified": true
+  },
+  "tests": {
+    "kanaAnchors": 21,
+    "nativeSourceProvenance": 37,
+    "pronunciationLifetime": 134,
+    "qrcWords": 77,
+    "documentAndNativeRouting": 89,
+    "providerCacheRetryLocalizedSearch": 133,
+    "hostCachedReader": 34,
+    "automaticDemand": 14,
+    "unifiedPolicy": 151,
+    "unifiedAcquisition": 32,
+    "productionHooks": 309,
+    "ownership": 11,
+    "menu653": 97,
+    "lyrics700": 57,
+    "realUiDecisionMethods": 91,
+    "scope": "JVM synthetic host/native boundaries and Android compilation. Counts rerun by 7.0 are not additional unique tests."
+  },
+  "realDevice": {
+    "device": "RMX3125",
+    "androidSdk": 30,
+    "appleMusic": "7.0.0 (1614)",
+    "nativeCoverageExperiment": {
+      "scope": "real native parser, disposable objects never published",
+      "results": [
+        {
+          "event": "CONTENT_LYRIC_COVERAGE_PROBE",
+          "time": "11-05 01:47:55.182",
+          "pid": 21983,
+          "kind": "0",
+          "added": "36",
+          "offered": "true",
+          "accepted": "false",
+          "content": "false",
+          "published": "false"
+        },
+        {
+          "event": "CONTENT_LYRIC_COVERAGE_PROBE",
+          "time": "11-05 01:47:55.211",
+          "pid": 21983,
+          "kind": "1",
+          "added": "36",
+          "offered": "true",
+          "accepted": "false",
+          "content": "false",
+          "published": "false"
+        },
+        {
+          "event": "CONTENT_LYRIC_COVERAGE_PROBE",
+          "time": "11-05 01:47:55.391",
+          "pid": 21983,
+          "kind": "2",
+          "added": "36",
+          "offered": "true",
+          "accepted": "true",
+          "content": "true",
+          "published": "false"
+        },
+        {
+          "event": "CONTENT_LYRIC_COVERAGE_PROBE",
+          "time": "11-05 01:47:55.600",
+          "pid": 21983,
+          "kind": "3",
+          "added": "36",
+          "offered": "true",
+          "accepted": "true",
+          "content": "true",
+          "published": "false"
+        },
+        {
+          "event": "CONTENT_LYRIC_COVERAGE_PROBE",
+          "time": "11-05 01:47:55.815",
+          "pid": 21983,
+          "kind": "4",
+          "added": "36",
+          "offered": "true",
+          "accepted": "true",
+          "content": "true",
+          "published": "false"
+        }
+      ],
+      "selectedProductionKind": 2,
+      "zeroWidthCharactersUsed": false,
+      "probePointersPublished": false,
+      "probeRemovedFromReleaseDex": true
+    },
+    "sourceSwitchingOnFinalBuild": {
+      "netease": {
+        "appliedCheckmarkVerified": true,
+        "realRows": 6,
+        "failureShown": false
+      },
+      "qq": {
+        "appliedCheckmarkVerified": true,
+        "realRows": 6,
+        "failureShown": false
+      }
+    },
+    "nativeBothAxesBound": true,
+    "finalProcessFailureReceipts": [],
+    "nativeToggleEvidence": {
+      "device": "RMX3125",
+      "host": "7.0.0/1614",
+      "song": "One Last Kiss",
+      "scope": "real native controls and accessibility hierarchy, no screenshot visual claim",
+      "passed": true,
+      "states": [
+        {
+          "state": "initial",
+          "visibleCounts": {
+            "song_lyrics_word": 34,
+            "pronunciation_word": 9,
+            "lyrics_translation_line": 3
+          },
+          "comparedOriginalWords": 34,
+          "sameVisibleOriginalPrefix": true,
+          "firstOriginalScopeRows": [
+            8,
+            1
+          ],
+          "pairedReadingCount": 9,
+          "allReadingsBelowMatchingOriginalRow": true
+        },
+        {
+          "state": "pronunciation_off",
+          "visibleCounts": {
+            "song_lyrics_word": 49,
+            "lyrics_translation_line": 4
+          },
+          "comparedOriginalWords": 34,
+          "sameVisibleOriginalPrefix": true,
+          "firstOriginalScopeRows": [
+            8,
+            1
+          ],
+          "pairedReadingCount": 0,
+          "allReadingsBelowMatchingOriginalRow": null
+        },
+        {
+          "state": "pronunciation_on",
+          "visibleCounts": {
+            "song_lyrics_word": 34,
+            "pronunciation_word": 9,
+            "lyrics_translation_line": 3
+          },
+          "comparedOriginalWords": 34,
+          "sameVisibleOriginalPrefix": true,
+          "firstOriginalScopeRows": [
+            8,
+            1
+          ],
+          "pairedReadingCount": 9,
+          "allReadingsBelowMatchingOriginalRow": true
+        },
+        {
+          "state": "translation_off",
+          "visibleCounts": {
+            "song_lyrics_word": 41,
+            "pronunciation_word": 15
+          },
+          "comparedOriginalWords": 34,
+          "sameVisibleOriginalPrefix": true,
+          "firstOriginalScopeRows": [
+            8,
+            1
+          ],
+          "pairedReadingCount": 15,
+          "allReadingsBelowMatchingOriginalRow": false
+        },
+        {
+          "state": "translation_on",
+          "visibleCounts": {
+            "song_lyrics_word": 34,
+            "pronunciation_word": 9,
+            "lyrics_translation_line": 3
+          },
+          "comparedOriginalWords": 34,
+          "sameVisibleOriginalPrefix": true,
+          "firstOriginalScopeRows": [
+            8,
+            1
+          ],
+          "pairedReadingCount": 9,
+          "allReadingsBelowMatchingOriginalRow": true
+        }
+      ],
+      "sourceCommit": "3a12bbaee49f007b5b8f80f4b77a332135dc8081",
+      "buildId": "48bc3cda3db22c14f8216fe3dc56c3026e8dc99394d13a686b2d4ce217b08be2"
+    },
+    "realMissingVersionFailure": "SOURCE_NO_LYRICS",
+    "diagnosticSongCoverage": {
+      "NogizakaSong": {
+        "neteaseNonemptyPronunciationLines": 43,
+        "qqNonemptyPronunciationLines": 26
+      },
+      "OneLastKissQQ": {
+        "nonemptyPronunciationLines": 23,
+        "nativeTranslatedLines": 59
+      }
+    },
+    "fullLyricsSavedInCommittedEvidence": false,
+    "screenshotsPixelInspected": false,
+    "extendedPlaybackSynchronizationAcceptance": "Not claimed. A seek probe did not establish both text counts for its viewport; source timing preservation is tested separately."
+  },
+  "importantBoundaries": {
+    "verifiedOfficialTranslationOnTheseTwoRecordings": false,
+    "officialCandidatePersistencePositiveCase": "7.0 synthetic native/owner regression, not a fabricated live Apple candidate",
+    "localizedQueryParameterProof": "Production provider/runtime lookup regressions; phone recordings retained original displayed metadata",
+    "ambiguousOrUnavailableReadings": "Skipped with empty native routing, never invented or split across uncertain native words"
+  },
+  "sourceChangesDoNotTouchUsbAudio": true,
+  "mainUnchanged": true,
+  "versionUnchanged": true,
+  "evidenceDirectory": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-700-followup-20261105"
+}
