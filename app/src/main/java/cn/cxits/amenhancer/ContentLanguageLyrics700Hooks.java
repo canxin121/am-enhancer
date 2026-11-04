@@ -241,6 +241,14 @@ final class ContentLanguageLyrics700Hooks {
                     ||!nativeTimeline.timeline(call(baseline,"get")).equals(nativeTimeline.timeline(song)))
                     throw new IllegalStateException("native Apple lyrics timeline changed");
             }finally{ContentLanguageLyricsNative.release(baseline);}
+            if(translated)ContentLanguageLyricsNative.call(song,"setTranslation",
+                new Class<?>[]{String.class},translation);
+            if(pronounced)ContentLanguageLyricsNative.call(song,"setPronunciation",
+                new Class<?>[]{String.class},pronunciation);
+            if(matchDiagnostics.incrementAndGet()<=24)
+                HostRuntime.log("LYRIC_700_NATIVE_TRACKS","translation="+translated+
+                    " pronunciation="+pronounced+" transLang="+translation+
+                    " pronLang="+pronunciation+" "+nativeLineCounts(song));
             synchronized(lock){
                 if(!current(attempt.owner))throw new IllegalStateException("owner cancelled");
                 materials.removeIf(m->m.ptr.get()==null||m.owner==attempt.owner);
@@ -259,6 +267,35 @@ final class ContentLanguageLyrics700Hooks {
             }catch(Throwable fallbackFailed){note("NATIVE_ORIGINAL_UNAVAILABLE");}
             note("NATIVE_AUX_FALLBACK");
         }
+    }
+    /** Count populated native tracks, never export their text. */
+    private static String nativeLineCounts(Object song){
+        int total=0,translated=0,pronounced=0;Object sections=null;
+        try{
+            sections=call(song,"getSections");
+            long n=((Number)call(sections,"size")).longValue();
+            if(n<0||n>128)return "lineCounts=bounded";
+            for(long i=0;i<n;i++){
+                Object sectionPtr=ContentLanguageLyricsNative.call(sections,"get",new Class<?>[]{long.class},i);
+                try{
+                    Object lines=call(call(sectionPtr,"get"),"getLines");
+                    try{
+                        long size=((Number)call(lines,"size")).longValue();
+                        if(size<0||size>1024)return "lineCounts=bounded";
+                        for(long j=0;j<size&&total<1024;j++){
+                            Object ptr=ContentLanguageLyricsNative.call(lines,"get",new Class<?>[]{long.class},j);
+                            try{
+                                Object line=call(ptr,"get");total++;
+                                if(!str(call(line,"getHtmlTranslationLineText")).trim().isEmpty())translated++;
+                                if(!str(call(line,"getHtmlPronunciationLineText")).trim().isEmpty())pronounced++;
+                            }finally{ContentLanguageLyricsNative.release(ptr);}
+                        }
+                    }finally{ContentLanguageLyricsNative.release(lines);}
+                }finally{ContentLanguageLyricsNative.release(sectionPtr);}
+            }
+            return "nativeLines="+total+" nativeTranslated="+translated+" nativePronounced="+pronounced;
+        }catch(Exception unavailable){return "lineCounts=unavailable";}
+        finally{ContentLanguageLyricsNative.release(sections);}
     }
     private static Material material(Object vm,Object ptr){
         if(vm==null||ptr==null)return null;
@@ -301,6 +338,17 @@ final class ContentLanguageLyrics700Hooks {
                         ContentLanguageLyricsNative.call(live,"setValue",
                             new Class<?>[]{Object.class},Boolean.TRUE);
                     }catch(Exception unavailable){note("NATIVE_TRACK_PRESENT_BINDING_DEFERRED");}
+                }
+            }
+            if(selected!=null&&!selected.pronunciation.isEmpty()&&current(selected.owner)){
+                Object ptr=selected.ptr.get(),song=ptr==null?null:call(ptr,"get");
+                if(song!=null&&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasPronunciation",
+                        new Class<?>[]{String.class},selected.pronunciation))
+                        &&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"setPronunciation",
+                        new Class<?>[]{String.class},selected.pronunciation))){
+                    Object vm=vmField.get(p.thisObject);
+                    Object live=call(vm,"getPronunciationAvailableLiveResult");
+                    ContentLanguageLyricsNative.call(live,"setValue",new Class<?>[]{Object.class},Boolean.TRUE);
                 }
             }
             Object root=widgetField.get(p.thisObject);
@@ -377,6 +425,9 @@ final class ContentLanguageLyrics700Hooks {
             Method parse=parser.getDeclaredMethod("songInfoFromTTML",String.class);
             Method bind=frag.getDeclaredMethod("F2",nativePtr);
             Method getter=vm.getDeclaredMethod("getCurrentSystemLyricsLanguage");
+            Class<?> locale=Class.forName("com.apple.android.music.playback.util.LocaleUtil",false,loader);
+            Class<?> vector=Class.forName("com.apple.android.mediaservices.javanative.common.StringVector$StringVectorNative",false,loader);
+            Method pronunciationMatch=locale.getDeclaredMethod("matchToSystemLyricsScript",vector);
             Method clicked=click.getDeclaredMethod("onClick",View.class);
             Method cleared=vm.getDeclaredMethod("onCleared");
             Method active=store.getDeclaredMethod("activeAccount");
@@ -433,6 +484,25 @@ final class ContentLanguageLyrics700Hooks {
                         if(Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasTranslation",
                             new Class<?>[]{String.class},scoped.translation)))p.setResult(scoped.translation);
                     }catch(Exception ignored){}
+                }
+            });
+            XposedBridge.hookMethod(pronunciationMatch,new XC_MethodHook(){
+                protected void afterHookedMethod(MethodHookParam p){
+                    Material scoped=binding.get();
+                    if(p.hasThrowable()||scoped==null||scoped.pronunciation.isEmpty()
+                            ||!current(scoped.owner)||p.args.length!=1||p.args[0]==null)return;
+                    try{
+                        Object song=call(scoped.ptr.get(),"get");
+                        if(!Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasPronunciation",
+                                new Class<?>[]{String.class},scoped.pronunciation)))return;
+                        Object offered=p.args[0];long n=((Number)call(offered,"size")).longValue();
+                        if(n<0||n>128)return;
+                        for(long i=0;i<n;i++)if(scoped.pronunciation.equals(str(
+                                ContentLanguageLyricsNative.call(offered,"get",new Class<?>[]{long.class},i)))){
+                            p.setResult(scoped.pronunciation);return;
+                        }
+                    }catch(Exception unsupported){/* Preserve Apple's locale result. */}
+                    // The vector is borrowed from Apple; never deallocate it.
                 }
             });
             XposedBridge.hookMethod(clicked,new XC_MethodHook(){

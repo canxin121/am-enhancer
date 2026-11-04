@@ -86,6 +86,8 @@ public class PlayerLyricsViewModel{
  public final androidx.lifecycle.MutableLiveData translationAvailable=
   new androidx.lifecycle.MutableLiveData(false);
  public androidx.lifecycle.MutableLiveData getTranslationAvailableLiveResult(){return translationAvailable;}
+ public final androidx.lifecycle.MutableLiveData pronunciationAvailable=new androidx.lifecycle.MutableLiveData(false);
+ public androidx.lifecycle.MutableLiveData getPronunciationAvailableLiveResult(){return pronunciationAvailable;}
  public void loadLyrics(PlaybackItem item){try{
   java.lang.reflect.Method m=getClass().getDeclaredMethod("loadLyrics",PlaybackItem.class);
   if(!de.robv.android.xposed.XposedBridge.isOriginal(m)){
@@ -113,7 +115,7 @@ import com.apple.android.music.ttml.javanative.model.SongInfo.SongInfoPtr;
 public class PlayerLyricsViewFragment{
  public SongInfoPtr f1;public PlayerLyricsViewModel m1;
  public android.widget.PopupWindow l1;public q8.X4 l0=new q8.Y4();
- public boolean translation,nativeMenuTranslation,fixtureLocaleVeto;
+ public boolean translation,nativeMenuTranslation,fixtureLocaleVeto,pronunciation,nativeMenuPronunciation;
  public PlayerLyricsViewFragment(PlayerLyricsViewModel vm){m1=vm;}
  public void F2(SongInfoPtr ptr){
   try{
@@ -125,6 +127,14 @@ public class PlayerLyricsViewFragment{
   f1=ptr;translation=!fixtureLocaleVeto&&ptr!=null&&ptr.get()!=null
    &&ptr.get().setTranslation(m1.getCurrentSystemLyricsLanguage());
   m1.translationAvailable.setValue(translation);
+  pronunciation=false;
+  if(!fixtureLocaleVeto&&ptr!=null&&ptr.get()!=null){
+   com.apple.android.music.ttml.javanative.model.SongInfo.Strings offered=ptr.get().getPronunciationLanguages();
+   try{String target=com.apple.android.music.playback.util.LocaleUtil.matchToSystemLyricsScript(offered);
+    pronunciation=target!=null&&ptr.get().setPronunciation(target);
+   }finally{offered.deallocate();}
+  }
+  m1.pronunciationAvailable.setValue(pronunciation);
   l0.o0.setVisibility(translation?0:8);
  }
  public boolean u2(SongInfoPtr ptr){return ptr!=null&&translation;}
@@ -146,6 +156,11 @@ public class a0{
   a.l1=new android.widget.PopupWindow();
   a.nativeMenuTranslation=a.f1!=null&&a.f1.get()!=null
     &&a.f1.get().hasTranslation(a.m1.getCurrentSystemLyricsLanguage());
+  if(a.f1!=null&&a.f1.get()!=null){
+   com.apple.android.music.ttml.javanative.model.SongInfo.Strings offered=a.f1.get().getPronunciationLanguages();
+   try{a.nativeMenuPronunciation=com.apple.android.music.playback.util.LocaleUtil.matchToSystemLyricsScript(offered)!=null;}
+   finally{offered.deallocate();}
+  }
  }
 }
 """,
@@ -237,6 +252,8 @@ public final class AppleMusic700SyntheticTests{
   PlayerLyricsViewFragment fragment=new PlayerLyricsViewFragment(vm);
   fragment.F2(ptr);
   check(fragment.translation,"7.0 F2 binder selected actual Chinese translation");
+  check(fragment.pronunciation&&Boolean.TRUE.equals(vm.pronunciationAvailable.getValue()),
+    "verified Japanese romanization is selected in F2 despite Chinese system script");
   check(Boolean.TRUE.equals(vm.translationAvailable.getValue()),
     "F2 advertised native translation availability");
   check("zh-Hans".equals(ptr.get().getTranslation()),"native translation language was not mislabeled en-US");
@@ -246,6 +263,10 @@ public final class AppleMusic700SyntheticTests{
     "v7 native lyrics a0 click has two independent external source rows");
   check(fragment.nativeMenuTranslation,
     "v7 native menu enables translation using verified zh-Hans, not system en-US");
+  check(fragment.nativeMenuPronunciation,"native menu enables actual ja-Latn pronunciation");
+  com.apple.android.music.ttml.javanative.model.SongInfo.Strings offered=ptr.get().getPronunciationLanguages();
+  try{check(com.apple.android.music.playback.util.LocaleUtil.matchToSystemLyricsScript(offered)==null,
+    "scoped romanization selection never leaks into unrelated locale queries");}finally{offered.deallocate();}
   fragment.fixtureLocaleVeto=true;
   fragment.F2(ptr);
   check(Boolean.TRUE.equals(vm.translationAvailable.getValue()),

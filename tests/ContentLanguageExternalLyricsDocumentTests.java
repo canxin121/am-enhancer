@@ -43,6 +43,8 @@ public final class ContentLanguageExternalLyricsDocumentTests {
         check(!repeatedMerged.equals(sevenKeys)&&repeatedMerged.contains("<translations>")
                 &&repeatedMerged.contains("xml:lang=\"zh-Hans\""),
             "weighted ordered line alignment recovers verified translations despite duplicate native Apple paragraph keys");
+        check(repeatedMerged.split("<text for=",-1).length-1==7,
+            "Apple sidecar covers every original key, with blank placeholders for unmatched paragraphs");
         check(repeatedMerged.contains("<p begin=\"00:00:07.000\" itunes:key=\"R7\">さようなら</p>"),
             "adding a translation preserves the original Apple karaoke/body timestamps byte-identically");
         check(source.get(0).ms==1000&&source.get(2).ms==5000,"LRC fractions parsed in milliseconds");

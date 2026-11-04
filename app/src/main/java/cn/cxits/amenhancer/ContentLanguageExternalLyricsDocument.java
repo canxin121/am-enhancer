@@ -302,11 +302,11 @@ final class ContentLanguageExternalLyricsDocument {
         for(long diff:differences)if(Math.abs(diff-median)<=1300)consistent++;
         return consistent>=Math.ceil(sampled*.70)?median:0;
     }
-    private static String additions(String group,String element,String lang,Map<String,Long> anchors,
+    private static String additions(String group,String element,String lang,List<Anchor> apple,Map<String,Long> anchors,
                                     List<Line> original,List<Line> extra){
         if(anchors.isEmpty()||extra.isEmpty()||lang==null||lang.isEmpty())return "";
         long offset=auxiliaryOffset(original,extra);
-        StringBuilder b=new StringBuilder();int accepted=0;Set<Integer> used=new HashSet<>();
+        Map<String,String> mapped=new LinkedHashMap<>();Set<Integer> used=new HashSet<>();
         for(Map.Entry<String,Long> anchor:anchors.entrySet()){
             Line closest=null;long distance=Long.MAX_VALUE;int selected=-1;
             for(int i=0;i<extra.size();i++){
@@ -315,15 +315,23 @@ final class ContentLanguageExternalLyricsDocument {
             }
             if(closest==null||closest.text.trim().isEmpty())continue;
             used.add(selected);
-            if(accepted++==0)b.append('<').append(group).append('>').append('<').append(element)
-                .append(" xml:lang=\"").append(escape(lang)).append('\"');
-            // The Apple TTML translation type is a subtitle, not a replacement lyric.
-            if(element.equals("translation")&&accepted==1)b.append(" type=\"subtitle\"");
-            if(accepted==1)b.append('>');
-            b.append("<text for=\"").append(escape(anchor.getKey())).append("\">")
-                .append(escape(closest.text)).append("</text>");
+            mapped.put(anchor.getKey(),closest.text);
         }
-        if(accepted<Math.max(2,(int)Math.ceil(anchors.size()*.55)))return "";
+        if(mapped.size()<Math.max(2,(int)Math.ceil(anchors.size()*.55)))return "";
+        StringBuilder b=new StringBuilder();
+        b.append('<').append(group).append('>').append('<').append(element)
+            .append(" xml:lang=\"").append(escape(lang)).append('\"');
+        if(element.equals("translation"))b.append(" type=\"subtitle\"");
+        b.append('>');
+        // Apple may advertise the language yet omit its rendered line track
+        // when the sidecar drops body keys. Preserve a one-to-one key table;
+        // unmatched lines get a blank, never invented or borrowed lyrics.
+        Set<String> emitted=new HashSet<>();
+        for(Anchor line:apple){
+            if(!emitted.add(line.key))continue;
+            b.append("<text for=\"").append(escape(line.key)).append("\">")
+                .append(escape(mapped.getOrDefault(line.key," "))).append("</text>");
+        }
         return b.append("</").append(element).append("></").append(group).append('>').toString();
     }
     /**
@@ -337,9 +345,9 @@ final class ContentLanguageExternalLyricsDocument {
         List<Anchor> anchor=appleAnchors(apple);if(anchor.isEmpty())return apple;
         List<Line> originalT=translation==null?Collections.emptyList():lines(translation.original);
         List<Line> originalP=pronunciation==null?Collections.emptyList():lines(pronunciation.original);
-        String trans=translation==null?"":additions("translations","translation",translationLang,
+        String trans=translation==null?"":additions("translations","translation",translationLang,anchor,
             align(anchor,originalT),originalT,lines(translation.translation));
-        String roma=pronunciation==null?"":additions("transliterations","transliteration",pronunciationLang,
+        String roma=pronunciation==null?"":additions("transliterations","transliteration",pronunciationLang,anchor,
             align(anchor,originalP),originalP,lines(pronunciation.pronunciation));
         if(trans.isEmpty()&&roma.isEmpty())return apple;
         // Preserve the exact native lyric body/word timings. Insert sidecars
