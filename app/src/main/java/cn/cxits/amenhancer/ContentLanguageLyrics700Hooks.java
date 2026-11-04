@@ -32,6 +32,7 @@ final class ContentLanguageLyrics700Hooks {
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static final AtomicInteger diagnostics=new AtomicInteger();
     private static final AtomicInteger matchDiagnostics=new AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicBoolean pronunciationProbeDone=new java.util.concurrent.atomic.AtomicBoolean();
     private static volatile boolean ready;
     private static volatile String namespace="";
     private static volatile long generation;
@@ -249,6 +250,7 @@ final class ContentLanguageLyrics700Hooks {
                 HostRuntime.log("LYRIC_700_NATIVE_TRACKS","translation="+translated+
                     " pronunciation="+pronounced+" transLang="+translation+
                     " pronLang="+pronunciation+" "+nativeLineCounts(song));
+            if(pronunciationProbeDone.compareAndSet(false,true))probePronunciationParser(p.thisObject,parser);
             synchronized(lock){
                 if(!current(attempt.owner))throw new IllegalStateException("owner cancelled");
                 materials.removeIf(m->m.ptr.get()==null||m.owner==attempt.owner);
@@ -266,6 +268,46 @@ final class ContentLanguageLyrics700Hooks {
                 }
             }catch(Throwable fallbackFailed){note("NATIVE_ORIGINAL_UNAVAILABLE");}
             note("NATIVE_AUX_FALLBACK");
+        }
+    }
+    /** Temporary bounded compatibility experiment: synthetic content only,
+     * never published to the player and every JNI pointer is released. */
+    private static void probePronunciationParser(Object receiver,Method parser){
+        for(int mode=0;mode<10;mode++){
+            Object ptr=null;
+            try{
+                boolean word=mode!=0;
+                StringBuilder xml=new StringBuilder("<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\"http://music.apple.com/lyric-ttml-internal\" xml:lang=\"ja\" itunes:timing=\"")
+                    .append(word?"Word":"Line").append("\"><head><metadata><iTunesMetadata xmlns=\"http://music.apple.com/lyric-ttml-internal\"><transliterations><transliteration xml:lang=\"ja-Latn\"");
+                if(mode==7)xml.append(" automaticallyCreated=\"true\"");
+                if(mode==8)xml.append(" itunes:timing=\"Line\"");
+                if(mode==9)xml.append(" timing=\"Line\"");
+                xml.append('>');
+                for(int i=1;i<=3;i++){
+                    xml.append("<text for=\"L").append(i).append('\"');
+                    if(mode>=4&&mode<=6)xml.append(" begin=\"00:00:0").append(i*2-1).append(".000\" end=\"00:00:0").append(i*2).append(".000\"");
+                    xml.append('>');
+                    if(mode>=2&&mode<=7){
+                        xml.append("<span");
+                        if(mode==3||mode==5||mode==7)xml.append(" xmlns=\"http://www.w3.org/ns/ttml\"");
+                        xml.append(" begin=\"00:00:0").append(i*2-1).append(".000\" end=\"00:00:0").append(i*2).append(".000\">tesuto</span>");
+                    }else xml.append("tesuto");
+                    xml.append("</text>");
+                }
+                xml.append("</transliteration></transliterations></iTunesMetadata></metadata></head><body dur=\"00:00:07.000\"><div>");
+                for(int i=1;i<=3;i++){
+                    String begin="00:00:0"+(i*2-1)+".000",end="00:00:0"+(i*2)+".000";
+                    xml.append("<p itunes:key=\"L").append(i).append("\" begin=\"").append(begin).append("\" end=\"").append(end).append("\">");
+                    if(word)xml.append("<span begin=\"").append(begin).append("\" end=\"").append(end).append("\">テスト</span>");else xml.append("テスト");
+                    xml.append("</p>");
+                }
+                xml.append("</div></body></tt>");
+                ptr=XposedBridge.invokeOriginalMethod(parser,receiver,new Object[]{xml.toString()});
+                Object song=ptr==null?null:call(ptr,"get");
+                boolean selected=song!=null&&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"setPronunciation",new Class<?>[]{String.class},"ja-Latn"));
+                HostRuntime.log("LYRIC_700_SYNTHETIC_PRON","variant="+mode+" selected="+selected+" "+(song==null?"empty=true":nativeLineCounts(song)));
+            }catch(Throwable unsupported){note("SYNTHETIC_PRON_PROBE_REJECTED");}
+            finally{ContentLanguageLyricsNative.release(ptr);}
         }
     }
     /** Count populated native tracks, never export their text. */
