@@ -99,6 +99,16 @@ public final class ContentLanguageExternalLyricsProviderTests {
             "<p itunes:key=\"A1\" begin=\"00:00:01.000\">こんにちは</p>"+
             "<p itunes:key=\"A2\" begin=\"00:00:03.000\">世界です</p>"+
             "<p itunes:key=\"A3\" begin=\"00:00:05.000\">さようなら</p></div></body></tt>";
+        ContentLanguageExternalLyrics.select(current,true,ContentLanguageExternalLyrics.APPLE);
+        ContentLanguageExternalLyrics.Projection officialPreferred=ContentLanguageExternalLyrics.project(
+            current,official,"zh-Hans","ja",true,false);
+        check(officialPreferred.translationSource.isEmpty(),
+            "an explicitly selected real Apple translation takes priority when its native track is available");
+        ContentLanguageExternalLyrics.Projection appleUnavailable=ContentLanguageExternalLyrics.project(
+            current,official,"zh-Hans","ja",false,false);
+        check(!appleUnavailable.translationSource.isEmpty(),
+            "if a formerly saved Apple source is no longer present, automatically fall back to a matching real provider");
+        ContentLanguageExternalLyrics.select(current,true,ContentLanguageExternalLyrics.AUTO);
         ContentLanguageExternalLyrics.Projection byLyrics=ContentLanguageExternalLyrics.project(
             current,official,"zh-Hans","ja",false,false);
         check("netease:100002".equals(byLyrics.translationSource),
@@ -165,6 +175,8 @@ public final class ContentLanguageExternalLyricsProviderTests {
         ContentLanguageExternalLyrics.ready(root,account);
         ContentLanguageExternalLyrics.observe(current,256,updates::incrementAndGet);
         until(()->qq.equals(ContentLanguageExternalLyrics.selected(current,true)));
+        check(ContentLanguageExternalLyrics.AUTO.equals(ContentLanguageExternalLyrics.selected(current,false)),
+            "legacy hidden OFF pronunciation preference migrates to automatic matching on cache restore");
         check(ContentLanguageExternalLyrics.options(current,true).size()==4,
             "persistent source cache recovers both full and low-score candidates on a fresh in-memory account");
         ContentLanguageCache.Item different=new ContentLanguageCache.Item("catalog:songs:902","902","us",false,false,

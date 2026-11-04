@@ -255,17 +255,21 @@ final class ContentLanguageExternalLyrics {
             });
         }
     }
-    private static ContentLanguageExternalLyricsProvider.Candidate pick(Entry e,boolean translation,String apple){
+    private static ContentLanguageExternalLyricsProvider.Candidate pick(
+            Entry e,boolean translation,String apple,boolean nativeAvailable){
         String selected=e.selected(translation);
-        if(OFF.equals(selected)||APPLE.equals(selected))return null;
-        if(!AUTO.equals(selected)){
+        if(OFF.equals(selected)||APPLE.equals(selected)&&nativeAvailable)return null;
+        if(!AUTO.equals(selected)&&!APPLE.equals(selected)){
             ContentLanguageExternalLyricsProvider.Candidate c=e.candidates.get(selected);
             // Explicit per-song user choices are not hidden for title/artist
             // or version spelling differences. Apply-time alignment still
             // guards the actual Apple lyric document.
-            return c!=null&&c.available(translation)
-                &&(apple==null||apple.isEmpty()
-                    ||ContentLanguageExternalLyricsDocument.originalSimilarity(apple,c.original)>=30)?c:null;
+            if(c!=null&&c.available(translation)
+                    &&(apple==null||apple.isEmpty()
+                        ||ContentLanguageExternalLyricsDocument.originalSimilarity(apple,c.original)>=30))
+                return c;
+            // A persisted manual ID may disappear or become unavailable;
+            // keep the app capable of using another high-confidence source.
         }
         ContentLanguageExternalLyricsProvider.Candidate best=null;
         int bestWeight=Integer.MIN_VALUE;
@@ -325,9 +329,9 @@ final class ContentLanguageExternalLyrics {
             // An official track wins automatically, but an explicit choice
             // of QQ/NetEase is still allowed to replace that policy.
             t=nativeTranslation&&(AUTO.equals(e.choiceT)||APPLE.equals(e.choiceT))
-                ?null:pick(e,true,apple);
+                ?null:pick(e,true,apple,nativeTranslation);
             p=nativePronunciation&&(AUTO.equals(e.choiceP)||APPLE.equals(e.choiceP))
-                ?null:pick(e,false,apple);
+                ?null:pick(e,false,apple,nativePronunciation);
         }
         if(t==null&&p==null)return new Projection(apple,"","");
         String tLanguage=validTranslation(wantedTranslation,t);
@@ -420,7 +424,13 @@ final class ContentLanguageExternalLyrics {
             JSONArray items=json.optJSONArray("items");
             synchronized(e){
                 e.searchedAt=json.optLong("searched",0);e.retryAt=json.optLong("retry",0);
-                e.choiceT=json.optString("translation",AUTO);e.choiceP=json.optString("pronunciation",AUTO);
+                // Legacy OFF persisted by the removed mode picker is not a
+                // valid default in the new real-provider-only source gallery.
+                // Migrate it to automatic best-source selection on load.
+                String tChoice=json.optString("translation",AUTO);
+                String pChoice=json.optString("pronunciation",AUTO);
+                e.choiceT=OFF.equals(tChoice)?AUTO:tChoice;
+                e.choiceP=OFF.equals(pChoice)?AUTO:pChoice;
                 if(items!=null)for(int i=0;i<Math.min(48,items.length());i++){
                     JSONObject item=items.optJSONObject(i);if(item==null)continue;
                     String provider=item.optString("provider",""),id=item.optString("id","");
