@@ -406,8 +406,9 @@ public static void main(String[] args)throws Exception{
    check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
      "saving a provider preference alone does not move the actual-source checkmark");
    vm.loadLyrics(song);
-   check(ContentLanguageExternalLyricsUi.lastActualSource.apply(true).isEmpty(),
-     "a revoked previous owner cannot leave its old pointer marked as the new source");
+   check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true))
+       &&!"qq:001QQQTEST00000".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
+     "a still-visible same-playback bound track remains the old actual provider, never the newly requested provider");
    SongInfoPtr reloaded=parser.songInfoFromTTML(apple);
    bind(fragment,reloaded);
    check(ContentLanguageExternalLyricsUi.lastGuard.getAsBoolean()
@@ -443,6 +444,11 @@ public static void main(String[] args)throws Exception{
      "switching to Apple reparses the untouched document with no remaining external sidecar");
    ContentLanguageExternalLyrics.select(id,false,"netease:100002");
    vm.loadLyrics(song);
+   check(ContentLanguageExternalLyricsUi.lastOfficial.apply(true)&&ContentLanguageExternalLyricsUi.lastOfficial.apply(false),
+     "a same-playback load keeps independently verified official candidates while its new native parse is pending");
+   check(ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true))
+       &&ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(false)),
+     "the old actually bound pointer stays truthful during a same-playback refresh, without optimistic source selection");
    SongInfoPtr independent=parser.songInfoFromTTML(official);
    bind(fragment,independent);
    check(ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true))

@@ -163,16 +163,19 @@ final class ContentLanguageLyricsNative {
             return false;
         }
     }
-    static boolean matchesIdentity(Object pointer,String catalog,long queue)throws Exception{
+    static String identityState(Object pointer,String catalog,long queue)throws Exception{
         synchronized(pronunciationLock){
-            if(!registeredPointer(pointer))return false;
+            if(!registeredPointer(pointer))return "POINTER_UNAVAILABLE";
             Object song=call(pointer,"get");
-            boolean identity=catalog.equals(Long.toString(((Number)call(song,"getAdamId")).longValue()))
-                &&queue==((Number)call(song,"getQueueId")).longValue();
-            // Keep the shared-pointer root strongly reachable through the last
-            // borrowed native read, including when GC retires the owning view.
-            return registeredPointer(pointer)&&identity;
+            long nativeCatalog=((Number)call(song,"getAdamId")).longValue(),
+                nativeQueue=((Number)call(song,"getQueueId")).longValue();
+            if(!registeredPointer(pointer))return "POINTER_UNAVAILABLE";
+            if(nativeCatalog<=0||nativeQueue==0&&queue!=0)return "IDENTITY_PENDING";
+            return catalog.equals(Long.toString(nativeCatalog))&&queue==nativeQueue?"MATCH":"IDENTITY_CHANGED";
         }
+    }
+    static boolean matchesIdentity(Object pointer,String catalog,long queue)throws Exception{
+        return "MATCH".equals(identityState(pointer,catalog,queue));
     }
     static String actualSourceForPointer(Object pointer,boolean translation,String source,String language,
             boolean accepted,Tracks original,PronunciationProof expected)throws Exception{
@@ -520,23 +523,46 @@ final class ContentLanguageLyricsNative {
         synchronized(pronunciationLock){
             PointerLife life=lifeFor(song);
             Object root=life==null?null:life.pointer.get();
-            if(life==null||root==null)return TrackSelection.rejected("IDENTITY_CHANGED");
-            if(life.mutations!=0||life.overlap)return TrackSelection.rejected("NATIVE_SELECTION_REJECTED");
+            if(life==null||root==null)return TrackSelection.rejected("POINTER_UNAVAILABLE");
+            if(life.mutations!=0||life.overlap){
+                pronunciationDiagnostic(song,language,"MUTATION_PENDING",null);
+                return TrackSelection.rejected("NATIVE_SELECTION_REJECTED");
+            }
             try{
                 if(!Boolean.TRUE.equals(call(song,"hasPronunciation",new Class<?>[]{String.class},language)))
                     return TrackSelection.rejected("NATIVE_TRACK_MISSING");
-                if(!Boolean.TRUE.equals(call(song,"setPronunciation",new Class<?>[]{String.class},language)))
+                if(!Boolean.TRUE.equals(call(song,"setPronunciation",new Class<?>[]{String.class},language))){
+                    pronunciationDiagnostic(song,language,"SETTER_FALSE",null);
                     return TrackSelection.rejected("NATIVE_SELECTION_REJECTED");
+                }
                 PronunciationProof proof=pronunciationProof(song);
                 if(nativeAddress(root)!=life.pointerAddress||life.revoked)
-                    return TrackSelection.rejected("IDENTITY_CHANGED");
+                    return TrackSelection.rejected("POINTER_UNAVAILABLE");
                 if(proof==null||proof.life!=life||!language.equals(proof.language))
                     return TrackSelection.rejected("NATIVE_CONTENT_UNVERIFIED");
                 if(expected!=null&&!expected.sameContent(proof))
                     return TrackSelection.rejected("NATIVE_CONTENT_CHANGED");
                 return TrackSelection.accepted(proof);
-            }catch(Exception unavailable){return TrackSelection.rejected("NATIVE_SELECTION_REJECTED");}
+            }catch(Exception unavailable){
+                pronunciationDiagnostic(song,language,"SETTER_EXCEPTION",unavailable);
+                return TrackSelection.rejected("NATIVE_SELECTION_REJECTED");
+            }
         }
+    }
+    private static final java.util.concurrent.atomic.AtomicInteger pronunciationDiagnostics=new java.util.concurrent.atomic.AtomicInteger();
+    /** Bounded native contract telemetry, never lyric text or catalog/account IDs. */
+    private static void pronunciationDiagnostic(Object song,String language,String state,Exception failure){
+        if(pronunciationDiagnostics.incrementAndGet()>32)return;
+        try{
+            List<String> offered=new ArrayList<>();
+            for(String key:languages(song,"Pronunciation"))
+                if(key.length()<=48&&key.matches("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,5}")&&offered.size()<8)
+                    offered.add(key);
+            String safe=language.matches("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,5}")?language:"invalid";
+            HostRuntime.log("CONTENT_LYRIC_PRONUNCIATION","state="+state+" target="+safe
+                +" offered="+String.join(",",offered)+" content="+hasNonemptyLines(song,false)
+                +" reason="+(failure==null?"NONE":failure.getClass().getSimpleName()));
+        }catch(Exception ignored){/* Diagnostics cannot affect a selection. */}
     }
     static boolean selectTrack(Object song,boolean translation,String language){
         return selectTrackResult(song,translation,language).accepted;

@@ -82,12 +82,17 @@ public final class ContentLanguageLyricsFeedbackTests {
         String[] reasons={"FETCH_FAILED","FETCH_TIMEOUT","FETCH_QUEUE_FULL","APPLY_TIMEOUT","SOURCE_UNAVAILABLE",
             "SOURCE_IDENTITY_MISMATCH","IDENTITY_CHANGED","ALIGNMENT_REJECTED","UNSUPPORTED_LANGUAGE",
             "NATIVE_TRACK_MISSING","NATIVE_SELECTION_REJECTED","NATIVE_CONTENT_UNVERIFIED",
-            "NATIVE_CONTENT_CHANGED","NATIVE_PARSE_REJECTED","NATIVE_BIND_REJECTED"};
+            "NATIVE_CONTENT_CHANGED","NATIVE_PARSE_REJECTED","NATIVE_BIND_REJECTED",
+            "POINTER_UNAVAILABLE","IDENTITY_PENDING","NETWORK_TIMEOUT","NETWORK_UNAVAILABLE",
+            "SOURCE_NO_LYRICS","SOURCE_UNSYNCED","SOURCE_TRANSLATION_MISSING",
+            "SOURCE_PRONUNCIATION_MISSING","SOURCE_DECODE_FAILED","PROVIDER_REJECTED","SOURCE_RESPONSE_INVALID"};
         for(String reason:reasons){
             String message=ContentLanguageExternalLyricsUi.failureReason(reason);
             check(!message.isEmpty()&&!message.equals("此来源暂未能应用")&&!message.contains(reason),
                 "known failure has a user-facing reason without exposing internal codes");
         }
+        check(!ContentLanguageExternalLyricsUi.failureReason("POINTER_UNAVAILABLE").contains("歌曲信息已变化"),
+            "native pointer retirement is not mislabeled as the user changing songs");
         String unexpected="TOKEN=fixture-secret\nfull lyric text";
         check(ContentLanguageExternalLyricsUi.failureReason(unexpected).equals("此来源暂未能应用"),
             "unknown errors never expose tokens, content, or exception strings");

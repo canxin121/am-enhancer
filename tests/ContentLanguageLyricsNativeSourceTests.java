@@ -37,9 +37,9 @@ public final class ContentLanguageLyricsNativeSourceTests {
         check(!changed.accepted&&changed.proof==null&&"NATIVE_CONTENT_CHANGED".equals(changed.failure),
             "rebind cannot replace the expected provider content and explains rejection");
         ContentLanguageLyricsNative.release(song.fixturePointer);
-        check("IDENTITY_CHANGED".equals(ContentLanguageLyricsNative.selectPronunciationResult(
+        check("POINTER_UNAVAILABLE".equals(ContentLanguageLyricsNative.selectPronunciationResult(
                 song,"en-Latn",null).failure),
-            "a retired pointer reports identity loss before invoking the native setter");
+            "a retired pointer reports lyric lifetime loss, not a fabricated change of song");
         check(ContentLanguageLyricsNative.selectTrackResult(owned("native-track-content"),true,"fr").accepted,
             "a reliable translation remains independently selectable");
         check("NATIVE_SELECTION_REJECTED".equals(ContentLanguageLyricsNative.selectTrackResult(

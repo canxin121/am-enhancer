@@ -44,13 +44,26 @@ final class ContentLanguageExternalLyricsUi {
     static String failureReason(String code){
         if(code==null)return "此来源暂未能应用";
         switch(code){
-            case "FETCH_FAILED":return "歌词下载失败";
+            case "FETCH_FAILED":return "歌词请求未完成";
+            case "NETWORK_TIMEOUT":return "连接歌词平台超时";
+            case "NETWORK_UNAVAILABLE":return "无法连接歌词平台";
+            case "PROVIDER_RATE_LIMIT":return "平台暂时限制请求，请稍后再试";
+            case "PROVIDER_UNAVAILABLE":return "歌词平台暂时不可用";
+            case "PROVIDER_REJECTED":return "平台未提供此版本的歌词";
+            case "SOURCE_RESPONSE_INVALID":return "平台返回的歌词数据无效";
+            case "SOURCE_NO_LYRICS":return "此版本没有歌词内容";
+            case "SOURCE_UNSYNCED":return "此版本没有可校验的同步原文";
+            case "SOURCE_TRANSLATION_MISSING":return "此版本没有翻译";
+            case "SOURCE_PRONUNCIATION_MISSING":return "此版本没有注音";
+            case "SOURCE_DECODE_FAILED":return "此版本歌词格式暂不支持";
             case "FETCH_TIMEOUT":return "歌词下载超时";
             case "FETCH_QUEUE_FULL":return "歌词请求较多，请稍后重试";
             case "APPLY_TIMEOUT":return "应用歌词超时";
             case "SOURCE_UNAVAILABLE":return "此来源没有对应歌词内容";
             case "SOURCE_IDENTITY_MISMATCH":
             case "IDENTITY_CHANGED":return "歌曲信息已变化，无法应用";
+            case "POINTER_UNAVAILABLE":return "原生歌词已重新载入，请重试";
+            case "IDENTITY_PENDING":return "正在等待当前歌词绑定，请稍后重试";
             case "ALIGNMENT_REJECTED":return "歌词无法与原文可靠对齐";
             case "UNSUPPORTED_LANGUAGE":return "此来源的语言暂不支持";
             case "NATIVE_TRACK_MISSING":return "原生歌词未提供对应轨道";
@@ -257,9 +270,12 @@ final class ContentLanguageExternalLyricsUi {
             button.setBackgroundResource(highlight.resourceId);
         button.setOnClickListener(v->{
             PopupContext binding=attached.get(popup);
-            if(binding==null||!isCurrent(binding.current))return;
+            if(binding==null)return;
             Context context=binding.context.get();
-            if(context==null)return;
+            if(context==null||!ensureModuleAccess(context))return;
+            if(!isCurrent(binding.current)){
+                Toast.makeText(context,"当前歌词正在刷新，请重新打开来源列表",Toast.LENGTH_SHORT).show();return;
+            }
             FeedbackSession previous=feedback.get(translation);
             if(previous!=null)previous.close();
             popup.dismiss();
@@ -269,6 +285,33 @@ final class ContentLanguageExternalLyricsUi {
         button.setMinimumHeight(dp(ctx,45));
         button.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
         return button;
+    }
+    /** The Android 11 package-visibility grant can be withdrawn by an APK
+     * replacement. Reconnect only after this explicit foreground user click,
+     * through the existing platform-verified host bootstrap. Never fake caller
+     * identity, edit permission state, or silently change USB configuration. */
+    private static boolean ensureModuleAccess(Context context){
+        try{
+            Class<?> access=Class.forName("cn.cxits.amenhancer.ModuleAccess");
+            java.lang.reflect.Method read=access.getDeclaredMethod("call",Context.class,String.class,android.os.Bundle.class);
+            read.setAccessible(true);read.invoke(null,context,"read",null);return true;
+        }catch(java.lang.reflect.InvocationTargetException unavailable){
+            Throwable cause=unavailable.getCause();
+            try{
+                Class<?> access=Class.forName("cn.cxits.amenhancer.ModuleAccess");
+                java.lang.reflect.Method check=access.getDeclaredMethod("unavailable",Throwable.class);check.setAccessible(true);
+                if(!Boolean.TRUE.equals(check.invoke(null,cause)))throw new IllegalStateException("Module read rejected");
+                Context current=context;
+                for(int i=0;i<10&&!(current instanceof android.app.Activity)&&current instanceof android.content.ContextWrapper;i++){
+                    Context next=((android.content.ContextWrapper)current).getBaseContext();if(next==current)break;current=next;
+                }
+                if(!(current instanceof android.app.Activity))throw new IllegalStateException("No foreground host activity");
+                java.lang.reflect.Method connect=access.getDeclaredMethod("connect",android.app.Activity.class);connect.setAccessible(true);
+                connect.invoke(null,current);
+                Toast.makeText(context,"正在连接模块，请再次打开来源列表",Toast.LENGTH_SHORT).show();
+            }catch(Exception denied){Toast.makeText(context,"模块服务暂未连接，请在设置中重新连接",Toast.LENGTH_LONG).show();}
+            return false;
+        }catch(Exception unavailable){Toast.makeText(context,"模块服务暂未连接，请在设置中重新连接",Toast.LENGTH_LONG).show();return false;}
     }
     private static int findTextColor(View group){
         if(group instanceof TextView)return ((TextView)group).getCurrentTextColor();

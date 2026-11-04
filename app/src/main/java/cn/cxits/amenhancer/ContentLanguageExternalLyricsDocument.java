@@ -467,6 +467,18 @@ final class ContentLanguageExternalLyricsDocument {
      * pronunciation by the original word's begin clock. A line-sized span
      * beginning at the first word therefore annotates only that word; its end
      * clock cannot expand the scope to the remaining original sentence. */
+    static String pronunciationDiagnostics(String apple,Material material){
+        List<Line> original=lines(material.original),reading=lines(material.pronunciation);
+        List<PronunciationGroup> groups=pronunciationGroups(appleAnchors(apple),original);
+        int complete=0,words=0;
+        for(PronunciationGroup group:groups){if(group.completeWords)complete++;words+=group.words.size();}
+        return "sourceRows="+original.size()+" pronunciationRows="+reading.size()
+            +" wordGroups="+complete+" sentenceGroups="+groups.size()+" nativeWords="+words
+            +" sourceWordRows="+ContentLanguageExternalLyricsWords.parse(material.original).size()
+            +" readingWordRows="+ContentLanguageExternalLyricsWords.parse(material.pronunciation).size()
+            +" recordingOffsetKnown="+(pronunciationRecordingOffset(groups,original)!=null)
+            +" auxiliaryRows="+pronunciationAuxiliaryRows(original,reading).size();
+    }
     private static String pronunciationAdditions(String lang,List<Anchor> apple,List<Line> original,
                                                 List<Line> extra,Material material,boolean wordTimed){
         if(lang==null||lang.isEmpty()||original.size()<2||extra.size()<2)return "";
@@ -482,6 +494,7 @@ final class ContentLanguageExternalLyricsDocument {
         List<String> originalText=new ArrayList<>();
         for(Line line:original)originalText.add(normalized(line.text));
         StringBuilder texts=new StringBuilder();Set<Integer> used=new HashSet<>();
+        Set<String> emitted=new HashSet<>();
         int previous=-1;
         for(PronunciationGroup group:groups){
             // Multiple paragraph keys can share one proved source sentence,
@@ -509,10 +522,15 @@ final class ContentLanguageExternalLyricsDocument {
             int firstWord=0;
             for(int scope=0;scope<group.paragraphs.size();scope++){
                 Anchor owned=group.paragraphs.get(scope);
+                int lastWord=group.wordEnds.get(scope);
+                boolean visible=!wordTimed;
+                if(wordTimed)for(int i=firstWord;i<lastWord;i++)if(!readings.get(i).text.isEmpty())visible=true;
+                if(!visible){firstWord=lastWord;continue;}
+                emitted.add(owned.key);
                 texts.append("<text for=\"").append(escape(owned.key)).append("\">");
                 if(wordTimed){
-                    int lastWord=group.wordEnds.get(scope);
                     for(int i=firstWord;i<lastWord;i++){
+                        if(readings.get(i).text.isEmpty())continue;
                         NativeWord word=group.words.get(i);
                         texts.append("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"")
                             .append(escape(word.beginClock)).append("\" end=\"").append(escape(word.endClock)).append("\">")
@@ -524,8 +542,44 @@ final class ContentLanguageExternalLyricsDocument {
             }
         }
         if(texts.length()==0)return "";
+        if(!completePronunciationKeys(texts,apple,emitted,wordTimed))return "";
         return "<transliterations><transliteration xml:lang=\""+escape(lang)+"\">"+texts
             +"</transliteration></transliterations>";
+    }
+    /** Real Apple 7 parser experiment: a word track missing any body key is
+     * rejected as a whole. An EMPTY timed span creates the required key entry
+     * without a phonetic token. No zero-width characters, invented readings,
+     * guessed clocks or body changes are used. These rows never count as coverage. */
+    private static boolean completePronunciationKeys(StringBuilder out,List<Anchor> anchors,
+                                                     Set<String> emitted,boolean wordTimed){
+        if(anchors.isEmpty()||anchors.get(0).paragraph==null)return false;
+        Document document=anchors.get(0).paragraph.getOwnerDocument();
+        NodeList bodies=document.getElementsByTagNameNS("*","body");
+        if(bodies.getLength()!=1)return false;
+        NodeList paragraphs=((Element)bodies.item(0)).getElementsByTagNameNS("*","p");
+        if(paragraphs.getLength()>MAX_LINES)return false;
+        for(int i=0;i<paragraphs.getLength();i++){
+            Element p=(Element)paragraphs.item(i);
+            String key=p.getAttributeNS(ITUNES,"key");
+            if(key.isEmpty())key=p.getAttribute("itunes:key");
+            if(key.isEmpty()||!emitted.add(key))continue;
+            out.append("<text for=\"").append(escape(key)).append("\">");
+            if(wordTimed){
+                Element clock=p;NodeList spans=p.getElementsByTagNameNS("*","span");
+                for(int j=0;j<spans.getLength();j++){
+                    Element span=(Element)spans.item(j);
+                    long begin=clockMs(span.getAttribute("begin")),end=clockMs(span.getAttribute("end"));
+                    if(begin>=0&&end>begin){clock=span;break;}
+                }
+                long begin=clockMs(clock.getAttribute("begin")),end=clockMs(clock.getAttribute("end"));
+                if(begin<0||end<=begin)return false;
+                out.append("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"")
+                    .append(escape(clock.getAttribute("begin"))).append("\" end=\"")
+                    .append(escape(clock.getAttribute("end"))).append("\"></span>");
+            }else out.append(' ');
+            out.append("</text>");
+        }
+        return true;
     }
     private static ContentLanguageExternalLyricsWords.Line richLine(
             List<ContentLanguageExternalLyricsWords.Line> lines,Line expected){
@@ -556,13 +610,18 @@ final class ContentLanguageExternalLyricsDocument {
         }
         ContentLanguageExternalLyricsWords.Line source=richLine(timedOriginal,original),
             reading=richLine(timedExtra,pronunciation);
-        if(source==null||reading==null)return Collections.emptyList();
-        List<ContentLanguageExternalLyricsWords.Word> projected=
+        List<ContentLanguageExternalLyricsWords.Word> projected=source==null||reading==null?Collections.emptyList():
             ContentLanguageExternalLyricsWords.align(source,reading,nativeWords);
+        // A contradictory complete word clock track is not permission to
+        // discard its evidence. Phonetic anchors are only a fallback when
+        // the provider has no complete original/reading word pair.
+        if(projected.size()!=nativeWords.size()&&(source==null||reading==null))
+            projected=ContentLanguageExternalLyricsKana.align(original.text,pronunciation.text,nativeWords,
+                reading==null?Collections.emptyList():reading.words);
         if(projected.size()!=nativeWords.size())return Collections.emptyList();
         for(int i=0;i<projected.size();i++)
-            if(projected.get(i).begin!=nativeWords.get(i).begin||projected.get(i).end!=nativeWords.get(i).end
-                    ||projected.get(i).text.replaceAll("[\\s\\p{Z}\\p{Cf}]","").isEmpty())return Collections.emptyList();
+            if(projected.get(i).begin!=nativeWords.get(i).begin||projected.get(i).end!=nativeWords.get(i).end)
+                return Collections.emptyList();
         return projected;
     }
     private static long clockMs(String clock){

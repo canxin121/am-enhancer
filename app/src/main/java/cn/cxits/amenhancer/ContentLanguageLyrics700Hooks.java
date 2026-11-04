@@ -41,7 +41,10 @@ final class ContentLanguageLyrics700Hooks {
     private static volatile WeakReference<Object> observedStore=new WeakReference<>(null);
     private ContentLanguageLyrics700Hooks(){}
     private static final class Owner {
-        final WeakReference<Object> vm,item;
+        final WeakReference<Object> vm;
+        volatile WeakReference<Object> item;
+        volatile ContentLanguageLyricsNative.Tracks verifiedOfficial=ContentLanguageLyricsNative.Tracks.NONE;
+        boolean reloadPending;
         final ContentLanguageCache.Item identity;
         final long queue,epoch;
         final String account;
@@ -57,7 +60,7 @@ final class ContentLanguageLyrics700Hooks {
         final String translationSource,pronunciationSource;
         final ContentLanguageLyricsNative.Tracks official;
         final ContentLanguageExternalLyrics.RequestTicket translationRequest,pronunciationRequest;
-        volatile boolean translationAccepted,pronunciationAccepted;
+        volatile boolean translationAccepted,pronunciationAccepted,bound;
         volatile String translationFailure="",pronunciationFailure="";
         volatile ContentLanguageLyricsNative.PronunciationProof pronunciationProof;
         Material(Owner owner,Object ptr,String trans,String pron,ContentLanguageExternalLyrics.Projection overlay,
@@ -148,6 +151,11 @@ final class ContentLanguageLyrics700Hooks {
     }
     /** Only the exact current Apple catalog song is admitted. */
     private static ContentLanguageCache.Item identity(Object item)throws Exception {
+        // Display getters are context-sensitive; a translated label is not a
+        // change of playback identity and must not fork lyric cache entries.
+        return ContentLanguageDisplayHooks.withOriginalValues(()->rawIdentity(item));
+    }
+    private static ContentLanguageCache.Item rawIdentity(Object item)throws Exception {
         if(item==null||!"com.apple.android.music.model.Song".equals(item.getClass().getName())
                 ||((Number)call(item,"getContentType")).intValue()!=1
                 ||Boolean.TRUE.equals(call(item,"hasCustomLyrics"))
@@ -171,14 +179,14 @@ final class ContentLanguageLyrics700Hooks {
             return item!=null&&owner.vm.get()!=null&&checked!=null
                 &&owner.identity.sourceId.equals(checked.sourceId)
                 &&owner.identity.catalogId.equals(checked.catalogId)
-                &&owner.identity.originalTitle.equals(checked.originalTitle)
-                &&owner.identity.originalArtist.equals(checked.originalArtist)
-                &&owner.identity.originalAlbum.equals(checked.originalAlbum)
                 &&owner.queue==((Number)call(item,"getQueueId")).longValue();
         }catch(Exception invalid){return false;}
     }
     private static void reload(Owner owner){
+        if(owner==null)return;
+        synchronized(lock){if(owner.reloadPending)return;owner.reloadPending=true;}
         main.post(()->{
+            synchronized(lock){owner.reloadPending=false;}
             if(!current(owner)||loadMethod==null)return;
             Object vm=owner.vm.get(),item=owner.item.get();
             if(vm==null||item==null)return;
@@ -189,22 +197,37 @@ final class ContentLanguageLyrics700Hooks {
     private static void beforeLoad(XC_MethodHook.MethodHookParam p){
         if(ready&&namespace.isEmpty())refreshObservedAccount();
         if(!ready||namespace.isEmpty()||p.args.length!=1)return;
-        withdraw(p.thisObject);
         try{
             Object item=p.args[0];
             ContentLanguageCache.Item song=identity(item);
-            if(song==null)return;
+            if(song==null){withdraw(p.thisObject);return;}
             long queue=((Number)call(item,"getQueueId")).longValue();
-            Owner owner=new Owner(p.thisObject,item,song,queue);
+            Owner retained=null;
+            synchronized(lock){
+                for(Owner old:owners)if(old.vm.get()==p.thisObject&&old.epoch==generation
+                        &&old.account.equals(namespace)&&old.queue==queue
+                        &&old.identity.sourceId.equals(song.sourceId)&&old.identity.catalogId.equals(song.catalogId)){
+                    old.item=new WeakReference<>(item);retained=old;break;
+                }
+            }
+            // Keep original-track availability for the same playback, but issue
+            // a new load owner so old parser completions cannot win a new load.
+            ContentLanguageLyricsNative.Tracks official=retained==null
+                ?ContentLanguageLyricsNative.Tracks.NONE:retained.verifiedOfficial;
+            Owner owner=new Owner(p.thisObject,item,retained==null?song:retained.identity,queue);
+            owner.verifiedOfficial=official;
             synchronized(lock){
                 owners.removeIf(o->o.vm.get()==null||o.vm.get()==p.thisObject);
-                materials.removeIf(m->m.owner.vm.get()==null||m.owner.vm.get()==p.thisObject||m.ptr.get()==null);
+                // Keep an already bound old pointer during a same-playback reload.
+                // Unfinished old parser results still lose their owner.
+                materials.removeIf(m->m.owner.vm.get()==null||m.ptr.get()==null
+                    ||m.owner.vm.get()==p.thisObject&&(!m.bound||!samePlayback(m.owner,owner)));
                 owners.add(owner);while(owners.size()>8)owners.remove(0);
             }
             long duration=((Number)call(item,"getPlaybackDuration")).longValue();
             long seconds=duration>1800?Math.round(duration/1000.0):duration;
-            ContentLanguageExternalLyrics.observe(song,seconds,()->reload(owner));
-        }catch(Throwable invalid){note("LOAD_IDENTITY_UNAVAILABLE");}
+            ContentLanguageExternalLyrics.observe(owner.identity,seconds,()->reload(owner));
+        }catch(Throwable invalid){withdraw(p.thisObject);note("LOAD_IDENTITY_UNAVAILABLE");}
     }
     private static String body(String xml){
         if(xml==null)return "";
@@ -364,7 +387,8 @@ final class ContentLanguageLyrics700Hooks {
         List<Material> snapshot;
         synchronized(lock){snapshot=new ArrayList<>(materials);}
         for(Material m:snapshot){
-            if(m.owner.vm.get()!=vm||m.ptr.get()!=ptr||!current(m.owner))continue;
+            if(m.owner.vm.get()!=vm||m.ptr.get()!=ptr
+                    ||!(current(m.owner)||m.bound&&latest(m.owner)!=null))continue;
             try{
                 if(!ContentLanguageLyricsNative.matchesIdentity(ptr,m.owner.identity.catalogId,m.owner.queue))continue;
                 return m;
@@ -387,21 +411,31 @@ final class ContentLanguageLyrics700Hooks {
     private static void reportMaterialBound(Material selected,Object vm,Object ptr){
         if(selected==null||!current(selected.owner))return;
         try{
-            if(!ContentLanguageLyricsNative.matchesIdentity(ptr,selected.owner.identity.catalogId,selected.owner.queue)){
-                ContentLanguageExternalLyrics.nativeResult(selected.translationRequest,false,"IDENTITY_CHANGED");
-                ContentLanguageExternalLyrics.nativeResult(selected.pronunciationRequest,false,"IDENTITY_CHANGED");
-                return;
+            String identity=ContentLanguageLyricsNative.identityState(ptr,selected.owner.identity.catalogId,selected.owner.queue);
+            if(!"MATCH".equals(identity)){
+                if("IDENTITY_CHANGED".equals(identity)){
+                    ContentLanguageExternalLyrics.nativeResult(selected.translationRequest,false,identity);
+                    ContentLanguageExternalLyrics.nativeResult(selected.pronunciationRequest,false,identity);
+                }
+                note("BIND_"+identity);return;
             }
+            if(matchDiagnostics.incrementAndGet()<=60)
+                HostRuntime.log("CONTENT_LYRIC_BIND_DIAGNOSTIC","state=BOUND translation="+selected.translationAccepted
+                    +" pronunciation="+selected.pronunciationAccepted+" reason="+selected.pronunciationFailure);
             ContentLanguageLyricsHooks.externalNativeBound(selected.owner.identity,true,selected.translationRequest,
                 actualSource(vm,ptr,true),selected.translationFailure);
             ContentLanguageLyricsHooks.externalNativeBound(selected.owner.identity,false,selected.pronunciationRequest,
                 actualSource(vm,ptr,false),selected.pronunciationFailure);
-        }catch(Exception invalid){
-            ContentLanguageExternalLyrics.nativeResult(selected.translationRequest,false,"IDENTITY_CHANGED");
-            ContentLanguageExternalLyrics.nativeResult(selected.pronunciationRequest,false,"IDENTITY_CHANGED");
-        }
+            selected.bound=true;
+        }catch(Exception invalid){note("BIND_IDENTITY_UNAVAILABLE");}
     }
     private static boolean appleOption(Object vm,Object ptr,boolean translation){
+        // Availability is evidence about this playback's untouched Apple document,
+        // not the lifetime of a single in-flight parser pointer. Selection still
+        // uses actualSource() and its exact current pointer/content proof.
+        List<Owner> snapshot;synchronized(lock){snapshot=new ArrayList<>(owners);}
+        for(Owner owner:snapshot)if(owner.vm.get()==vm&&current(owner)
+                &&owner.verifiedOfficial.available(translation))return true;
         Material accepted=material(vm,ptr);
         return accepted!=null&&accepted.official.available(translation);
     }
@@ -412,6 +446,14 @@ final class ContentLanguageLyrics700Hooks {
             if(ptrField.get(p.thisObject)==ptr ||ptr!=null){
                 Material candidate=material(vm,ptr);
                 if(candidate!=null)binding.set(candidate);
+                else if(matchDiagnostics.incrementAndGet()<=60){
+                    String state="NO_OWNER";List<Owner> snapshot;synchronized(lock){snapshot=new ArrayList<>(owners);}
+                    for(Owner owner:snapshot)if(owner.vm.get()==vm&&current(owner)){
+                        state=ContentLanguageLyricsNative.identityState(ptr,owner.identity.catalogId,owner.queue);break;
+                    }
+                    HostRuntime.log("CONTENT_LYRIC_BIND_DIAGNOSTIC","state="+state+" registered="
+                        +ContentLanguageLyricsNative.registeredPointer(ptr));
+                }
             }
         }catch(Exception ignored){}
     }
@@ -444,6 +486,8 @@ final class ContentLanguageLyrics700Hooks {
                         ContentLanguageLyricsNative.call(call(vm,"getPronunciationAvailableLiveResult"),"setValue",
                             new Class<?>[]{Object.class},Boolean.TRUE);
                 }
+                if(ContentLanguageLyricsNative.matchesIdentity(ptr,selected.owner.identity.catalogId,selected.owner.queue))
+                    selected.owner.verifiedOfficial=selected.official;
                 reportMaterialBound(selected,vm,ptr);
             }
             Object root=widgetField.get(p.thisObject);
@@ -460,13 +504,13 @@ final class ContentLanguageLyrics700Hooks {
     private static Owner latest(Owner ticket){
         if(ticket==null||ticket.epoch!=generation||!ticket.account.equals(namespace))return null;
         List<Owner> snapshot;synchronized(lock){snapshot=new ArrayList<>(owners);}
-        for(Owner owner:snapshot)if(owner.vm.get()==ticket.vm.get()&&owner.queue==ticket.queue
-                &&owner.identity.sourceId.equals(ticket.identity.sourceId)
-                &&owner.identity.catalogId.equals(ticket.identity.catalogId)
-                &&owner.identity.originalTitle.equals(ticket.identity.originalTitle)
-                &&owner.identity.originalArtist.equals(ticket.identity.originalArtist)
-                &&owner.identity.originalAlbum.equals(ticket.identity.originalAlbum)&&current(owner))return owner;
+        for(Owner owner:snapshot)if(samePlayback(owner,ticket)&&current(owner))return owner;
         return null;
+    }
+    private static boolean samePlayback(Owner a,Owner b){
+        return a!=null&&b!=null&&a.vm.get()!=null&&a.vm.get()==b.vm.get()
+            &&a.epoch==b.epoch&&a.account.equals(b.account)&&a.queue==b.queue
+            &&a.identity.sourceId.equals(b.identity.sourceId)&&a.identity.catalogId.equals(b.identity.catalogId);
     }
     private static boolean canChooseCurrent(Object fragment){
         try{

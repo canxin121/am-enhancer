@@ -437,7 +437,127 @@ public final class ContentLanguageExternalLyricsProviderTests {
         check(searchCalls.get()==2&&found.size()==2,
             "the pure-title lookup still runs when the artist-qualified search fails");
     }
+    private static void localizedQueriesAndPreciseFailures()throws Exception{
+        ContentLanguageExternalLyricsProvider.Transport previous=ContentLanguageExternalLyricsProvider.transport;
+        String[] displayBefore=ContentLanguageRuntime.displayOverride;
+        try{
+            ContentLanguageCache.Item raw=new ContentLanguageCache.Item("catalog:songs:808","808","us",false,false,
+                "Account Region Title","Account Region Artist","Account Region Album");
+            ContentLanguageRuntime.displayOverride=new String[]{"中文歌名","中文歌手","中文专辑"};
+            ContentLanguageCache.Item display=ContentLanguageExternalLyrics.searchLabels(raw);
+            check(display.originalTitle.equals("中文歌名")&&display.originalArtist.equals("中文歌手")
+                    &&display.catalogId.equals(raw.catalogId)&&raw.originalTitle.equals("Account Region Title"),
+                "search uses verified translated labels without modifying stable identity or original metadata");
+            List<String> queries=new ArrayList<>();
+            ContentLanguageExternalLyricsProvider.transport=(url,body)->{
+                queries.add(java.net.URLDecoder.decode(url,"UTF-8"));return fake(url,body);
+            };
+            ContentLanguageExternalLyricsProvider.search("netease",raw,display,256,page->{});
+            check(queries.size()==2&&queries.get(0).contains("中文歌名 中文歌手")
+                    &&queries.get(1).endsWith("中文歌名")&&queries.stream().noneMatch(q->q.contains("Account Region")),
+                "both first and alternate source queries use the translated title, not the account-region spelling");
+            ContentLanguageRuntime.displayOverride=null;
+            check(ContentLanguageExternalLyrics.searchLabels(raw).originalTitle.equals(raw.originalTitle),
+                "unavailable translated metadata falls back to original labels without inventing a title");
+            ContentLanguageExternalLyricsProvider.Candidate noLyric=new ContentLanguageExternalLyricsProvider.Candidate(
+                "netease","111","Song","Artist","Album",200,90);
+            ContentLanguageExternalLyricsProvider.transport=(url,body)->new JSONObject().put("code",200).put("nolyric",true);
+            try{ContentLanguageExternalLyricsProvider.fetch(noLyric);throw new AssertionError("missing lyrics accepted");}
+            catch(Exception failure){check(ContentLanguageExternalLyricsProvider.failureCode(failure).equals("SOURCE_NO_LYRICS"),
+                "a successful endpoint reporting no lyrics is not mislabeled as a network download failure");}
+            ContentLanguageExternalLyricsProvider.transport=(url,body)->new JSONObject().put("code",200)
+                .put("lrc",lyric("untimed sample"));
+            try{ContentLanguageExternalLyricsProvider.fetch(noLyric);throw new AssertionError("untimed lyrics accepted");}
+            catch(Exception failure){check(ContentLanguageExternalLyricsProvider.failureCode(failure).equals("SOURCE_UNSYNCED"),
+                "unsynchronized original content has its own non-network failure reason");}
+            ContentLanguageExternalLyricsProvider.Candidate qq=new ContentLanguageExternalLyricsProvider.Candidate(
+                "qq","001NUMERICID000","Song","Artist","Album",200,90);qq.songId=73001;
+            ContentLanguageExternalLyricsProvider.transport=(url,body)->{
+                check(body.optJSONObject("req_1").optJSONObject("param").optLong("songID",0)==73001,
+                    "QQ numeric song ID is retained instead of always sending zero");
+                return new JSONObject().put("req_1",new JSONObject().put("code",0).put("data",
+                    new JSONObject().put("lyric",ORIGINAL).put("trans",TRANSLATED).put("roma","unsupported-encoded-content")));
+            };
+            ContentLanguageExternalLyricsProvider.fetch(qq);
+            check(qq.available(true)&&!qq.available(false)&&qq.unavailableReason(false).equals("SOURCE_DECODE_FAILED"),
+                "an invalid optional pronunciation format does not discard a valid translation");
+            check(ContentLanguageExternalLyricsProvider.decodeQQ(java.util.Base64.getEncoder().encodeToString(
+                    ORIGINAL.getBytes(java.nio.charset.StandardCharsets.UTF_8))).equals(ORIGINAL),
+                "QQ base64 synchronized text is decoded in addition to encrypted QRC");
+            check(ContentLanguageExternalLyricsProvider.failureCode(new java.net.SocketTimeoutException()).equals("NETWORK_TIMEOUT")
+                    &&ContentLanguageExternalLyricsProvider.failureCode(new java.net.UnknownHostException()).equals("NETWORK_UNAVAILABLE"),
+                "transport failures remain distinct from missing or unsupported song material");
+        }finally{ContentLanguageExternalLyricsProvider.transport=previous;ContentLanguageRuntime.displayOverride=displayBefore;}
+    }
+    private static void retryMissingAxisAndRefreshMetadata(File root)throws Exception {
+        ContentLanguageExternalLyricsProvider.Transport saved=ContentLanguageExternalLyricsProvider.transport;
+        java.util.concurrent.atomic.AtomicBoolean recover=new java.util.concurrent.atomic.AtomicBoolean(),idKnown=new java.util.concurrent.atomic.AtomicBoolean();
+        AtomicInteger fetched=new AtomicInteger();
+        CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+        ContentLanguageExternalLyrics.invalidateAccount();
+        ContentLanguageExternalLyrics.ready(new File(root,"explicit-missing-axis-retry"),ContentLanguageCache.digest("retry-same-account"));
+        ContentLanguageCache.Item item=song("919");String source="netease:100002";
+        try{
+            ContentLanguageExternalLyricsProvider.transport=(url,body)->{
+                if(url.contains("/api/song/lyric?")&&url.contains("id=100002")){
+                    fetched.incrementAndGet();
+                    if(recover.get()){
+                        entered.countDown();if(!release.await(6,TimeUnit.SECONDS))throw new AssertionError("retry gate timed out");
+                        return new JSONObject().put("code",200).put("lrc",lyric(ORIGINAL))
+                            .put("romalrc",lyric(PRONOUNCED));
+                    }
+                    return new JSONObject().put("code",200).put("lrc",lyric(ORIGINAL)).put("tlyric",lyric(TRANSLATED));
+                }
+                JSONObject response=fake(url,body);
+                if(idKnown.get()&&url.contains("c.y.qq.com/soso/"))
+                    response.optJSONObject("data").optJSONObject("song").optJSONArray("list").optJSONObject(0).put("songid",73001);
+                return response;
+            };
+            ContentLanguageExternalLyrics.observe(item,256,()->{});
+            until(()->ContentLanguageExternalLyrics.options(item,true).size()==4
+                &&ContentLanguageExternalLyrics.options(item,true).stream().allMatch(o->o.ready));
+            check(fetched.get()==1,"initial optional pronunciation absence is one cached fetch");
+            java.lang.reflect.Method find=ContentLanguageExternalLyrics.class.getDeclaredMethod("find",ContentLanguageCache.Item.class,boolean.class);
+            find.setAccessible(true);Object entry=find.invoke(null,item,false);
+            java.lang.reflect.Field field=entry.getClass().getDeclaredField("candidates");field.setAccessible(true);
+            @SuppressWarnings("unchecked") Map<String,ContentLanguageExternalLyricsProvider.Candidate> candidates=
+                (Map<String,ContentLanguageExternalLyricsProvider.Candidate>)field.get(entry);
+            ContentLanguageExternalLyricsProvider.Candidate qq=candidates.get("qq:001QQQTEST00000");
+            check(qq.songId==0&&qq.fetched,"cached pre-numeric-ID QQ candidate is retained as a real fetched object");
+            idKnown.set(true);ContentLanguageExternalLyrics.refresh(item);
+            until(()->qq.songId==73001&&!ContentLanguageExternalLyrics.searching(item));
+            check(candidates.get(qq.key())==qq&&qq.fetched,
+                "search refresh fills a missing numeric song ID without discarding downloaded material");
+            ContentLanguageExternalLyrics.select(item,true,source);
+            ContentLanguageExternalLyrics.Projection translation=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false);
+            ContentLanguageExternalLyrics.nativeResult(translation.translationRequest,true,"");
+            check(ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLIED"),"existing translation remains confirmed before optional retry");
+            recover.set(true);ContentLanguageExternalLyrics.select(item,false,source);
+            check(entered.await(2,TimeUnit.SECONDS)&&fetched.get()==2,
+                "clicking cached missing pronunciation really fetches a new response instead of reusing fetched=true forever");
+            check(ContentLanguageExternalLyrics.requestState(item,false).phase.equals("FETCHING"),"a real retry exposes download progress");
+            check(ContentLanguageExternalLyrics.options(item,true).stream().anyMatch(o->o.key.equals(source)&&o.translation&&!o.pronunciation),
+                "the valid cached translation stays available while the optional axis retries");
+            ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false);
+            check(ContentLanguageExternalLyrics.requestState(item,false).phase.equals("FETCHING"),
+                "an intervening native projection cannot fail a staged retry using the stale cached absence");
+            release.countDown();
+            until(()->ContentLanguageExternalLyrics.requestState(item,false).phase.equals("APPLYING"));
+            check(ContentLanguageExternalLyrics.options(item,false).stream().anyMatch(o->o.key.equals(source)&&o.translation&&o.pronunciation),
+                "a recovered pronunciation keeps the successful other axis for the exact same original text");
+            check(ContentLanguageExternalLyrics.selected(item,true).equals(source)&&ContentLanguageExternalLyrics.selected(item,false).equals(source),
+                "refresh and retry never change either explicit provider preference");
+            ContentLanguageExternalLyrics.Projection applied=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false);
+            ContentLanguageExternalLyrics.nativeResult(applied.pronunciationRequest,true,"");
+            check(ContentLanguageExternalLyrics.requestState(item,false).phase.equals("APPLIED"),
+                "a newly fetched optional track waits for and accepts its own native receipt");
+        }finally{
+            release.countDown();ContentLanguageExternalLyrics.invalidateAccount();
+            ContentLanguageExternalLyricsProvider.transport=saved;
+        }
+    }
     public static void main(String[] args)throws Exception {
+        localizedQueriesAndPreciseFailures();
         CountDownLatch bothEntered=new CountDownLatch(2);
         AtomicInteger calls=new AtomicInteger(),searches=new AtomicInteger();
         ContentLanguageExternalLyricsProvider.transport=(url,body)->{
@@ -605,6 +725,7 @@ public final class ContentLanguageExternalLyricsProviderTests {
         requestLifecycle(root);
         interactiveFetchPriority(root);
         partialFetchPublication();
+        retryMissingAxisAndRefreshMetadata(root);
         System.out.println("External lyric provider/cache: "+checks+" assertions passed; synthetic hosts only");
     }
 }

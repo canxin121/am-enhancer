@@ -93,6 +93,9 @@ catch(Exception e){throw new RuntimeException(e);}value=v;if(listener!=null)list
 "kotlin/Pair.java": r'''
 package kotlin;public class Pair<A,B>{final A first;final B second;public Pair(A a,B b){first=a;second=b;}public A getFirst(){return first;}public B getSecond(){return second;}}
 ''',
+"org/json/JSONException.java": r'''
+package org.json;public class JSONException extends Exception{public JSONException(String message){super(message);}}
+''',
 "org/json/JSONObject.java": r'''
 package org.json;import java.util.*;
 public class JSONObject {public static final Map<String,JSONObject> documents=new HashMap<>();public final Map<String,Object> map=new HashMap<>();
@@ -100,6 +103,7 @@ public class JSONObject {public static final Map<String,JSONObject> documents=ne
  public JSONObject put(String k,Object v){map.put(k,v);return this;}public JSONArray optJSONArray(String k){return map.get(k) instanceof JSONArray?(JSONArray)map.get(k):null;}
  public JSONObject optJSONObject(String k){return map.get(k) instanceof JSONObject?(JSONObject)map.get(k):null;}
  public String optString(String k,String d){return map.get(k) instanceof String?(String)map.get(k):d;}
+ public boolean optBoolean(String k,boolean d){return map.get(k) instanceof Boolean?(Boolean)map.get(k):d;}
  public int optInt(String k,int d){return map.get(k) instanceof Number?((Number)map.get(k)).intValue():d;}
  public long optLong(String k,long d){return map.get(k) instanceof Number?((Number)map.get(k)).longValue():d;}
  public String toString(){String token="fixture-json:"+java.util.UUID.randomUUID();documents.put(token,this);return token;}}
@@ -138,7 +142,11 @@ catch(Exception e){throw e;}catch(Error e){throw e;}catch(Throwable e){throw new
 package cn.cxits.amenhancer;final class HostRuntime{static android.content.Context context=new android.content.Context();static void log(String type,String value){if(value.contains("<tt"))throw new AssertionError("lyric text logged");ContentLanguageLyricsFixtureDiagnostics.record(type,value);}}
 ''',
 "cn/cxits/amenhancer/ContentLanguageRuntime.java": r'''
-package cn.cxits.amenhancer;final class ContentLanguageRuntime{static volatile long generation=10;static long sourceGeneration(){return generation;}static boolean isAuditedHost(){return true;}
+package cn.cxits.amenhancer;final class ContentLanguageRuntime{
+static volatile String[] displayOverride;
+static String[] lookupDisplayFields(String type,String catalog,String source,String title,String artist,String album){
+ String[] override=displayOverride;return override==null?new String[]{title,artist,album}:override.clone();}
+static volatile long generation=10;static long sourceGeneration(){return generation;}static boolean isAuditedHost(){return true;}
 static final java.util.concurrent.atomic.AtomicInteger visibleRequests=new java.util.concurrent.atomic.AtomicInteger();
 static volatile java.util.function.Consumer<ContentLanguageCache.Item> visibleObserver;
 static void observeVisibleLyrics(ContentLanguageCache.Item item){visibleRequests.incrementAndGet();java.util.function.Consumer<ContentLanguageCache.Item> observer=visibleObserver;if(observer!=null)observer.accept(item);}}
@@ -495,18 +503,19 @@ module = Path("app/src/main/java/cn/cxits/amenhancer")
 production = [module / (name + ".java") for name in (
     "ContentLanguageTrace", "ContentLanguagePolicy", "ContentLanguageCache", "ContentLanguageLyricsPolicy", "ContentLanguageLyricsCache",
     "ContentLanguageLyricsNative", "ContentLanguageLyricsHooks", "ContentLanguageLyricsStaticHooks",
-    "ContentLanguageExternalLyricsDocument", "ContentLanguageExternalLyricsWords", "ContentLanguageExternalLyricsQrcCodec",
+    "ContentLanguageExternalLyricsDocument", "ContentLanguageExternalLyricsWords", "ContentLanguageExternalLyricsKana", "ContentLanguageExternalLyricsQrcCodec",
     "ContentLanguageExternalLyricsProvider", "ContentLanguageExternalLyrics")]
 # The same menu regression can compile against an older production tree that
 # does not contain or install this adapter; it must then fail on menu behavior.
 menu_adapter = module / "ContentLanguageLyricsMenuHooks.java"
 if menu_adapter.exists():
     production.append(menu_adapter)
-sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java"), Path("tests/ContentLanguageLyricsMenuTests.java"), Path("tests/ContentLanguageExternalLyricsDocumentTests.java"), Path("tests/ContentLanguageExternalLyricsProviderTests.java"), Path("tests/ContentLanguageExternalLyricsLiveProbe.java"), Path("tests/ContentLanguageHostNativeTranslationTests.java"), Path("tests/ContentLanguageLyricsNativeSourceTests.java"), Path("tests/ContentLanguagePronunciationLifetimeTests.java"), Path("tests/ContentLanguageExternalLyricsWordsTests.java")]
+sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java"), Path("tests/ContentLanguageLyricsMenuTests.java"), Path("tests/ContentLanguageExternalLyricsDocumentTests.java"), Path("tests/ContentLanguageExternalLyricsProviderTests.java"), Path("tests/ContentLanguageExternalLyricsLiveProbe.java"), Path("tests/ContentLanguageHostNativeTranslationTests.java"), Path("tests/ContentLanguageLyricsNativeSourceTests.java"), Path("tests/ContentLanguagePronunciationLifetimeTests.java"), Path("tests/ContentLanguageExternalLyricsWordsTests.java"), Path("tests/ContentLanguageExternalLyricsKanaTests.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
 subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
 # A cache hit from an earlier fixture run must never masquerade as an
 # uncached first-load result. Keep one fresh, isolated disk per invocation.
+subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageExternalLyricsKanaTests"], check=True)
 with tempfile.TemporaryDirectory(prefix="lyrics-test-", dir=root) as scratch:
     test_disk = Path(scratch)
     subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsNativeSourceTests"], check=True)

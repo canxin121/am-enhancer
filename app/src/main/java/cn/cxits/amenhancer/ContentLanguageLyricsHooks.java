@@ -858,19 +858,19 @@ final class ContentLanguageLyricsHooks {
     private static void reportMaterialBound(HostLyricMaterial material,Object vm,Object pointer){
         if(material==null||!currentHostOwner(material.owner))return;
         try{
-            if(!nativeIdentity(material.owner,pointer)){
-                ContentLanguageExternalLyrics.nativeResult(material.translationRequest,false,"IDENTITY_CHANGED");
-                ContentLanguageExternalLyrics.nativeResult(material.pronunciationRequest,false,"IDENTITY_CHANGED");
+            String identity=ContentLanguageLyricsNative.identityState(pointer,material.owner.identity.catalogId,material.owner.queue);
+            if(!"MATCH".equals(identity)){
+                if("IDENTITY_CHANGED".equals(identity)){
+                    ContentLanguageExternalLyrics.nativeResult(material.translationRequest,false,identity);
+                    ContentLanguageExternalLyrics.nativeResult(material.pronunciationRequest,false,identity);
+                }
                 return;
             }
             externalNativeBound(material.owner.identity,true,material.translationRequest,
                 actualSource(vm,pointer,true),material.translationFailure);
             externalNativeBound(material.owner.identity,false,material.pronunciationRequest,
                 actualSource(vm,pointer,false),material.pronunciationFailure);
-        }catch(Exception invalid){
-            ContentLanguageExternalLyrics.nativeResult(material.translationRequest,false,"IDENTITY_CHANGED");
-            ContentLanguageExternalLyrics.nativeResult(material.pronunciationRequest,false,"IDENTITY_CHANGED");
-        }
+        }catch(Exception invalid){/* Pending/released JNI state is not evidence that playback changed. */}
     }
     private static String requestedOfficial(Owner owner,boolean translation,ContentLanguageLyricsNative.Tracks official,String preferred){
         return ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyrics.selected(owner.identity,translation))

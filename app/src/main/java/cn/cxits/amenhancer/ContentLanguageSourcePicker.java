@@ -217,7 +217,8 @@ final class ContentLanguageSourcePicker {
         LinearLayout header=column(context);
         header.setPaddingRelative(px(context,22),0,px(context,22),px(context,14));
         header.addView(text(context,translation?"翻译来源":"注音来源",20,primary,true));
-        TextView summary=singleLine(context,song.originalTitle+" · "+song.originalArtist,13,secondary);
+        ContentLanguageCache.Item displayed=ContentLanguageExternalLyrics.searchLabels(song);
+        TextView summary=singleLine(context,displayed.originalTitle+" · "+displayed.originalArtist,13,secondary);
         summary.setPadding(0,px(context,7),0,0);
         header.addView(summary);
         root.addView(header);
@@ -264,8 +265,10 @@ final class ContentLanguageSourcePicker {
                 List<ContentLanguageExternalLyrics.DisplayOption> options=
                     ContentLanguageExternalLyrics.displayOptions(song,translation,actual,official);
                 boolean searching=ContentLanguageExternalLyrics.searching(song);
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!searching);
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText(searching?"刷新中…":"刷新");
+                android.widget.Button refresh=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+                if(refresh.isEnabled()==searching)refresh.setEnabled(!searching);
+                String refreshLabel=searching?"刷新中…":"刷新";
+                if(!refreshLabel.contentEquals(refresh.getText()))refresh.setText(refreshLabel);
                 StringBuilder state=new StringBuilder(actual).append('|').append(official)
                     .append('|').append(searching).append('|').append(request.requestId)
                     .append('|').append(request.requestedKey).append('|').append(request.phase)
