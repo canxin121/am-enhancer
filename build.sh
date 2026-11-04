@@ -88,6 +88,7 @@ python3 tests/test_content_visible_rows_fixtures.py
 python3 tests/test_content_library_rows_fixtures.py
 python3 tests/test_content_inventory_fixtures.py
 python3 tests/test_content_lyrics_fixtures.py
+python3 tests/test_content_lyrics_feedback.py "$ANDROID"
 python3 tests/test_apple_music_700_abi.py
 python3 tests/test_apple_music_700_lyrics_fixtures.py
 python3 tests/test_content_runtime_fixtures.py

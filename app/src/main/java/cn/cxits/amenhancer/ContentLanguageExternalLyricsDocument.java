@@ -71,17 +71,29 @@ final class ContentLanguageExternalLyricsDocument {
     private static final class PronunciationGroup {
         final List<Anchor> paragraphs;final String original;
         final List<NativeWord> words=new ArrayList<>();
+        final List<Integer> wordEnds=new ArrayList<>();
         final boolean completeWords;
         PronunciationGroup(List<Anchor> paragraphs){
             this.paragraphs=paragraphs;
             StringBuilder text=new StringBuilder();
-            for(Anchor paragraph:paragraphs)text.append(paragraph.text);
+            boolean complete=!paragraphs.isEmpty();
+            for(Anchor paragraph:paragraphs){
+                text.append(paragraph.text);
+                List<NativeWord> local=new ArrayList<>();
+                if(paragraph.paragraph==null||!collectNativeWords(paragraph.paragraph,local)||local.isEmpty())
+                    complete=false;
+                StringBuilder covered=new StringBuilder();
+                for(NativeWord word:local){
+                    covered.append(word.text);
+                    if(word.begin<paragraph.ms||paragraph.end>paragraph.ms&&word.end>paragraph.end)
+                        complete=false;
+                }
+                if(!paragraph.text.equals(covered.toString()))complete=false;
+                words.addAll(local);
+                wordEnds.add(words.size());
+            }
             original=text.toString();
-            boolean complete=paragraphs.size()==1&&paragraphs.get(0).paragraph!=null;
-            if(complete)complete=collectNativeWords(paragraphs.get(0).paragraph,words);
-            StringBuilder covered=new StringBuilder();
-            for(NativeWord word:words)covered.append(word.text);
-            completeWords=complete&&!words.isEmpty()&&original.equals(covered.toString());
+            completeWords=complete&&!words.isEmpty();
         }
     }
     static String bounded(String value){
@@ -370,7 +382,21 @@ final class ContentLanguageExternalLyricsDocument {
                 previous=next;
             }
         }
-        return groups;
+        // A provider may list both a whole sentence and one of its fragments,
+        // or two sentences whose candidate native groups overlap. Neither is a
+        // unique scope: never emit duplicate for= keys or let the first group
+        // win a conflicting reading. Unrelated complete groups remain usable.
+        Map<String,Integer> ownership=new HashMap<>();
+        for(PronunciationGroup group:groups)for(Anchor paragraph:group.paragraphs)
+            ownership.put(paragraph.key,ownership.getOrDefault(paragraph.key,0)+1);
+        List<PronunciationGroup> disjoint=new ArrayList<>();
+        for(PronunciationGroup group:groups){
+            boolean unique=true;
+            for(Anchor paragraph:group.paragraphs)
+                if(ownership.get(paragraph.key)!=1){unique=false;break;}
+            if(unique)disjoint.add(group);
+        }
+        return disjoint;
     }
     /** Establish a recording offset using complete, unique original sentences.
      * Repeated chorus text alone cannot choose which occurrence is intended. */
@@ -458,7 +484,9 @@ final class ContentLanguageExternalLyricsDocument {
         StringBuilder texts=new StringBuilder();Set<Integer> used=new HashSet<>();
         int previous=-1;
         for(PronunciationGroup group:groups){
-            if(group.paragraphs.size()!=1)continue;
+            // Multiple paragraph keys can share one proved source sentence,
+            // but only a complete word mapping can distribute its reading.
+            if(group.paragraphs.size()!=1&&!wordTimed)continue;
             Anchor paragraph=group.paragraphs.get(0);
             if(wordTimed&&!group.completeWords)continue;
             int selected=-1;long best=Long.MAX_VALUE,next=Long.MAX_VALUE;
@@ -478,16 +506,22 @@ final class ContentLanguageExternalLyricsDocument {
                 if(readings.size()!=group.words.size())continue;
             }
             used.add(selected);previous=selected;
-            texts.append("<text for=\"").append(escape(paragraph.key)).append("\">");
-            if(wordTimed){
-                for(int i=0;i<group.words.size();i++){
-                    NativeWord word=group.words.get(i);
-                    texts.append("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"")
-                        .append(escape(word.beginClock)).append("\" end=\"").append(escape(word.endClock)).append("\">")
-                        .append(escape(readings.get(i).text)).append("</span>");
-                }
-            }else texts.append(escape(value));
-            texts.append("</text>");
+            int firstWord=0;
+            for(int scope=0;scope<group.paragraphs.size();scope++){
+                Anchor owned=group.paragraphs.get(scope);
+                texts.append("<text for=\"").append(escape(owned.key)).append("\">");
+                if(wordTimed){
+                    int lastWord=group.wordEnds.get(scope);
+                    for(int i=firstWord;i<lastWord;i++){
+                        NativeWord word=group.words.get(i);
+                        texts.append("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"")
+                            .append(escape(word.beginClock)).append("\" end=\"").append(escape(word.endClock)).append("\">")
+                            .append(escape(readings.get(i).text)).append("</span>");
+                    }
+                    firstWord=lastWord;
+                }else texts.append(escape(value));
+                texts.append("</text>");
+            }
         }
         if(texts.length()==0)return "";
         return "<transliterations><transliteration xml:lang=\""+escape(lang)+"\">"+texts
@@ -507,13 +541,12 @@ final class ContentLanguageExternalLyricsDocument {
             PronunciationGroup group,Line original,Line pronunciation,
             List<ContentLanguageExternalLyricsWords.Line> timedOriginal,
             List<ContentLanguageExternalLyricsWords.Line> timedExtra){
-        Anchor paragraph=group.paragraphs.get(0);
+        // Each word was already checked against its owning paragraph. The
+        // source alignment sees the complete sentence; emission restores each
+        // exact paragraph key instead of using the first key as the group.
         List<ContentLanguageExternalLyricsWords.Word> nativeWords=new ArrayList<>();
-        for(NativeWord word:group.words){
-            if(word.begin<paragraph.ms||paragraph.end>paragraph.ms&&word.end>paragraph.end)
-                return Collections.emptyList();
+        for(NativeWord word:group.words)
             nativeWords.add(new ContentLanguageExternalLyricsWords.Word(word.text,word.begin,word.end));
-        }
         // A complete single native word is already a safe whole-reading
         // scope. Several native words need source word evidence as well.
         if(nativeWords.size()==1){

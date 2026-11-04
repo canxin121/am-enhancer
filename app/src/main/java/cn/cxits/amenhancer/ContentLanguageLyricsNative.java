@@ -426,8 +426,14 @@ final class ContentLanguageLyricsNative {
         return applied ? "AVAILABLE" : "SELECTION_REJECTED";
     }
     private static boolean choose(Object song, String field, String target) throws Exception {
-        return !target.isEmpty() && Boolean.TRUE.equals(call(song,"has"+field,new Class<?>[]{String.class},target))
-            && Boolean.TRUE.equals(call(song,"set"+field,new Class<?>[]{String.class},target));
+        try{
+            return !target.isEmpty() && Boolean.TRUE.equals(call(song,"has"+field,new Class<?>[]{String.class},target))
+                && Boolean.TRUE.equals(call(song,"set"+field,new Class<?>[]{String.class},target));
+        }catch(Exception rejected){
+            // Auxiliary axes are independent. A rejected or unavailable
+            // pronunciation setter must not discard an accepted translation.
+            return false;
+        }
     }
     /** Evidence copied only from a disposable parse of the unmodified Apple
      * document. Language keys alone never establish an official candidate. */
@@ -495,30 +501,57 @@ final class ContentLanguageLyricsNative {
     /** Return this selection's immutable receipt under one guard. A later bind
      * may reselect it, but cannot replace the expected provider content. */
     static PronunciationProof selectPronunciation(Object song,String language,PronunciationProof expected){
-        if(song==null||language==null||language.isEmpty())return null;
+        return selectPronunciationResult(song,language,expected).proof;
+    }
+    /** A selection result carries only bounded reason codes, never native error
+     * text or lyrics. It is not a current-source receipt until the owner binds. */
+    static final class TrackSelection {
+        final boolean accepted;
+        final PronunciationProof proof;
+        final String failure;
+        private TrackSelection(boolean accepted,PronunciationProof proof,String failure){
+            this.accepted=accepted;this.proof=proof;this.failure=failure;
+        }
+        static TrackSelection rejected(String failure){return new TrackSelection(false,null,failure);}
+        static TrackSelection accepted(PronunciationProof proof){return new TrackSelection(true,proof,"");}
+    }
+    static TrackSelection selectPronunciationResult(Object song,String language,PronunciationProof expected){
+        if(song==null||language==null||language.isEmpty())return TrackSelection.rejected("NATIVE_TRACK_MISSING");
         synchronized(pronunciationLock){
             PointerLife life=lifeFor(song);
             Object root=life==null?null:life.pointer.get();
-            if(life==null||root==null||life.mutations!=0||life.overlap)return null;
+            if(life==null||root==null)return TrackSelection.rejected("IDENTITY_CHANGED");
+            if(life.mutations!=0||life.overlap)return TrackSelection.rejected("NATIVE_SELECTION_REJECTED");
             try{
-                if(!Boolean.TRUE.equals(call(song,"hasPronunciation",new Class<?>[]{String.class},language))
-                        ||!Boolean.TRUE.equals(call(song,"setPronunciation",new Class<?>[]{String.class},language)))return null;
+                if(!Boolean.TRUE.equals(call(song,"hasPronunciation",new Class<?>[]{String.class},language)))
+                    return TrackSelection.rejected("NATIVE_TRACK_MISSING");
+                if(!Boolean.TRUE.equals(call(song,"setPronunciation",new Class<?>[]{String.class},language)))
+                    return TrackSelection.rejected("NATIVE_SELECTION_REJECTED");
                 PronunciationProof proof=pronunciationProof(song);
-                return nativeAddress(root)==life.pointerAddress&&!life.revoked&&proof!=null
-                    &&proof.life==life&&language.equals(proof.language)
-                    &&(expected==null||expected.sameContent(proof))?proof:null;
-            }catch(Exception unavailable){return null;}
+                if(nativeAddress(root)!=life.pointerAddress||life.revoked)
+                    return TrackSelection.rejected("IDENTITY_CHANGED");
+                if(proof==null||proof.life!=life||!language.equals(proof.language))
+                    return TrackSelection.rejected("NATIVE_CONTENT_UNVERIFIED");
+                if(expected!=null&&!expected.sameContent(proof))
+                    return TrackSelection.rejected("NATIVE_CONTENT_CHANGED");
+                return TrackSelection.accepted(proof);
+            }catch(Exception unavailable){return TrackSelection.rejected("NATIVE_SELECTION_REJECTED");}
         }
     }
     static boolean selectTrack(Object song,boolean translation,String language){
-        if(!translation)return selectPronunciation(song,language)!=null;
-        if(song==null||language==null||language.isEmpty())return false;
-        String axis=translation?"Translation":"Pronunciation";
+        return selectTrackResult(song,translation,language).accepted;
+    }
+    static TrackSelection selectTrackResult(Object song,boolean translation,String language){
+        if(!translation)return selectPronunciationResult(song,language,null);
+        if(song==null||language==null||language.isEmpty())return TrackSelection.rejected("NATIVE_TRACK_MISSING");
         try{
-            return Boolean.TRUE.equals(call(song,"has"+axis,new Class<?>[]{String.class},language))
-                &&Boolean.TRUE.equals(call(song,"set"+axis,new Class<?>[]{String.class},language))
-                &&selectedTrack(song,translation,language);
-        }catch(Exception unavailable){return false;}
+            if(!Boolean.TRUE.equals(call(song,"hasTranslation",new Class<?>[]{String.class},language)))
+                return TrackSelection.rejected("NATIVE_TRACK_MISSING");
+            if(!Boolean.TRUE.equals(call(song,"setTranslation",new Class<?>[]{String.class},language)))
+                return TrackSelection.rejected("NATIVE_SELECTION_REJECTED");
+            return selectedTrack(song,true,language)?TrackSelection.accepted(null)
+                :TrackSelection.rejected("NATIVE_CONTENT_UNVERIFIED");
+        }catch(Exception unavailable){return TrackSelection.rejected("NATIVE_SELECTION_REJECTED");}
     }
     static boolean selectedTrack(Object song,boolean translation,String language){
         if(song==null||language==null||language.isEmpty())return false;

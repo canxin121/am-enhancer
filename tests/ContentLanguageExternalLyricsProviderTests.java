@@ -95,6 +95,348 @@ public final class ContentLanguageExternalLyricsProviderTests {
         check(manual.pronunciationSource.isEmpty()&&!manual.translationSource.isEmpty(),
             "an unsafe manual line-roma choice remains unapplied instead of silently borrowing QQ");
     }
+    private static ThreadPoolExecutor worker(String field)throws Exception{
+        java.lang.reflect.Field value=ContentLanguageExternalLyrics.class.getDeclaredField(field);
+        value.setAccessible(true);return (ThreadPoolExecutor)value.get(null);
+    }
+    private static void drainWorker(String field)throws Exception{
+        worker(field).submit(()->{}).get(4,TimeUnit.SECONDS);
+    }
+    private static ContentLanguageCache.Item song(String id){
+        return new ContentLanguageCache.Item("catalog:songs:"+id,id,"us",false,false,
+            "Synthetic Song","Synthetic Artist","Synthetic Album");
+    }
+    private static String lineApple(){
+        return "<?xml version=\"1.0\"?><tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\""+
+            ContentLanguageExternalLyricsDocument.ITUNES+"\" xml:lang=\"ja\"><head/><body><div>"+
+            "<p itunes:key=\"A1\" begin=\"1s\" end=\"2.8s\">こんにちは</p>"+
+            "<p itunes:key=\"A2\" begin=\"3s\" end=\"4.8s\">世界です</p>"+
+            "<p itunes:key=\"A3\" begin=\"5s\" end=\"6.8s\">さようなら</p></div></body></tt>";
+    }
+    private static JSONObject goodLyrics(){
+        return new JSONObject().put("code",200).put("lrc",lyric(ORIGINAL))
+            .put("tlyric",lyric(TRANSLATED)).put("romalrc",lyric(PRONOUNCED));
+    }
+    private static void requestLifecycle(File root)throws Exception{
+        ContentLanguageExternalLyrics.invalidateAccount();
+        File folder=new File(root,"request-lifecycle");
+        String account=ContentLanguageCache.digest("request-lifecycle-account");
+        ContentLanguageExternalLyrics.ready(folder,account);
+        ContentLanguageExternalLyricsProvider.transport=ContentLanguageExternalLyricsProviderTests::fake;
+        ContentLanguageCache.Item item=song("905");
+        AtomicInteger updates=new AtomicInteger();
+        ContentLanguageExternalLyrics.observe(item,256,updates::incrementAndGet);
+        until(()->ContentLanguageExternalLyrics.options(item,true).size()==4
+            &&ContentLanguageExternalLyrics.options(item,true).stream().allMatch(o->o.ready)
+            &&!ContentLanguageExternalLyrics.searching(item));
+        String source="netease:100002";
+        ContentLanguageExternalLyrics.select(item,true,source);
+        ContentLanguageExternalLyrics.RequestState selected=ContentLanguageExternalLyrics.requestState(item,true);
+        check(selected.requestId>0&&selected.requestedKey.equals(source)&&selected.phase.equals("APPLYING"),
+            "a warm explicit click immediately exposes applying intent without claiming native success");
+        check(ContentLanguageExternalLyrics.displayOptions(item,true,"apple",true).stream()
+                .filter(o->o.applied).allMatch(o->o.apple),
+            "a selected and downloaded source cannot replace the actual Apple checkmark before native confirmation");
+        ContentLanguageExternalLyrics.Projection first=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false);
+        check(first.translationRequest!=null&&first.translationRequest.sourceKey.equals(source)
+                &&ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLYING"),
+            "successful TTML projection yields a request receipt, not applied status");
+        ContentLanguageExternalLyrics.Projection second=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false);
+        ContentLanguageExternalLyrics.nativeResult(first.translationRequest,false,"NATIVE_PARSE_REJECTED");
+        check(ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLYING"),
+            "an older parse attempt cannot fail a newer pending projection for the same click");
+        int beforeNative=updates.get();
+        ContentLanguageExternalLyrics.nativeResult(second.translationRequest,true,"");
+        check(ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLIED"),
+            "only the current identity-bound native receipt completes the source request");
+        ContentLanguageExternalLyrics.nativeResult(first.translationRequest,false,"NATIVE_CONTENT_CHANGED");
+        check(ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLIED"),
+            "a late parse failure cannot undo an accepted request");
+        check(updates.get()==beforeNative,"native status feedback does not recursively request a reparse");
+
+        ContentLanguageExternalLyrics.select(item,false,source);
+        long pronunciationId=ContentLanguageExternalLyrics.requestState(item,false).requestId;
+        ContentLanguageExternalLyrics.Projection unsafe=ContentLanguageExternalLyrics.project(item,wordTimedApple(),"zh-Hans","ja",false,false);
+        check(ContentLanguageExternalLyrics.requestState(item,false).phase.equals("FAILED")
+                &&ContentLanguageExternalLyrics.requestState(item,false).reasonCode.equals("ALIGNMENT_REJECTED"),
+            "unsafe line-level romanization reports explicit alignment failure instead of silently returning to Apple");
+        check(unsafe.pronunciationSource.isEmpty()&&!unsafe.translationSource.isEmpty(),
+            "pronunciation refusal does not discard a separately aligned translation");
+        ContentLanguageExternalLyrics.nativeResult(unsafe.pronunciationRequest,false,"NATIVE_PARSE_REJECTED");
+        check(ContentLanguageExternalLyrics.requestState(item,false).reasonCode.equals("ALIGNMENT_REJECTED"),
+            "a later parser fallback preserves the more precise alignment failure");
+        ContentLanguageExternalLyrics.select(item,false,source);
+        check(ContentLanguageExternalLyrics.requestState(item,false).requestId>pronunciationId,
+            "retrying the same candidate creates a new request generation");
+        ContentLanguageExternalLyrics.Projection retried=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false);
+        ContentLanguageExternalLyrics.nativeResult(unsafe.pronunciationRequest,true,"");
+        check(ContentLanguageExternalLyrics.requestState(item,false).phase.equals("APPLYING"),
+            "late success from the previous failed click cannot complete the retry");
+        ContentLanguageExternalLyrics.nativeResult(retried.pronunciationRequest,true,"");
+        check(ContentLanguageExternalLyrics.requestState(item,false).phase.equals("APPLIED"),
+            "the retried request can complete from its own current native receipt");
+        check(ContentLanguageExternalLyrics.selected(item,true).equals(source),
+            "independent pronunciation retries preserve the translation preference");
+
+        ContentLanguageExternalLyrics.select(item,true,"qq:001QQQTEST00000");
+        ContentLanguageExternalLyrics.Projection mismatch=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false);
+        check(mismatch.translationSource.isEmpty()
+                &&ContentLanguageExternalLyrics.requestState(item,true).reasonCode.equals("SOURCE_IDENTITY_MISMATCH"),
+            "a mismatched manual source reports failure instead of borrowing the matching alternate candidate");
+        check(ContentLanguageExternalLyrics.selected(item,true).equals("qq:001QQQTEST00000"),
+            "application failure never rewrites the saved provider preference");
+
+        ContentLanguageExternalLyrics.select(item,true,ContentLanguageExternalLyrics.AUTO);
+        int beforeToggle=updates.get();
+        ContentLanguageExternalLyrics.RequestState automatic=ContentLanguageExternalLyrics.requestCurrent(item,true);
+        ContentLanguageExternalLyrics.RequestState joined=ContentLanguageExternalLyrics.requestCurrent(item,true);
+        check(automatic.requestId==joined.requestId&&updates.get()==beforeToggle+1,
+            "a fresh toggle requests one cached-material rebind while joining it does not repeatedly reload");
+        check(automatic.phase.equals("FETCHING")
+                &&ContentLanguageExternalLyrics.selected(item,true).equals(ContentLanguageExternalLyrics.AUTO),
+            "opening a native toggle starts AUTO feedback without changing the stored matching policy");
+        ContentLanguageExternalLyrics.Projection official=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",true,false);
+        check(official.translationRequest!=null&&official.translationRequest.sourceKey.equals("apple")
+                &&ContentLanguageExternalLyrics.requestState(item,true).requestedKey.equals("apple"),
+            "AUTO feedback resolves to verified official material without inventing an AUTO source row");
+        ContentLanguageExternalLyrics.nativeResult(official.translationRequest,true,"");
+        check(ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLIED")
+                &&ContentLanguageExternalLyrics.selected(item,true).equals(ContentLanguageExternalLyrics.AUTO),
+            "actual Apple acceptance completes AUTO feedback while retaining AUTO as internal policy");
+
+        ContentLanguageExternalLyrics.select(item,true,source);
+        ContentLanguageExternalLyrics.RequestTicket oldSong=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false).translationRequest;
+        ContentLanguageExternalLyrics.RequestState otherSong=ContentLanguageExternalLyrics.requestCurrent(song("906"),true);
+        ContentLanguageExternalLyrics.nativeResult(oldSong,true,"");
+        check(ContentLanguageExternalLyrics.requestState(song("906"),true).requestId==otherSong.requestId
+                &&!ContentLanguageExternalLyrics.requestState(song("906"),true).phase.equals("APPLIED"),
+            "a source completion for another catalog song cannot complete the new song's request");
+        ContentLanguageExternalLyrics.ready(folder,ContentLanguageCache.digest("request-other-account"));
+        ContentLanguageExternalLyrics.RequestState otherAccount=ContentLanguageExternalLyrics.requestCurrent(item,true);
+        ContentLanguageExternalLyrics.nativeResult(oldSong,true,"");
+        check(ContentLanguageExternalLyrics.requestState(item,true).requestId==otherAccount.requestId
+                &&!ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLIED"),
+            "withdrawn account tickets cannot complete a same-title same-catalog request in another account");
+
+        ContentLanguageExternalLyrics.invalidateAccount();
+        ContentLanguageExternalLyrics.ready(new File(root,"request-timeouts"),account);
+        ContentLanguageExternalLyricsProvider.transport=ContentLanguageExternalLyricsProviderTests::fake;
+        ContentLanguageExternalLyrics.observe(item,256,()->{});
+        until(()->ContentLanguageExternalLyrics.options(item,true).size()==4
+            &&ContentLanguageExternalLyrics.options(item,true).stream().allMatch(o->o.ready));
+        java.util.function.LongSupplier clock=ContentLanguageExternalLyrics.requestClock;
+        java.util.concurrent.atomic.AtomicLong now=new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
+        ContentLanguageExternalLyrics.requestClock=now::get;
+        try{
+            ContentLanguageExternalLyrics.select(item,true,source);
+            ContentLanguageExternalLyrics.RequestTicket expires=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false).translationRequest;
+            now.addAndGet(TimeUnit.SECONDS.toNanos(31));
+            check(ContentLanguageExternalLyrics.requestState(item,true).reasonCode.equals("APPLY_TIMEOUT"),
+                "a missing native acknowledgment produces bounded visible application timeout");
+            ContentLanguageExternalLyrics.nativeResult(expires,true,"");
+            check(ContentLanguageExternalLyrics.requestState(item,true).phase.equals("FAILED"),
+                "a timed-out request cannot silently change to success from a late callback");
+            long expiredId=ContentLanguageExternalLyrics.requestState(item,true).requestId;
+            ContentLanguageExternalLyrics.select(item,true,source);
+            check(ContentLanguageExternalLyrics.requestState(item,true).requestId>expiredId
+                    &&ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLYING"),
+                "timeout is explicitly retryable with a fresh request and deadline");
+            ContentLanguageExternalLyrics.select(item,true,ContentLanguageExternalLyrics.AUTO);
+            ContentLanguageExternalLyrics.requestCurrent(item,true);
+            now.addAndGet(TimeUnit.SECONDS.toNanos(46));
+            check(ContentLanguageExternalLyrics.requestState(item,true).reasonCode.equals("FETCH_TIMEOUT"),
+                "AUTO discovery feedback cannot leave an infinite loading indicator");
+        }finally{ContentLanguageExternalLyrics.requestClock=clock;}
+
+        CountDownLatch eventBlocked=new CountDownLatch(1),releaseEvent=new CountDownLatch(1);
+        worker("events").execute(()->{eventBlocked.countDown();try{releaseEvent.await(4,TimeUnit.SECONDS);}catch(InterruptedException ignored){}});
+        check(eventBlocked.await(2,TimeUnit.SECONDS),"request event delivery fixture is deliberately paused");
+        AtomicInteger survivor=new AtomicInteger();java.util.concurrent.atomic.AtomicLong expected=new java.util.concurrent.atomic.AtomicLong();
+        Runnable cancelFirst=ContentLanguageExternalLyrics.observeRequest(item,true,state->{});
+        Runnable cancelSecond=ContentLanguageExternalLyrics.observeRequest(item,true,state->{
+            if(state.requestId==expected.get())survivor.incrementAndGet();
+        });
+        try{
+            ContentLanguageExternalLyrics.select(item,true,source);
+            expected.set(ContentLanguageExternalLyrics.requestState(item,true).requestId);
+            cancelFirst.run();releaseEvent.countDown();
+            until(()->survivor.get()>0);
+            check(survivor.get()>0,"cancelling an earlier observer cannot swallow a later active observer's pending event");
+        }finally{releaseEvent.countDown();cancelFirst.run();cancelSecond.run();}
+        drainWorker("storage");
+        asynchronousCacheSelection(root,account,item,source);
+    }
+    private static void asynchronousCacheSelection(File root,String account,ContentLanguageCache.Item item,String source)throws Exception{
+        File folder=new File(root,"request-timeouts");
+        ContentLanguageExternalLyrics.select(item,true,"apple");
+        drainWorker("storage");
+        File[] files=new File(new File(folder,"external-lyrics"),account).listFiles((dir,name)->name.endsWith(".json"));
+        check(files!=null&&files.length==1,"a persisted cache record exists before the slow-storage selection regression");
+        CountDownLatch cacheBlocked=new CountDownLatch(1),releaseCache=new CountDownLatch(1);
+        worker("storage").execute(()->{cacheBlocked.countDown();try{releaseCache.await(5,TimeUnit.SECONDS);}catch(InterruptedException ignored){}});
+        check(cacheBlocked.await(2,TimeUnit.SECONDS),"cache worker is deliberately paused before the user clicks");
+        byte[] before=java.nio.file.Files.readAllBytes(files[0].toPath());
+        try{
+            ContentLanguageExternalLyrics.select(item,true,source);
+            check(ContentLanguageExternalLyrics.selected(item,true).equals(source)
+                    &&ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLYING"),
+                "a source click publishes its new request even while the disk worker is blocked");
+            check(Arrays.equals(before,java.nio.file.Files.readAllBytes(files[0].toPath())),
+                "select does not perform a synchronous disk write while asynchronous persistence is blocked");
+        }finally{releaseCache.countDown();}
+        drainWorker("storage");
+        JSONObject persisted=new JSONObject(new String(java.nio.file.Files.readAllBytes(files[0].toPath()),java.nio.charset.StandardCharsets.UTF_8));
+        check(persisted.optString("translation","").equals(source),"the asynchronously written preference is the latest click");
+
+        ContentLanguageExternalLyrics.invalidateAccount();ContentLanguageExternalLyrics.ready(folder,account);
+        CountDownLatch loadBlocked=new CountDownLatch(1),releaseLoad=new CountDownLatch(1);
+        worker("storage").execute(()->{loadBlocked.countDown();try{releaseLoad.await(5,TimeUnit.SECONDS);}catch(InterruptedException ignored){}});
+        check(loadBlocked.await(2,TimeUnit.SECONDS),"cold cache loading is deliberately paused during the initial native toggle");
+        ContentLanguageExternalLyrics.RequestState early=ContentLanguageExternalLyrics.requestCurrent(item,true);
+        try{
+            check(early.phase.equals("FETCHING"),"an early native toggle has progress before stored choices have loaded");
+        }finally{releaseLoad.countDown();}
+        until(()->ContentLanguageExternalLyrics.selected(item,true).equals(source)
+            &&ContentLanguageExternalLyrics.options(item,true).stream().anyMatch(o->o.key.equals(source)&&o.ready));
+        ContentLanguageExternalLyrics.RequestState restored=ContentLanguageExternalLyrics.requestState(item,true);
+        check(restored.requestId==early.requestId&&restored.requestedKey.equals(source)&&restored.phase.equals("APPLYING"),
+            "loading a saved manual preference resolves the existing toggle request without losing its generation");
+    }
+    private static JSONObject manyCandidates(String provider){
+        JSONArray songs=new JSONArray();
+        for(int i=1;i<=6;i++){
+            JSONObject song=provider.equals("netease")
+                ?new JSONObject().put("id",110000+i).put("name","Synthetic Song").put("duration",256000)
+                    .put("album",new JSONObject().put("name","Synthetic Album"))
+                    .put("artists",new JSONArray().put(new JSONObject().put("name","Synthetic Artist")))
+                :new JSONObject().put("songmid","SYNTHETICQQ000"+i).put("songname","Synthetic Song").put("interval",256)
+                    .put("albumname","Synthetic Album").put("singer",new JSONArray().put(new JSONObject().put("name","Synthetic Artist")));
+            songs.put(song);
+        }
+        return provider.equals("netease")
+            ?new JSONObject().put("code",200).put("result",new JSONObject().put("songs",songs))
+            :new JSONObject().put("code",0).put("data",new JSONObject().put("song",new JSONObject().put("list",songs)));
+    }
+    private static void interactiveFetchPriority(File root)throws Exception{
+        ContentLanguageExternalLyrics.invalidateAccount();
+        ContentLanguageExternalLyrics.ready(new File(root,"interactive-priority"),ContentLanguageCache.digest("priority-account"));
+        ContentLanguageCache.Item item=song("907");
+        CountDownLatch firstBoth=new CountDownLatch(2),secondBoth=new CountDownLatch(2),
+            releaseSearch=new CountDownLatch(1),backgroundBoth=new CountDownLatch(2),releaseBackground=new CountDownLatch(1),
+            selectedStarted=new CountDownLatch(1),releaseSelected=new CountDownLatch(1);
+        Map<String,AtomicInteger> searches=new ConcurrentHashMap<>();
+        AtomicInteger selectedCalls=new AtomicInteger(),retryCalls=new AtomicInteger();
+        Set<String> backgroundProviders=ConcurrentHashMap.newKeySet();
+        CountDownLatch retryStarted=new CountDownLatch(1),releaseRetry=new CountDownLatch(1);
+        ContentLanguageExternalLyricsProvider.transport=(url,body)->{
+            if(url.contains("api/search/")||url.contains("client_search_cp")){
+                String provider=url.contains("163.com")?"netease":"qq";
+                int number=searches.computeIfAbsent(provider,k->new AtomicInteger()).incrementAndGet();
+                if(number==1){firstBoth.countDown();if(!firstBoth.await(8,TimeUnit.SECONDS))throw new AssertionError("providers did not overlap");}
+                if(number==2){secondBoth.countDown();if(!releaseSearch.await(12,TimeUnit.SECONDS))throw new AssertionError("search fixture timed out");}
+                return manyCandidates(provider);
+            }
+            if(url.contains("id=110006&")){
+                if(retryCalls.incrementAndGet()==1)throw new java.io.IOException("synthetic unavailable provider");
+                retryStarted.countDown();
+                if(!releaseRetry.await(8,TimeUnit.SECONDS))throw new AssertionError("retry fixture timed out");
+                return goodLyrics();
+            }
+            if(url.contains("id=110005&")){
+                selectedCalls.incrementAndGet();selectedStarted.countDown();
+                if(!releaseSelected.await(10,TimeUnit.SECONDS))throw new AssertionError("selected fixture timed out");
+                return goodLyrics();
+            }
+            backgroundProviders.add(url.contains("163.com")?"netease":"qq");backgroundBoth.countDown();
+            if(!releaseBackground.await(12,TimeUnit.SECONDS))throw new AssertionError("prefetch fixture timed out");
+            return url.contains("163.com")?goodLyrics():
+                new JSONObject().put("req_1",new JSONObject().put("code",0).put("data",
+                    new JSONObject().put("lyric",ORIGINAL).put("trans",TRANSLATED).put("roma",PRONOUNCED)));
+        };
+        try{
+            ContentLanguageExternalLyrics.observe(item,256,()->{});
+            until(()->ContentLanguageExternalLyrics.options(item,true).size()==12);
+            check(secondBoth.await(2,TimeUnit.SECONDS)&&backgroundBoth.await(2,TimeUnit.SECONDS)
+                    &&backgroundProviders.size()==2,
+                "both alternate search pages and one speculative download per provider are deliberately blocked");
+            check(ContentLanguageExternalLyrics.options(item,true).stream().anyMatch(o->o.key.equals("netease:110005")),
+                "first-page candidates are visible before the slow alternate search finishes");
+            ContentLanguageExternalLyrics.select(item,true,"netease:110005");
+            check(ContentLanguageExternalLyrics.requestState(item,true).phase.equals("FETCHING"),
+                "an undownloaded explicit source immediately exposes downloading progress");
+            ContentLanguageExternalLyrics.Projection waiting=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",true,false);
+            check(waiting.translationSource.isEmpty()
+                    &&ContentLanguageExternalLyrics.requestState(item,true).phase.equals("FETCHING"),
+                "pending manual selection preserves native material and does not masquerade as an applied alternate source");
+            check(selectedStarted.await(2,TimeUnit.SECONDS),
+                "an explicit download begins while all search and speculative workers remain blocked");
+            ContentLanguageExternalLyrics.select(item,false,"netease:110005");
+            check(selectedCalls.get()==1,"translation and pronunciation clicks share a single in-flight material download");
+            releaseSelected.countDown();
+            until(()->ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLYING")
+                &&ContentLanguageExternalLyrics.requestState(item,false).phase.equals("APPLYING"));
+            check(selectedCalls.get()==1&&releaseSearch.getCount()==1&&releaseBackground.getCount()==1,
+                "both selected axes become ready without waiting for unrelated providers or remaining candidates");
+            ContentLanguageExternalLyrics.Projection ready=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false);
+            check(ready.translationSource.equals("netease:110005")&&ready.pronunciationSource.equals("netease:110005")
+                    &&ready.translationRequest!=null&&ready.pronunciationRequest!=null,
+                "a single priority response supplies independent translation and pronunciation application receipts");
+        }finally{
+            releaseSelected.countDown();releaseBackground.countDown();releaseSearch.countDown();
+        }
+        until(()->!ContentLanguageExternalLyrics.searching(item)
+            &&ContentLanguageExternalLyrics.options(item,true).stream().filter(o->o.ready).count()>=9);
+        ContentLanguageExternalLyrics.select(item,true,"netease:110006");
+        until(()->ContentLanguageExternalLyrics.requestState(item,true).phase.equals("FAILED"));
+        check(ContentLanguageExternalLyrics.requestState(item,true).reasonCode.equals("FETCH_FAILED"),
+            "an explicit download exception produces a visible failure instead of silently returning");
+        long failedRequest=ContentLanguageExternalLyrics.requestState(item,true).requestId;
+        ContentLanguageExternalLyrics.select(item,true,"netease:110006");
+        check(retryStarted.await(2,TimeUnit.SECONDS)
+                &&ContentLanguageExternalLyrics.requestState(item,true).requestId>failedRequest,
+            "retrying a network failure starts a fresh material request");
+        try{
+            ContentLanguageExternalLyrics.select(item,true,"netease:110005");
+            long newest=ContentLanguageExternalLyrics.requestState(item,true).requestId;
+            releaseRetry.countDown();
+            until(()->ContentLanguageExternalLyrics.options(item,true).stream().anyMatch(o->o.key.equals("netease:110006")&&o.ready));
+            check(ContentLanguageExternalLyrics.requestState(item,true).requestId==newest
+                    &&ContentLanguageExternalLyrics.requestState(item,true).requestedKey.equals("netease:110005")
+                    &&ContentLanguageExternalLyrics.requestState(item,true).phase.equals("APPLYING"),
+                "a late download for an older click cannot replace the new source request or its progress");
+        }finally{releaseRetry.countDown();}
+        int fetched=selectedCalls.get();
+        ContentLanguageExternalLyrics.refresh(item);
+        until(()->!ContentLanguageExternalLyrics.searching(item));
+        check(selectedCalls.get()==fetched&&ContentLanguageExternalLyrics.options(item,true).stream()
+                .anyMatch(o->o.key.equals("netease:110005")&&o.ready),
+            "refreshing search metadata preserves downloaded selected material without duplicate fetches");
+        drainWorker("storage");
+    }
+    private static void partialFetchPublication()throws Exception{
+        ContentLanguageExternalLyricsProvider.Candidate candidate=new ContentLanguageExternalLyricsProvider.Candidate(
+            "netease","120001","Synthetic Song","Synthetic Artist","Synthetic Album",256,100);
+        ContentLanguageExternalLyricsProvider.transport=(url,body)->new JSONObject().put("code",200)
+            .put("lrc",lyric("[00:01.00]only one original line")).put("tlyric",lyric(TRANSLATED)).put("romalrc",lyric(PRONOUNCED));
+        boolean failed=false;
+        try{ContentLanguageExternalLyricsProvider.fetch(candidate);}catch(java.io.IOException expected){failed=true;}
+        check(failed&&!candidate.fetched&&!candidate.available(true)&&candidate.original.isEmpty()
+                &&candidate.translation.isEmpty()&&candidate.pronunciation.isEmpty(),
+            "a rejected partial response publishes neither track availability nor half-filled lyric fields");
+        ContentLanguageExternalLyricsProvider.transport=(url,body)->goodLyrics();
+        ContentLanguageExternalLyricsProvider.fetch(candidate);
+        check(candidate.fetched&&candidate.available(true)&&candidate.available(false),
+            "a failed material download can be retried successfully without partial data poisoning the cache");
+        AtomicInteger searchCalls=new AtomicInteger();
+        ContentLanguageExternalLyricsProvider.transport=(url,body)->{
+            if(searchCalls.incrementAndGet()==1)throw new java.io.IOException("synthetic first search failure");
+            return fake(url,body);
+        };
+        java.util.List<ContentLanguageExternalLyricsProvider.Candidate> found=ContentLanguageExternalLyricsProvider.search(
+            "netease",song("908"),256);
+        check(searchCalls.get()==2&&found.size()==2,
+            "the pure-title lookup still runs when the artist-qualified search fails");
+    }
     public static void main(String[] args)throws Exception {
         CountDownLatch bothEntered=new CountDownLatch(2);
         AtomicInteger calls=new AtomicInteger(),searches=new AtomicInteger();
@@ -152,8 +494,10 @@ public final class ContentLanguageExternalLyricsProviderTests {
             "an explicitly selected real Apple translation takes priority when its native track is available");
         ContentLanguageExternalLyrics.Projection appleUnavailable=ContentLanguageExternalLyrics.project(
             current,official,"zh-Hans","ja",false,false);
-        check(!appleUnavailable.translationSource.isEmpty(),
-            "if a formerly saved Apple source is no longer present, automatically fall back to a matching real provider");
+        check(appleUnavailable.translationSource.isEmpty()
+                &&ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyrics.selected(current,true))
+                &&ContentLanguageExternalLyrics.requestState(current,true).reasonCode.equals("SOURCE_UNAVAILABLE"),
+            "an unavailable explicit Apple choice stays explicit and reports failure instead of silently borrowing an external provider");
         ContentLanguageExternalLyrics.select(current,true,ContentLanguageExternalLyrics.AUTO);
         ContentLanguageExternalLyrics.Projection byLyrics=ContentLanguageExternalLyrics.project(
             current,official,"zh-Hans","ja",false,false);
@@ -232,6 +576,7 @@ public final class ContentLanguageExternalLyricsProviderTests {
         check(ContentLanguageExternalLyrics.project(current,"","zh-Hans","ja",false,false).ttml.contains("<translations>"),
             "a manually chosen candidate is applied by its lyric material, not rejected by metadata score");
         ContentLanguageExternalLyrics.select(current,true,qq);
+        drainWorker("storage");
         ContentLanguageExternalLyrics.invalidateAccount();
         ContentLanguageExternalLyrics.ready(root,account);
         ContentLanguageExternalLyrics.observe(current,256,updates::incrementAndGet);
@@ -257,6 +602,9 @@ public final class ContentLanguageExternalLyricsProviderTests {
                 "the same Apple song cannot inherit a different account's cached lyric provider");
         }finally{System.clearProperty("amenhancer.externalLyrics.disableNetwork");}
         automaticWordFallback(root);
+        requestLifecycle(root);
+        interactiveFetchPriority(root);
+        partialFetchPublication();
         System.out.println("External lyric provider/cache: "+checks+" assertions passed; synthetic hosts only");
     }
 }

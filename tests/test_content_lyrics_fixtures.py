@@ -55,14 +55,16 @@ public void setEnabled(boolean v){enabled=v;}public boolean isEnabled(){return e
 public boolean performClick(){if(!enabled||click==null)return false;click.onClick(this);return true;}}
 ''',
 "android/widget/PopupWindow.java": r'''
-package android.widget;public class PopupWindow{public int sourceRows;}
+package android.widget;public class PopupWindow{public int sourceRows;public boolean dismissed;public void dismiss(){dismissed=true;}}
 ''',
 "cn/cxits/amenhancer/ContentLanguageExternalLyricsUi.java": r'''
 package cn.cxits.amenhancer;
 import java.util.function.BooleanSupplier;
 /** UI spy only; actual Android rows are compiled in the APK. */
 final class ContentLanguageExternalLyricsUi{
- static int installed,stale;static String lastSong="";
+ static int installed,stale,nativeToggles,nativeToggleOffs;static String lastSong="";static Object togglePopup;static boolean toggleTranslation;
+ static void nativeToggleOff(Object popup,boolean translation){if(currentSong==null||!currentSong.getAsBoolean())return;nativeToggleOffs++;togglePopup=popup;toggleTranslation=translation;}
+ static void nativeToggle(Object popup,boolean translation){if(currentSong==null||!currentSong.getAsBoolean())return;nativeToggles++;togglePopup=popup;toggleTranslation=translation;}
  static BooleanSupplier currentSong;static java.util.function.Function<Boolean,String> actualSource;
  static java.util.function.Function<Boolean,Boolean> appleAvailable;static Runnable reload;
  static boolean attach(Object popup,ContentLanguageCache.Item item,BooleanSupplier current){
@@ -246,6 +248,36 @@ public class LocaleUtil{
  }
 }
 ''',
+"com/apple/android/music/player/fragment/f0.java": r'''
+package com.apple.android.music.player.fragment;
+/** Synthetic contract for the audited user callback; not host implementation. */
+public final class f0{
+ public final android.widget.PopupWindow a;public final PlayerLyricsViewFragment b;
+ public int calls;public boolean fixtureFailure;
+ public f0(PlayerLyricsViewFragment owner,android.widget.PopupWindow popup){b=owner;a=popup;}
+ public Object invoke(Object view){
+  calls++;if(fixtureFailure)throw new IllegalStateException("synthetic callback failure");
+  boolean wasOn=Boolean.TRUE.equals(b.h1.getPronunciationSelectedLiveResult().getValue());
+  com.apple.android.music.utils.AppSharedPreferences.setLyricsPronunciationSelected(!wasOn);
+  a.dismiss();return null;
+ }
+}
+''',
+"com/apple/android/music/player/fragment/g0.java": r'''
+package com.apple.android.music.player.fragment;
+/** Only audited field/method shapes and the branch gate are modelled. */
+public final class g0{
+ public final int a;public final Object b,c;public int calls;
+ public g0(Object owner,Object popup,int branch){a=branch;b=popup;c=owner;}
+ public Object invoke(Object view){
+  calls++;if(a!=0)return null;
+  PlayerLyricsViewFragment owner=(PlayerLyricsViewFragment)c;
+  boolean wasOn=Boolean.TRUE.equals(owner.h1.getTranslationSelectedLiveResult().getValue());
+  com.apple.android.music.utils.AppSharedPreferences.setLyricsTranslationSelected(!wasOn);
+  ((android.widget.PopupWindow)b).dismiss();return null;
+ }
+}
+''',
 "com/apple/android/music/player/fragment/d0.java": r'''
 package com.apple.android.music.player.fragment;
 import android.view.View;
@@ -381,7 +413,7 @@ public Strings getTranslationLanguages(){if(data.contains("<translation xml:lang
 public Strings getScriptLanguages(){if(data.contains("original-script-noextras"))return new Strings();if(data.contains("original-script-hant"))return new Strings("zh-Hans");if(data.contains("original-script-hans"))return new Strings("zh-Hant");return new Strings("en-Latn","zh-Hant");}public Strings getPronunciationLanguages(){if(data.contains("native-two-pronunciations"))return new Strings("en-Latn","ja-Latn");if(data.contains("<transliteration xml:lang=\"ja-Latn\""))return new Strings("ja-Latn");if(data.contains("menu-no-pronunciation"))return new Strings();if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return new Strings("ja-Latn","ko-Latn");return new Strings("en-Latn");}
 public boolean hasTranslation(String s){if(data.contains("<translation xml:lang=\"zh-Hans\""))return "zh-Hans".equals(s);if(data.contains("unified-no-translation"))return false;if(data.contains("menu-translation-zh-only"))return "zh-Hans".equals(s);if(data.contains("unified-source-"))return s.equals("zh-Hans")||s.equals("en-US");return !data.contains("missing")&&(s.equals("fr")||s.equals("en-US"));}
 public boolean hasScript(String s){scriptChecks++;if(data.contains("original-script-noextras"))return false;if(data.contains("original-script-hant"))return s.equals("zh-Hans");if(data.contains("original-script-hans"))return s.equals("zh-Hant");return s.equals("en-Latn")||s.equals("zh-Hant");}public boolean hasPronunciation(String s){if(data.contains("native-two-pronunciations"))return s.equals("en-Latn")||s.equals("ja-Latn");if(data.contains("<transliteration xml:lang=\"ja-Latn\""))return "ja-Latn".equals(s);if(data.contains("menu-no-pronunciation"))return false;if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return s.equals("ja-Latn")||s.equals("ko-Latn");return s.equals("en-Latn");}
-public boolean setTranslation(String s){translationSets++;if(data.contains("reject"))return false;if(!hasTranslation(s))return false;if(!data.contains("native-selection-noeffect"))translation=s;return true;}
+public boolean setTranslation(String s){translationSets++;if(data.contains("reject")&&!data.contains("native-pronunciation-rejected"))return false;if(!hasTranslation(s))return false;if(!data.contains("native-selection-noeffect"))translation=s;return true;}
 private Boolean fixtureSelection(String name,String value){
  try{java.lang.reflect.Method method=SongInfoNative.class.getDeclaredMethod(name,String.class);
   if(de.robv.android.xposed.XposedBridge.isOriginal(method)||!de.robv.android.xposed.XposedBridge.hooks.containsKey(method))return null;

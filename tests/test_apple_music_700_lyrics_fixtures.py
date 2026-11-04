@@ -89,6 +89,10 @@ public class PlayerLyricsViewModel{
  public androidx.lifecycle.MutableLiveData getTranslationAvailableLiveResult(){return translationAvailable;}
  public final androidx.lifecycle.MutableLiveData pronunciationAvailable=new androidx.lifecycle.MutableLiveData(false);
  public androidx.lifecycle.MutableLiveData getPronunciationAvailableLiveResult(){return pronunciationAvailable;}
+ public final androidx.lifecycle.MutableLiveData translationSelected=new androidx.lifecycle.MutableLiveData(false);
+ public final androidx.lifecycle.MutableLiveData pronunciationSelected=new androidx.lifecycle.MutableLiveData(false);
+ public androidx.lifecycle.MutableLiveData getTranslationSelectedLiveResult(){return translationSelected;}
+ public androidx.lifecycle.MutableLiveData getPronunciationSelectedLiveResult(){return pronunciationSelected;}
  public void loadLyrics(PlaybackItem item){try{
   java.lang.reflect.Method m=getClass().getDeclaredMethod("loadLyrics",PlaybackItem.class);
   if(!de.robv.android.xposed.XposedBridge.isOriginal(m)){
@@ -165,6 +169,41 @@ public class a0{
  }
 }
 """,
+ "com/apple/android/music/player/fragment/c0.java":r"""
+package com.apple.android.music.player.fragment;
+public final class c0{
+ public final android.widget.PopupWindow a;public final PlayerLyricsViewFragment b;public boolean fixtureThrow;
+ public c0(PlayerLyricsViewFragment fragment,android.widget.PopupWindow popup){b=fragment;a=popup;}
+ public Object invoke(Object view){try{
+  java.lang.reflect.Method m=getClass().getDeclaredMethod("invoke",Object.class);
+  if(!de.robv.android.xposed.XposedBridge.isOriginal(m))
+   return de.robv.android.xposed.XposedBridge.invoke(m,this,view);
+ }catch(Exception error){throw new RuntimeException(error);}
+ if(fixtureThrow)throw new IllegalStateException("synthetic host toggle failure");
+ b.m1.pronunciationSelected.setValue(!((Boolean)b.m1.pronunciationSelected.getValue()));
+ a.dismiss();return null;
+ }
+}
+""",
+ "com/apple/android/music/navigation/deeplink/H.java":r"""
+package com.apple.android.music.navigation.deeplink;
+import com.apple.android.music.player.fragment.PlayerLyricsViewFragment;
+public final class H{
+ public final int a;public final Object b,c;public int unrelatedCalls;
+ public H(PlayerLyricsViewFragment fragment,android.widget.PopupWindow popup){this(1,fragment,popup);}
+ public H(int branch,PlayerLyricsViewFragment fragment,android.widget.PopupWindow popup){a=branch;b=popup;c=fragment;}
+ public Object invoke(Object view){try{
+  java.lang.reflect.Method m=getClass().getDeclaredMethod("invoke",Object.class);
+  if(!de.robv.android.xposed.XposedBridge.isOriginal(m))
+   return de.robv.android.xposed.XposedBridge.invoke(m,this,view);
+ }catch(Exception error){throw new RuntimeException(error);}
+ if(a==0){unrelatedCalls++;return null;}
+ PlayerLyricsViewFragment fragment=(PlayerLyricsViewFragment)c;
+ fragment.m1.translationSelected.setValue(!((Boolean)fragment.m1.translationSelected.getValue()));
+ ((android.widget.PopupWindow)b).dismiss();return null;
+ }
+}
+""",
  "cn/cxits/amenhancer/AppleMusic700Abi.java":r"""
 package cn.cxits.amenhancer;
 final class AppleMusic700Abi{
@@ -179,7 +218,15 @@ final class AppleMusic700Abi{
 package cn.cxits.amenhancer;
 import java.util.function.BooleanSupplier;
 final class ContentLanguageExternalLyricsUi{
- static int installed;
+ static int installed,toggleOn,toggleOff;
+ static boolean lastToggleTranslation;
+ static Object lastTogglePopup;
+ static void nativeToggle(Object popup,boolean translation){
+  if(lastGuard!=null&&lastGuard.getAsBoolean()){toggleOn++;lastToggleTranslation=translation;lastTogglePopup=popup;}
+ }
+ static void nativeToggleOff(Object popup,boolean translation){
+  if(lastGuard!=null&&lastGuard.getAsBoolean()){toggleOff++;lastToggleTranslation=translation;lastTogglePopup=popup;}
+ }
  static BooleanSupplier lastGuard;
  static java.util.function.Function<Boolean,String> lastActualSource;
  static java.util.function.Function<Boolean,Boolean> lastOfficial;
@@ -235,6 +282,53 @@ public final class AppleMusic700SyntheticTests{
    ptr.get().setAdamId(Long.parseLong(current.id));ptr.get().setQueueId(current.queue);
    fragment.F2(ptr);
   }
+ static void toggleFeedback(PlayerLyricsViewFragment fragment)throws Exception{
+  PlayerLyricsViewModel vm=fragment.m1;
+  check(XposedBridge.hooks.containsKey(com.apple.android.music.player.fragment.c0.class.getMethod("invoke",Object.class))
+      &&XposedBridge.hooks.containsKey(com.apple.android.music.navigation.deeplink.H.class.getMethod("invoke",Object.class)),
+    "audited 7.0 user-toggle callbacks are observed independently of native track setters");
+  check(ContentLanguageExternalLyricsUi.toggleOn==0,
+    "parser, binder and source-menu setter calls do not manufacture user loading feedback");
+  android.widget.PopupWindow popup=fragment.l1;
+  vm.pronunciationSelected.setValue(false);
+  com.apple.android.music.player.fragment.c0 pronunciation=
+    new com.apple.android.music.player.fragment.c0(fragment,popup);
+  pronunciation.invoke(new android.view.View());
+  check(ContentLanguageExternalLyricsUi.toggleOn==1&&!ContentLanguageExternalLyricsUi.lastToggleTranslation
+      &&ContentLanguageExternalLyricsUi.lastTogglePopup==popup&&Boolean.TRUE.equals(vm.pronunciationSelected.getValue()),
+    "a real pronunciation OFF-to-ON callback retains host behavior and reports one user request after dismiss");
+  pronunciation.invoke(new android.view.View());
+  check(ContentLanguageExternalLyricsUi.toggleOn==1&&ContentLanguageExternalLyricsUi.toggleOff==1
+      &&Boolean.FALSE.equals(vm.pronunciationSelected.getValue()),
+    "turning pronunciation off only cancels pending feedback without starting a new request");
+  vm.translationSelected.setValue(false);
+  com.apple.android.music.navigation.deeplink.H translation=
+    new com.apple.android.music.navigation.deeplink.H(fragment,popup);
+  translation.invoke(new android.view.View());
+  check(ContentLanguageExternalLyricsUi.toggleOn==2&&ContentLanguageExternalLyricsUi.lastToggleTranslation
+      &&Boolean.TRUE.equals(vm.translationSelected.getValue()),
+    "the real translation lambda has independent user feedback");
+  com.apple.android.music.navigation.deeplink.H unrelated=
+    new com.apple.android.music.navigation.deeplink.H(0,fragment,popup);
+  unrelated.invoke(new android.view.View());
+  check(unrelated.unrelatedCalls==1&&ContentLanguageExternalLyricsUi.toggleOn==2
+      &&ContentLanguageExternalLyricsUi.toggleOff==1,
+    "the merged album-resolver branch never receives lyric feedback even with matching object types");
+  pronunciation.fixtureThrow=true;
+  try{pronunciation.invoke(new android.view.View());throw new AssertionError("synthetic native failure expected");}
+  catch(RuntimeException expected){checks++;}
+  check(ContentLanguageExternalLyricsUi.toggleOn==2&&ContentLanguageExternalLyricsUi.toggleOff==1,
+    "a throwing host toggle cannot emit successful-open or cancellation feedback");
+  pronunciation.fixtureThrow=false;vm.pronunciationSelected.setValue(null);
+  try{pronunciation.invoke(new android.view.View());throw new AssertionError("unset host state must stay original");}
+  catch(RuntimeException expected){checks++;}
+  check(ContentLanguageExternalLyricsUi.toggleOn==2,
+    "unknown selected state cannot be guessed as a user open request");
+  vm.pronunciationSelected.setValue(false);
+  translation.invoke(new android.view.View());
+  check(ContentLanguageExternalLyricsUi.toggleOff==2&&ContentLanguageExternalLyricsUi.toggleOn==2,
+    "closing translation cancels only its own feedback and never adds a loading request");
+ }
 public static void main(String[] args)throws Exception{
   Method fake=ContentLanguageExternalLyricsProviderTests.class.getDeclaredMethod("fake",String.class,JSONObject.class);
   fake.setAccessible(true);
@@ -261,9 +355,13 @@ public static void main(String[] args)throws Exception{
   SongInfoPtr ptr=parser.songInfoFromTTML(apple);
   check(ptr!=null&&ptr.get()!=null,"host parser returns owned JNI song pointer");
   check(ptr.get().hasTranslation("zh-Hans"),"direct host Apple TTML receives Chinese translation");
+  check("APPLYING".equals(ContentLanguageExternalLyrics.requestState(id,true).phase),
+    "native parse acceptance alone cannot complete the request before current song/queue binding");
   PlayerLyricsViewFragment fragment=new PlayerLyricsViewFragment(vm);
   bind(fragment,ptr);
   check(fragment.translation,"7.0 F2 binder selected actual Chinese translation");
+  check("APPLIED".equals(ContentLanguageExternalLyrics.requestState(id,true).phase),
+    "the bound native provider completes the matching 7.0 manual request");
   check(fragment.pronunciation&&Boolean.TRUE.equals(vm.pronunciationAvailable.getValue()),
     "verified Japanese romanization is selected in F2 despite Chinese system script");
   check(Boolean.TRUE.equals(vm.translationAvailable.getValue()),
@@ -277,6 +375,7 @@ public static void main(String[] args)throws Exception{
     "the source picker reports native-accepted NetEase translation, not the AUTO strategy or Apple");
   check(!ContentLanguageExternalLyricsUi.lastOfficial.apply(true),
     "the source picker never offers an Apple translation when unmodified Apple lyrics have no nonempty translation");
+  toggleFeedback(fragment);
   SongInfoPtr secondary=parser.songInfoFromTTML(apple);
   check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
     "another native parse for the same song cannot erase the actual source of the still-visible lyric pointer");
@@ -312,8 +411,16 @@ public static void main(String[] args)throws Exception{
    SongInfoPtr reloaded=parser.songInfoFromTTML(apple);
    bind(fragment,reloaded);
    check(ContentLanguageExternalLyricsUi.lastGuard.getAsBoolean()
-       &&"netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
-     "the picker follows a replacement owner after a same-song load and parser confirmation");
+       &&ContentLanguageExternalLyricsUi.lastActualSource.apply(true).isEmpty()
+       &&"FAILED".equals(ContentLanguageExternalLyrics.requestState(id,true).phase)
+       &&"qq:001QQQTEST00000".equals(ContentLanguageExternalLyrics.selected(id,true)),
+     "an unrelated manually chosen QQ candidate fails explicitly without an automatic NetEase substitute");
+   ContentLanguageExternalLyrics.select(id,true,"netease:100002");
+   vm.loadLyrics(song);
+   SongInfoPtr retry=parser.songInfoFromTTML(apple);bind(fragment,retry);
+   check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true))
+       &&"APPLIED".equals(ContentLanguageExternalLyrics.requestState(id,true).phase),
+     "an explicit retry applies a reliable provider through a fresh current request");
    String official=apple.replace("<head></head>","<head><metadata><iTunesMetadata xmlns=\""+
      ContentLanguageExternalLyricsDocument.ITUNES+"\"><translations><translation xml:lang=\"zh-Hans\">"+
      "<text for=\"A1\">官方示例</text></translation></translations><transliterations>"+
@@ -341,11 +448,30 @@ public static void main(String[] args)throws Exception{
    check(ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true))
        &&"netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(false)),
      "changing pronunciation back to external leaves official translation selected independently");
+   check("APPLIED".equals(ContentLanguageExternalLyrics.requestState(id,false).phase),
+     "external pronunciation has its own bound request receipt after replacing the official track");
+   ContentLanguageExternalLyrics.select(id,true,"netease:100002");
+   ContentLanguageExternalLyrics.select(id,false,"netease:100002");
+   vm.loadLyrics(song);
+   String partialApple=apple.replace("<head></head>","<head><metadata>native-pronunciation-rejected</metadata></head>");
+   SongInfoPtr partial=parser.songInfoFromTTML(partialApple);bind(fragment,partial);
+   check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true))
+       &&"APPLIED".equals(ContentLanguageExternalLyrics.requestState(id,true).phase),
+     "7.0 retains independently accepted translation when native pronunciation rejects");
+   check(ContentLanguageExternalLyricsUi.lastActualSource.apply(false).isEmpty()
+       &&"FAILED".equals(ContentLanguageExternalLyrics.requestState(id,false).phase)
+       &&"NATIVE_SELECTION_REJECTED".equals(ContentLanguageExternalLyrics.requestState(id,false).reasonCode),
+     "7.0 pronunciation failure remains explicit without a fake fallback checkmark");
    Song invalid=new Song();invalid.custom=true;
    vm.loadLyrics(invalid);
    check(!ContentLanguageExternalLyricsUi.lastGuard.getAsBoolean()
        &&ContentLanguageExternalLyricsUi.lastActualSource.apply(true).isEmpty(),
      "unsupported custom lyrics withdraw the former owner and its source marks immediately");
+   int feedbackBefore=ContentLanguageExternalLyricsUi.toggleOn+ContentLanguageExternalLyricsUi.toggleOff;
+   vm.pronunciationSelected.setValue(false);
+   new com.apple.android.music.player.fragment.c0(fragment,fragment.l1).invoke(new android.view.View());
+   check(feedbackBefore==ContentLanguageExternalLyricsUi.toggleOn+ContentLanguageExternalLyricsUi.toggleOff,
+     "a stale song's native callback cannot start or cancel another song's feedback");
    String unrelated=apple.replace("こんにちは","ちがう歌").replace("世界です","ちがう歌詞")
     .replace("さようなら","別の内容");
   Song next=new Song();next.id="456";next.title="Different Song";
@@ -369,6 +495,8 @@ public static void main(String[] args)throws Exception{
 """)
 sources=[str(p) for p in src.rglob("*.java")]
 sources.extend(["app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyrics700Hooks.java",
+                "app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsNative.java",
+                "app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsHooks.java",
                 "app/src/main/java/cn/cxits/amenhancer/ContentLanguageExternalLyricsWords.java",
                 "tests/ContentLanguageExternalLyricsWordsTests.java",
                 "tests/ContentLanguageLyricsNativeSourceTests.java",

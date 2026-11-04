@@ -56,15 +56,22 @@ final class ContentLanguageLyrics700Hooks {
         final String translation,pronunciation;
         final String translationSource,pronunciationSource;
         final ContentLanguageLyricsNative.Tracks official;
+        final ContentLanguageExternalLyrics.RequestTicket translationRequest,pronunciationRequest;
         volatile boolean translationAccepted,pronunciationAccepted;
+        volatile String translationFailure="",pronunciationFailure="";
         volatile ContentLanguageLyricsNative.PronunciationProof pronunciationProof;
-        Material(Owner owner,Object ptr,String trans,String pron,String transSource,String pronSource,
-                 ContentLanguageLyricsNative.Tracks official,boolean acceptedTranslation,
-                 ContentLanguageLyricsNative.PronunciationProof acceptedPronunciation){
+        Material(Owner owner,Object ptr,String trans,String pron,ContentLanguageExternalLyrics.Projection overlay,
+                 ContentLanguageLyricsNative.Tracks official,ContentLanguageLyricsNative.TrackSelection translated,
+                 ContentLanguageLyricsNative.TrackSelection pronounced){
             this.owner=owner;this.ptr=new WeakReference<>(ptr);translation=trans;pronunciation=pron;
-            translationSource=transSource;pronunciationSource=pronSource;this.official=official;
-            translationAccepted=acceptedTranslation;pronunciationProof=acceptedPronunciation;
-            pronunciationAccepted=acceptedPronunciation!=null;
+            translationSource=overlay.translationSource;pronunciationSource=overlay.pronunciationSource;this.official=official;
+            translationRequest=ContentLanguageLyricsHooks.sourceRequest(owner.identity,true,translationSource,trans,overlay.translationRequest);
+            pronunciationRequest=ContentLanguageLyricsHooks.sourceRequest(owner.identity,false,pronunciationSource,pron,overlay.pronunciationRequest);
+            if(translated!=null){translationAccepted=translated.accepted;translationFailure=translated.failure;}
+            if(pronounced!=null){
+                pronunciationAccepted=pronounced.accepted;pronunciationFailure=pronounced.failure;
+                pronunciationProof=pronounced.proof;
+            }
         }
     }
     private static final class Attempt {
@@ -247,20 +254,23 @@ final class ContentLanguageLyrics700Hooks {
         return ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyrics.selected(owner.identity,translation))
             ?official.preferred(translation,translation?"zh-Hans":""):"";
     }
-    private static void rememberMaterial(Attempt attempted,Object result,Object song){
+    private static Material prepareMaterial(Attempt attempted,Object result,Object song){
         ContentLanguageExternalLyrics.Projection overlay=attempted.overlay;
         String trans=overlay.translationSource.isEmpty()?requestedOfficial(attempted.owner,true,attempted.official):overlay.translationLanguage;
         String pron=overlay.pronunciationSource.isEmpty()?requestedOfficial(attempted.owner,false,attempted.official):overlay.pronunciationLanguage;
-        // An unaugmented asynchronous parser result is not yet assigned to
-        // this owner. Preserve it until the fragment validates native identity.
-        boolean translated=!overlay.translationSource.isEmpty()&&ContentLanguageLyricsNative.selectTrack(song,true,trans);
-        ContentLanguageLyricsNative.PronunciationProof pronounced=overlay.pronunciationSource.isEmpty()?null:
-            ContentLanguageLyricsNative.selectPronunciation(song,pron);
+        // A parse-time choice is only a content receipt. It is not an applied
+        // request until the fragment binds this exact song and queue pointer.
+        ContentLanguageLyricsNative.TrackSelection translated=overlay.translationSource.isEmpty()?null:
+            ContentLanguageLyricsNative.selectTrackResult(song,true,trans);
+        ContentLanguageLyricsNative.TrackSelection pronounced=overlay.pronunciationSource.isEmpty()?null:
+            ContentLanguageLyricsNative.selectPronunciationResult(song,pron,null);
+        return new Material(attempted.owner,result,trans,pron,overlay,attempted.official,translated,pronounced);
+    }
+    private static void rememberMaterial(Material material){
         synchronized(lock){
-            if(!current(attempted.owner))return;
-            materials.removeIf(m->m.ptr.get()==null||m.ptr.get()==result);
-            materials.add(new Material(attempted.owner,result,trans,pron,
-                overlay.translationSource,overlay.pronunciationSource,attempted.official,translated,pronounced));
+            if(!current(material.owner))return;
+            materials.removeIf(m->m.ptr.get()==null||m.ptr.get()==material.ptr.get());
+            materials.add(material);
             while(materials.size()>12)materials.remove(0);
         }
     }
@@ -269,6 +279,7 @@ final class ContentLanguageLyrics700Hooks {
         Attempt attempted=activeParser.get();activeParser.remove();
         if(attempted==null)return;
         Object result=p.getResult();
+        Material parsedMaterial=null;
         try{
             if(p.hasThrowable()||result==null||!current(attempted.owner))
                 throw new IllegalStateException("Stale or failed native lyric parse");
@@ -276,16 +287,25 @@ final class ContentLanguageLyrics700Hooks {
             if(song==null||!attempted.timeline.equals(nativeTimeline.timeline(song)))
                 throw new IllegalStateException("Native original lyric structure changed");
             ContentLanguageExternalLyrics.Projection overlay=attempted.overlay;
-            boolean translated=!overlay.translationSource.isEmpty()
-                &&ContentLanguageLyricsNative.selectTrack(song,true,overlay.translationLanguage);
-            boolean pronounced=!overlay.pronunciationSource.isEmpty()
-                &&ContentLanguageLyricsNative.selectTrack(song,false,overlay.pronunciationLanguage);
+            parsedMaterial=prepareMaterial(attempted,result,song);
+            boolean translated=!overlay.translationSource.isEmpty()&&parsedMaterial.translationAccepted;
+            boolean pronounced=!overlay.pronunciationSource.isEmpty()&&parsedMaterial.pronunciationAccepted;
             if(attempted.augmented()&&!translated&&!pronounced)
                 throw new IllegalStateException("Native parser did not select external material");
-            rememberMaterial(attempted,result,song);
+            rememberMaterial(parsedMaterial);
             if(attempted.augmented())note("NATIVE_ACCEPTED_t"+translated+"_p"+pronounced+"_"+nativeLineCounts(song));
         }catch(Throwable rejected){
             if(rejected instanceof VirtualMachineError||rejected instanceof ThreadDeath)throw (Error)rejected;
+            if(current(attempted.owner)){
+                if(parsedMaterial!=null){
+                    if(!attempted.overlay.translationSource.isEmpty())
+                        ContentLanguageExternalLyrics.nativeResult(parsedMaterial.translationRequest,false,
+                            parsedMaterial.translationFailure.isEmpty()?"NATIVE_PARSE_REJECTED":parsedMaterial.translationFailure);
+                    if(!attempted.overlay.pronunciationSource.isEmpty())
+                        ContentLanguageExternalLyrics.nativeResult(parsedMaterial.pronunciationRequest,false,
+                            parsedMaterial.pronunciationFailure.isEmpty()?"NATIVE_PARSE_REJECTED":parsedMaterial.pronunciationFailure);
+                }else ContentLanguageLyricsHooks.externalNativeFailure(attempted.overlay,"NATIVE_PARSE_REJECTED");
+            }
             if(!attempted.augmented())return;
             note("NATIVE_OVERLAY_REJECTED_"+rejected.getClass().getSimpleName());
             try{
@@ -296,8 +316,8 @@ final class ContentLanguageLyrics700Hooks {
                     if(result!=null&&result!=restored)ContentLanguageLyricsNative.release(result);
                     if(current(attempted.owner)){
                         ContentLanguageExternalLyrics.Projection plain=new ContentLanguageExternalLyrics.Projection(attempted.original,"","");
-                        rememberMaterial(new Attempt(attempted.owner,attempted.original,plain,attempted.official,attempted.timeline),
-                            restored,call(restored,"get"));
+                        rememberMaterial(prepareMaterial(new Attempt(attempted.owner,attempted.original,plain,attempted.official,attempted.timeline),
+                            restored,call(restored,"get")));
                     }
                 }
             }catch(Throwable fallback){
@@ -364,6 +384,23 @@ final class ContentLanguageLyrics700Hooks {
                 translation?accepted.translationAccepted:accepted.pronunciationAccepted,accepted.official,accepted.pronunciationProof);
         }catch(Exception released){return "";}
     }
+    private static void reportMaterialBound(Material selected,Object vm,Object ptr){
+        if(selected==null||!current(selected.owner))return;
+        try{
+            if(!ContentLanguageLyricsNative.matchesIdentity(ptr,selected.owner.identity.catalogId,selected.owner.queue)){
+                ContentLanguageExternalLyrics.nativeResult(selected.translationRequest,false,"IDENTITY_CHANGED");
+                ContentLanguageExternalLyrics.nativeResult(selected.pronunciationRequest,false,"IDENTITY_CHANGED");
+                return;
+            }
+            ContentLanguageLyricsHooks.externalNativeBound(selected.owner.identity,true,selected.translationRequest,
+                actualSource(vm,ptr,true),selected.translationFailure);
+            ContentLanguageLyricsHooks.externalNativeBound(selected.owner.identity,false,selected.pronunciationRequest,
+                actualSource(vm,ptr,false),selected.pronunciationFailure);
+        }catch(Exception invalid){
+            ContentLanguageExternalLyrics.nativeResult(selected.translationRequest,false,"IDENTITY_CHANGED");
+            ContentLanguageExternalLyrics.nativeResult(selected.pronunciationRequest,false,"IDENTITY_CHANGED");
+        }
+    }
     private static boolean appleOption(Object vm,Object ptr,boolean translation){
         Material accepted=material(vm,ptr);
         return accepted!=null&&accepted.official.available(translation);
@@ -380,25 +417,34 @@ final class ContentLanguageLyrics700Hooks {
     }
     private static void afterBind(XC_MethodHook.MethodHookParam p,Field vmField,Field widgetField){
         try{
-            if(p.hasThrowable())return;
             Material selected=binding.get();
+            if(p.hasThrowable()){
+                if(selected!=null&&current(selected.owner)){
+                    ContentLanguageExternalLyrics.nativeResult(selected.translationRequest,false,"NATIVE_BIND_REJECTED");
+                    ContentLanguageExternalLyrics.nativeResult(selected.pronunciationRequest,false,"NATIVE_BIND_REJECTED");
+                }
+                return;
+            }
             if(selected!=null&&current(selected.owner)){
                 Object ptr=selected.ptr.get(),song=ptr==null?null:call(ptr,"get"),vm=vmField.get(p.thisObject);
                 if(song!=null&&!selected.translation.isEmpty()){
-                    selected.translationAccepted=ContentLanguageLyricsNative.selectTrack(song,true,selected.translation);
+                    ContentLanguageLyricsNative.TrackSelection result=ContentLanguageLyricsNative.selectTrackResult(
+                        song,true,selected.translation);
+                    selected.translationAccepted=result.accepted;selected.translationFailure=result.failure;
                     if(selected.translationAccepted)
                         ContentLanguageLyricsNative.call(call(vm,"getTranslationAvailableLiveResult"),"setValue",
                             new Class<?>[]{Object.class},Boolean.TRUE);
                 }
                 if(song!=null&&!selected.pronunciation.isEmpty()){
-                    ContentLanguageLyricsNative.PronunciationProof proof=ContentLanguageLyricsNative.selectPronunciation(
+                    ContentLanguageLyricsNative.TrackSelection result=ContentLanguageLyricsNative.selectPronunciationResult(
                         song,selected.pronunciation,selected.pronunciationProof);
-                    selected.pronunciationAccepted=proof!=null;
-                    if(proof!=null&&selected.pronunciationProof==null)selected.pronunciationProof=proof;
+                    selected.pronunciationAccepted=result.accepted;selected.pronunciationFailure=result.failure;
+                    if(result.proof!=null&&selected.pronunciationProof==null)selected.pronunciationProof=result.proof;
                     if(selected.pronunciationAccepted)
                         ContentLanguageLyricsNative.call(call(vm,"getPronunciationAvailableLiveResult"),"setValue",
                             new Class<?>[]{Object.class},Boolean.TRUE);
                 }
+                reportMaterialBound(selected,vm,ptr);
             }
             Object root=widgetField.get(p.thisObject);
             Object picker=field(root.getClass(),"o0").get(root);
@@ -476,6 +522,75 @@ final class ContentLanguageLyrics700Hooks {
         synchronized(lock){
             owners.removeIf(o->o.vm.get()==null||o.vm.get()==vm);
             materials.removeIf(m->m.owner.vm.get()==null||m.owner.vm.get()==vm||m.ptr.get()==null);
+        }
+    }
+    private static final class ToggleFeedback {
+        final Owner owner;final Object fragment;final PopupWindow popup;final boolean enabling;
+        ToggleFeedback(Owner owner,Object fragment,PopupWindow popup,boolean enabling){
+            this.owner=owner;this.fragment=fragment;this.popup=popup;this.enabling=enabling;
+        }
+    }
+    /** Optional callbacks observed only around an actual user request to show an
+     * axis. Native setters are also used by automatic bindings and cannot prove
+     * user intent. Failure here must not disable the audited lyric adapter. */
+    private static void installToggleFeedback(ClassLoader loader,Class<?> fragment,Field vmField,Field ptrField){
+        for(boolean translation:new boolean[]{false,true})try{
+            Class<?> callback=Class.forName(translation
+                ?"com.apple.android.music.navigation.deeplink.H"
+                :"com.apple.android.music.player.fragment.c0",false,loader);
+            Method invoke=callback.getDeclaredMethod("invoke",Object.class);
+            if(invoke.getReturnType()!=Object.class)throw new NoSuchMethodException("Lyric toggle callback ABI");
+            Field owner=field(callback,translation?"c":"b");
+            Field popup=field(callback,translation?"b":"a");
+            Field selector=translation?field(callback,"a",int.class):null;
+            XposedBridge.hookMethod(invoke,new XC_MethodHook(){
+                private final ThreadLocal<ArrayDeque<Object>> calls=new ThreadLocal<>();
+                protected void beforeHookedMethod(MethodHookParam p){
+                    Object captured=Boolean.FALSE;
+                    try{
+                        if(p.args.length==1&&p.args[0] instanceof View
+                                &&(selector==null||selector.getInt(p.thisObject)!=0)){
+                            Object target=owner.get(p.thisObject),window=popup.get(p.thisObject);
+                            if(fragment.isInstance(target)&&window instanceof PopupWindow){
+                                Object vm=vmField.get(target),ptr=ptrField.get(target);
+                                Owner selected=null;
+                                List<Owner> snapshot;synchronized(lock){snapshot=new ArrayList<>(owners);}
+                                for(Owner candidate:snapshot)if(candidate.vm.get()==vm&&current(candidate)){
+                                    selected=candidate;break;
+                                }
+                                if(selected!=null&&ContentLanguageLyricsNative.matchesIdentity(
+                                        ptr,selected.identity.catalogId,selected.queue)){
+                                    Object live=call(vm,translation?"getTranslationSelectedLiveResult":"getPronunciationSelectedLiveResult");
+                                    Object before=call(live,"getValue");
+                                    if(before instanceof Boolean)
+                                        captured=new ToggleFeedback(selected,target,(PopupWindow)window,Boolean.FALSE.equals(before));
+                                }
+                            }
+                        }
+                    }catch(Exception ignored){/* Preserve all original toggle behavior. */}
+                    ArrayDeque<Object> stack=calls.get();
+                    if(stack==null){stack=new ArrayDeque<>();calls.set(stack);}
+                    stack.push(captured);
+                }
+                protected void afterHookedMethod(MethodHookParam p){
+                    ArrayDeque<Object> stack=calls.get();
+                    Object captured=stack==null||stack.isEmpty()?null:stack.pop();
+                    try{
+                        if(p.hasThrowable()||!(captured instanceof ToggleFeedback))return;
+                        ToggleFeedback ticket=(ToggleFeedback)captured;
+                        Owner selected=latest(ticket.owner);
+                        if(selected==null||vmField.get(ticket.fragment)!=selected.vm.get()
+                                ||!ContentLanguageLyricsNative.matchesIdentity(ptrField.get(ticket.fragment),
+                                    selected.identity.catalogId,selected.queue))return;
+                        if(ticket.enabling)ContentLanguageExternalLyricsUi.nativeToggle(ticket.popup,translation);
+                        else ContentLanguageExternalLyricsUi.nativeToggleOff(ticket.popup,translation);
+                    }catch(Exception ignored){/* Feedback never changes the native result. */}
+                    finally{if(stack==null||stack.isEmpty())calls.remove();}
+                }
+            });
+        }catch(Throwable unavailable){
+            if(unavailable instanceof VirtualMachineError||unavailable instanceof ThreadDeath)throw (Error)unavailable;
+            note("TOGGLE_FEEDBACK_UNAVAILABLE");
         }
     }
     static synchronized void install(Context context,ClassLoader loader){
@@ -594,6 +709,7 @@ final class ContentLanguageLyrics700Hooks {
             // A failed hook registration never leaves an active half-installed
             // adapter. Every callback except account observation requires ready.
             ready=true;
+            installToggleFeedback(loader,frag,vmField,ptrField);
             refreshObservedAccount();
             note("HOOKS_INSTALLED_NOT_YET_DEVICE_VALIDATED");
         }catch(Throwable unavailable){

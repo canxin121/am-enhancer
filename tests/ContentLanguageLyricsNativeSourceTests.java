@@ -13,6 +13,45 @@ public final class ContentLanguageLyricsNativeSourceTests {
         ContentLanguageLyricsNative.registerPointer(new SongInfoPtr(song));
         return song;
     }
+    private static void selectionFailureReasons(ContentLanguageLyricsNative api)throws Exception{
+        SongInfoNative song=owned("native-track-content");
+        ContentLanguageLyricsNative.TrackSelection applied=
+            ContentLanguageLyricsNative.selectPronunciationResult(song,"en-Latn",null);
+        check(applied.accepted&&applied.proof!=null&&applied.failure.isEmpty(),
+            "a successful native selection returns its immutable receipt without a failure");
+        check("NATIVE_TRACK_MISSING".equals(ContentLanguageLyricsNative.selectPronunciationResult(
+                song,"ja-Latn",null).failure),
+            "an unavailable track has an explicit failure instead of a silent official fallback");
+        check("NATIVE_SELECTION_REJECTED".equals(ContentLanguageLyricsNative.selectPronunciationResult(
+                owned("native-track-content native-pronunciation-rejected"),"en-Latn",null).failure),
+            "a native false result produces a bounded rejection reason");
+        check("NATIVE_SELECTION_REJECTED".equals(ContentLanguageLyricsNative.selectPronunciationResult(
+                owned("native-track-content native-pronunciation-throws"),"en-Latn",null).failure),
+            "native exception text cannot leak through the failure feedback");
+        check("NATIVE_CONTENT_UNVERIFIED".equals(ContentLanguageLyricsNative.selectPronunciationResult(
+                owned("native-empty-track"),"en-Latn",null).failure),
+            "setter success with no visible native content is reported as unverified");
+        song.fixturePronunciationText="different native reading";
+        ContentLanguageLyricsNative.TrackSelection changed=
+            ContentLanguageLyricsNative.selectPronunciationResult(song,"en-Latn",applied.proof);
+        check(!changed.accepted&&changed.proof==null&&"NATIVE_CONTENT_CHANGED".equals(changed.failure),
+            "rebind cannot replace the expected provider content and explains rejection");
+        ContentLanguageLyricsNative.release(song.fixturePointer);
+        check("IDENTITY_CHANGED".equals(ContentLanguageLyricsNative.selectPronunciationResult(
+                song,"en-Latn",null).failure),
+            "a retired pointer reports identity loss before invoking the native setter");
+        check(ContentLanguageLyricsNative.selectTrackResult(owned("native-track-content"),true,"fr").accepted,
+            "a reliable translation remains independently selectable");
+        check("NATIVE_SELECTION_REJECTED".equals(ContentLanguageLyricsNative.selectTrackResult(
+                owned("native-track-content reject"),true,"fr").failure),
+            "translation setter failures also have explicit non-content feedback");
+        ContentLanguageLyricsNative.Choice independent=api.select(
+            owned("native-track-content native-pronunciation-throws"),
+            new ContentLanguageLyricsPolicy.Selection("fr","","en-US","Latn","host","host"));
+        check(independent.translationAvailable&&!independent.pronunciationAvailable
+                &&"SELECTION_REJECTED".equals(independent.pronunciationStatus),
+            "a pronunciation setter exception is isolated from a successfully selected translation");
+    }
     public static void main(String[] args)throws Exception{
         ClassLoader loader=ContentLanguageLyricsNativeSourceTests.class.getClassLoader();
         ContentLanguageLyricsNative api=new ContentLanguageLyricsNative(loader);
@@ -84,6 +123,7 @@ public final class ContentLanguageLyricsNativeSourceTests {
             "fixtures expose the exact line-text getters audited in both real host ABIs");
         try{line.getMethod("getHtmlTranslation");throw new AssertionError("invented API in fixture");}
         catch(NoSuchMethodException expected){checks++;}
+        selectionFailureReasons(api);
         System.out.println("Native source provenance: "+checks+" assertions passed (synthetic native boundary)");
     }
 }

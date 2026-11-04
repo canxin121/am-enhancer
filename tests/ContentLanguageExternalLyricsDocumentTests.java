@@ -64,8 +64,107 @@ public final class ContentLanguageExternalLyricsDocumentTests {
         Object receipt=merge.invoke(null,apple,"zh-Hans",t,"ja-Latn",p);
         return receipt.getClass().getDeclaredField(translation?"translationRows":"pronunciationRows").getInt(receipt);
     }
+    private static void splitParagraphWordScopeRegression()throws Exception {
+        String first="<p begin=\"00:01.000\" end=\"00:02.000\" itunes:key=\"L1\">"
+            +"<span begin=\"00:00:01.000\" end=\"00:00:01.200\">こ</span>"
+            +"<span begin=\"00:00:01.200\" end=\"00:00:02.000\">んにちは</span></p>";
+        String parts="<p begin=\"00:01.000\" end=\"00:01.200\" itunes:key=\"L1a\">"
+            +"<span begin=\"00:00:01.000\" end=\"00:00:01.200\">こ</span></p>"
+            +"<p begin=\"00:01.200\" end=\"00:02.000\" itunes:key=\"L1b\">"
+            +"<span begin=\"00:00:01.200\" end=\"00:00:02.000\">んにちは</span></p>";
+        String apple=multiWordApple().replace(first,parts);
+        check(!apple.equals(multiWordApple()),"split-paragraph fixture contains two real native scopes");
+        String original="[31000,1000]こ(31000,200)んにちは(31200,800)\n"
+            +"[33000,1000]世界(33000,400)です(33400,600)\n"
+            +"[35000,1000]さ(35000,200)ようなら(35200,800)";
+        String reading="[31000,1000]ko(31000,200)nni(31200,300)chiwa(31500,500)\n"
+            +"[33000,1000]sekai(33000,400)desu(33400,600)\n"
+            +"[35000,1000]sa(35000,200)younara(35200,800)";
+        ContentLanguageExternalLyricsDocument.Material source=new ContentLanguageExternalLyricsDocument.Material(
+            original,"",reading);
+        String merged=ContentLanguageExternalLyricsDocument.merge(apple,"",null,"ja-Latn",source);
+        check(merged.contains("<text for=\"L1a\"><span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:01.000\" end=\"00:00:01.200\">ko</span></text>")
+                &&merged.contains("<text for=\"L1b\"><span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:01.200\" end=\"00:00:02.000\">nnichiwa</span></text>"),
+            "a proved full source sentence distributes only each paragraph's own timed readings to its key");
+        check(receiptRows(apple,false,null,source)==4&&body(merged).equals(body(apple)),
+            "multi-paragraph word projection keeps every original byte and clock while reporting its real four scopes");
+        check(!merged.contains(">konnichiwa</span>"),
+            "a complete reading is never placed on the first one-character paragraph");
+        ContentLanguageExternalLyricsDocument.Material wholeReading=new ContentLanguageExternalLyricsDocument.Material(
+            original,"",reading.replace("ko(31000,200)nni(31200,300)chiwa(31500,500)","konnichiwa(31000,1000)"));
+        String unsafe=ContentLanguageExternalLyricsDocument.merge(apple,"",null,"ja-Latn",wholeReading);
+        check(!unsafe.contains("<text for=\"L1a\">")&&!unsafe.contains("<text for=\"L1b\">")
+                &&receiptRows(apple,false,null,wholeReading)==2&&body(unsafe).equals(body(apple)),
+            "an indivisible reading crossing native paragraph boundaries still rejects the entire source sentence");
+        String overlapping=apple.replace("<p begin=\"00:01.200\" end=\"00:02.000\" itunes:key=\"L1b\">",
+            "<p begin=\"00:01.100\" end=\"00:02.000\" itunes:key=\"L1b\">");
+        String overlap=ContentLanguageExternalLyricsDocument.merge(overlapping,"",null,"ja-Latn",source);
+        check(!overlap.contains("<text for=\"L1a\">")&&!overlap.contains("<text for=\"L1b\">")
+                &&body(overlap).equals(body(overlapping)),
+            "overlapping native paragraphs are not treated as consecutive lead scopes");
+        String invalidWord=apple.replace("<span begin=\"00:00:01.200\" end=\"00:00:02.000\">んにちは",
+            "<span begin=\"00:00:01.100\" end=\"00:00:02.000\">んにちは");
+        String invalid=ContentLanguageExternalLyricsDocument.merge(invalidWord,"",null,"ja-Latn",source);
+        check(!invalid.contains("<text for=\"L1a\">")&&!invalid.contains("<text for=\"L1b\">")
+                &&body(invalid).equals(body(invalidWord)),
+            "a word outside its own native paragraph invalidates the whole group's projection");
+        String background=apple.replace("<tt xmlns=","<tt xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\" xmlns=")
+            .replace("itunes:key=\"L1b\"","itunes:key=\"L1b\" ttm:role=\"x-bg\"");
+        String bg=ContentLanguageExternalLyricsDocument.merge(background,"",null,"ja-Latn",source);
+        check(!bg.contains("<text for=\"L1a\">")&&!bg.contains("<text for=\"L1b\">")
+                &&body(bg).equals(body(background)),
+            "a lead/background pair cannot be assembled into an external sentence scope");
+        String duplicate=apple.replace("itunes:key=\"L1b\"","itunes:key=\"L1a\"");
+        String repeatedKey=ContentLanguageExternalLyricsDocument.merge(duplicate,"",null,"ja-Latn",source);
+        check(!repeatedKey.contains("<text for=\"L1a\">")&&body(repeatedKey).equals(body(duplicate)),
+            "ambiguous native keys cannot receive grouped pronunciation");
+        ContentLanguageExternalLyricsDocument.Material lineOnly=new ContentLanguageExternalLyricsDocument.Material(ORIGINAL,"",ROMA);
+        String noEvidence=ContentLanguageExternalLyricsDocument.merge(apple,"",null,"ja-Latn",lineOnly);
+        check(!noEvidence.contains("<transliterations>")&&body(noEvidence).equals(body(apple)),
+            "multiple complete paragraphs do not turn line-only pronunciation into word evidence");
+        String reprise=parts.replace("L1a","R4a").replace("L1b","R4b")
+            .replace("00:01.","00:07.").replace("00:02.","00:08.")
+            .replace("00:00:01.","00:00:07.").replace("00:00:02.","00:00:08.");
+        String repeated=apple.replace("</div></body>",reprise+"</div></body>");
+        ContentLanguageExternalLyricsDocument.Material chorus=new ContentLanguageExternalLyricsDocument.Material(
+            original+"\n[37000,1000]こ(37000,200)んにちは(37200,800)","",
+            reading+"\n[37000,1000]ko(37000,200)nni(37200,300)chiwa(37500,500)");
+        String mappedRepeat=ContentLanguageExternalLyricsDocument.merge(repeated,"",null,"ja-Latn",chorus);
+        check(mappedRepeat.contains("<text for=\"R4a\"><span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:07.000\"")
+                &&mappedRepeat.contains("<text for=\"R4b\"><span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:07.200\"")
+                &&receiptRows(repeated,false,null,chorus)==6&&body(mappedRepeat).equals(body(repeated)),
+            "repeated multi-paragraph choruses map to their own source occurrence after a fixed intro offset");
+        String separate=apple.replace("</span></p><p begin=\"00:01.200\"",
+            "</span></p></div><div><p begin=\"00:01.200\"");
+        String notJoined=ContentLanguageExternalLyricsDocument.merge(separate,"",null,"ja-Latn",source);
+        check(!notJoined.contains("<text for=\"L1a\">")&&!notJoined.contains("<text for=\"L1b\">")
+                &&body(notJoined).equals(body(separate)),
+            "paragraphs in different native groups cannot be joined to manufacture a complete source scope");
+
+        // The same native B paragraph must not be annotated once through AB
+        // and again through a nearby external B occurrence. The two source
+        // rows do not overlap, and their 800 ms drift is within line tolerance.
+        String sharedScope=apple.replace(parts,parts.replace("00:01.200","00:01.300")
+            .replace("00:00:01.200","00:00:01.300"));
+        check(!sharedScope.equals(apple),"shared-scope fixture moves the native word boundary to 300 ms");
+        ContentLanguageExternalLyricsDocument.Material competing=new ContentLanguageExternalLyricsDocument.Material(
+            "[31000,1000]こ(31000,300)んにちは(31300,700)\n"
+                +"[32100,700]んにちは(32100,700)\n"
+                +"[33000,1000]世界(33000,400)です(33400,600)\n"
+                +"[35000,1000]さ(35000,200)ようなら(35200,800)","",
+            "[31000,1000]ko(31000,300)nni(31300,300)chiwa(31600,400)\n"
+                +"[32100,700]alternate(32100,700)\n"
+                +"[33000,1000]sekai(33000,400)desu(33400,600)\n"
+                +"[35000,1000]sa(35000,200)younara(35200,800)");
+        String shared=ContentLanguageExternalLyricsDocument.merge(sharedScope,"",null,"ja-Latn",competing);
+        check(!shared.contains("<text for=\"L1a\">")&&!shared.contains("<text for=\"L1b\">"),
+            "all complete sentence groups sharing a native paragraph are rejected before any reading is emitted");
+        check(receiptRows(sharedScope,false,null,competing)==2&&body(shared).equals(body(sharedScope)),
+            "rejecting AB/B ownership ambiguity preserves independent safe scopes and every original body byte");
+    }
     public static void main(String[] args)throws Exception {
         firstWordInjectionRegression();
+        splitParagraphWordScopeRegression();
         List<ContentLanguageExternalLyricsDocument.Line> source=ContentLanguageExternalLyricsDocument.lines(ORIGINAL);
         check(source.size()==3,"three synchronized original lyrics");
         check(ContentLanguageExternalLyricsDocument.appleLineCount(BASE)==3,

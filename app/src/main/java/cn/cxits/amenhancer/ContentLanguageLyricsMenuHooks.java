@@ -63,10 +63,75 @@ final class ContentLanguageLyricsMenuHooks {
                 protected void afterHookedMethod(MethodHookParam p){projectPronunciation(p);}
             });
             ready=true;
+            installToggleFeedback(loader,player,false);
+            installToggleFeedback(loader,player,true);
             HostRuntime.log("CONTENT_LYRIC_MENU_HOOK_INSTALLED","profile=6.5.3/1599 synchronous_scope=true preferences_unchanged=true");
         }catch(Throwable failure){report(failure);}
     }
 
+    private static final class ToggleFrame {
+        final ToggleFrame previous;final Object popup;final boolean opening;
+        ToggleFrame(ToggleFrame previous,Object popup,boolean opening){
+            this.previous=previous;this.popup=popup;this.opening=opening;
+        }
+    }
+    /** Optional feedback around the two audited user callbacks. Observing a
+     * native setter would also catch automatic binding and is not user intent. */
+    private static void installToggleFeedback(ClassLoader loader,Class<?> player,boolean translation){
+        try{
+            Class<?> callback=Class.forName(translation?
+                "com.apple.android.music.player.fragment.g0":"com.apple.android.music.player.fragment.f0",false,loader);
+            Class<?> popupType=Class.forName("android.widget.PopupWindow",false,loader);
+            Field owner=callback.getDeclaredField(translation?"c":"b"),
+                popup=callback.getDeclaredField(translation?"b":"a");
+            Field branch=translation?callback.getDeclaredField("a"):null;
+            Method invoke=callback.getDeclaredMethod("invoke",Object.class);
+            if(Modifier.isStatic(invoke.getModifiers())||invoke.getReturnType()!=Object.class
+                    ||(translation?(owner.getType()!=Object.class||popup.getType()!=Object.class
+                        ||branch.getType()!=int.class):(owner.getType()!=player||popup.getType()!=popupType)))
+                throw new NoSuchMethodException("Lyric toggle ABI");
+            owner.setAccessible(true);popup.setAccessible(true);
+            if(branch!=null)branch.setAccessible(true);
+            ThreadLocal<ToggleFrame> active=new ThreadLocal<>();
+            XposedBridge.hookMethod(invoke,new XC_MethodHook(){
+                @Override protected void beforeHookedMethod(MethodHookParam p){
+                    ToggleFrame previous=active.get();active.set(new ToggleFrame(previous,null,false));
+                    try{
+                        if(!auditedHost()||p.args==null||p.args.length!=1||!(p.args[0] instanceof android.view.View)
+                                ||branch!=null&&branch.getInt(p.thisObject)!=0)return;
+                        Object fragment=owner.get(p.thisObject),window=popup.get(p.thisObject);
+                        if(!player.isInstance(fragment)||!popupType.isInstance(window))return;
+                        Object vm=vmField.get(fragment),pointer=pointerField.get(fragment);
+                        ContentLanguageLyricsHooks.ExternalMenuSong song=
+                            ContentLanguageLyricsHooks.trustedExternalMenu(vm,pointer);
+                        if(song==null||!song.current())return;
+                        Object live=ContentLanguageLyricsNative.call(vm,translation?
+                            "getTranslationSelectedLiveResult":"getPronunciationSelectedLiveResult");
+                        Object value=live==null?null:ContentLanguageLyricsNative.call(live,"getValue");
+                        if(value instanceof Boolean)
+                            active.set(new ToggleFrame(previous,window,!((Boolean)value)));
+                    }catch(Throwable failure){report(failure);}
+                }
+                @Override protected void afterHookedMethod(MethodHookParam p){
+                    ToggleFrame frame=active.get();
+                    try{
+                        if(frame==null||frame.popup==null||p.hasThrowable())return;
+                        Class<?> ui=Class.forName("cn.cxits.amenhancer.ContentLanguageExternalLyricsUi",false,
+                            ContentLanguageLyricsMenuHooks.class.getClassLoader());
+                        Method feedback=ui.getDeclaredMethod(frame.opening?"nativeToggle":"nativeToggleOff",Object.class,boolean.class);
+                        feedback.setAccessible(true);feedback.invoke(null,frame.popup,translation);
+                    }catch(Throwable failure){report(failure);}
+                    finally{
+                        if(frame==null||frame.previous==null)active.remove();else active.set(frame.previous);
+                    }
+                }
+            });
+        }catch(Throwable unavailable){
+            // Feedback is optional; its ABI never disables the core menu or lyrics.
+            HostRuntime.log("CONTENT_EXTERNAL_LYRIC_FEEDBACK_UNAVAILABLE",
+                "axis="+(translation?"translation":"pronunciation")+" reason=CALLBACK_ABI");
+        }
+    }
     private static boolean auditedHost()throws Exception{
         if(!ready||HostRuntime.context==null||!ContentLanguageRuntime.isAuditedHost())return false;
         PackageInfo info=HostRuntime.context.getPackageManager().getPackageInfo("com.apple.android.music",0);

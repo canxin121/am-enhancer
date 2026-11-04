@@ -271,6 +271,66 @@ public final class ContentLanguageLyricsMenuTests {
                 "rejected-material clicks cannot change native preferences");
         } finally { LocaleUtil.fixtureSystemScript = system; }
     }
+    private static void nativeToggleFeedback(Ready ready)throws Exception {
+        bindCurrent(ready);ready.fragment.fixtureBindMenuObservers();open(ready.fragment);
+        android.widget.PopupWindow popup=ready.fragment.g1;
+        Class<?> pron=com.apple.android.music.player.fragment.f0.class;
+        Class<?> trans=com.apple.android.music.player.fragment.g0.class;
+        Method p=pron.getMethod("invoke",Object.class),t=trans.getMethod("invoke",Object.class);
+        check(XposedBridge.hooks.containsKey(p)&&XposedBridge.hooks.containsKey(t),
+            "both real 6.5 user callback signatures have optional feedback observers");
+        int before=ContentLanguageExternalLyricsUi.nativeToggles,off=ContentLanguageExternalLyricsUi.nativeToggleOffs;
+        ready.vm.pronunciationSelected.setValue(false);
+        XposedBridge.invoke(p,new com.apple.android.music.player.fragment.f0(ready.fragment,popup),new Object());
+        equal(before,ContentLanguageExternalLyricsUi.nativeToggles,
+            "an arbitrary Function.invoke argument cannot fabricate a user View click");
+        ready.vm.pronunciationSelected.setValue(false);
+        com.apple.android.music.player.fragment.f0 pronunciation=
+            new com.apple.android.music.player.fragment.f0(ready.fragment,popup);
+        int writes=AppSharedPreferences.pronunciationWrites;
+        XposedBridge.invoke(p,pronunciation,new View());
+        equal(before+1,ContentLanguageExternalLyricsUi.nativeToggles,
+            "a real off-to-on pronunciation click immediately reaches feedback");
+        check(ContentLanguageExternalLyricsUi.togglePopup==popup&&!ContentLanguageExternalLyricsUi.toggleTranslation
+                &&popup.dismissed,"feedback retains the clicked popup context after native dismissal");
+        check(pronunciation.calls==1&&AppSharedPreferences.pronunciationWrites==writes+1
+                &&Boolean.TRUE.equals(ready.vm.pronunciationSelected.getValue()),
+            "feedback observation neither replaces nor duplicates the native callback");
+        XposedBridge.invoke(p,pronunciation,new View());
+        equal(before+1,ContentLanguageExternalLyricsUi.nativeToggles,
+            "turning pronunciation off does not announce a loading request");
+        equal(off+1,ContentLanguageExternalLyricsUi.nativeToggleOffs,
+            "turning pronunciation off cancels only its pending feedback session");
+        AppSharedPreferences.setLyricsTranslationSelected(true);
+        equal(before+1,ContentLanguageExternalLyricsUi.nativeToggles,
+            "programmatic preference writes are not misidentified as a user click");
+        ready.vm.pronunciationSelected.setValue(false);pronunciation.fixtureFailure=true;
+        try{XposedBridge.invoke(p,pronunciation,new View());throw new AssertionError("callback failure must propagate");}
+        catch(IllegalStateException expected){}
+        equal(before+1,ContentLanguageExternalLyricsUi.nativeToggles,
+            "a failing native callback never starts a false loading request");
+        pronunciation.fixtureFailure=false;
+        XposedBridge.invoke(p,pronunciation,new View());
+        equal(before+2,ContentLanguageExternalLyricsUi.nativeToggles,
+            "a failed callback clears its scope before the next valid click");
+        ready.vm.translationSelected.setValue(false);
+        com.apple.android.music.player.fragment.g0 unrelated=
+            new com.apple.android.music.player.fragment.g0(ready.fragment,popup,1);
+        XposedBridge.invoke(t,unrelated,new View());
+        equal(before+2,ContentLanguageExternalLyricsUi.nativeToggles,
+            "the unrelated merged-lambda branch is excluded even with plausible field types");
+        com.apple.android.music.player.fragment.g0 translation=
+            new com.apple.android.music.player.fragment.g0(ready.fragment,popup,0);
+        XposedBridge.invoke(t,translation,new View());
+        check(ContentLanguageExternalLyricsUi.nativeToggles==before+3
+                &&ContentLanguageExternalLyricsUi.toggleTranslation,
+            "translation off-to-on receives its independent request feedback");
+        XposedBridge.invoke(t,translation,new View());
+        equal(before+3,ContentLanguageExternalLyricsUi.nativeToggles,
+            "translation closing does not create feedback for a load that was not requested");
+        check(ContentLanguageExternalLyricsUi.nativeToggleOffs==off+2&&ContentLanguageExternalLyricsUi.toggleTranslation,
+            "translation closing cancels its own axis without creating a new request");
+    }
     public static void main(String[] args) throws Exception {
         ContentLanguageLyricsHooks.install(ContentLanguageLyricsMenuTests.class.getClassLoader());
         ContentLanguageLyricsHooks.onConfig(configuration());
@@ -279,6 +339,7 @@ public final class ContentLanguageLyricsMenuTests {
         toggleRoundTrip(primary);
         hostOwnedPopupWithoutModuleSelection(primary);
         Ready nested = acquire("menu-ko", "456", 92, "ko", true, true);
+        nativeToggleFeedback(nested);
         scopes(primary, nested);
         unmanagedMenu();
         Ready absent = acquire("menu-absent", "789", 93, "ja", false, false);

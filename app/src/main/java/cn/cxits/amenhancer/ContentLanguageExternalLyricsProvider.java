@@ -33,7 +33,9 @@ final class ContentLanguageExternalLyricsProvider {
         final long durationSeconds;
         final int score;
         String original="",translation="",pronunciation="";
-        boolean fetched;
+        // Content is published once, atomically via the final volatile flag.
+        // Failed/partial replies never become selectable material.
+        volatile boolean fetched;
         Candidate(String provider,String id,String title,String artist,String album,long seconds,int score){
             this.provider=provider;this.id=id;this.title=title;this.artist=artist;this.album=album;
             durationSeconds=seconds;this.score=score;
@@ -42,7 +44,7 @@ final class ContentLanguageExternalLyricsProvider {
         ContentLanguageExternalLyricsDocument.Material material(){
             return new ContentLanguageExternalLyricsDocument.Material(original,translation,pronunciation);
         }
-        boolean available(boolean translation){return !ContentLanguageExternalLyricsDocument.lines(translation?this.translation:pronunciation).isEmpty();}
+        boolean available(boolean translation){return fetched&&!ContentLanguageExternalLyricsDocument.lines(translation?this.translation:pronunciation).isEmpty();}
     }
     static String clean(String value){
         return ContentLanguageExternalLyricsDocument.normalized(value);
@@ -100,18 +102,23 @@ final class ContentLanguageExternalLyricsProvider {
         return Math.max(0,Math.min(120,points));
     }
     static List<Candidate> search(String provider,ContentLanguageCache.Item target,long seconds)throws Exception{
+        return search(provider,target,seconds,page->{});
+    }
+    /** Publish a usable first page before waiting for the alternate query. */
+    static List<Candidate> search(String provider,ContentLanguageCache.Item target,long seconds,
+                                  java.util.function.Consumer<List<Candidate>> onPage)throws Exception{
         if(target.originalTitle.isEmpty())return Collections.emptyList();
         // The second title-only query is essential for mixed Chinese/Japanese
         // artist names, transliterations, honorifics and featured credits.
         String[] queries={target.originalTitle+" "+target.originalArtist,target.originalTitle};
         Map<String,Candidate> combined=new LinkedHashMap<>();
+        Exception failure=null;int completed=0;
         for(String query:queries){
             if(query.length()>155||query.isEmpty())continue;
             JSONArray results;
-            try{results=searchPage(provider,query);}
+            try{results=searchPage(provider,query);completed++;}
             catch(Exception unavailable){
-                if(combined.isEmpty())throw unavailable;
-                continue;
+                failure=unavailable;continue;
             }
             if(results==null)continue;
             for(int i=0;i<Math.min(results.length(),MAX_RESULTS);i++){
@@ -138,8 +145,12 @@ final class ContentLanguageExternalLyricsProvider {
             // including zero-score alternate languages and versions.
             combined.putIfAbsent(provider+":"+id,new Candidate(provider,id,title,artist,album,duration,score));
             }
+            List<Candidate> page=new ArrayList<>(combined.values());
+            page.sort((a,b)->Integer.compare(b.score,a.score));
+            if(onPage!=null)onPage.accept(Collections.unmodifiableList(page));
             if(combined.size()>=MAX_CANDIDATES)break;
         }
+        if(completed==0&&failure!=null)throw failure;
         List<Candidate> found=new ArrayList<>(combined.values());
         found.sort((a,b)->Integer.compare(b.score,a.score));return found;
     }
@@ -168,14 +179,16 @@ final class ContentLanguageExternalLyricsProvider {
         return b.toString();
     }
     static void fetch(Candidate candidate)throws Exception{
+        synchronized(candidate){
         if(candidate.fetched)return;
+        String original,translation,pronunciation;
         if(NETEASE.equals(candidate.provider)){
             JSONObject result=transport.request("https://music.163.com/api/song/lyric?os=pc&id="+candidate.id+"&lv=1&kv=1&tv=1&rv=1&yv=1",null);
             if(result.optInt("code",-1)!=200)throw new IOException("Lyrics source unavailable");
-            candidate.original=lyric(result,"lrc");
-            candidate.translation=lyric(result,"tlyric");
-            candidate.pronunciation=lyric(result,"romalrc");
-            if(candidate.pronunciation.isEmpty())candidate.pronunciation=lyric(result,"yromalrc");
+            original=lyric(result,"lrc");
+            translation=lyric(result,"tlyric");
+            pronunciation=lyric(result,"romalrc");
+            if(pronunciation.isEmpty())pronunciation=lyric(result,"yromalrc");
         }else if(QQ.equals(candidate.provider)){
             JSONObject param=new JSONObject().put("songMID",candidate.id).put("songID",0).put("crypt",1)
                 .put("qrc",1).put("roma",1).put("trans",1);
@@ -187,17 +200,19 @@ final class ContentLanguageExternalLyricsProvider {
             if(response==null||response.optInt("code",-1)!=0)throw new IOException("QQ lyric source unavailable");
             JSONObject data=response.optJSONObject("data");
             if(data==null)throw new IOException("Missing QQ lyric response");
-            candidate.original=decodeQQ(data.optString("lyric",""));
-            candidate.translation=decodeQQ(data.optString("trans",""));
-            candidate.pronunciation=decodeQQ(data.optString("roma",""));
+            original=decodeQQ(data.optString("lyric",""));
+            translation=decodeQQ(data.optString("trans",""));
+            pronunciation=decodeQQ(data.optString("roma",""));
         }else throw new IllegalArgumentException("Unknown lyric provider");
-        candidate.original=ContentLanguageExternalLyricsDocument.bounded(candidate.original);
-        candidate.translation=ContentLanguageExternalLyricsDocument.bounded(candidate.translation);
-        candidate.pronunciation=ContentLanguageExternalLyricsDocument.bounded(candidate.pronunciation);
+        original=ContentLanguageExternalLyricsDocument.bounded(original);
+        translation=ContentLanguageExternalLyricsDocument.bounded(translation);
+        pronunciation=ContentLanguageExternalLyricsDocument.bounded(pronunciation);
         // A speculative source must not be considered verified without actual timed original text.
-        if(ContentLanguageExternalLyricsDocument.lines(candidate.original).size()<2)
+        if(ContentLanguageExternalLyricsDocument.lines(original).size()<2)
             throw new IOException("No verifiable original lyric track");
+        candidate.original=original;candidate.translation=translation;candidate.pronunciation=pronunciation;
         candidate.fetched=true;
+        }
     }
     private static String lyric(JSONObject json,String key){
         JSONObject part=json.optJSONObject(key);return part==null?"":part.optString("lyric","");

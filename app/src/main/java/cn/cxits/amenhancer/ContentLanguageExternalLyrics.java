@@ -6,6 +6,8 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import org.json.*;
 
 /**
@@ -21,9 +23,161 @@ final class ContentLanguageExternalLyrics {
     private static final AtomicInteger diagnostics=new AtomicInteger();
     private static final String MATCH_REVISION="lyric-overlap-search-v2";
     static final String APPLE="apple";
-    private static final ThreadPoolExecutor readers=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,
-        new ArrayBlockingQueue<>(24),r->{Thread t=new Thread(r,"AMEnhancer-external-lyrics");t.setDaemon(true);return t;},
-        new ThreadPoolExecutor.AbortPolicy());
+    private static final AtomicLong requestIds=new AtomicLong();
+    private static final long FETCH_TIMEOUT=TimeUnit.SECONDS.toNanos(45),APPLY_TIMEOUT=TimeUnit.SECONDS.toNanos(30);
+    // A monotonic clock also lets the fixture verify deadlines without sleeping.
+    static volatile LongSupplier requestClock=System::nanoTime;
+    static final class RequestState {
+        final long requestId;
+        final String requestedKey,phase,reasonCode;
+        private final long deadline;
+        private final String policyKey;
+        RequestState(long id,String key,String phase,String reason,long deadline){
+            this(id,key,phase,reason,deadline,key);
+        }
+        RequestState(long id,String key,String phase,String reason,long deadline,String policy){
+            requestId=id;requestedKey=key;this.phase=phase;reasonCode=reason;this.deadline=deadline;policyKey=policy;
+        }
+    }
+    private static final RequestState IDLE=new RequestState(0,"","IDLE","",0);
+    /** A request and one projection attempt, never evidence that a track applied. */
+    static final class RequestTicket {
+        final String sourceKey;
+        private final Entry entry;
+        private final boolean translation;
+        private final long requestId,attempt;
+        private RequestTicket(Entry entry,boolean translation,RequestState state,long attempt){
+            this.entry=entry;this.translation=translation;sourceKey=state.requestedKey;
+            requestId=state.requestId;this.attempt=attempt;
+        }
+    }
+    static RequestState requestState(ContentLanguageCache.Item item,boolean translation){
+        Entry e=find(item,false);if(e==null)return IDLE;
+        synchronized(e){return current(e)?requestStateLocked(e,translation):IDLE;}
+    }
+    private static RequestState requestStateLocked(Entry e,boolean translation){
+        RequestState state=translation?e.requestT:e.requestP;
+        if((state.phase.equals("FETCHING")||state.phase.equals("APPLYING"))
+                &&requestClock.getAsLong()-state.deadline>=0){
+            state=new RequestState(state.requestId,state.requestedKey,"FAILED",
+                state.phase.equals("FETCHING")?"FETCH_TIMEOUT":"APPLY_TIMEOUT",0,state.policyKey);
+            setRequest(e,translation,state);
+        }
+        return state;
+    }
+    private static void setRequest(Entry e,boolean translation,RequestState state){
+        if(translation)e.requestT=state;else e.requestP=state;
+        List<java.util.function.Consumer<RequestState>> observers=
+            new ArrayList<>(translation?e.observersT:e.observersP);
+        if(observers.isEmpty())return;
+        submit(events,()->{
+            for(java.util.function.Consumer<RequestState> observer:observers){
+                synchronized(e){
+                    if(!current(e)||(translation?e.requestT:e.requestP)!=state)return;
+                    if(!(translation?e.observersT:e.observersP).contains(observer))continue;
+                }
+                try{observer.accept(state);}catch(RuntimeException ignored){}
+            }
+        });
+    }
+    static Runnable observeRequest(ContentLanguageCache.Item item,boolean translation,
+                                   java.util.function.Consumer<RequestState> observer){
+        Entry e=find(item,false);if(e==null||observer==null)return ()->{};
+        RequestState initial;
+        synchronized(e){
+            if(!current(e))return ()->{};
+            List<java.util.function.Consumer<RequestState>> list=translation?e.observersT:e.observersP;
+            if(list.size()>=8)list.remove(0);
+            list.add(observer);initial=requestStateLocked(e,translation);
+        }
+        try{observer.accept(initial);}catch(RuntimeException ignored){}
+        return ()->{synchronized(e){(translation?e.observersT:e.observersP).remove(observer);}};
+    }
+    /** A genuine native toggle requests feedback without changing AUTO or the
+     * saved provider. AUTO resolves to a real source only after projection. */
+    static RequestState requestCurrent(ContentLanguageCache.Item item,boolean translation){
+        Entry e=find(item,true);if(e==null)return IDLE;
+        RequestState state;
+        ContentLanguageExternalLyricsProvider.Candidate candidate;
+        synchronized(e){
+            if(!current(e))return IDLE;
+            String policy=e.selected(translation);
+            state=requestStateLocked(e,translation);
+            if(state.policyKey.equals(policy)&&(state.phase.equals("FETCHING")||state.phase.equals("APPLYING")))
+                return state;
+            candidate=e.candidates.get(policy);
+            state=AUTO.equals(policy)
+                ?new RequestState(requestIds.incrementAndGet(),AUTO,"FETCHING","",requestClock.getAsLong()+FETCH_TIMEOUT)
+                :newRequest(policy,!APPLE.equals(policy)&&(candidate==null||!candidate.fetched));
+            if(candidate!=null&&candidate.fetched&&!candidate.available(translation))
+                state=new RequestState(state.requestId,policy,"FAILED","SOURCE_UNAVAILABLE",0);
+            setRequest(e,translation,state);
+        }
+        queueFetch(e,candidate,true);
+        observe(item,null);
+        // A new user request needs a fresh identity-bound material receipt even
+        // when the search cache is warm. Joining an active request returned
+        // above; subsequent status transitions never issue another reload.
+        if(state.requestId!=0)notifyUpdate(e);
+        return state;
+    }
+    private static RequestState newRequest(String key,boolean fetching){
+        if(AUTO.equals(key)||OFF.equals(key))return IDLE;
+        return new RequestState(requestIds.incrementAndGet(),key,fetching?"FETCHING":"APPLYING","",
+            requestClock.getAsLong()+(fetching?FETCH_TIMEOUT:APPLY_TIMEOUT));
+    }
+    static RequestTicket applicationTicket(ContentLanguageCache.Item item,boolean translation,String sourceKey){
+        Entry e=find(item,false);if(e==null)return null;
+        synchronized(e){
+            if(!current(e))return null;
+            RequestState state=requestStateLocked(e,translation);
+            if(sourceKey==null||sourceKey.isEmpty()||AUTO.equals(sourceKey)||OFF.equals(sourceKey)
+                    ||!state.policyKey.equals(e.selected(translation))
+                    ||!AUTO.equals(state.policyKey)&&!state.requestedKey.equals(sourceKey)
+                    ||!(state.phase.equals("FETCHING")||state.phase.equals("APPLYING")||state.phase.equals("APPLIED")))return null;
+            if(state.phase.equals("FETCHING")&&!APPLE.equals(sourceKey)){
+                ContentLanguageExternalLyricsProvider.Candidate candidate=e.candidates.get(sourceKey);
+                if(candidate==null||!candidate.available(translation))return null;
+            }
+            if(!state.phase.equals("APPLYING")||!state.requestedKey.equals(sourceKey)){
+                state=new RequestState(state.requestId,sourceKey,"APPLYING","",requestClock.getAsLong()+APPLY_TIMEOUT,state.policyKey);
+                setRequest(e,translation,state);
+            }
+            long attempt=translation?++e.attemptT:++e.attemptP;
+            return new RequestTicket(e,translation,state,attempt);
+        }
+    }
+    /** Only the identity-bound native owner may report success. No reload is
+     * emitted here: source status must not recursively request another parse. */
+    static void nativeResult(RequestTicket ticket,boolean accepted,String reasonCode){
+        if(ticket==null)return;
+        Entry e=ticket.entry;
+        synchronized(e){
+            if(!current(e))return;
+            RequestState state=requestStateLocked(e,ticket.translation);
+            if(state.requestId!=ticket.requestId||!state.requestedKey.equals(ticket.sourceKey)
+                    ||!e.selected(ticket.translation).equals(state.policyKey)
+                    ||(ticket.translation?e.attemptT:e.attemptP)!=ticket.attempt
+                    ||!state.phase.equals("APPLYING"))return;
+            String reason=accepted?"":reasonCode!=null&&reasonCode.matches("[A-Z_]{1,48}")
+                ?reasonCode:"NATIVE_SELECTION_REJECTED";
+            setRequest(e,ticket.translation,new RequestState(state.requestId,state.requestedKey,
+                accepted?"APPLIED":"FAILED",reason,0,state.policyKey));
+        }
+    }
+    // Search, speculative downloads and explicit clicks cannot queue behind
+    // one another. All queues remain bounded; a fetch already in flight is shared.
+    private static final ThreadPoolExecutor readers=workers("search",2,24);
+    private static final ThreadPoolExecutor prefetchNetEase=workers("prefetch-netease",1,12);
+    private static final ThreadPoolExecutor prefetchQq=workers("prefetch-qq",1,12);
+    private static final ThreadPoolExecutor requested=workers("requested",2,12);
+    private static final ThreadPoolExecutor storage=workers("cache",1,32);
+    private static final ThreadPoolExecutor events=workers("status",1,64);
+    private static ThreadPoolExecutor workers(String name,int count,int capacity){
+        return new ThreadPoolExecutor(count,count,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(capacity),
+            r->{Thread t=new Thread(r,"AMEnhancer-lyrics-"+name);t.setDaemon(true);return t;},
+            new ThreadPoolExecutor.AbortPolicy());
+    }
     private static final Map<String,Entry> memory=new LinkedHashMap<>();
     private static volatile String account="";
     private static volatile File directory;
@@ -68,24 +222,34 @@ final class ContentLanguageExternalLyrics {
     }
     static final class Projection {
         final String ttml,translationSource,pronunciationSource,translationLanguage,pronunciationLanguage;
+        final RequestTicket translationRequest,pronunciationRequest;
         Projection(String ttml,String translationSource,String pronunciationSource){
             this(ttml,translationSource,pronunciationSource,"","");
         }
         Projection(String ttml,String translationSource,String pronunciationSource,
                    String translationLanguage,String pronunciationLanguage){
+            this(ttml,translationSource,pronunciationSource,translationLanguage,pronunciationLanguage,null,null);
+        }
+        Projection(String ttml,String translationSource,String pronunciationSource,
+                   String translationLanguage,String pronunciationLanguage,RequestTicket translationRequest,
+                   RequestTicket pronunciationRequest){
             this.ttml=ttml;this.translationSource=translationSource;this.pronunciationSource=pronunciationSource;
             this.translationLanguage=translationLanguage;this.pronunciationLanguage=pronunciationLanguage;
+            this.translationRequest=translationRequest;this.pronunciationRequest=pronunciationRequest;
         }
     }
     private static final class Entry {
         final ContentLanguageCache.Item item;final String hash,namespace;final File root;
         final Map<String,ContentLanguageExternalLyricsProvider.Candidate> candidates=new LinkedHashMap<>();
-        long searchedAt,retryAt,revision,durationSeconds;
+        long searchedAt,retryAt,revision,durationSeconds,selectionRevision,attemptT,attemptP;
+        RequestState requestT=IDLE,requestP=IDLE;
+        final List<java.util.function.Consumer<RequestState>> observersT=new ArrayList<>(),observersP=new ArrayList<>();
         String nativeOriginal="";
         int outstanding;
         volatile Runnable onUpdate=()->{};
         String choiceT=AUTO,choiceP=AUTO;
-        boolean loaded,loading,searching;
+        boolean loaded,loading,searching,saveQueued;
+        final Map<String,FetchWork> fetches=new HashMap<>();
         Entry(ContentLanguageCache.Item item,String namespace,File root){
             this.item=item;this.namespace=namespace;this.root=root;
             hash=ContentLanguageCache.digest(MATCH_REVISION+"\n"+namespace+"\n"+item.sourceId+"\n"+item.catalogId+"\n"+item.originalTitle+"\n"+item.originalArtist+"\n"+item.originalAlbum);
@@ -131,9 +295,9 @@ final class ContentLanguageExternalLyrics {
             if(!e.loaded){
                 if(e.loading)return;
                 e.loading=true;
-                if(!submit(()->{load(e);boolean existing;synchronized(e){
+                if(!submit(storage,()->{load(e);boolean existing;synchronized(e){
                     e.loaded=true;e.loading=false;existing=!e.candidates.isEmpty();
-                }if(existing)notifyUpdate(e);searchIfNeeded(e,false);}))
+                }if(existing)notifyUpdate(e);fetchSelected(e);searchIfNeeded(e,false);}))
                     synchronized(e){e.loading=false;}
                 return;
             }
@@ -160,43 +324,39 @@ final class ContentLanguageExternalLyrics {
             e.searching=true;e.outstanding=2;e.searchedAt=now;
         }
         for(String provider:new String[]{ContentLanguageExternalLyricsProvider.NETEASE,ContentLanguageExternalLyricsProvider.QQ}){
-            if(!submit(()->{
+            if(!submit(readers,()->{
                 try{
                     if(!current(e))return;
-                    // Two distinct providers run concurrently; each has a single search
-                    // and at most one speculative material fetch per observed song.
+                    Set<String> speculated=new HashSet<>();
                     List<ContentLanguageExternalLyricsProvider.Candidate> found=
-                        ContentLanguageExternalLyricsProvider.search(provider,e.item,e.durationSeconds);
-                    trace(provider,"COMPLETE",found.size());
-                    if(current(e))synchronized(e){
-                        for(ContentLanguageExternalLyricsProvider.Candidate candidate:found)e.candidates.put(candidate.key(),candidate);
-                        e.revision++;
-                    }
-                    notifyUpdate(e);
-                    // Prefetch a small, ranked group so lyric overlap can
-                    // rescue alternate languages/titles during auto matching.
-                    // Remaining results stay in the manual list and are
-                    // fetched only when explicitly selected.
-                    for(int index=0;index<Math.min(4,found.size());index++){
-                        if(!current(e))break;
-                        ContentLanguageExternalLyricsProvider.Candidate candidate=found.get(index);
-                        try{
-                            ContentLanguageExternalLyricsProvider.fetch(candidate);
-                            synchronized(e){e.revision++;}
+                        ContentLanguageExternalLyricsProvider.search(provider,e.item,e.durationSeconds,page->{
+                            if(!current(e))return;
+                            List<ContentLanguageExternalLyricsProvider.Candidate> warm=new ArrayList<>();
+                            synchronized(e){
+                                for(ContentLanguageExternalLyricsProvider.Candidate candidate:page)
+                                    // A refresh must retain fetched material and an active
+                                    // download for the same account/song/provider ID.
+                                    e.candidates.putIfAbsent(candidate.key(),candidate);
+                                for(ContentLanguageExternalLyricsProvider.Candidate candidate:page){
+                                    if(speculated.size()>=4)break;
+                                    if(speculated.add(candidate.key()))warm.add(e.candidates.get(candidate.key()));
+                                }
+                                e.revision++;
+                            }
+                            fetchSelected(e);
+                            for(ContentLanguageExternalLyricsProvider.Candidate candidate:warm)queueFetch(e,candidate,false);
                             notifyUpdate(e);
-                        }catch(Exception unavailable){/* Keep candidate selectable. */}
-                    }
+                        });
+                    trace(provider,"COMPLETE",found.size());
                 }catch(Exception failure){
                     trace(provider,"FAILED_"+failure.getClass().getSimpleName(),0);
                     synchronized(e){e.retryAt=Math.max(e.retryAt,System.currentTimeMillis()+NEGATIVE_TTL);}
                 }finally{
                     synchronized(e){
-                        // Record is safe to persist even when the other provider is
-                        // running: state is copied under the same monitor.
                         e.revision++;
+                        if(--e.outstanding<=0){e.outstanding=0;e.searching=false;}
                     }
                     save(e);
-                    synchronized(e){if(--e.outstanding<=0){e.outstanding=0;e.searching=false;}}
                 }
             }))synchronized(e){
                 e.retryAt=System.currentTimeMillis()+NEGATIVE_TTL;
@@ -204,9 +364,70 @@ final class ContentLanguageExternalLyrics {
             }
         }
     }
-    private static boolean submit(Runnable work){
-        try{readers.execute(work);return true;}
+    private static boolean submit(ThreadPoolExecutor executor,Runnable work){
+        try{executor.execute(work);return true;}
         catch(RejectedExecutionException overflow){return false;}
+    }
+    private static final class FetchWork implements Runnable {
+        final Entry entry;final ContentLanguageExternalLyricsProvider.Candidate candidate;
+        boolean started;
+        FetchWork(Entry entry,ContentLanguageExternalLyricsProvider.Candidate candidate){
+            this.entry=entry;this.candidate=candidate;
+        }
+        @Override public void run(){
+            synchronized(entry){
+                if(started)return;started=true;
+                if(!current(entry)){entry.fetches.remove(candidate.key(),this);return;}
+            }
+            String failure="";
+            try{ContentLanguageExternalLyricsProvider.fetch(candidate);}
+            catch(Exception unavailable){failure="FETCH_FAILED";}
+            synchronized(entry){
+                entry.fetches.remove(candidate.key(),this);
+                if(!current(entry))return;
+                entry.revision++;
+                downloaded(entry,true,candidate,failure);
+                downloaded(entry,false,candidate,failure);
+            }
+            save(entry);
+            if(failure.isEmpty())notifyUpdate(entry);
+        }
+    }
+    private static void downloaded(Entry e,boolean translation,
+            ContentLanguageExternalLyricsProvider.Candidate candidate,String failure){
+        RequestState state=requestStateLocked(e,translation);
+        if(!state.phase.equals("FETCHING")||!state.requestedKey.equals(candidate.key()))return;
+        String reason=!failure.isEmpty()?failure:candidate.available(translation)?"":"SOURCE_UNAVAILABLE";
+        setRequest(e,translation,new RequestState(state.requestId,state.requestedKey,
+            reason.isEmpty()?"APPLYING":"FAILED",reason,
+            reason.isEmpty()?requestClock.getAsLong()+APPLY_TIMEOUT:0,state.policyKey));
+    }
+    private static ThreadPoolExecutor prefetchFor(ContentLanguageExternalLyricsProvider.Candidate candidate){
+        return ContentLanguageExternalLyricsProvider.NETEASE.equals(candidate.provider)?prefetchNetEase:prefetchQq;
+    }
+    private static void queueFetch(Entry e,ContentLanguageExternalLyricsProvider.Candidate candidate,boolean explicit){
+        if(candidate==null)return;
+        synchronized(e){
+            if(!current(e))return;
+            if(candidate.fetched){downloaded(e,true,candidate,"");downloaded(e,false,candidate,"");return;}
+            FetchWork work=e.fetches.get(candidate.key());
+            if(work!=null){
+                // Promote a queued speculative fetch, but share an active HTTP
+                // exchange instead of downloading identical lyrics twice.
+                if(!explicit||work.started||!prefetchFor(candidate).remove(work))return;
+            }else{
+                work=new FetchWork(e,candidate);e.fetches.put(candidate.key(),work);
+            }
+            if(!submit(explicit?requested:prefetchFor(candidate),work)){
+                e.fetches.remove(candidate.key(),work);
+                if(explicit){downloaded(e,true,candidate,"FETCH_QUEUE_FULL");downloaded(e,false,candidate,"FETCH_QUEUE_FULL");}
+            }
+        }
+    }
+    private static void fetchSelected(Entry e){
+        ContentLanguageExternalLyricsProvider.Candidate t,p;
+        synchronized(e){t=e.candidates.get(e.choiceT);p=e.candidates.get(e.choiceP);}
+        queueFetch(e,t,true);if(p!=t)queueFetch(e,p,true);
     }
     static List<Option> options(ContentLanguageCache.Item item,boolean translation){
         Entry e=find(item,true);if(e==null)return Collections.emptyList();
@@ -239,21 +460,23 @@ final class ContentLanguageExternalLyrics {
     }
     static void select(ContentLanguageCache.Item item,boolean translation,String choice){
         Entry e=find(item,true);if(e==null)return;
+        ContentLanguageExternalLyricsProvider.Candidate candidate;
         synchronized(e){
-            if(!AUTO.equals(choice)&&!OFF.equals(choice)&&!APPLE.equals(choice)
+            if(!current(e)||!AUTO.equals(choice)&&!OFF.equals(choice)&&!APPLE.equals(choice)
                     &&!e.candidates.containsKey(choice))return;
+            candidate=e.candidates.get(choice);
             if(translation)e.choiceT=choice;else e.choiceP=choice;
-            e.revision++;
+            e.revision++;e.selectionRevision++;
+            RequestState state=newRequest(choice,candidate!=null&&!candidate.fetched);
+            if(candidate!=null&&candidate.fetched&&!candidate.available(translation))
+                state=new RequestState(state.requestId,choice,"FAILED","SOURCE_UNAVAILABLE",0);
+            setRequest(e,translation,state);
         }
-        save(e);notifyUpdate(e);
-        if(!AUTO.equals(choice)&&!OFF.equals(choice)&&!APPLE.equals(choice)){
-            ContentLanguageExternalLyricsProvider.Candidate c;
-            synchronized(e){c=e.candidates.get(choice);}
-            if(c!=null&&!c.fetched)submit(()->{
-                try{ContentLanguageExternalLyricsProvider.fetch(c);}catch(Exception failure){return;}
-                synchronized(e){e.revision++;}save(e);notifyUpdate(e);
-            });
-        }
+        // The click returns after recording intent. Neither disk I/O nor an
+        // unrelated provider search may delay the row's first loading frame.
+        save(e);
+        queueFetch(e,candidate,true);
+        notifyUpdate(e);
     }
     private static ContentLanguageExternalLyricsProvider.Candidate pick(
             Entry e,boolean translation,String apple,boolean nativeAvailable){
@@ -262,18 +485,21 @@ final class ContentLanguageExternalLyrics {
     private static ContentLanguageExternalLyricsProvider.Candidate pick(
             Entry e,boolean translation,String apple,boolean nativeAvailable,Set<String> skipped){
         String selected=e.selected(translation);
-        if(OFF.equals(selected)||APPLE.equals(selected)&&nativeAvailable)return null;
+        if(OFF.equals(selected)||APPLE.equals(selected))return null;
         if(!AUTO.equals(selected)&&!APPLE.equals(selected)){
             ContentLanguageExternalLyricsProvider.Candidate c=e.candidates.get(selected);
             // Explicit per-song user choices are not hidden for title/artist
             // or version spelling differences. Apply-time alignment still
             // guards the actual Apple lyric document.
-            if(c!=null&&!skipped.contains(c.key())&&c.available(translation)
+            if(!requestStateLocked(e,translation).phase.equals("FAILED")
+                    &&c!=null&&!skipped.contains(c.key())&&c.available(translation)
                     &&(apple==null||apple.isEmpty()
                         ||ContentLanguageExternalLyricsDocument.originalSimilarity(apple,c.original)>=30))
                 return c;
-            // A persisted manual ID may disappear or become unavailable;
-            // keep the app capable of using another high-confidence source.
+            // Intent is independent from actual application. Preserve the
+            // previous native track while this explicit source loads or fails;
+            // never silently substitute a different candidate for a user click.
+            return null;
         }
         ContentLanguageExternalLyricsProvider.Candidate best=null;
         int bestWeight=Integer.MIN_VALUE;
@@ -327,56 +553,52 @@ final class ContentLanguageExternalLyrics {
                               boolean nativeTranslation,boolean nativePronunciation){
         Entry e=find(item,false);if(e==null)return new Projection(apple,"","");
         ContentLanguageExternalLyricsProvider.Candidate t,p;
+        long selectionRevision;
+        boolean manuallyChosen;
         synchronized(e){
             if(apple!=null&&!apple.isEmpty()&&apple.length()<ContentLanguageExternalLyricsDocument.MAX_TEXT)
                 e.nativeOriginal=apple;
-            // An official track wins automatically, but an explicit choice
-            // of QQ/NetEase is still allowed to replace that policy.
+            selectionRevision=e.selectionRevision;
             t=nativeTranslation&&(AUTO.equals(e.choiceT)||APPLE.equals(e.choiceT))
                 ?null:pick(e,true,apple,nativeTranslation);
             p=nativePronunciation&&(AUTO.equals(e.choiceP)||APPLE.equals(e.choiceP))
                 ?null:pick(e,false,apple,nativePronunciation);
+            manuallyChosen=t!=null&&!AUTO.equals(e.choiceT)||p!=null&&!AUTO.equals(e.choiceP);
         }
-        if(t==null&&p==null)return new Projection(apple,"","");
+        if(t==null&&p==null)return projected(e,selectionRevision,apple,apple,t,p,"","",0,0,
+            nativeTranslation,nativePronunciation,"","");
+        String rejectedT="",rejectedP="";
         String tLanguage=validTranslation(wantedTranslation,t);
-        // The available QQ/NetEase translation is Chinese even when Apple's
-        // system-language getter is en-US or an unrelated storefront locale.
-        // Attach it truthfully as Chinese; the native lyric ViewModel must use
-        // the advertised material language, never relabel it as English.
+        // Both anonymous endpoints currently supply Chinese translation.
         if(t!=null&&tLanguage.isEmpty())tLanguage=validTranslation("zh-Hans",t);
-        if(tLanguage.isEmpty())t=null;
+        if(t!=null&&tLanguage.isEmpty()){rejectedT="UNSUPPORTED_LANGUAGE";t=null;}
         String original=p!=null?p.original:t!=null?t.original:"";
         if(apple==null||apple.isEmpty()){
-            // When Apple supplies no lyrics there is no timeline against which
-            // to prove the source. Require the audited playback duration AND
-            // an exactly matching album for any automatically chosen result.
-            // Explicit song-specific source selection is still available.
             ContentLanguageExternalLyricsProvider.Candidate base=t!=null?t:p;
-            boolean manuallyChosen=(t!=null&&!AUTO.equals(e.choiceT))||(p!=null&&!AUTO.equals(e.choiceP));
-            if(base==null)return new Projection(apple,"","");
-            if(!manuallyChosen&&!fallbackIdentity(e,base))
-                return new Projection(apple,"","");
+            if(base==null||!manuallyChosen&&!fallbackIdentity(e,base))
+                return projected(e,selectionRevision,apple,apple,t,p,"","",0,0,
+                    nativeTranslation,nativePronunciation,"SOURCE_IDENTITY_MISMATCH","SOURCE_IDENTITY_MISMATCH");
         }
         String from=ContentLanguageLyricsPolicy.sourceLanguage(nativeSourceLanguage);
         if(from.isEmpty())from=ContentLanguageExternalLyricsDocument.detectLanguage(ContentLanguageExternalLyricsDocument.lines(original));
         String spoken=java.util.Locale.forLanguageTag(from).getLanguage();
         String pLanguage=spoken.equals("zh")||spoken.equals("cmn")?"zh-Latn":
-            spoken.equals("en")?"":spoken+"-Latn";
-        if(pLanguage.isEmpty())p=null;
-        if(t==null&&p==null)return new Projection(apple,"","");
+            spoken.isEmpty()||spoken.equals("en")?"":spoken+"-Latn";
+        if(p!=null&&pLanguage.isEmpty()){rejectedP="UNSUPPORTED_LANGUAGE";p=null;}
+        if(t==null&&p==null)return projected(e,selectionRevision,apple,apple,t,p,"","",0,0,
+            nativeTranslation,nativePronunciation,rejectedT,rejectedP);
         ContentLanguageExternalLyricsDocument.Material mt=t==null?null:t.material(),mp=p==null?null:p.material();
         ContentLanguageExternalLyricsDocument.MergeResult merged=apple==null||apple.isEmpty()
             ?ContentLanguageExternalLyricsDocument.synthesizeDetailed(from,tLanguage,mt,pLanguage,mp)
             :ContentLanguageExternalLyricsDocument.mergeDetailed(apple,tLanguage,mt,pLanguage,mp);
-        // AUTO chooses among material that can actually be aligned. An
-        // otherwise stronger LRC-only candidate must not block a lower-ranked
-        // provider with real word evidence. Manual choices remain explicit.
+        // AUTO may try another provider with genuine word evidence. An
+        // explicit source never borrows a different provider's material.
         if(p!=null&&merged.pronunciationRows==0&&!nativePronunciation&&apple!=null&&!apple.isEmpty()){
             Set<String> skipped=new HashSet<>();skipped.add(p.key());
             for(int attempt=0;attempt<8;attempt++){
                 ContentLanguageExternalLyricsProvider.Candidate alternative;
                 synchronized(e){
-                    if(!AUTO.equals(e.choiceP))break;
+                    if(!AUTO.equals(e.choiceP)||e.selectionRevision!=selectionRevision)break;
                     alternative=pick(e,false,apple,false,skipped);
                 }
                 if(alternative==null)break;
@@ -386,16 +608,53 @@ final class ContentLanguageExternalLyrics {
                 if(retry.pronunciationRows>0){p=alternative;merged=retry;break;}
             }
         }
-        String adapted=merged.ttml;
-        if(adapted==null||adapted.isEmpty())return new Projection(apple,"","");
-        if(adapted.equals(apple))return new Projection(apple,"","");
-        // A rejected pronunciation alignment may accompany a valid translation.
-        // Provider provenance follows each axis's actual write receipt, never
-        // the requested candidate or a change elsewhere in the document.
-        boolean wroteTranslation=t!=null&&merged.translationRows>0;
-        boolean wrotePronunciation=p!=null&&merged.pronunciationRows>0;
-        return new Projection(adapted,wroteTranslation?t.key():"",wrotePronunciation?p.key():"",
-            wroteTranslation?tLanguage:"",wrotePronunciation?pLanguage:"");
+        return projected(e,selectionRevision,apple,merged.ttml,t,p,tLanguage,pLanguage,
+            merged.translationRows,merged.pronunciationRows,nativeTranslation,nativePronunciation,rejectedT,rejectedP);
+    }
+    /** Preserve write receipts and request progress separately. Publishing
+     * material means APPLYING; only the bound native owner can finish APPLIED. */
+    private static Projection projected(Entry e,long selectionRevision,String apple,String adapted,
+            ContentLanguageExternalLyricsProvider.Candidate t,ContentLanguageExternalLyricsProvider.Candidate p,
+            String tLanguage,String pLanguage,int tRows,int pRows,boolean nativeTranslation,boolean nativePronunciation,
+            String rejectedT,String rejectedP){
+        synchronized(e){
+            if(!current(e)||e.selectionRevision!=selectionRevision)return new Projection(apple,"","");
+            boolean changed=adapted!=null&&!adapted.isEmpty()&&!adapted.equals(apple);
+            boolean wroteT=changed&&t!=null&&tRows>0,wroteP=changed&&p!=null&&pRows>0;
+            RequestTicket tRequest=projectionRequest(e,true,t,wroteT,nativeTranslation,apple,rejectedT);
+            RequestTicket pRequest=projectionRequest(e,false,p,wroteP,nativePronunciation,apple,rejectedP);
+            return new Projection(changed?adapted:apple,wroteT?t.key():"",wroteP?p.key():"",
+                wroteT?tLanguage:"",wroteP?pLanguage:"",tRequest,pRequest);
+        }
+    }
+    private static RequestTicket projectionRequest(Entry e,boolean translation,
+            ContentLanguageExternalLyricsProvider.Candidate candidate,boolean wrote,boolean official,
+            String apple,String rejected){
+        RequestState state=requestStateLocked(e,translation);
+        if(state.requestId==0||state.phase.equals("FAILED"))return null;
+        String choice=e.selected(translation);
+        if(!state.policyKey.equals(choice))return null;
+        boolean automatic=AUTO.equals(choice);
+        if(official&&(automatic||APPLE.equals(choice)))
+            return applicationTicket(e.item,translation,APPLE);
+        if(wrote)return applicationTicket(e.item,translation,candidate.key());
+        if(automatic&&(e.loading||e.searching||!e.fetches.isEmpty()))return null;
+        ContentLanguageExternalLyricsProvider.Candidate requested=e.candidates.get(choice);
+        if(!automatic&&!APPLE.equals(choice)&&(requested==null||!requested.fetched)
+                &&state.phase.equals("FETCHING"))return null;
+        String reason=rejected;
+        if(reason.isEmpty()){
+            if(APPLE.equals(choice)||requested!=null&&!requested.available(translation))
+                reason="SOURCE_UNAVAILABLE";
+            else if(requested!=null&&apple!=null&&!apple.isEmpty()
+                    &&ContentLanguageExternalLyricsDocument.originalSimilarity(apple,requested.original)<30)
+                reason="SOURCE_IDENTITY_MISMATCH";
+            else reason=candidate!=null||requested!=null?"ALIGNMENT_REJECTED":"SOURCE_UNAVAILABLE";
+        }
+        RequestTicket ticket=automatic?null:applicationTicket(e.item,translation,choice);
+        if(ticket!=null)nativeResult(ticket,false,reason);
+        else setRequest(e,translation,new RequestState(state.requestId,state.requestedKey,"FAILED",reason,0,state.policyKey));
+        return ticket;
     }
     /** Privacy-safe field-level diagnosis for already-observed current lyrics.
      * Do not record song title, source IDs, lyric lines or exact cache keys. */
@@ -457,8 +716,13 @@ final class ContentLanguageExternalLyrics {
                 // Migrate it to automatic best-source selection on load.
                 String tChoice=json.optString("translation",AUTO);
                 String pChoice=json.optString("pronunciation",AUTO);
-                e.choiceT=OFF.equals(tChoice)?AUTO:tChoice;
-                e.choiceP=OFF.equals(pChoice)?AUTO:pChoice;
+                // A click made while disk loading was in flight wins over
+                // an older persisted choice, including a new AUTO preference.
+                if(e.selectionRevision==0){
+                    e.choiceT=OFF.equals(tChoice)?AUTO:tChoice;
+                    e.choiceP=OFF.equals(pChoice)?AUTO:pChoice;
+                    e.selectionRevision++;
+                }
                 if(items!=null)for(int i=0;i<Math.min(48,items.length());i++){
                     JSONObject item=items.optJSONObject(i);if(item==null)continue;
                     String provider=item.optString("provider",""),id=item.optString("id","");
@@ -474,18 +738,44 @@ final class ContentLanguageExternalLyrics {
                     c.translation=ContentLanguageExternalLyricsDocument.bounded(item.optString("tlyric",""));
                     c.pronunciation=ContentLanguageExternalLyricsDocument.bounded(item.optString("romalrc",""));
                     c.fetched=ContentLanguageExternalLyricsDocument.lines(c.original).size()>=2;
-                    e.candidates.put(c.key(),c);
+                    e.candidates.putIfAbsent(c.key(),c);
                 }
+                restoreRequest(e,true);restoreRequest(e,false);
             }
         }catch(Exception corrupt){/* Cache is opportunistic, never authority. */}
     }
-    private static void save(Entry e){
-        // Both providers can finish together. The complete snapshot and
-        // atomic rename must be serialized per song, or an older one-provider
-        // snapshot could overwrite a newer merged two-provider snapshot.
-        synchronized(e){saveLocked(e);}
+    private static void restoreRequest(Entry e,boolean translation){
+        RequestState previous=requestStateLocked(e,translation);
+        String key=e.selected(translation);
+        if(previous.requestId!=0&&previous.policyKey.equals(key))return;
+        ContentLanguageExternalLyricsProvider.Candidate candidate=e.candidates.get(key);
+        RequestState state=newRequest(key,!APPLE.equals(key)&&(candidate==null||!candidate.fetched));
+        if(candidate!=null&&candidate.fetched&&!candidate.available(translation))
+            state=new RequestState(state.requestId,key,"FAILED","SOURCE_UNAVAILABLE",0);
+        // A native toggle may precede the asynchronous preference load. Resolve
+        // that same request to the saved source; do not orphan its UI observer
+        // or restart an already expired request's deadline.
+        if(previous.requestId!=0){
+            String phase=previous.phase.equals("FAILED")?"FAILED":state.phase;
+            String reason=previous.phase.equals("FAILED")?previous.reasonCode:state.reasonCode;
+            state=new RequestState(previous.requestId,key,phase,reason,
+                phase.equals("FAILED")?0:state.deadline,key);
+        }
+        setRequest(e,translation,state);
     }
-    private static void saveLocked(Entry e){
+    private static void save(Entry e){
+        synchronized(e){
+            if(!current(e)||e.saveQueued)return;
+            e.saveQueued=true;
+        }
+        if(!submit(storage,()->{
+            synchronized(e){e.saveQueued=false;}
+            persist(e);
+        }))synchronized(e){e.saveQueued=false;}
+    }
+    /** The single cache worker serializes snapshot/write order; the song lock
+     * covers only the in-memory snapshot, never disk I/O on a click's path. */
+    private static void persist(Entry e){
         File target=file(e);if(target==null||!current(e))return;
         try{
             JSONObject json=new JSONObject().put("key",e.hash);
@@ -498,7 +788,8 @@ final class ContentLanguageExternalLyrics {
                     if(count++>=48)break;
                     items.put(new JSONObject().put("provider",c.provider).put("id",c.id).put("title",c.title)
                         .put("artist",c.artist).put("album",c.album).put("duration",c.durationSeconds)
-                        .put("score",c.score).put("original",c.original).put("tlyric",c.translation).put("romalrc",c.pronunciation));
+                        .put("score",c.score).put("original",c.fetched?c.original:"")
+                        .put("tlyric",c.fetched?c.translation:"").put("romalrc",c.fetched?c.pronunciation:""));
                 }
             }
             json.put("items",items);byte[] bytes=json.toString().getBytes(StandardCharsets.UTF_8);

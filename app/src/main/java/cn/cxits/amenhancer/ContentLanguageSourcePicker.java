@@ -2,6 +2,7 @@ package cn.cxits.amenhancer;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -12,6 +13,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -21,11 +23,35 @@ import java.util.function.Function;
 
 /**
  * A compact, host-themed song list of real Apple/QQ/NetEase candidates.
- * Only the owning native lyric track can mark a row as applied. Persisting a
- * choice or downloading a candidate never changes the checkmark by itself.
+ * Native confirmation alone supplies the checkmark. A separate request state
+ * keeps a manual choice visible while it downloads, applies, or needs a retry.
  */
 final class ContentLanguageSourcePicker {
     private ContentLanguageSourcePicker(){}
+    static final class RowFeedback {
+        static final RowFeedback NONE=new RowFeedback("",false,false);
+        final String message;
+        final boolean busy,retry;
+        RowFeedback(String message,boolean busy,boolean retry){
+            this.message=message;this.busy=busy;this.retry=retry;
+        }
+    }
+    static RowFeedback feedback(ContentLanguageExternalLyrics.RequestState state,String key,
+                                boolean applied,boolean translation){
+        if(state==null||state.requestId<=0||!state.requestedKey.equals(key))return RowFeedback.NONE;
+        if("FETCHING".equals(state.phase))
+            return new RowFeedback(translation?"正在获取翻译…":"正在获取注音…",true,false);
+        if("APPLYING".equals(state.phase))
+            return new RowFeedback(translation?"正在应用翻译…":"正在应用注音…",true,false);
+        if("FAILED".equals(state.phase))
+            return new RowFeedback(ContentLanguageExternalLyricsUi.failureReason(state.reasonCode)+" · 轻点重试",false,true);
+        if("APPLIED".equals(state.phase)&&!applied)
+            return new RowFeedback("此来源当前未生效 · 轻点重试",false,true);
+        return RowFeedback.NONE;
+    }
+    static boolean canSelect(boolean applied,RowFeedback feedback){
+        return !feedback.busy&&(!applied||feedback.retry);
+    }
     private static int px(Context context,float dp){
         return (int)(context.getResources().getDisplayMetrics().density*dp+.5f);
     }
@@ -68,6 +94,13 @@ final class ContentLanguageSourcePicker {
         box.setOrientation(LinearLayout.VERTICAL);
         return box;
     }
+    private static ProgressBar spinner(Context context,int accent){
+        ProgressBar spinner=new ProgressBar(context,null,android.R.attr.progressBarStyleSmall);
+        spinner.setIndeterminate(true);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(accent));
+        spinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return spinner;
+    }
     private static String providerName(String provider){
         if("qq".equals(provider))return "QQ 音乐";
         if("netease".equals(provider))return "网易云音乐";
@@ -89,7 +122,7 @@ final class ContentLanguageSourcePicker {
         return option.album.isEmpty()?provider:option.album+" · "+provider;
     }
     private static LinearLayout songRow(Context ctx,ContentLanguageExternalLyrics.DisplayOption item,
-                                        int primary,int secondary,int accent,boolean darkTheme,
+                                        RowFeedback feedback,int primary,int secondary,int accent,boolean darkTheme,
                                         BooleanSupplier current,Runnable onSelected){
         LinearLayout row=new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -119,16 +152,32 @@ final class ContentLanguageSourcePicker {
         TextView album=singleLine(ctx,details(item),11.5f,secondary);
         album.setPadding(0,px(ctx,3),0,0);
         labels.addView(album);
+        if(!feedback.message.isEmpty()){
+            TextView progress=text(ctx,feedback.message,12,feedback.retry
+                ?(darkTheme?Color.rgb(255,135,141):Color.rgb(174,44,55)):secondary,false);
+            progress.setPadding(0,px(ctx,5),0,0);
+            progress.setMaxLines(3);
+            progress.setIncludeFontPadding(false);
+            labels.addView(progress);
+        }
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
 
-        // Reserve the same trailing space in every row; only native confirmation
-        // supplies a checkmark. A saved preference is not an applied track.
-        TextView check=text(ctx,item.applied?"✓":"",21,accent,true);
-        check.setGravity(Gravity.CENTER);
-        check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(check,new LinearLayout.LayoutParams(px(ctx,28),px(ctx,34)));
+        // A pending or failed update can coexist with the currently active
+        // native track. Never replace its checkmark with optimistic selection.
+        LinearLayout trailing=column(ctx);
+        trailing.setGravity(Gravity.CENTER);
+        if(feedback.busy)
+            trailing.addView(spinner(ctx,accent),new LinearLayout.LayoutParams(px(ctx,18),px(ctx,18)));
+        if(item.applied||!feedback.busy){
+            TextView check=text(ctx,item.applied?"✓":"",21,accent,true);
+            check.setGravity(Gravity.CENTER);
+            check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            trailing.addView(check,new LinearLayout.LayoutParams(px(ctx,28),px(ctx,30)));
+        }
+        row.addView(trailing,new LinearLayout.LayoutParams(px(ctx,28),-2));
         row.setContentDescription(item.title+"，"+item.artist+"，"+details(item)
-            +(item.applied?"，当前正在使用":""));
+            +(item.applied?"，当前正在使用":"")
+            +(feedback.message.isEmpty()?"":"，"+feedback.message));
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         row.setAccessibilityDelegate(new View.AccessibilityDelegate(){
             @Override public void onInitializeAccessibilityNodeInfo(View host,AccessibilityNodeInfo info){
@@ -138,7 +187,7 @@ final class ContentLanguageSourcePicker {
             }
         });
         row.setOnClickListener(v->{
-            if(!item.applied&&current.getAsBoolean())onSelected.run();
+            if(canSelect(item.applied,feedback)&&ContentLanguageExternalLyricsUi.isCurrent(current))onSelected.run();
         });
         return row;
     }
@@ -152,7 +201,7 @@ final class ContentLanguageSourcePicker {
                      BooleanSupplier current,Runnable onUpdate,
                      Function<Boolean,String> nativeSource,
                      Function<Boolean,Boolean> appleAvailable){
-        if(context==null||song==null||!current.getAsBoolean())return;
+        if(context==null||song==null||!ContentLanguageExternalLyricsUi.isCurrent(current))return;
         ContentLanguageExternalLyrics.observe(song,onUpdate);
         int primary=textColor(context);
         boolean darkTheme=dark(primary);
@@ -191,21 +240,15 @@ final class ContentLanguageSourcePicker {
             .setNegativeButton("完成",null)
             .setNeutralButton("刷新",null).create();
         dialog.show();
-        // Refresh retains the visible list and lets native callbacks confirm
-        // any new source. Never optimistically select a downloaded candidate.
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
-            if(current.getAsBoolean()){
-                ContentLanguageExternalLyrics.refresh(song);
-                Toast.makeText(context,"正在更新歌词来源",Toast.LENGTH_SHORT).show();
-            }
-        });
         Handler main=new Handler(Looper.getMainLooper());
         final String[] prior={""};
+        final long[] lastFailure={0};
+        final Runnable[] restoreScroll={null};
         Runnable render=new Runnable(){
             @Override public void run(){
                 main.removeCallbacks(this);
                 if(!dialog.isShowing())return;
-                if(!current.getAsBoolean()){
+                if(!ContentLanguageExternalLyricsUi.isCurrent(current)){
                     dialog.dismiss();
                     return;
                 }
@@ -216,29 +259,56 @@ final class ContentLanguageSourcePicker {
                 try{official=Boolean.TRUE.equals(appleAvailable.apply(translation));}
                 catch(RuntimeException ignored){}
                 if(actual==null)actual="";
+                ContentLanguageExternalLyrics.RequestState request=
+                    ContentLanguageExternalLyrics.requestState(song,translation);
                 List<ContentLanguageExternalLyrics.DisplayOption> options=
                     ContentLanguageExternalLyrics.displayOptions(song,translation,actual,official);
                 boolean searching=ContentLanguageExternalLyrics.searching(song);
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!searching);
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText(searching?"刷新中…":"刷新");
                 StringBuilder state=new StringBuilder(actual).append('|').append(official)
-                    .append('|').append(searching);
-                for(ContentLanguageExternalLyrics.DisplayOption item:options)
+                    .append('|').append(searching).append('|').append(request.requestId)
+                    .append('|').append(request.requestedKey).append('|').append(request.phase)
+                    .append('|').append(request.reasonCode);
+                boolean requestedVisible=false;
+                for(ContentLanguageExternalLyrics.DisplayOption item:options){
+                    requestedVisible|=item.key.equals(request.requestedKey);
                     state.append('|').append(item.key).append(':').append(item.ready).append(':')
                         .append(item.available).append(':').append(item.applied).append(':')
                         .append(item.title).append(':').append(item.artist).append(':').append(item.album);
+                }
+                // A candidate without content may disappear after its fetch.
+                // Keep the error understandable without inventing a source row.
+                if("FAILED".equals(request.phase)&&request.requestId!=lastFailure[0]&&!requestedVisible){
+                    lastFailure[0]=request.requestId;
+                    Toast.makeText(context,ContentLanguageExternalLyricsUi.failureReason(request.reasonCode)
+                        +"，可刷新后重试",Toast.LENGTH_LONG).show();
+                }
                 if(!state.toString().equals(prior[0])){
                     prior[0]=state.toString();
                     int position=scroll.getScrollY();
                     entries.removeAllViews();
                     if(options.isEmpty()){
-                        TextView empty=text(context,searching
-                            ?"正在搜索歌词来源…":"暂无可用来源，可点击刷新重试",14,secondary,false);
+                        LinearLayout empty=new LinearLayout(context);
+                        empty.setGravity(Gravity.CENTER_VERTICAL);
                         empty.setPaddingRelative(px(context,22),px(context,24),px(context,22),px(context,24));
+                        if(searching){
+                            empty.addView(spinner(context,accent),new LinearLayout.LayoutParams(px(context,18),px(context,18)));
+                        }
+                        String message=searching?"正在搜索歌词来源…":"FAILED".equals(request.phase)
+                            ?ContentLanguageExternalLyricsUi.failureReason(request.reasonCode)+"，可点击刷新重试"
+                            :"暂无可用来源，可点击刷新重试";
+                        TextView label=text(context,message,14,secondary,false);
+                        if(searching)label.setPaddingRelative(px(context,10),0,0,0);
+                        empty.addView(label,new LinearLayout.LayoutParams(0,-2,1));
                         entries.addView(empty);
                     }
                     for(int i=0;i<options.size();i++){
                         ContentLanguageExternalLyrics.DisplayOption option=options.get(i);
                         if(i>0)addDivider(context,entries,dividerColor);
-                        LinearLayout row=songRow(context,option,primary,secondary,accent,darkTheme,current,()->{
+                        RowFeedback feedback=feedback(request,option.key,option.applied,translation);
+                        LinearLayout row=songRow(context,option,feedback,primary,secondary,accent,darkTheme,current,()->{
+                            if(!dialog.isShowing()||!ContentLanguageExternalLyricsUi.isCurrent(current))return;
                             ContentLanguageExternalLyrics.select(song,translation,option.key);
                             prior[0]="";
                             main.removeCallbacks(this);
@@ -246,12 +316,28 @@ final class ContentLanguageSourcePicker {
                         });
                         entries.addView(row,new LinearLayout.LayoutParams(-1,-2));
                     }
-                    scroll.post(()->scroll.scrollTo(0,position));
+                    if(restoreScroll[0]!=null)scroll.removeCallbacks(restoreScroll[0]);
+                    restoreScroll[0]=()->{
+                        if(dialog.isShowing()&&ContentLanguageExternalLyricsUi.isCurrent(current))
+                            scroll.scrollTo(0,position);
+                    };
+                    scroll.post(restoreScroll[0]);
                 }
                 main.postDelayed(this,650);
             }
         };
-        dialog.setOnDismissListener(d->main.removeCallbacks(render));
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+            if(dialog.isShowing()&&ContentLanguageExternalLyricsUi.isCurrent(current)){
+                ContentLanguageExternalLyrics.refresh(song);
+                prior[0]="";
+                main.removeCallbacks(render);
+                main.post(render);
+            }
+        });
+        dialog.setOnDismissListener(d->{
+            main.removeCallbacks(render);
+            if(restoreScroll[0]!=null)scroll.removeCallbacks(restoreScroll[0]);
+        });
         render.run();
     }
 }

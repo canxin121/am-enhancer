@@ -26,6 +26,56 @@ public final class ContentLanguageHostNativeTranslationTests {
         "<p itunes:key=\"A2\" begin=\"00:00:03.000\">世界です</p>"+
         "<p itunes:key=\"A3\" begin=\"00:00:05.000\">さようなら</p></div></body></tt>";
 
+    private static void independentCachedAxes(String account,ContentLanguageCache.Item identity,Song item,
+            PlayerLyricsViewModel vm,PlayerLyricsViewFragment fragment)throws Exception{
+        String original=APPLE.replace("<head></head>",
+            "<head><metadata>native-pronunciation-rejected</metadata></head>");
+        JSONObject attributes=new JSONObject().put("ttml",original)
+            .put("playParams",new JSONObject().put("id","independent-cache-fixture"));
+        JSONObject.documents.put("independent-cache-response",new JSONObject().put("data",new org.json.JSONArray()
+            .put(new JSONObject().put("id",identity.catalogId).put("type","syllable-lyrics").put("attributes",attributes))));
+        ContentLanguageHostSource source=new ContentLanguageHostSource();source.response="independent-cache-response";
+        ContentLanguageCache.Ticket ticket=new ContentLanguageCache.Ticket(account,"en-US",1,"independent-cache");
+        ContentLanguageCache.Outcome rebuilt=ContentLanguageLyricsHooks.rebuild(source,identity,true,true,t->true,ticket);
+        check(rebuilt==ContentLanguageCache.Outcome.VERIFIED||rebuilt==ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE,
+            "the authorized synthetic Apple document is stored through the production cache rebuild");
+        ContentLanguageExternalLyrics.select(identity,true,"netease:100002");
+        ContentLanguageExternalLyrics.select(identity,false,"netease:100002");
+        vm.lyrics.listener=value->{
+            if(!(value instanceof kotlin.Pair))return;
+            SongInfoPtr ptr=(SongInfoPtr)((kotlin.Pair<?,?>)value).getFirst();
+            try{XposedBridge.invoke(PlayerLyricsViewFragment.class.getDeclaredMethod("R2",SongInfoPtr.class),fragment,ptr);}
+            catch(Exception failure){throw new RuntimeException(failure);}
+        };
+        vm.loadLyrics(item);
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while(System.nanoTime()<deadline){
+            Handler.drain();
+            if("APPLIED".equals(ContentLanguageExternalLyrics.requestState(identity,true).phase)
+                    &&"FAILED".equals(ContentLanguageExternalLyrics.requestState(identity,false).phase))break;
+            Thread.sleep(10);
+        }
+        Handler.drain();
+        check("APPLIED".equals(ContentLanguageExternalLyrics.requestState(identity,true).phase),
+            "cached-reader translation succeeds even when the independent pronunciation setter rejects: "
+                +ContentLanguageExternalLyrics.requestState(identity,true).phase+"/"
+                +ContentLanguageExternalLyrics.requestState(identity,true).reasonCode+" pronunciation="
+                +ContentLanguageExternalLyrics.requestState(identity,false).phase+"/"
+                +ContentLanguageExternalLyrics.requestState(identity,false).reasonCode+" cacheReads="
+                +ContentLanguageLyricsHooks.status().getLong("cacheReads",0L)+" nativeFailure="
+                +ContentLanguageLyricsHooks.status().getString("failure",""));
+        check("FAILED".equals(ContentLanguageExternalLyrics.requestState(identity,false).phase)
+                &&"NATIVE_SELECTION_REJECTED".equals(ContentLanguageExternalLyrics.requestState(identity,false).reasonCode),
+            "the rejected cached pronunciation reports its own native failure");
+        Object delivered=vm.lyrics.getValue();
+        SongInfoPtr ptr=delivered instanceof kotlin.Pair?(SongInfoPtr)((kotlin.Pair<?,?>)delivered).getFirst():null;
+        check(ptr!=null&&ptr.get().data.contains("<translations>")
+                &&"netease:100002".equals(ContentLanguageLyricsHooks.actualSource(vm,ptr,true)),
+            "the real cache publication retains the accepted external translation instead of reverting both axes");
+        check(ContentLanguageLyricsHooks.actualSource(vm,ptr,false).isEmpty(),
+            "the rejected pronunciation never inherits the successful translation's source mark");
+    }
+
     public static void main(String[] args)throws Exception{
         Method fixture=ContentLanguageExternalLyricsProviderTests.class.getDeclaredMethod("fake",String.class,JSONObject.class);
         fixture.setAccessible(true);
@@ -63,6 +113,8 @@ public final class ContentLanguageHostNativeTranslationTests {
                 injected.get().data.contains("xml:lang=\"zh-Hans\""),
             "Apple's ordinary TTML parse receives the third-party Chinese translation");
         check(injected.get().hasTranslation("zh-Hans"),"native parser advertises the actual Chinese translation");
+        check("APPLYING".equals(ContentLanguageExternalLyrics.requestState(identity,true).phase),
+            "parser content acceptance alone cannot complete a user request before native identity binding");
         injected.get().setAdamId(123);injected.get().setQueueId(7);
         vm.lyrics.setValue(new kotlin.Pair<>(injected,null));
         PlayerLyricsViewFragment fragment=new PlayerLyricsViewFragment(vm);
@@ -75,6 +127,8 @@ public final class ContentLanguageHostNativeTranslationTests {
             "native R2 successfully sets translation and enables availability");
         check("zh-Hans".equals(injected.get().getTranslation()),
             "native selected material is Chinese, not a fake English label");
+        check("APPLIED".equals(ContentLanguageExternalLyrics.requestState(identity,true).phase),
+            "the identity-bound real native provider completes the same manual request");
         ContentLanguageExternalLyrics.Projection officialCacheOverlay=ContentLanguageExternalLyrics.project(
             identity,APPLE,"en-US","ja",false,false);
         ContentLanguageLyricsNative adapter=new ContentLanguageLyricsNative(
@@ -110,12 +164,21 @@ public final class ContentLanguageHostNativeTranslationTests {
         check(!foreign.get().data.contains("<translations>"),
             "unrelated host lyric text cannot inherit the preceding external translation");
         foreign.deallocate();
+        check("FAILED".equals(ContentLanguageExternalLyrics.requestState(identity,true).phase)
+                &&"qq:001QQQTEST00000".equals(ContentLanguageExternalLyrics.selected(identity,true)),
+            "an unrelated manual QQ choice fails explicitly and never silently changes its saved provider");
+        ContentLanguageExternalLyrics.select(identity,true,"netease:100002");
+        Handler.drain();
         String unsupported=APPLE.replace("<head></head>",
             "<head><metadata>reject-external-aux</metadata></head>");
         SongInfoPtr recovered=parser.songInfoFromTTML(unsupported);
         check(recovered!=null&&!recovered.dead&&!recovered.get().data.contains("<translations>"),
             "an Apple native parser that rejects sidecar returns the untouched official original");
         recovered.deallocate();
+        check("FAILED".equals(ContentLanguageExternalLyrics.requestState(identity,true).phase)
+                &&ContentLanguageExternalLyrics.requestState(identity,true).reasonCode.startsWith("NATIVE_"),
+            "native parser rejection produces an explicit terminal request failure");
+        ContentLanguageExternalLyrics.select(identity,true,"netease:100002");
         // A same-song load revokes the old parse but the picker follows the
         // new current pointer after native catalog/queue assignment.
         vm.loadLyrics(item);
@@ -151,6 +214,7 @@ public final class ContentLanguageHostNativeTranslationTests {
                     official.substring(official.indexOf("<body"))),
             "switching translation to Apple preserves its original track and body while pronunciation stays independent");
         injected.deallocate();injected=restoredOfficial;
+        independentCachedAxes(account,identity,item,vm,fragment);
         Song broken=new Song();broken.fixtureIdentityFailure=true;
         vm.loadLyrics(broken);
         check(!ContentLanguageExternalLyricsUi.currentSong.getAsBoolean()

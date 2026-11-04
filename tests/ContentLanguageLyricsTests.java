@@ -355,7 +355,10 @@ public final class ContentLanguageLyricsTests {
     }
     private static void hooks(Path root)throws Exception{
         ContentLanguageLyricsHooks.install(ContentLanguageLyricsTests.class.getClassLoader());
-        check(XposedBridge.hooks.size()==24,"native TTML, scoped menu, track setters and shared-pointer lifetime hooks registered");
+        check(XposedBridge.hooks.size()==26,"native TTML, scoped menu, user-toggle feedback, track setters and shared-pointer lifetime hooks registered");
+        check(XposedBridge.hooks.containsKey(com.apple.android.music.player.fragment.f0.class.getMethod("invoke",Object.class))
+                &&XposedBridge.hooks.containsKey(com.apple.android.music.player.fragment.g0.class.getMethod("invoke",Object.class)),
+            "audited user callbacks have feedback hooks without treating setters as user intent");
         check(XposedBridge.hooks.containsKey(SongInfo.SongInfoNative.class.getMethod("setPronunciation",String.class))
                 && XposedBridge.hooks.containsKey(SongInfo.SongInfoNative.class.getMethod("setScript",String.class)),
                 "real pronunciation and original-script setters are observed independently");
