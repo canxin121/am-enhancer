@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "recordedDate": "2026-11-04",
+  "status": "offline-validation-passed-device-acceptance-blocked",
+  "branch": "fix/lyrics-actual-source-v7",
+  "sourceCommit": "539e00d95fda24bf1d2d4d62bc1f76c9caefe21d",
+  "baselineCommit": "5f1b07f997a3b6a936cc08f0f6b6e528e24f9d23",
+  "stableMainCommit": "2fe40d88197a64c6ed251dd6e19ed37cf26a10c3",
+  "stableMainUnchanged": true,
+  "version": {
+    "name": "0.1.0",
+    "code": 4008
+  },
+  "build": {
+    "command": "AMHIFI_UNSIGNED_ONLY=1 bash build.sh",
+    "exitCode": 0,
+    "log": "build/lyrics-diagnostics-20261104/full-build-539e00d.log",
+    "logRoot": "main-project-root",
+    "logLines": 417,
+    "unsignedSha256": "e0b1387b4483d4a3c97e891cb47765b417f66d999ef7eaa87eb2689cd6b1d93f",
+    "unsignedBytes": 4965331,
+    "buildId": "785e98844933a2644cca8f67723a851db530178d78308d16b4c975da49e1d5f2",
+    "buildStampMatchesDex": true,
+    "ctest": {
+      "passed": 2,
+      "total": 2,
+      "names": [
+        "amhifi_precision_test",
+        "amhifi_gain_test"
+      ]
+    },
+    "iconResourceChecksPassed": 17,
+    "warnings": [
+      "Java 8 source/target deprecation",
+      "deprecated API and unchecked fixture operations",
+      "future JDK restriction on test reflection of final fields"
+    ],
+    "failures": []
+  },
+  "tests": {
+    "type": "offline JVM/XML/host mocks, compile and package checks; not native phone acceptance",
+    "nativeSourceProvenance": 25,
+    "qrcWordEvidence": 77,
+    "documentAlignment": 62,
+    "providerCacheAutoManual": 49,
+    "host653SourceMenu": 25,
+    "automaticLyricsDemand": 14,
+    "unifiedPolicySelection": 151,
+    "acquisitionDisplay": 32,
+    "existingLyricsProduction": 306,
+    "ownership": 11,
+    "nativeMenuScope": 83,
+    "apple700StaticAbi": 9,
+    "apple700SyntheticLyricsSourceMenu": 37,
+    "controlledRefreshOverlapPassed": true,
+    "repeatedRunsExcludedFromUniqueCounts": [
+      "7.0 fixture reruns QRC 77 and native provenance 25"
+    ],
+    "otherBuildGates": {
+      "core": 12468,
+      "logPrivacy": 115,
+      "usbUserVolume": 1983,
+      "materialConcurrency": 181,
+      "runtimeDisk": 787
+    },
+    "firstWordRegression": {
+      "sameNewTestAgainstBaseline": {
+        "compileExitCode": 0,
+        "runExitCode": 1
+      },
+      "fixedCode": {
+        "compileExitCode": 0,
+        "runExitCode": 0
+      },
+      "failedAssertion": "a whole-line pronunciation must not bind to the first native word begin and split the original",
+      "preservesOriginalBodyBytes": true,
+      "doesNotClaimDeviceRendering": true
+    }
+  },
+  "nativeContractAudit": {
+    "scope": "read-only local historical Apple binaries plus historical bug screenshot",
+    "apk653Sha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+    "apk700Sha256": "0b063d70fc55b8a7a1f304ef8a1e8a60b59aa22cd18ab911034d8852a2278bbc",
+    "finding": "Both word renderers match pronunciation to original words by exact begin, not by span duration covering a sentence.",
+    "historicalScreenshotIsNotNewBuildAcceptance": true
+  },
+  "realProviderData": {
+    "song": "One Last Kiss",
+    "candidateDurationSeconds": 252,
+    "queryTime": "2026-11-04T20:39:53+08:00",
+    "auth": "existing anonymous endpoints; no user Apple token, cookie or account",
+    "qq": {
+      "originalRawLineMarkers": 48,
+      "pronunciationRawLineMarkers": 48,
+      "originalAcceptedLines": 44,
+      "originalAcceptedWords": 370,
+      "pronunciationAcceptedLines": 27,
+      "pronunciationAcceptedWords": 286,
+      "identicalLineIntervalPairs": 27,
+      "fullyMappedLines": 25,
+      "mappedOriginalWords": 232,
+      "mappedPronunciationWords": 261,
+      "evaluatedAgainst": "source original word vector with rebased clocks",
+      "realAppleWordVectorUsed": false,
+      "deviceCoverage": null
+    },
+    "netease": {
+      "yrcOriginalLines": 49,
+      "yrcOriginalWordMarkers": 396,
+      "romalrcLineMarkers": 55,
+      "yromalrcLineMarkers": 45,
+      "pronunciationHasWordClocks": false,
+      "multiWordAppleScopeBehavior": "skip if exact pronunciation-to-native-word boundaries cannot be proved",
+      "fullySupportedOnRequestedSong": false
+    }
+  },
+  "signedApk": {
+    "path": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-diagnostics-20261104/AM-Enhancer-0.1.0-539e00d-signed.apk",
+    "sha256": "0dde3e348897c9f56f0982a7ed91968d0532a5434ed7a41b9bc3d9900734a51a",
+    "certificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "existingLocalSignerUsed": true,
+    "signatureV3VerifiedAtManifestMinSdk30": true,
+    "signatureV2VerifiedAtExplicitSdkRange": [
+      24,
+      27
+    ],
+    "signatureCertificatesMatch": true,
+    "zipAlignmentBytes": 16384,
+    "signedZipMemberPayloadUnchanged": true,
+    "zipIntegrityPassed": true,
+    "allThreeNativeUsbPayloadsUnchangedFromBaseline": true,
+    "legacyBridgePayloadUnchangedFromBaseline": true,
+    "currentPhoneCertificateVerified": false
+  },
+  "device": {
+    "firstObservedModel": "PJZ110",
+    "disconnectedBeforeCurrentVersionAndInstalledApkRead": true,
+    "finalAdbDevices": [],
+    "finalAndroidUsbProductMatches": [],
+    "currentAndroidVersion": null,
+    "currentAppleMusicVersion": null,
+    "currentInstalledSourceCommit": null,
+    "installed": false,
+    "dataCleared": false,
+    "moduleUninstalled": false,
+    "usbAudioSettingsChanged": false,
+    "newBuildRealDeviceAcceptancePassed": false,
+    "pending": [
+      "read current device/app versions and installed APK stamp/certificate",
+      "same-certificate data-preserving installation and injected BuildStamp verification",
+      "new-build original/official/NetEase/QQ rendering comparison",
+      "independent translation/pronunciation toggles and switching",
+      "repeated chorus, playback synchronization, song changes and reparsing",
+      "actual source checkmark and real official track return",
+      "light/dark source list visual inspection"
+    ]
+  }
+}

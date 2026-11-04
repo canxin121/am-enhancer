@@ -61,6 +61,50 @@
 
 提交前定向测试已通过：Document 62、Words 77、NativeSource 25、Provider 49、6.5 host/source/menu 25、7.0 37 项断言，以及 fixture 中既有自动获取、所有权、菜单和原生投影测试。新增首词错误绑定回归针对旧 `5f1b07f` 精确失败、针对修复实现通过。来源列表通过实际 Android SDK 35 / Java 8 编译，`git diff --check` 通过。
 
-本文件将随完整构建和安装结果更新。JVM fixture、源码编译、匿名接口数据检查和 APK 静态检查不能代替真实手机显示验收。
+## 完整构建与候选 APK
 
-仍需当前连接手机完成：关闭外部注音的原文对照；确有官方轨时的官方对照；网易和 QQ 分别应用；原文连续性与重复副歌；原生翻译/注音独立开关；切歌/同歌重新解析；来源真实勾选；浅色与深色列表。设备断开时不得记录为通过，也不得以历史截图或历史安装回执冒充新 APK 验收。
+代码提交：`539e00d95fda24bf1d2d4d62bc1f76c9caefe21d`，分支仍为 `fix/lyrics-actual-source-v7`。运行用户要求的完整命令：
+
+```bash
+AMHIFI_UNSIGNED_ONLY=1 bash build.sh
+```
+
+后台构建进程实际退出码为 0，日志以 `Compilation complete: unsigned APK only; no signing key accessed.` 结束。完整日志位于项目根目录的 Git 忽略路径 `build/lyrics-diagnostics-20261104/full-build-539e00d.log`。除上述歌词回归外，构建内的 CTest 2/2、核心 12,468、日志隐私 115、USB 用户音量 1,983、material 并发 181、runtime/disk 787 项及其余既有门禁均通过；图标检查 17 项通过。Java 8 弃用、测试反射 final 字段的未来限制等提示均未导致本轮构建失败。
+
+随后使用项目既有 `signing/local-20261030/sign-apk.py` 与本地证书生成候选包，没有修改签名身份或读取输出密钥口令。
+
+- 签名包：`/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-diagnostics-20261104/AM-Enhancer-0.1.0-539e00d-signed.apk`
+- APK SHA-256：`0dde3e348897c9f56f0982a7ed91968d0532a5434ed7a41b9bc3d9900734a51a`
+- 证书 SHA-256：`eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`
+- 内嵌 sourceCommit：`539e00d95fda24bf1d2d4d62bc1f76c9caefe21d`
+- 内嵌 Build ID：`785e98844933a2644cca8f67723a851db530178d78308d16b4c975da49e1d5f2`
+- 版本：`0.1.0 / 4008`，未改变。
+
+独立包核验通过：ZIP 完整性；包名、版本与配置 authority；无启动器入口；BuildStamp 同时存在于资源及 DEX；Xposed 入口；三 ABI JNI 库；16 KiB ZIP 对齐；无签名密钥和字体打包。签名前后 ZIP 成员内容相同。与保留的 `5f1b07f` 未签名基线比较，三个 ABI 的 USB 原生库与 `legacy-sink.dex` 均逐字节相同。
+
+默认 `apksigner verify` 在 manifest 的 minSdk 30 范围验证 v3 成功，不报告 v2 已验证；单独以 SDK 24–27 范围验证 v2 也成功，两个方案证书一致。这是两次不同 SDK 范围的验证，不曾通过修改 APK 或放宽签名失败断言来获得通过。
+
+签名证书与本地历史 `installed-before.apk` 一致，但这仅为历史证据。**当前手机证书仍未读取，不能宣称已满足当前设备同证书覆盖安装条件。**
+
+脱敏汇总见 [构建与验收证据](evidence/lyrics-pronunciation-scope-20261104.json)。本记录的后续文档提交不改变候选 APK 对应的修复代码提交。
+
+## 尚未完成的实机验收
+
+最后一次只读检查中，ADB 没有列出任何设备，USB 产品枚举也没有发现 PJZ110、RMX3125 或 Android/OPPO/OnePlus/realme/MTP 匹配项。本轮没有安装新模块，没有清除应用数据、卸载模块或修改 USB 音频设置。
+
+| 验收项目 | 本轮结果 |
+| --- | --- |
+| 首词错误绑定的旧实现失败、新实现通过 | JVM/XML 回归通过 |
+| 完整构建及签名包完整性 | 通过 |
+| 真实 QQ/网易数据结构检查 | 已完成；范围见上表 |
+| 当前手机系统、Apple Music 版本、已安装 sourceCommit 和证书 | 设备断开，未确认 |
+| 保留数据覆盖安装及运行时注入 BuildStamp | 未执行 |
+| 新 APK 的《One Last Kiss》原文/官方/网易/QQ 视觉对照 | 未执行 |
+| 翻译与注音独立开关、重复副歌、同步、切歌与重解析 | 代码回归通过；真机未验收 |
+| 来源真实勾选、Apple 官方切回、深浅色紧凑列表 | 代码与编译检查通过；真机未验收 |
+
+网易此次返回的注音只有行时间；在 Apple 多词原文上无法证明正确作用范围时，本实现主动跳过该行。因此不能声称网易注音已完整支持用户指定歌曲。QQ 的 25 行成功来自同来源词区间验证，仍需当前 Apple 原生词向量和实际显示确认覆盖率。
+
+设备重新连接后，必须先读取实际应用版本、已安装 APK 的内嵌 sourceCommit 与证书，再决定是否可执行保留数据覆盖安装；随后完成关闭外部注音的原文对照、确有官方轨时的官方对照、网易/QQ 分别切换、原文连续性与重复副歌、翻译/注音独立开关、切歌/重解析、实际来源勾选和深浅主题列表检查。
+
+**本轮不记为全部验收通过。** JVM fixture、源码编译、匿名接口数据、历史截图及 APK 静态检查均不能替代新构建的真实手机显示验收。
