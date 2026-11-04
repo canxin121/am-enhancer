@@ -36,8 +36,11 @@ final class ContentLanguageExternalLyricsDocument {
         }
     }
     private static final class Anchor {
-        final String key,text;final long ms;
-        Anchor(String key,String text,long ms){this.key=key;this.text=text;this.ms=ms;}
+        final String key,text;final long ms,end;
+        Anchor(String key,String text,long ms){this(key,text,ms,ms+4000);}
+        Anchor(String key,String text,long ms,long end){
+            this.key=key;this.text=text;this.ms=ms;this.end=end>ms?end:ms+4000;
+        }
     }
     static String bounded(String value){
         return value==null||value.length()>MAX_TEXT||value.indexOf('\0')>=0?"":value;
@@ -192,7 +195,7 @@ final class ContentLanguageExternalLyricsDocument {
                 StringBuilder original=new StringBuilder();
                 appendOriginal(element,original);
                 String text=normalized(original.toString());
-                if(!text.isEmpty())anchors.add(new Anchor(key,text,ms));
+                if(!text.isEmpty())anchors.add(new Anchor(key,text,ms,clockMs(element.getAttribute("end"))));
             }
             return anchors;
         }catch(Exception invalid){return Collections.emptyList();}
@@ -303,7 +306,7 @@ final class ContentLanguageExternalLyricsDocument {
         return consistent>=Math.ceil(sampled*.70)?median:0;
     }
     private static String additions(String group,String element,String lang,List<Anchor> apple,Map<String,Long> anchors,
-                                    List<Line> original,List<Line> extra){
+                                    List<Line> original,List<Line> extra,boolean timedRomanization){
         if(anchors.isEmpty()||extra.isEmpty()||lang==null||lang.isEmpty())return "";
         long offset=auxiliaryOffset(original,extra);
         Map<String,String> mapped=new LinkedHashMap<>();Set<Integer> used=new HashSet<>();
@@ -318,6 +321,14 @@ final class ContentLanguageExternalLyricsDocument {
             mapped.put(anchor.getKey(),closest.text);
         }
         if(mapped.size()<Math.max(2,(int)Math.ceil(anchors.size()*.55)))return "";
+        // Repeated choruses can share exactly the same original phrase but
+        // have distinct Apple keys. Reuse only an already-verified identical
+        // phrase, not a fuzzy match or an arbitrary neighbouring translation.
+        Map<String,String> repeated=new HashMap<>();
+        for(Anchor line:apple)if(mapped.containsKey(line.key))
+            repeated.putIfAbsent(line.text,mapped.get(line.key));
+        for(Anchor line:apple)if(!mapped.containsKey(line.key)&&repeated.containsKey(line.text))
+            mapped.put(line.key,repeated.get(line.text));
         StringBuilder b=new StringBuilder();
         b.append('<').append(group).append('>').append('<').append(element)
             .append(" xml:lang=\"").append(escape(lang)).append('\"');
@@ -329,8 +340,18 @@ final class ContentLanguageExternalLyricsDocument {
         Set<String> emitted=new HashSet<>();
         for(Anchor line:apple){
             if(!emitted.add(line.key))continue;
-            b.append("<text for=\"").append(escape(line.key)).append("\">")
-                .append(escape(mapped.getOrDefault(line.key," "))).append("</text>");
+            String value=mapped.getOrDefault(line.key," ");
+            b.append("<text for=\"").append(escape(line.key)).append("\">");
+            if(timedRomanization&&!value.trim().isEmpty()){
+                // Apple's Word-timed native parser requires pronunciation
+                // word spans. The source offers a line, not proven syllable
+                // timing: represent one line-sized token with Apple's exact
+                // line begin/end rather than invent per-syllable clocks.
+                b.append("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"")
+                    .append(time(line.ms)).append("\" end=\"").append(time(line.end))
+                    .append("\">").append(escape(value)).append("</span>");
+            }else b.append(escape(value));
+            b.append("</text>");
         }
         return b.append("</").append(element).append("></").append(group).append('>').toString();
     }
@@ -346,9 +367,10 @@ final class ContentLanguageExternalLyricsDocument {
         List<Line> originalT=translation==null?Collections.emptyList():lines(translation.original);
         List<Line> originalP=pronunciation==null?Collections.emptyList():lines(pronunciation.original);
         String trans=translation==null?"":additions("translations","translation",translationLang,anchor,
-            align(anchor,originalT),originalT,lines(translation.translation));
+            align(anchor,originalT),originalT,lines(translation.translation),false);
+        boolean wordTimed=apple.contains("itunes:timing=\"Word\"")||apple.contains("itunes:timing='Word'");
         String roma=pronunciation==null?"":additions("transliterations","transliteration",pronunciationLang,anchor,
-            align(anchor,originalP),originalP,lines(pronunciation.pronunciation));
+            align(anchor,originalP),originalP,lines(pronunciation.pronunciation),wordTimed);
         if(trans.isEmpty()&&roma.isEmpty())return apple;
         // Preserve the exact native lyric body/word timings. Insert sidecars
         // only within head/metadata/iTunesMetadata, as Apple-style TTML expects.

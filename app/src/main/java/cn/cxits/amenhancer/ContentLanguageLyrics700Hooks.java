@@ -270,7 +270,7 @@ final class ContentLanguageLyrics700Hooks {
     }
     /** Count populated native tracks, never export their text. */
     private static String nativeLineCounts(Object song){
-        int total=0,translated=0,pronounced=0;Object sections=null;
+        int total=0,translated=0,pronounced=0,pronunciationWords=0;Object sections=null;
         try{
             sections=call(song,"getSections");
             long n=((Number)call(sections,"size")).longValue();
@@ -288,12 +288,17 @@ final class ContentLanguageLyrics700Hooks {
                                 Object line=call(ptr,"get");total++;
                                 if(!str(call(line,"getHtmlTranslationLineText")).trim().isEmpty())translated++;
                                 if(!str(call(line,"getHtmlPronunciationLineText")).trim().isEmpty())pronounced++;
+                                Object romanWords=call(line,"getPronunciationWords");
+                                try{pronunciationWords+=Math.max(0,Math.min(4096,
+                                    ((Number)call(romanWords,"size")).intValue()));}
+                                finally{ContentLanguageLyricsNative.release(romanWords);}
                             }finally{ContentLanguageLyricsNative.release(ptr);}
                         }
                     }finally{ContentLanguageLyricsNative.release(lines);}
                 }finally{ContentLanguageLyricsNative.release(sectionPtr);}
             }
-            return "nativeLines="+total+" nativeTranslated="+translated+" nativePronounced="+pronounced;
+            return "nativeLines="+total+" nativeTranslated="+translated+" nativePronounced="+pronounced
+                +" nativePronunciationWords="+pronunciationWords;
         }catch(Exception unavailable){return "lineCounts=unavailable";}
         finally{ContentLanguageLyricsNative.release(sections);}
     }

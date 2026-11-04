@@ -59,6 +59,14 @@ public final class ContentLanguageExternalLyricsDocumentTests {
         String result=ContentLanguageExternalLyricsDocument.merge(BASE,"zh-Hans",sourceT,"ja-Latn",sourceP);
         check(result.length()>BASE.length()&&result.contains("<translations>")&&result.contains("<transliterations>"),"merge both independently verified TTML sidecars");
         check(result.contains("for=\"L1\">你好")&&result.contains("for=\"L3\">sayounara"),"source lines align with native line keys");
+        String wordApple=BASE.replace("itunes:timing=\"Line\"","itunes:timing=\"Word\"");
+        String wordRoma=ContentLanguageExternalLyricsDocument.merge(wordApple,"",null,"ja-Latn",sourceP);
+        check(wordRoma.contains("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:01.000\" end=\"00:00:02.000\">konnichiwa</span>"),
+            "Word-timed Apple original receives pronunciation spans in the TTML namespace using its exact line interval");
+        check(wordRoma.substring(wordRoma.indexOf("<body>")).equals(wordApple.substring(wordApple.indexOf("<body>"))),
+            "word-timed pronunciation sidecar never changes Apple's original word or line timestamps");
+        check(!result.contains("<span xmlns=\"http://www.w3.org/ns/ttml\" begin="),
+            "line-timed originals retain simple line pronunciation text rather than fabricated syllable timing");
         check(result.contains("<p begin=\"00:05.000\" end=\"00:06.000\" itunes:key=\"L3\">さようなら</p>"),"the original Apple native line stays byte-identical");
         check(result.contains("<head><metadata><iTunesMetadata"),
             "Apple-style auxiliary tracks live in head/metadata rather than directly under head");
