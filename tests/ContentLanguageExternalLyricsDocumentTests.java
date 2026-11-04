@@ -24,6 +24,27 @@ public final class ContentLanguageExternalLyricsDocumentTests {
             "safe Apple text-line count reflects three original paragraphs");
         check(ContentLanguageExternalLyricsDocument.appleKeyedLineCount(BASE)==3,
             "safe Apple key count reflects three anchored paragraphs");
+        // Apple Music 7 can expose more keyed karaoke paragraphs than distinct
+        // sung phrases. A one-pass greedy/40%-of-all-keys gate rejected a real
+        // One Last Kiss source despite 91% original text overlap.
+        StringBuilder repeated=new StringBuilder("<?xml version=\"1.0\"?><tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\"")
+            .append(ContentLanguageExternalLyricsDocument.ITUNES).append("\"><head></head><body><div>");
+        for(int i=0;i<7;i++)
+            repeated.append("<p begin=\"00:00:").append(String.format(java.util.Locale.ROOT,"%02d",i+1))
+                .append(".000\" itunes:key=\"R").append(i+1).append("\">")
+                .append(i<3?"こんにちは":i<5?"世界です":"さようなら").append("</p>");
+        repeated.append("</div></body></tt>");
+        String sevenKeys=repeated.toString();
+        check(ContentLanguageExternalLyricsDocument.appleKeyedLineCount(sevenKeys)==7
+                &&ContentLanguageExternalLyricsDocument.appleLineCount(sevenKeys)==3,
+            "repeated native karaoke keys do not masquerade as seven distinct song phrases");
+        String repeatedMerged=ContentLanguageExternalLyricsDocument.merge(sevenKeys,"zh-Hans",
+            new ContentLanguageExternalLyricsDocument.Material(ORIGINAL,TRANS,""),"",null);
+        check(!repeatedMerged.equals(sevenKeys)&&repeatedMerged.contains("<translations>")
+                &&repeatedMerged.contains("xml:lang=\"zh-Hans\""),
+            "weighted ordered line alignment recovers verified translations despite duplicate native Apple paragraph keys");
+        check(repeatedMerged.contains("<p begin=\"00:00:07.000\" itunes:key=\"R7\">さようなら</p>"),
+            "adding a translation preserves the original Apple karaoke/body timestamps byte-identically");
         check(source.get(0).ms==1000&&source.get(2).ms==5000,"LRC fractions parsed in milliseconds");
         check(ContentLanguageExternalLyricsDocument.lines("[ar:artist]\n[offset:0]\n[01:02.5]ok").get(0).ms==62500,"LRC metadata skipped and fractions scaled");
         check(ContentLanguageExternalLyricsDocument.lines("[00:02.00]Hi(2000,100) there(2100,200)").get(0).text.equals("Hi there"),"QRC word timings removed without losing syllables");

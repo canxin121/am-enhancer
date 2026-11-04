@@ -242,25 +242,47 @@ final class ContentLanguageExternalLyricsDocument {
      * the underlying song; only matched Apple line IDs receive sidecars. */
     private static Map<String,Long> align(List<Anchor> apple,List<Line> source){
         if(apple.size()<2||source.size()<2)return Collections.emptyMap();
-        Map<String,Long> pairs=new LinkedHashMap<>();int previous=-1;
-        for(Anchor a:apple){
-            int best=-1;double quality=0;
-            for(int i=previous+1;i<source.size();i++){
-                Line candidate=source.get(i);
-                int similarity=textSimilarity(a.text,candidate.text);
-                if(similarity<64)continue;
-                long drift=Math.abs(candidate.ms-a.ms);
-                // Prefer nearby timing and exact phrases, but do not assume a
-                // fixed offset between an Apple TTML and external QRC/LRC.
-                double value=similarity-Math.min(25,drift/3000.0);
-                if(value>quality){quality=value;best=i;}
-                if(similarity==100&&drift<2000)break;
+        // Native Apple 7 TTML may expose significantly more keyed <p> items
+        // than unique original lines (chorus repetitions, syllable rows and
+        // background voices). A greedy match can consume an early repeated
+        // phrase and prevent subsequent lines from aligning. Ordered weighted
+        // LCS preserves the most globally consistent set of Apple line keys.
+        int n=apple.size(),m=source.size();
+        int[][] dp=new int[n+1][m+1];
+        byte[][] path=new byte[n+1][m+1]; // 1 skip Apple, 2 skip source, 3 match
+        for(int i=1;i<=n;i++)for(int j=1;j<=m;j++){
+            int best=dp[i-1][j],direction=1;
+            if(dp[i][j-1]>best){best=dp[i][j-1];direction=2;}
+            Anchor a=apple.get(i-1);Line b=source.get(j-1);
+            int similarity=textSimilarity(a.text,b.text);
+            if(similarity>=64){
+                int drift=(int)Math.min(18,Math.abs(a.ms-b.ms)/5000L);
+                int matched=dp[i-1][j-1]+similarity-drift;
+                if(matched>best){best=matched;direction=3;}
             }
-            if(best>=0){previous=best;pairs.put(a.key,source.get(best).ms);}
+            dp[i][j]=best;path[i][j]=(byte)direction;
         }
-        if(pairs.size()<Math.min(3,apple.size())
-            ||pairs.size()<Math.ceil(apple.size()*.40)
-            ||pairs.size()<Math.ceil(source.size()*.30))return Collections.emptyMap();
+        List<Map.Entry<String,Long>> reverse=new ArrayList<>();
+        for(int i=n,j=m;i>0&&j>0;){
+            int direction=path[i][j];
+            if(direction==3){
+                reverse.add(new AbstractMap.SimpleImmutableEntry<>(apple.get(i-1).key,source.get(j-1).ms));
+                i--;j--;
+            }else if(direction==1)i--;else j--;
+        }
+        // Repetitions in the native view are not independent evidence for
+        // identity. Count distinct original phrases, rather than requiring
+        // 40% of every (possibly duplicate) keyed karaoke paragraph.
+        Set<String> unique=new HashSet<>();
+        for(Anchor a:apple)unique.add(a.text);
+        int reliable=Math.max(Math.min(3,Math.min(n,m)),
+            (int)Math.ceil(Math.min(unique.size(),m)*.37));
+        if(reverse.size()<reliable)return Collections.emptyMap();
+        Map<String,Long> pairs=new LinkedHashMap<>();
+        for(int i=reverse.size()-1;i>=0;i--){
+            Map.Entry<String,Long> entry=reverse.get(i);
+            pairs.putIfAbsent(entry.getKey(),entry.getValue());
+        }
         return pairs;
     }
     static boolean matchesAppleOriginal(String apple,String source){
