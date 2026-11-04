@@ -20,6 +20,10 @@ public final class ContentLanguageExternalLyricsDocumentTests {
     public static void main(String[] args)throws Exception {
         List<ContentLanguageExternalLyricsDocument.Line> source=ContentLanguageExternalLyricsDocument.lines(ORIGINAL);
         check(source.size()==3,"three synchronized original lyrics");
+        check(ContentLanguageExternalLyricsDocument.appleLineCount(BASE)==3,
+            "safe Apple text-line count reflects three original paragraphs");
+        check(ContentLanguageExternalLyricsDocument.appleKeyedLineCount(BASE)==3,
+            "safe Apple key count reflects three anchored paragraphs");
         check(source.get(0).ms==1000&&source.get(2).ms==5000,"LRC fractions parsed in milliseconds");
         check(ContentLanguageExternalLyricsDocument.lines("[ar:artist]\n[offset:0]\n[01:02.5]ok").get(0).ms==62500,"LRC metadata skipped and fractions scaled");
         check(ContentLanguageExternalLyricsDocument.lines("[00:02.00]Hi(2000,100) there(2100,200)").get(0).text.equals("Hi there"),"QRC word timings removed without losing syllables");

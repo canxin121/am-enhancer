@@ -152,6 +152,9 @@ final class ContentLanguageExternalLyricsDocument {
     static int originalSimilarity(String appleTtml,String externalOriginal){
         return orderedSimilarity(appleText(appleTtml),sourceText(externalOriginal));
     }
+    /** Safe counters for live diagnostics. No original lyric text escapes. */
+    static int appleLineCount(String appleTtml){return appleText(appleTtml).size();}
+    static int appleKeyedLineCount(String appleTtml){return appleAnchors(appleTtml).size();}
     static int sourceSimilarity(String first,String second){
         return orderedSimilarity(sourceText(first),sourceText(second));
     }

@@ -31,6 +31,7 @@ final class ContentLanguageLyrics700Hooks {
     private static final ThreadLocal<Material> binding=new ThreadLocal<>();
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static final AtomicInteger diagnostics=new AtomicInteger();
+    private static final AtomicInteger matchDiagnostics=new AtomicInteger();
     private static volatile boolean ready;
     private static volatile String namespace="";
     private static volatile long generation;
@@ -204,7 +205,12 @@ final class ContentLanguageLyrics700Hooks {
             ContentLanguageExternalLyrics.Projection projected=ContentLanguageExternalLyrics.project(
                 owner.identity,apple,"zh-Hans","",apple.contains("<translation "),false);
             if(projected.ttml==null||projected.ttml.equals(apple)
-                    ||!body(apple).equals(body(projected.ttml)))continue;
+                    ||!body(apple).equals(body(projected.ttml))){
+                if(matchDiagnostics.incrementAndGet()<=12)
+                    HostRuntime.log("LYRIC_700_MATCH_DIAG",
+                        ContentLanguageExternalLyrics.lyricMatchDiagnostics(owner.identity,apple));
+                continue;
+            }
             if(matching!=null&&!matching.owner.identity.catalogId.equals(owner.identity.catalogId))
                 return; // concurrent distinct songs: do not pick the closest arbitrarily
             matching=new Attempt(owner,apple,projected);

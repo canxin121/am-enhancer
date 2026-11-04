@@ -315,6 +315,30 @@ final class ContentLanguageExternalLyrics {
         return new Projection(adapted,t==null?"":t.key(),p==null?"":p.key(),
             t==null?"":tLanguage,p==null?"":pLanguage);
     }
+    /** Privacy-safe field-level diagnosis for already-observed current lyrics.
+     * Do not record song title, source IDs, lyric lines or exact cache keys. */
+    static String lyricMatchDiagnostics(ContentLanguageCache.Item item,String apple){
+        Entry entry=find(item,false);
+        if(entry==null)return "entry=missing";
+        ContentLanguageExternalLyricsProvider.Candidate selected;
+        int candidateCount;
+        boolean manual;
+        synchronized(entry){
+            candidateCount=entry.candidates.size();
+            manual=!AUTO.equals(entry.choiceT)&&!OFF.equals(entry.choiceT);
+            selected=manual?entry.candidates.get(entry.choiceT):null;
+        }
+        int keyed=ContentLanguageExternalLyricsDocument.appleKeyedLineCount(apple);
+        int originalLines=ContentLanguageExternalLyricsDocument.appleLineCount(apple);
+        int overlap=selected==null?-1:
+            ContentLanguageExternalLyricsDocument.originalSimilarity(apple,selected.original);
+        int sourceLines=selected==null?0:ContentLanguageExternalLyricsDocument.lines(selected.original).size();
+        int translationLines=selected==null?0:ContentLanguageExternalLyricsDocument.lines(selected.translation).size();
+        return "candidates="+candidateCount+" manual="+manual+
+            " appleLines="+originalLines+" appleKeyed="+keyed+
+            " sourceLines="+sourceLines+" translationLines="+translationLines+
+            " overlap="+overlap;
+    }
     private static String validTranslation(String wanted,ContentLanguageExternalLyricsProvider.Candidate c){
         if(c==null)return "";
         // Both anonymous endpoints are primarily Chinese translations. Never

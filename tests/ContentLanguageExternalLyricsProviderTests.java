@@ -133,6 +133,11 @@ public final class ContentLanguageExternalLyricsProviderTests {
         ContentLanguageExternalLyrics.select(current,true,"netease:100002");
         check("netease:100002".equals(ContentLanguageExternalLyrics.selected(current,true)),
             "manual selection accepts a differently named, low-score candidate with matching lyric text");
+        String safe=ContentLanguageExternalLyrics.lyricMatchDiagnostics(current,official);
+        check(safe.contains("manual=true")&&safe.contains("appleKeyed=3")
+                &&safe.contains("translationLines=3")&&!safe.contains("Synthetic Song")
+                &&!safe.contains("こんにちは"),
+            "live source-match diagnostics report only counts and confidence, never original lyric text or song metadata");
         check(ContentLanguageExternalLyrics.project(current,"","zh-Hans","ja",false,false).ttml.contains("<translations>"),
             "a manually chosen candidate is applied by its lyric material, not rejected by metadata score");
         ContentLanguageExternalLyrics.select(current,true,qq);
