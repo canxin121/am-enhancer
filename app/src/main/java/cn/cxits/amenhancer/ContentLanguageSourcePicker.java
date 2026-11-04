@@ -98,9 +98,9 @@ final class ContentLanguageSourcePicker {
     }
     private static String status(ContentLanguageExternalLyrics.DisplayOption item,String pending,String selected){
         if(item.applied)return "正在使用";
-        if(item.apple)return "官方轨道可用";
         if(item.key.equals(pending))return "正在应用 · 等待原生歌词确认";
         if(item.key.equals(selected))return "已选择 · 等待原生歌词应用";
+        if(item.apple)return "官方轨道可用";
         if(!item.ready)return "可选择 · 选择后获取";
         if(!item.available)return "暂未提供此类歌词";
         return item.score>=85?"高相关 · 可切换":item.score>=50?"可能匹配 · 可切换":"待核对版本 · 可切换";
@@ -121,7 +121,8 @@ final class ContentLanguageSourcePicker {
                 &&ripple.resourceId!=0)
             outer.setForeground(ctx.getDrawable(ripple.resourceId));
         LinearLayout heading=new LinearLayout(ctx);heading.setGravity(Gravity.CENTER_VERTICAL);
-        TextView logo=text(ctx,providerMonogram(item.provider),17,Color.WHITE,true);
+        TextView logo=text(ctx,providerMonogram(item.provider),17,
+            "qq".equals(item.provider)?Color.rgb(57,47,20):Color.WHITE,true);
         logo.setGravity(Gravity.CENTER);
         logo.setBackground(background(providerColor(item.provider),px(ctx,13),0,0));
         heading.addView(logo,new LinearLayout.LayoutParams(px(ctx,42),px(ctx,42)));
@@ -196,10 +197,16 @@ final class ContentLanguageSourcePicker {
         AlertDialog dialog=new AlertDialog.Builder(context)
             .setView(root)
             .setNegativeButton("完成",null)
-            .setNeutralButton("刷新", (d,index)->{
-                if(current.getAsBoolean())ContentLanguageExternalLyrics.refresh(song);
-            }).create();
+            .setNeutralButton("刷新",null).create();
         dialog.show();
+        // Native AlertDialog buttons dismiss by default. Refresh is not a
+        // navigation action: retain the visible cards and refresh them live.
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+            if(current.getAsBoolean()){
+                ContentLanguageExternalLyrics.refresh(song);
+                Toast.makeText(context,"正在更新歌词来源",Toast.LENGTH_SHORT).show();
+            }
+        });
         Handler main=new Handler(Looper.getMainLooper());
         final String[] prior={""},pending={""};
         final long[] pendingSince={0};
