@@ -160,6 +160,25 @@ final class ContentLanguageExternalLyricsDocument {
     /** Safe counters for live diagnostics. No original lyric text escapes. */
     static int appleLineCount(String appleTtml){return appleText(appleTtml).size();}
     static int appleKeyedLineCount(String appleTtml){return appleAnchors(appleTtml).size();}
+    static String nativeStructureCounts(String appleTtml){
+        try{
+            Document d=xml(appleTtml);Element root=d.getDocumentElement();
+            String timing=root.getAttributeNS(ITUNES,"timing");
+            if(!timing.matches("[A-Za-z]{0,20}"))timing="other";
+            NodeList tracks=d.getElementsByTagNameNS("*","transliteration");
+            int texts=0,nonempty=0,spans=0,jaTracks=0;
+            for(int i=0;i<tracks.getLength();i++){
+                Element track=(Element)tracks.item(i);
+                if("ja-Latn".equals(track.getAttributeNS("http://www.w3.org/XML/1998/namespace","lang")))jaTracks++;
+                NodeList t=track.getElementsByTagNameNS("*","text");texts+=t.getLength();
+                for(int j=0;j<t.getLength();j++)if(!t.item(j).getTextContent().trim().isEmpty())nonempty++;
+                spans+=track.getElementsByTagNameNS("*","span").getLength();
+            }
+            return "rootTiming="+timing+" inferredWord="+wordTimed(appleTtml)
+                +" romanTracks="+tracks.getLength()+" jaRomanTracks="+jaTracks
+                +" romanTexts="+texts+" romanNonempty="+nonempty+" romanSpans="+spans;
+        }catch(Exception unavailable){return "structure=unavailable";}
+    }
     static boolean wordTimed(String appleTtml){
         try{
             Document document=xml(appleTtml);

@@ -240,6 +240,14 @@ final class ContentLanguageLyrics700Hooks {
                 if(baseline==null||nativeTimeline==null
                     ||!nativeTimeline.timeline(call(baseline,"get")).equals(nativeTimeline.timeline(song)))
                     throw new IllegalStateException("native Apple lyrics timeline changed");
+                if(matchDiagnostics.get()<8){
+                    Object official=call(baseline,"get");
+                    boolean hadPron=!pronunciation.isEmpty()&&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(
+                        official,"hasPronunciation",new Class<?>[]{String.class},pronunciation));
+                    HostRuntime.log("LYRIC_700_NATIVE_SHAPE","officialPronunciation="+hadPron+
+                        " nativeTiming="+str(call(song,"getTiming"))+" "+
+                        ContentLanguageExternalLyricsDocument.nativeStructureCounts(attempt.overlay.ttml));
+                }
             }finally{ContentLanguageLyricsNative.release(baseline);}
             if(translated)ContentLanguageLyricsNative.call(song,"setTranslation",
                 new Class<?>[]{String.class},translation);
