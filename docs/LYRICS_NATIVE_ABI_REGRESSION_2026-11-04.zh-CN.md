@@ -95,6 +95,18 @@ Apple Music 6.5.3 和 7.0.0 的真实 `SongInfoNative` 均没有这个成员。�
 
 ## 完整构建与验收范围
 
-代码提交后将对该提交执行 `AMHIFI_UNSIGNED_ONLY=1 bash build.sh`，并补记产物身份及实际结果。
+已对代码提交 `4c38e74fd5ce9fcb6b8eb8465cee54dee9df06a4` 执行 `AMHIFI_UNSIGNED_ONLY=1 bash build.sh`，实际退出码为 **0**。新版两版歌词门禁、核心 12,468、日志隐私 115、ADB 诊断隐私 51、CTest 2/2 和图标检查 17 项均通过，Android 编译和未签名 APK 打包完成。仅有既有 Java 8 source/target、unchecked/deprecated API 及测试反射 final 字段的未来 JDK 提示，没有构建失败。
+
+产物身份已独立验证：
+
+- 内嵌 sourceCommit：`4c38e74fd5ce9fcb6b8eb8465cee54dee9df06a4`
+- 版本：`0.1.0 / 4008`
+- Build ID：`64a90e55c71ae41fd64ccb4cf3332cffa397e4a660229c0d0d2f91f021c70a82`
+- APK SHA-256：`c99987ca84356fc01b93aae5ab898e4c849f814e90a8d7520be508e9c513af69`
+- APK：`/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-source-worktree/dist/am-enhancer-0.1.0-unsigned.apk`
+- 资源与 DEX 中的 BuildStamp 一致；ZIP 完整性、16 KiB 对齐、Xposed 入口、固定版本及无启动器入口检查通过。
+- 三个 ABI 的 USB 原生库和 `legacy-sink.dex` 与保留的 `5f1b07f` 基线逐字节相同。
+
+完整日志位于项目根 `build/lyrics-diagnostics-20261104/full-build-native-abi-4c38e74.log`。脱敏汇总见 [源码回归与构建证据](evidence/lyrics-native-abi-regression-20261104.json)。本次产物为未签名包；本轮没有签名或安装新构建。后续仅补充证据的文档提交不改变该 APK 对应的代码提交。
 
 本轮遵照用户要求只处理源码和本地验证，没有继续操作手机。真实 APK 的静态 ABI、JVM native/Xposed 模拟、编译和 APK 静态核验都不等于真实手机 parser、renderer 或歌词视觉验收。此前网易行级罗马音在多词 Apple 原文上仍按严格策略跳过，QQ 的实际 Apple 词边界覆盖率仍需要以后实机确认。

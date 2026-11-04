@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "recordedDate": "2026-11-04",
-  "status": "offline-validation-passed-device-acceptance-blocked",
+  "status": "later-device-regression-reported-and-native-abi-cause-reproduced",
   "branch": "fix/lyrics-actual-source-v7",
   "sourceCommit": "539e00d95fda24bf1d2d4d62bc1f76c9caefe21d",
   "baselineCommit": "5f1b07f997a3b6a936cc08f0f6b6e528e24f9d23",
@@ -154,5 +154,13 @@
       "actual source checkmark and real official track return",
       "light/dark source list visual inspection"
     ]
+  },
+  "followUp": {
+    "regressedSourceCommit": "539e00d95fda24bf1d2d4d62bc1f76c9caefe21d",
+    "missingRealMember": "SongInfoNative.getPronunciation()",
+    "correctiveSourceCommit": "4c38e74fd5ce9fcb6b8eb8465cee54dee9df06a4",
+    "correctiveEvidence": "lyrics-native-abi-regression-20261104.json",
+    "priorOfflineResultsRemainHistorical": true,
+    "newBuildRealDeviceAcceptancePassed": false
   }
 }

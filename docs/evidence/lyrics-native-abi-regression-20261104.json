@@ -1,0 +1,144 @@
+{
+  "schema": 1,
+  "recordedDate": "2026-11-04",
+  "recordedTimezone": "Asia/Singapore",
+  "status": "source-fix-and-full-build-verified-no-new-device-acceptance",
+  "sourceCommit": "4c38e74fd5ce9fcb6b8eb8465cee54dee9df06a4",
+  "branch": "fix/lyrics-actual-source-v7",
+  "regressedSourceCommit": "539e00d95fda24bf1d2d4d62bc1f76c9caefe21d",
+  "stableMainCommit": "2fe40d88197a64c6ed251dd6e19ed37cf26a10c3",
+  "rootCause": {
+    "missingMember": "SongInfoNative.getPronunciation()",
+    "absentFromRealVersions": [
+      "6.5.3 (1599)",
+      "7.0.0 (1614)"
+    ],
+    "effect": "Native preflight threw before lyric hooks and source menu were installed; the same fabricated getter also broke active pronunciation provenance.",
+    "mockError": "Shared native fixture invented the absent getter, and both version suites reused that contract."
+  },
+  "realAbiAudit": {
+    "contractsCheckedPerVersion": 43,
+    "matchingBeforeFix": 42,
+    "onlyMissingContract": "getPronunciation()",
+    "translationGetterRetained": true,
+    "scriptNotUsedAsPronunciationGetter": true,
+    "newInheritedPointerMembers": [
+      "address():long",
+      "close():void",
+      "deallocate():void",
+      "deallocate(boolean):void"
+    ],
+    "newInheritedMembersVerifiedPublicInBothActualDexFiles": true,
+    "apk653Sha256": "94265bb6f75c6f62e45148504af8c860d8fadeee0ff142e13e667c9069058733",
+    "apk700Sha256": "0b063d70fc55b8a7a1f304ef8a1e8a60b59aa22cd18ab911034d8852a2278bbc"
+  },
+  "verification": {
+    "scope": "Static real-APK ABI plus JVM synthetic native/Xposed boundaries and full local build; not a real-device rendering result.",
+    "fixture653ExitCode": 0,
+    "fixture700ExitCode": 0,
+    "nativeProvenance": 27,
+    "pronunciationLifetime": 134,
+    "qrcWords": 77,
+    "document": 62,
+    "providerCache": 49,
+    "host653": 25,
+    "automaticDemand": 14,
+    "unifiedPolicy": 151,
+    "unifiedAcquisition": 32,
+    "productionHooks": 308,
+    "ownership": 11,
+    "nativeMenu": 83,
+    "controlledRefreshOverlap": 1,
+    "apple700PopupTranslation": 37,
+    "repeatedGatesNotDoubleCounted": [
+      "Native provenance 27",
+      "Pronunciation lifetime 134",
+      "QRC 77"
+    ],
+    "negativeAbiProbe": {
+      "sameFixtureWithoutInventedGetter": true,
+      "oldCompileExitCode": 0,
+      "oldRunExitCode": 1,
+      "oldException": "NoSuchMethodException: SongInfoNative.getPronunciation()",
+      "fixedRunExitCode": 0,
+      "record": "build/lyrics-diagnostics-20261104/native-abi-regression/result.json",
+      "recordRoot": "main project"
+    },
+    "negativeRetirementProbe": {
+      "intermediateCompileExitCode": 0,
+      "intermediateRunExitCode": 1,
+      "assertion": "a retired native wrapper cannot be registered again while its raw address is still nonzero",
+      "fixedIncludedInLifetime134": true,
+      "record": "build/pronunciation-retirement-regression/red-result.json",
+      "recordRoot": "lyrics worktree"
+    },
+    "diffCheckPassed": true,
+    "independentReviewPassed": true
+  },
+  "build": {
+    "command": "AMHIFI_UNSIGNED_ONLY=1 bash build.sh",
+    "exitCode": 0,
+    "log": "build/lyrics-diagnostics-20261104/full-build-native-abi-4c38e74.log",
+    "logRoot": "main project",
+    "coreAssertions": 12468,
+    "privacyAssertions": 115,
+    "adbDiagnosticPrivacyAssertions": 51,
+    "ctestPassed": 2,
+    "ctestTotal": 2,
+    "iconResourceChecks": 17,
+    "warnings": [
+      "existing Java 8 source/target deprecation",
+      "unchecked/deprecated API notices",
+      "existing test reflection of final fields and future JDK compatibility"
+    ],
+    "failures": []
+  },
+  "artifact": {
+    "sourceCommit": "4c38e74fd5ce9fcb6b8eb8465cee54dee9df06a4",
+    "apk": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-source-worktree/dist/am-enhancer-0.1.0-unsigned.apk",
+    "apkSha256": "c99987ca84356fc01b93aae5ab898e4c849f814e90a8d7520be508e9c513af69",
+    "stamp": {
+      "schema": 1,
+      "buildId": "64a90e55c71ae41fd64ccb4cf3332cffa397e4a660229c0d0d2f91f021c70a82",
+      "buildEpoch": 1793803811,
+      "sourceCommit": "4c38e74fd5ce9fcb6b8eb8465cee54dee9df06a4",
+      "versionName": "0.1.0",
+      "versionCode": 4008
+    },
+    "buildStampMatchesDex": true,
+    "versionUnchanged": true,
+    "zipIntegrityPassed": true,
+    "zipAlignment": 16384,
+    "native": [
+      {
+        "abi": "arm64-v8a",
+        "sha256": "bdb3688354695c8ea25ae8ccd900033f682b07d4ef8491749176c65d270a0ac0",
+        "zipOffset": 1179648
+      },
+      {
+        "abi": "armeabi-v7a",
+        "sha256": "81effd5b587cd26b3a78c0158208be2b4d005f675be71d09444518227c76f4d2",
+        "zipOffset": 2605056
+      },
+      {
+        "abi": "x86_64",
+        "sha256": "736d50b3394665de59660bc63eb859e06ba390ee125f4c3b6ab4b25d65b4f7f8",
+        "zipOffset": 3571712
+      }
+    ],
+    "nativePayloadUnchangedFromBaseline": true,
+    "bridgePayloadUnchangedFromBaseline": true,
+    "signedInThisSourceOnlyRound": false,
+    "installedInThisSourceOnlyRound": false,
+    "realDeviceAcceptancePassed": false
+  },
+  "sourceOnlyScope": {
+    "phoneOperationsAfterLatestInstruction": false,
+    "newBuildInstalled": false,
+    "newBuildSigned": false,
+    "realDeviceAcceptancePassed": false,
+    "originalWordAlignmentAndCompactPickerChangesRetained": true,
+    "versionChanged": false,
+    "stableMainChanged": false
+  }
+}
