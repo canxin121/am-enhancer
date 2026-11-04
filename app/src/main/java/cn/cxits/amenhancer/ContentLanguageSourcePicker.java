@@ -205,7 +205,11 @@ final class ContentLanguageSourcePicker {
         final long[] pendingSince={0};
         Runnable render=new Runnable(){
             @Override public void run(){
-                if(!dialog.isShowing()||!current.getAsBoolean())return;
+                if(!dialog.isShowing())return;
+                if(!current.getAsBoolean()){
+                    dialog.dismiss(); // Never keep a previous song's choices open.
+                    return;
+                }
                 String actual="";
                 boolean official=false;
                 try{actual=nativeSource.apply(translation);}
