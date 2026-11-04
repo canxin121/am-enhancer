@@ -20,6 +20,15 @@ AM Enhancer 的歌词补充现在有网易云音乐与 QQ 音乐两个**非官�
 
 ## 原生格式与验收边界
 
+### 2026-11-04 原生翻译按钮灰色与手动选源无法应用的修复
+
+实机反馈：QQ/网易来源候选已可以列出并选中，Apple Music 的“显示翻译”却依然灰色，译文不显示。只修复候选搜索和匹配并不能完成歌词渲染。对已审计的 Apple Music 6.5.3/1599 宿主 Java ABI 检查发现了两个漏接点：
+
+1. **宿主直接解析的 Apple 原文绕开插件歌词缓存。** 模块以前只在自己的已缓存官方歌词重新解析时合并外部译文。现在还拦截 Apple 原生 `TTMLParserNative.songInfoFromTTML(String)`，只对当前匹配的歌曲、已核验的原文与时间轴添加 iTunesMetadata 中的翻译/音译 sidecar。插件自发起的官方歌词校验解析跳过该拦截，防止重入或跨歌曲混用。只有原生解析器明确提供对应语言轨，而且新增 TTML 不更改原生歌词时间轴时才使用附加结果。解析拒绝时重新解析未经修改的 Apple 原文，保留原显示路径。
+2. **真正的原生翻译控件以 ViewModel 当前系统歌词语言为依据。** `PlayerLyricsViewFragment.R2` 会重新调用原生 `setTranslation(viewModel.getCurrentSystemLyricsLanguage())`，再写入 `translationAvailableLiveResult`；菜单弹窗同样通过 `hasTranslation(viewModel.getCurrentSystemLyricsLanguage())` 决定该按钮是否灰色。已有中文第三方译文却按 `en-US` 查询，就会被误判不可用。现在仅在当前 VM、当前歌词指针、已验证实际带有 `zh-Hans` 译文时，使绑定/菜单查询使用该实际语言，并使用原生 setter 与 LiveData 更新真正的可用性。无对应轨、切歌、账号变化或页面关闭即退回系统原值，不对其他歌曲做全局语言覆盖。
+
+合成集成测试涵盖：没有 Apple 官方译文但有 Apple 原文的宿主解析路径、外部中文译文实际到达 native parser、native `hasTranslation`/ `setTranslation` 报告可用、R2 的原生翻译可用状态和原菜单按钮开启、模块官方缓存路径的真实语言重选、不相干歌曲隔离、解析器拒绝时回退未修改原文、账号失效后关闭当前语言覆盖。测试只模拟宿主 ABI；**真正设备的 native parser 接受度、UI 实际显示与逐字同步需要再次安装并实机验证**，不能以合成测试冒充已验收。
+
 网易云 LRC／翻译／罗马音和 QQ QRC／翻译／罗马音分别解析为单独的、带时间的轨道。来源正常化后使用 Apple 风格 TTML 的 `<head><metadata><iTunesMetadata>` 中的 `<translations>` / `<transliterations>`，每条 `<text for="Lx">` 只能连接到已验证的原文 `itunes:key`。原始 Apple TTML 的正文、逐字时钟和 queue/catalog 身份不被外部请求更改。
 
 优先使用 Apple 原文与已有 Apple 官方翻译和注音。Apple 具备原文时，不再要求外部来源的标题、艺人和歌词时间戳完全一致；首先比较原始语言中经过标点清理和重复行去重的歌词文本，允许部分行缺失、写法差异以及整段前奏造成的固定时间偏移。自动匹配以至少约 43% 的有序原文文本相似度作为证据，再将对应外部辅助轨对齐到**真正匹配的 Apple 歌词行 ID**，要求至少两三行且有足够覆盖率；没有对应证据的行不会被套用。Apple 原生解析器仍必须成功接收该 TTML、确认辅助轨道可用，并保持原有歌词时间轴不变；否则回退原生内容，不伪造「官方可用」。
