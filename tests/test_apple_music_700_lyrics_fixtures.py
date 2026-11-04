@@ -103,13 +103,16 @@ public class PlayerLyricsViewModel{
  "q8/X4.java":r"""
 package q8;public class X4{public final android.view.View o0=new android.view.View();}
 """,
+ "q8/Y4.java":r"""
+package q8;public class Y4 extends X4{public Y4(){super();}}
+""",
  "com/apple/android/music/player/fragment/PlayerLyricsViewFragment.java":r"""
 package com.apple.android.music.player.fragment;
 import com.apple.android.music.player.viewmodel.PlayerLyricsViewModel;
 import com.apple.android.music.ttml.javanative.model.SongInfo.SongInfoPtr;
 public class PlayerLyricsViewFragment{
  public SongInfoPtr f1;public PlayerLyricsViewModel m1;
- public android.widget.PopupWindow l1;public q8.X4 l0=new q8.X4();
+ public android.widget.PopupWindow l1;public q8.X4 l0=new q8.Y4();
  public boolean translation,nativeMenuTranslation,fixtureLocaleVeto;
  public PlayerLyricsViewFragment(PlayerLyricsViewModel vm){m1=vm;}
  public void F2(SongInfoPtr ptr){
@@ -247,6 +250,8 @@ public final class AppleMusic700SyntheticTests{
   fragment.F2(ptr);
   check(Boolean.TRUE.equals(vm.translationAvailable.getValue()),
     "locale-equals-original F2 veto is rescued only for proven native Chinese tracks");
+  check(fragment.l0.o0.visibility==0,
+    "7.0 generated binding subclass Y4 inherits translations_button o0 from X4 and still makes the menu visible");
   String unrelated=apple.replace("こんにちは","ちがう歌").replace("世界です","ちがう歌詞")
     .replace("さようなら","別の内容");
   Song next=new Song();next.id="456";next.title="Different Song";

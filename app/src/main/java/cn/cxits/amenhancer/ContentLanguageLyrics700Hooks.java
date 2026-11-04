@@ -75,7 +75,17 @@ final class ContentLanguageLyrics700Hooks {
         result.setAccessible(true);return result;
     }
     private static Field field(Class<?> klass,String name)throws Exception{
-        Field result=klass.getDeclaredField(name);result.setAccessible(true);return result;
+        // Runtime view binding is q8.Y4, but translations_button (o0) is
+        // declared on its generated base q8.X4. getDeclaredField(Y4, "o0")
+        // always fails even though the view exists, leaving the picker gone.
+        for(Class<?> current=klass;current!=null;current=current.getSuperclass()){
+            try{
+                Field result=current.getDeclaredField(name);
+                result.setAccessible(true);
+                return result;
+            }catch(NoSuchFieldException inherited){/* Search the generated base binding. */}
+        }
+        throw new NoSuchFieldException(name);
     }
     private static String str(Object value){return value==null?"":String.valueOf(value);}
     private static Object call(Object receiver,String method)throws Exception{
@@ -182,7 +192,10 @@ final class ContentLanguageLyrics700Hooks {
         if(!ready||activeParser.get()!=null||p.args.length!=1||!(p.args[0] instanceof String))return;
         String apple=(String)p.args[0];
         if(apple.length()<120||apple.length()>ContentLanguageExternalLyricsDocument.MAX_TEXT
-                ||!apple.contains("<tt")||body(apple).isEmpty())return;
+                ||!apple.contains("<tt")||body(apple).isEmpty()){
+            note("NATIVE_TTML_NOT_ELIGIBLE");return;
+        }
+        note("NATIVE_TTML_OBSERVED");
         List<Owner> snapshot;
         synchronized(lock){snapshot=new ArrayList<>(owners);}
         Attempt matching=null;
@@ -196,7 +209,8 @@ final class ContentLanguageLyrics700Hooks {
                 return; // concurrent distinct songs: do not pick the closest arbitrarily
             matching=new Attempt(owner,apple,projected);
         }
-        if(matching==null)return;
+        if(matching==null){note("NATIVE_TTML_NO_MATCHED_AUX");return;}
+        note("NATIVE_TTML_AUX_ATTEMPT");
         activeParser.set(matching);p.args[0]=matching.overlay.ttml;
     }
     private static void afterParser(XC_MethodHook.MethodHookParam p,Method parser){
@@ -285,9 +299,11 @@ final class ContentLanguageLyrics700Hooks {
             }
             Object root=widgetField.get(p.thisObject);
             Object picker=field(root.getClass(),"o0").get(root);
-            if(picker instanceof View&&canChooseCurrent(p.thisObject))
+            if(picker instanceof View&&canChooseCurrent(p.thisObject)){
                 ((View)picker).setVisibility(View.VISIBLE);
-        }catch(Exception ignored){}
+                note("TRANSLATIONS_BUTTON_VISIBLE");
+            }else note("TRANSLATIONS_BUTTON_NO_OWNER");
+        }catch(Exception ignored){note("TRANSLATIONS_BUTTON_LOOKUP_FAILED");}
         finally{binding.remove();}
     }
     private static boolean canChooseCurrent(Object fragment){
