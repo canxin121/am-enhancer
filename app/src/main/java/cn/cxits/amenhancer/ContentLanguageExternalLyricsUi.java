@@ -19,6 +19,11 @@ final class ContentLanguageExternalLyricsUi {
      * Do not replace the host controls or their callbacks; append two rows.
      */
     static boolean attach(Object popup,ContentLanguageCache.Item song,BooleanSupplier current){
+        return attach(popup,song,current,()->ContentLanguageLyricsHooks.externalResultReady(song));
+    }
+    /** A version-specific owner supplies its own refresh callback; never
+     * accidentally reload a 6.5.x VM from a 7.0 song-picker interaction. */
+    static boolean attach(Object popup,ContentLanguageCache.Item song,BooleanSupplier current,Runnable onUpdate){
         if(!(popup instanceof PopupWindow)||song==null||current==null||!current.getAsBoolean())return false;
         PopupWindow window=(PopupWindow)popup;
         View view=window.getContentView();
@@ -29,15 +34,15 @@ final class ContentLanguageExternalLyricsUi {
         if(parent.getChildCount()<2||parent.getChildCount()>16)return false;
         if(inserted.putIfAbsent(window,Boolean.TRUE)!=null)return true;
         try{
-            parent.addView(button(parent,"选择翻译来源…",song,true,window,current));
-            parent.addView(button(parent,"选择注音来源…",song,false,window,current));
+            parent.addView(button(parent,"选择翻译来源…",song,true,window,current,onUpdate));
+            parent.addView(button(parent,"选择注音来源…",song,false,window,current,onUpdate));
             if(window.isShowing())window.update();
             return true;
         }catch(RuntimeException failure){inserted.remove(window);return false;}
     }
     private static int dp(Context ctx,int value){return (int)(ctx.getResources().getDisplayMetrics().density*value+.5f);}
     private static TextView button(LinearLayout parent,String text,ContentLanguageCache.Item song,boolean translation,
-                                    PopupWindow popup,BooleanSupplier current){
+                                    PopupWindow popup,BooleanSupplier current,Runnable onUpdate){
         Context ctx=parent.getContext();TextView button=new TextView(ctx);
         button.setText(text);button.setTextSize(TypedValue.COMPLEX_UNIT_SP,14);
         button.setGravity(Gravity.CENTER_VERTICAL);
@@ -50,7 +55,7 @@ final class ContentLanguageExternalLyricsUi {
             button.setBackgroundResource(highlight.resourceId);
         button.setOnClickListener(v->{
             if(!current.getAsBoolean())return;
-            popup.dismiss();choose(ctx,song,translation,current);
+            popup.dismiss();choose(ctx,song,translation,current,onUpdate);
         });
         button.setMinimumHeight(dp(ctx,45));
         button.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -66,8 +71,9 @@ final class ContentLanguageExternalLyricsUi {
         }
         return 0;
     }
-    private static void choose(Context ctx,ContentLanguageCache.Item song,boolean translation,BooleanSupplier current){
-        ContentLanguageExternalLyrics.observe(song,()->ContentLanguageLyricsHooks.externalResultReady(song));
+    private static void choose(Context ctx,ContentLanguageCache.Item song,boolean translation,
+                               BooleanSupplier current,Runnable onUpdate){
+        ContentLanguageExternalLyrics.observe(song,onUpdate);
         List<String> ids=new ArrayList<>(),labels=new ArrayList<>();
         ArrayAdapter<String> adapter=new ArrayAdapter<>(ctx,android.R.layout.simple_list_item_1,labels);
         AlertDialog dialog=new AlertDialog.Builder(ctx)

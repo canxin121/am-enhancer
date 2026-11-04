@@ -23,6 +23,14 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 if(q.hasThrowable())return;
                 Context host=(Context)q.args[0];Application app=(Application)q.thisObject;
                 HostRuntime.context=host;
+                // 7.0.0 moved its lyrics popup, settings and obfuscated
+                // MediaApi. Audit the exact runtime ABI without enabling
+                // unrelated old hooks or altering audio output.
+                initializeSafely("HOST_700_ABI_PROBE_FAILED",()->AppleMusic700Abi.inspect(host,p.classLoader));
+                // Lyrics 7.0.0 uses its own independently audited Fragment,
+                // native parser and popup. Never reuse the 6.5.x hooks here.
+                initializeSafely("HOST_700_LYRICS_INIT_FAILED",
+                    ()->ContentLanguageLyrics700Hooks.install(host,p.classLoader));
                 // This must start before any optional initializer. A failure in
                 // lifecycle/volume/UI setup cannot strand the initial config.
                 HostRuntime.startConfigPolling();

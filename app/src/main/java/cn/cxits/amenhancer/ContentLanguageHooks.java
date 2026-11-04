@@ -59,9 +59,29 @@ final class ContentLanguageHooks {
     }
     static void install(ClassLoader loader){
         ContentLanguageTrace.bindInjectedBuild(BuildStamp.ID,BuildStamp.COMMIT);
+        // Apple Music 7.0.0 moves the lyric fragment/menu, authorized MediaApi
+        // and native settings screen. Never attach any partial 6.5.x content
+        // hooks to that classloader. AudioSink remains separately governed by
+        // its strict structural probe and must not be disabled here.
+        if(migrated700Lyrics(loader)){
+            HostRuntime.log("CONTENT_700_LEGACY_HOOKS_SKIPPED",
+                "7.0 fragment signature; content request, cache and menu adapters require a new ABI profile");
+            return;
+        }
         try{ContentLanguageRequestHooks.install(loader);}catch(Throwable error){report("CONTENT_REQUEST_HOOK_UNAVAILABLE",error);}
         try{ContentLanguageLyricsHooks.install(loader);}catch(Throwable error){report("CONTENT_LYRICS_HOOK_UNAVAILABLE",error);}
         try{ContentLanguageRuntime.install(loader);}catch(Throwable error){report("CONTENT_DISPLAY_HOOK_UNAVAILABLE",error);}
+    }
+    private static boolean migrated700Lyrics(ClassLoader loader){
+        if(loader==null)return false;
+        try{
+            Class<?> fragment=Class.forName("com.apple.android.music.player.fragment.PlayerLyricsViewFragment",false,loader);
+            Class<?> ptr=Class.forName("com.apple.android.music.ttml.javanative.model.SongInfo$SongInfoPtr",false,loader);
+            if(!"android.widget.PopupWindow".equals(fragment.getDeclaredField("l1").getType().getName())
+                    ||fragment.getDeclaredMethod("F2",ptr).getReturnType()!=void.class)return false;
+            try{fragment.getDeclaredMethod("R2",ptr);return false;}
+            catch(NoSuchMethodException migrated){return true;}
+        }catch(Exception|LinkageError unsupported){return false;}
     }
     private static void report(String event,Throwable error){
         if(error instanceof VirtualMachineError||error instanceof ThreadDeath)throw (Error)error;

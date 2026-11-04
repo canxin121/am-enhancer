@@ -111,24 +111,34 @@ final class ContentLanguageLyricsHooks {
             // DEX marks this exact host member PRIVATE FINAL in both audited versions.
             // Do not widen the generic native reflection helper or unrelated members.
             buildMap.setAccessible(true);timelineMethod=buildMap;
+            // Preflight every mandatory fragment/native member before applying
+            // ANY Xposed method hook. Apple Music 7.0.0 moved R2/F2/G2 and the
+            // lyric-popup fields; registering half the 6.5.x hooks first would
+            // leave a global MutableLiveData interceptor in an incompatible
+            // player process after install() rejected the fragment.
+            Class<?> fragment=Class.forName(FRAGMENT,false,classLoader);
+            Method update=fragment.getDeclaredMethod("R2",ptr),
+                showPronunciation=fragment.getDeclaredMethod("F2",ptr),
+                showTranslation=fragment.getDeclaredMethod("G2",ptr);
+            if(update.getReturnType()!=void.class||showPronunciation.getReturnType()!=boolean.class
+                    ||showTranslation.getReturnType()!=boolean.class)
+                throw new NoSuchMethodException("Audited lyric fragment ABI");
+            Class<?> parserClass=Class.forName(ContentLanguageLyricsNative.PARSER,false,classLoader);
+            Method hostParser=parserClass.getDeclaredMethod("songInfoFromTTML",String.class);
+            Method resultValue=Class.forName("androidx.lifecycle.MutableLiveData",false,classLoader)
+                .getDeclaredMethod("setValue",Object.class);
+            Method cleared=vm.getDeclaredMethod("onCleared");
             XposedBridge.hookMethod(load,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){beforeLoad(p,load);}});
             // Apple's ordinary lyric download uses its own parser and does not
             // pass through our optional official cache. Add validated external
             // sidecars at that exact parser boundary as well.
-            Method hostParser=Class.forName(ContentLanguageLyricsNative.PARSER,false,classLoader)
-                .getDeclaredMethod("songInfoFromTTML",String.class);
             XposedBridge.hookMethod(hostParser,new XC_MethodHook(){
                 protected void beforeHookedMethod(MethodHookParam p){beforeHostParser(p);}
                 protected void afterHookedMethod(MethodHookParam p){afterHostParser(p,hostParser);}
             });
-            Method resultValue=Class.forName("androidx.lifecycle.MutableLiveData",false,classLoader).getDeclaredMethod("setValue",Object.class);
             XposedBridge.hookMethod(resultValue,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){guardResult(p);}});
             XposedBridge.hookMethod(buildMap,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){guardMap(p);}});
-            Method cleared=vm.getDeclaredMethod("onCleared");
             XposedBridge.hookMethod(cleared,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){forget(p.thisObject);}});
-            Class<?> fragment=Class.forName(FRAGMENT,false,classLoader);
-            Method update=fragment.getDeclaredMethod("R2",ptr),showPronunciation=fragment.getDeclaredMethod("F2",ptr),showTranslation=fragment.getDeclaredMethod("G2",ptr);
-            if(update.getReturnType()!=void.class||showPronunciation.getReturnType()!=boolean.class||showTranslation.getReturnType()!=boolean.class)throw new NoSuchMethodException("Lyric fragment ABI");
             XposedBridge.hookMethod(update,new XC_MethodHook(){
                 protected void beforeHookedMethod(MethodHookParam p){
                     associateNative(p.thisObject,p.args[0]);
@@ -144,7 +154,7 @@ final class ContentLanguageLyricsHooks {
             XposedBridge.hookMethod(showPronunciation,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam p){projectVisible(p,false);}});
             ContentLanguageLyricsStaticHooks.install(classLoader);
             HostRuntime.log("CONTENT_LYRICS_HOOK_INSTALLED","native_parser=true per_fragment=true runtime_hits_required=true");
-        }catch(Throwable e){fatal(e);nativeApi=null;timelineMethod=null;state="UNSUPPORTED_LYRICS_ABI";lastFailure=e.getClass().getSimpleName();HostRuntime.log("CONTENT_LYRICS_HOOK_UNAVAILABLE",lastFailure);}
+        }catch(Throwable e){fatal(e);nativeApi=null;loadMethod=null;timelineMethod=null;state="UNSUPPORTED_LYRICS_ABI";lastFailure=e.getClass().getSimpleName();HostRuntime.log("CONTENT_LYRICS_HOOK_UNAVAILABLE",lastFailure);}
         // Optional popup integration must never withdraw the established lyric adapter.
         if(nativeApi!=null)ContentLanguageLyricsMenuHooks.install(classLoader);
     }
