@@ -20,6 +20,7 @@ final class ContentLanguageExternalLyrics {
     private static final int MAX_RECORDS=64,MAX_ENTRIES=16;
     private static final AtomicInteger diagnostics=new AtomicInteger();
     private static final String MATCH_REVISION="lyric-overlap-search-v2";
+    static final String APPLE="apple";
     private static final ThreadPoolExecutor readers=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(24),r->{Thread t=new Thread(r,"AMEnhancer-external-lyrics");t.setDaemon(true);return t;},
         new ThreadPoolExecutor.AbortPolicy());
@@ -28,10 +29,42 @@ final class ContentLanguageExternalLyrics {
     private static volatile File directory;
     private ContentLanguageExternalLyrics(){}
     static final class Option {
-        final String key,label;final int score;final boolean translation,pronunciation,ready;
-        Option(String key,String label,int score,boolean translation,boolean pronunciation,boolean ready){
-            this.key=key;this.label=label;this.score=score;this.translation=translation;this.pronunciation=pronunciation;this.ready=ready;
+        final String key;final int score;final boolean translation,pronunciation,ready;
+        final String provider,title,artist,album;
+        final long durationSeconds;
+        Option(String key,int score,boolean translation,boolean pronunciation,boolean ready,
+               String provider,String title,String artist,String album,long durationSeconds){
+            this.key=key;this.score=score;this.translation=translation;this.pronunciation=pronunciation;this.ready=ready;
+            this.provider=provider;this.title=title;this.artist=artist;this.album=album;this.durationSeconds=durationSeconds;
         }
+    }
+    /** One real provider per card. AUTO/OFF remain internal policy values. */
+    static final class DisplayOption {
+        final String key,provider,title,artist,album;
+        final long durationSeconds;
+        final int score;
+        final boolean ready,available,applied,apple;
+        DisplayOption(String key,String provider,String title,String artist,String album,long duration,
+                      int score,boolean ready,boolean available,boolean applied,boolean apple){
+            this.key=key;this.provider=provider;this.title=title;this.artist=artist;
+            this.album=album;durationSeconds=duration;this.score=score;
+            this.ready=ready;this.available=available;this.applied=applied;this.apple=apple;
+        }
+    }
+    static List<DisplayOption> displayOptions(ContentLanguageCache.Item item,boolean translation,
+                                               String appliedKey,boolean appleVerified){
+        List<DisplayOption> result=new ArrayList<>();
+        if(item==null)return result;
+        if(appleVerified)
+            result.add(new DisplayOption(APPLE,"apple",item.originalTitle,item.originalArtist,
+                item.originalAlbum,0,120,true,true,APPLE.equals(appliedKey),true));
+        for(Option candidate:options(item,translation)){
+            boolean available=translation?candidate.translation:candidate.pronunciation;
+            result.add(new DisplayOption(candidate.key,candidate.provider,candidate.title,candidate.artist,
+                candidate.album,candidate.durationSeconds,candidate.score,candidate.ready,
+                available,candidate.key.equals(appliedKey),false));
+        }
+        return result;
     }
     static final class Projection {
         final String ttml,translationSource,pronunciationSource,translationLanguage,pronunciationLanguage;
@@ -180,10 +213,8 @@ final class ContentLanguageExternalLyrics {
         List<Option> out=new ArrayList<>();
         synchronized(e){
             for(ContentLanguageExternalLyricsProvider.Candidate c:e.candidates.values()){
-                String name=c.provider.equals("qq")?"QQ 音乐":"网易云音乐";
-                String label=name+" · "+c.title+" / "+c.artist
-                    +(c.album.isEmpty()?"":" · "+c.album)+(c.durationSeconds>0?" · "+c.durationSeconds+"秒":"");
-                out.add(new Option(c.key(),label,c.score,c.available(true),c.available(false),c.fetched));
+                out.add(new Option(c.key(),c.score,c.available(true),c.available(false),c.fetched,
+                    c.provider,c.title,c.artist,c.album,c.durationSeconds));
             }
         }
         out.sort((a,b)->Integer.compare(b.score,a.score));return out;
@@ -192,15 +223,30 @@ final class ContentLanguageExternalLyrics {
         Entry e=find(item,false);if(e==null)return AUTO;
         synchronized(e){return e.selected(translation);}
     }
+    /** For the picker, distinguish the chosen policy from native-accepted
+     * material. No source may be called Apple-official without provenance. */
+    static String actualSourceLabel(boolean translation,String nativeSourceKey){
+        String track=translation?"翻译":"注音";
+        if(nativeSourceKey!=null){
+            if(nativeSourceKey.startsWith("qq:"))
+                return "当前实际"+track+"：QQ 音乐（已接入原生歌词）";
+            if(nativeSourceKey.startsWith("netease:"))
+                return "当前实际"+track+"：网易云音乐（已接入原生歌词）";
+            if("native".equals(nativeSourceKey))
+                return "当前实际"+track+"：原生轨道（提供者未确定）";
+        }
+        return "当前实际"+track+"：尚未确认已接入的来源";
+    }
     static void select(ContentLanguageCache.Item item,boolean translation,String choice){
         Entry e=find(item,true);if(e==null)return;
         synchronized(e){
-            if(!AUTO.equals(choice)&&!OFF.equals(choice)&&!e.candidates.containsKey(choice))return;
+            if(!AUTO.equals(choice)&&!OFF.equals(choice)&&!APPLE.equals(choice)
+                    &&!e.candidates.containsKey(choice))return;
             if(translation)e.choiceT=choice;else e.choiceP=choice;
             e.revision++;
         }
         save(e);notifyUpdate(e);
-        if(!AUTO.equals(choice)&&!OFF.equals(choice)){
+        if(!AUTO.equals(choice)&&!OFF.equals(choice)&&!APPLE.equals(choice)){
             ContentLanguageExternalLyricsProvider.Candidate c;
             synchronized(e){c=e.candidates.get(choice);}
             if(c!=null&&!c.fetched)submit(()->{
@@ -211,7 +257,7 @@ final class ContentLanguageExternalLyrics {
     }
     private static ContentLanguageExternalLyricsProvider.Candidate pick(Entry e,boolean translation,String apple){
         String selected=e.selected(translation);
-        if(OFF.equals(selected))return null;
+        if(OFF.equals(selected)||APPLE.equals(selected))return null;
         if(!AUTO.equals(selected)){
             ContentLanguageExternalLyricsProvider.Candidate c=e.candidates.get(selected);
             // Explicit per-song user choices are not hidden for title/artist
@@ -276,8 +322,12 @@ final class ContentLanguageExternalLyrics {
         synchronized(e){
             if(apple!=null&&!apple.isEmpty()&&apple.length()<ContentLanguageExternalLyricsDocument.MAX_TEXT)
                 e.nativeOriginal=apple;
-            t=nativeTranslation?null:pick(e,true,apple);
-            p=nativePronunciation?null:pick(e,false,apple);
+            // An official track wins automatically, but an explicit choice
+            // of QQ/NetEase is still allowed to replace that policy.
+            t=nativeTranslation&&(AUTO.equals(e.choiceT)||APPLE.equals(e.choiceT))
+                ?null:pick(e,true,apple);
+            p=nativePronunciation&&(AUTO.equals(e.choiceP)||APPLE.equals(e.choiceP))
+                ?null:pick(e,false,apple);
         }
         if(t==null&&p==null)return new Projection(apple,"","");
         String tLanguage=validTranslation(wantedTranslation,t);
