@@ -103,7 +103,10 @@ final class ContentLanguageExternalLyricsUi {
                 if(!dialog.isShowing()||!current.getAsBoolean())return;
                 List<String> nextIds=new ArrayList<>(),nextLabels=new ArrayList<>();
                 nextIds.add(ContentLanguageExternalLyrics.AUTO);
-                nextLabels.add("自动匹配 · 优先 Apple 官方");
+                // This row is a policy, not a claim that an Apple track was
+                // selected. When Apple has no localization, real available
+                // QQ/NetEase material is chosen and displayed automatically.
+                nextLabels.add(translation?"自动匹配 · 补齐可用翻译":"自动匹配 · 补齐可用注音");
                 nextIds.add(ContentLanguageExternalLyrics.OFF);
                 nextLabels.add("不使用外部"+(translation?"翻译":"注音"));
                 List<ContentLanguageExternalLyrics.Option> options=ContentLanguageExternalLyrics.options(song,translation);
