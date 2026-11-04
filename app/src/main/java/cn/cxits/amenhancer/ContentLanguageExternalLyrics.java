@@ -257,6 +257,10 @@ final class ContentLanguageExternalLyrics {
     }
     private static ContentLanguageExternalLyricsProvider.Candidate pick(
             Entry e,boolean translation,String apple,boolean nativeAvailable){
+        return pick(e,translation,apple,nativeAvailable,Collections.emptySet());
+    }
+    private static ContentLanguageExternalLyricsProvider.Candidate pick(
+            Entry e,boolean translation,String apple,boolean nativeAvailable,Set<String> skipped){
         String selected=e.selected(translation);
         if(OFF.equals(selected)||APPLE.equals(selected)&&nativeAvailable)return null;
         if(!AUTO.equals(selected)&&!APPLE.equals(selected)){
@@ -264,7 +268,7 @@ final class ContentLanguageExternalLyrics {
             // Explicit per-song user choices are not hidden for title/artist
             // or version spelling differences. Apply-time alignment still
             // guards the actual Apple lyric document.
-            if(c!=null&&c.available(translation)
+            if(c!=null&&!skipped.contains(c.key())&&c.available(translation)
                     &&(apple==null||apple.isEmpty()
                         ||ContentLanguageExternalLyricsDocument.originalSimilarity(apple,c.original)>=30))
                 return c;
@@ -274,7 +278,7 @@ final class ContentLanguageExternalLyrics {
         ContentLanguageExternalLyricsProvider.Candidate best=null;
         int bestWeight=Integer.MIN_VALUE;
         for(ContentLanguageExternalLyricsProvider.Candidate candidate:e.candidates.values()){
-            if(!candidate.available(translation))continue;
+            if(skipped.contains(candidate.key())||!candidate.available(translation))continue;
             int overlap=apple==null||apple.isEmpty()?-1:
                 ContentLanguageExternalLyricsDocument.originalSimilarity(apple,candidate.original);
             if(overlap>=0&&overlap<43)continue;
@@ -361,13 +365,37 @@ final class ContentLanguageExternalLyrics {
         if(pLanguage.isEmpty())p=null;
         if(t==null&&p==null)return new Projection(apple,"","");
         ContentLanguageExternalLyricsDocument.Material mt=t==null?null:t.material(),mp=p==null?null:p.material();
-        String adapted=apple==null||apple.isEmpty()
-            ?ContentLanguageExternalLyricsDocument.synthesize(from,tLanguage,mt,pLanguage,mp)
-            :ContentLanguageExternalLyricsDocument.merge(apple,tLanguage,mt,pLanguage,mp);
+        ContentLanguageExternalLyricsDocument.MergeResult merged=apple==null||apple.isEmpty()
+            ?ContentLanguageExternalLyricsDocument.synthesizeDetailed(from,tLanguage,mt,pLanguage,mp)
+            :ContentLanguageExternalLyricsDocument.mergeDetailed(apple,tLanguage,mt,pLanguage,mp);
+        // AUTO chooses among material that can actually be aligned. An
+        // otherwise stronger LRC-only candidate must not block a lower-ranked
+        // provider with real word evidence. Manual choices remain explicit.
+        if(p!=null&&merged.pronunciationRows==0&&!nativePronunciation&&apple!=null&&!apple.isEmpty()){
+            Set<String> skipped=new HashSet<>();skipped.add(p.key());
+            for(int attempt=0;attempt<8;attempt++){
+                ContentLanguageExternalLyricsProvider.Candidate alternative;
+                synchronized(e){
+                    if(!AUTO.equals(e.choiceP))break;
+                    alternative=pick(e,false,apple,false,skipped);
+                }
+                if(alternative==null)break;
+                skipped.add(alternative.key());
+                ContentLanguageExternalLyricsDocument.MergeResult retry=ContentLanguageExternalLyricsDocument.mergeDetailed(
+                    apple,tLanguage,mt,pLanguage,alternative.material());
+                if(retry.pronunciationRows>0){p=alternative;merged=retry;break;}
+            }
+        }
+        String adapted=merged.ttml;
         if(adapted==null||adapted.isEmpty())return new Projection(apple,"","");
         if(adapted.equals(apple))return new Projection(apple,"","");
-        return new Projection(adapted,t==null?"":t.key(),p==null?"":p.key(),
-            t==null?"":tLanguage,p==null?"":pLanguage);
+        // A rejected pronunciation alignment may accompany a valid translation.
+        // Provider provenance follows each axis's actual write receipt, never
+        // the requested candidate or a change elsewhere in the document.
+        boolean wroteTranslation=t!=null&&merged.translationRows>0;
+        boolean wrotePronunciation=p!=null&&merged.pronunciationRows>0;
+        return new Projection(adapted,wroteTranslation?t.key():"",wrotePronunciation?p.key():"",
+            wroteTranslation?tLanguage:"",wrotePronunciation?pLanguage:"");
     }
     /** Privacy-safe field-level diagnosis for already-observed current lyrics.
      * Do not record song title, source IDs, lyric lines or exact cache keys. */

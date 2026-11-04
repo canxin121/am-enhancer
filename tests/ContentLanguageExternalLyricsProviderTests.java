@@ -49,6 +49,52 @@ public final class ContentLanguageExternalLyricsProviderTests {
                 .put("data",new JSONObject().put("lyric",WRONG).put("trans",TRANSLATED).put("roma",PRONOUNCED)));
         throw new IllegalArgumentException("Unexpected endpoint");
     }
+    static String wordTimedApple(){
+        return "<?xml version=\"1.0\"?><tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\""+
+            ContentLanguageExternalLyricsDocument.ITUNES+"\" xml:lang=\"ja\"><head></head><body><div>"+
+            "<p itunes:key=\"A1\" begin=\"1s\" end=\"2.8s\"><span begin=\"1s\" end=\"1.8s\">こ</span><span begin=\"1.8s\" end=\"2.8s\">んにちは</span></p>"+
+            "<p itunes:key=\"A2\" begin=\"3s\" end=\"4.8s\"><span begin=\"3s\" end=\"3.8s\">世界</span><span begin=\"3.8s\" end=\"4.8s\">です</span></p>"+
+            "<p itunes:key=\"A3\" begin=\"5s\" end=\"6.8s\"><span begin=\"5s\" end=\"5.8s\">さよう</span><span begin=\"5.8s\" end=\"6.8s\">なら</span></p>"+
+            "</div></body></tt>";
+    }
+    private static void automaticWordFallback(File root)throws Exception{
+        ContentLanguageExternalLyrics.invalidateAccount();
+        ContentLanguageExternalLyrics.ready(new File(root,"word-fallback"),ContentLanguageCache.digest("word-evidence-account"));
+        ContentLanguageExternalLyricsProvider.transport=(url,body)->{
+            if(url.contains("api/song/lyric?"))
+                return new JSONObject().put("code",200).put("lrc",lyric(ORIGINAL))
+                    .put("tlyric",lyric(TRANSLATED)).put("romalrc",lyric(PRONOUNCED));
+            if(url.contains("u.y.qq.com/cgi-bin/musicu.fcg"))
+                return new JSONObject().put("req_1",new JSONObject().put("code",0).put("data",
+                    new JSONObject().put("lyric","[1000,1800]こ(1000,800)んにちは(1800,1000)\n"+
+                        "[3000,1800]世界(3000,800)です(3800,1000)\n[5000,1800]さよう(5000,800)なら(5800,1000)")
+                    .put("trans",TRANSLATED).put("roma","[1000,1800]ko(1000,800)nnichiwa(1800,1000)\n"+
+                        "[3000,1800]sekai(3000,800)desu(3800,1000)\n[5000,1800]sayou(5000,800)nara(5800,1000)")));
+            JSONObject reply=fake(url,body);
+            if(url.contains("c.y.qq.com/soso/"))
+                reply.optJSONObject("data").optJSONObject("song").optJSONArray("list").getJSONObject(0)
+                    .put("albumname","Different Album").put("interval",245);
+            return reply;
+        };
+        ContentLanguageCache.Item song=new ContentLanguageCache.Item("catalog:songs:904","904","us",false,false,
+            "Synthetic Song","Synthetic Artist","Synthetic Album");
+        ContentLanguageExternalLyrics.observe(song,256,()->{});
+        until(()->ContentLanguageExternalLyrics.options(song,false).size()==4
+            &&ContentLanguageExternalLyrics.options(song,false).stream().allMatch(o->o.ready));
+        java.util.List<ContentLanguageExternalLyrics.Option> candidates=ContentLanguageExternalLyrics.options(song,false);
+        check(candidates.get(0).provider.equals("netease"),"the LRC-only candidate wins metadata ranking before alignment");
+        ContentLanguageExternalLyrics.Projection automatic=ContentLanguageExternalLyrics.project(
+            song,wordTimedApple(),"zh-Hans","ja",false,false);
+        check(automatic.pronunciationSource.equals("qq:001QQQTEST00000"),
+            "AUTO retries a lower-ranked real QRC candidate when the leading full-line roma cannot map to native words");
+        check(automatic.translationSource.startsWith("netease:"),
+            "choosing a safer pronunciation source leaves the translation source independent");
+        ContentLanguageExternalLyrics.select(song,false,"netease:100001");
+        ContentLanguageExternalLyrics.Projection manual=ContentLanguageExternalLyrics.project(
+            song,wordTimedApple(),"zh-Hans","ja",false,false);
+        check(manual.pronunciationSource.isEmpty()&&!manual.translationSource.isEmpty(),
+            "an unsafe manual line-roma choice remains unapplied instead of silently borrowing QQ");
+    }
     public static void main(String[] args)throws Exception {
         CountDownLatch bothEntered=new CountDownLatch(2);
         AtomicInteger calls=new AtomicInteger(),searches=new AtomicInteger();
@@ -115,6 +161,21 @@ public final class ContentLanguageExternalLyricsProviderTests {
             "original lyric overlap outranks higher metadata scores and accepts a translated title/artist");
         check(byLyrics.ttml.contains("<translations>")&&byLyrics.ttml.contains("for=\"A3\""),
             "low metadata score with a similar original still produces aligned Apple-style translation");
+        ContentLanguageExternalLyrics.select(current,false,"netease:100002");
+        ContentLanguageExternalLyrics.Projection unsafePronunciation=ContentLanguageExternalLyrics.project(
+            current,wordTimedApple(),"zh-Hans","ja",false,false);
+        check(!unsafePronunciation.translationSource.isEmpty()&&unsafePronunciation.pronunciationSource.isEmpty()
+                &&unsafePronunciation.pronunciationLanguage.isEmpty(),
+            "successful translation cannot claim a line-level pronunciation rejected for native word granularity");
+        check(unsafePronunciation.ttml.substring(unsafePronunciation.ttml.indexOf("<body")).equals(
+                wordTimedApple().substring(wordTimedApple().indexOf("<body"))),
+            "skipping unsafe pronunciation preserves every Apple original word and timestamp");
+        ContentLanguageExternalLyrics.select(current,false,ContentLanguageExternalLyrics.APPLE);
+        ContentLanguageExternalLyrics.Projection preferOfficialPronunciation=ContentLanguageExternalLyrics.project(
+            current,wordTimedApple(),"zh-Hans","ja",false,true);
+        check(preferOfficialPronunciation.pronunciationSource.isEmpty()&&!preferOfficialPronunciation.translationSource.isEmpty(),
+            "choosing verified Apple pronunciation does not change the independent external translation");
+        ContentLanguageExternalLyrics.select(current,false,ContentLanguageExternalLyrics.AUTO);
         check(updates.get()>0,"successful provider material signals current lyric owner");
         int afterFirstSearch=calls.get();
         ContentLanguageExternalLyrics.observe(current,256,updates::incrementAndGet);
@@ -195,6 +256,7 @@ public final class ContentLanguageExternalLyricsProviderTests {
             check(ContentLanguageExternalLyrics.selected(current,true).equals(ContentLanguageExternalLyrics.AUTO),
                 "the same Apple song cannot inherit a different account's cached lyric provider");
         }finally{System.clearProperty("amenhancer.externalLyrics.disableNetwork");}
+        automaticWordFallback(root);
         System.out.println("External lyric provider/cache: "+checks+" assertions passed; synthetic hosts only");
     }
 }

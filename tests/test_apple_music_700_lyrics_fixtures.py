@@ -7,6 +7,7 @@ executes Apple code and it is NOT evidence of a real LSPosed injection.
 """
 from pathlib import Path
 import subprocess
+import tempfile
 
 base=Path("build/content-lyrics-fixtures/classes")
 root=Path("build/apple700-lyrics-fixtures")
@@ -36,7 +37,7 @@ package android.content;
 public class Context{
  public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();}
  public String getPackageName(){return "com.apple.android.music";}
- public java.io.File getNoBackupFilesDir(){return new java.io.File("build/apple700-lyrics-fixtures/disk");}
+ public java.io.File getNoBackupFilesDir(){return new java.io.File(System.getProperty("amenhancer.fixture700.disk"));}
 }
 """,
  "com/apple/android/music/model/Song.java":r"""
@@ -225,11 +226,16 @@ public final class AppleMusic700SyntheticTests{
  static String original(){
   return "<?xml version=\"1.0\"?><tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\""+
    ContentLanguageExternalLyricsDocument.ITUNES+"\" xml:lang=\"ja\"><head></head><body><div>"+
-   "<p itunes:key=\"A1\" begin=\"00:00:01.000\">こんにちは</p>"+
-   "<p itunes:key=\"A2\" begin=\"00:00:03.000\">世界です</p>"+
-   "<p itunes:key=\"A3\" begin=\"00:00:05.000\">さようなら</p></div></body></tt>";
+   "<p itunes:key=\"A1\" begin=\"00:00:01.000\" end=\"00:00:02.800\">こんにちは</p>"+
+   "<p itunes:key=\"A2\" begin=\"00:00:03.000\" end=\"00:00:04.800\">世界です</p>"+
+   "<p itunes:key=\"A3\" begin=\"00:00:05.000\" end=\"00:00:06.800\">さようなら</p></div></body></tt>";
  }
- public static void main(String[] args)throws Exception{
+   static void bind(PlayerLyricsViewFragment fragment,SongInfoPtr ptr)throws Exception{
+   Song current=(Song)fragment.m1.fixtureCurrentPlaybackItem;
+   ptr.get().setAdamId(Long.parseLong(current.id));ptr.get().setQueueId(current.queue);
+   fragment.F2(ptr);
+  }
+public static void main(String[] args)throws Exception{
   Method fake=ContentLanguageExternalLyricsProviderTests.class.getDeclaredMethod("fake",String.class,JSONObject.class);
   fake.setAccessible(true);
   ContentLanguageExternalLyricsProvider.transport=(u,b)->(JSONObject)fake.invoke(null,u,b);
@@ -248,14 +254,15 @@ public final class AppleMusic700SyntheticTests{
    Thread.sleep(15);
   check(ContentLanguageExternalLyrics.options(id,true).stream().anyMatch(o->o.ready),
     "the current Apple song started bounded parallel cached external lookups");
-  ContentLanguageExternalLyrics.select(id,true,"netease:100002");
+     ContentLanguageExternalLyrics.select(id,true,"netease:100002");
+   ContentLanguageExternalLyrics.select(id,false,ContentLanguageExternalLyrics.AUTO);
   String apple=original();
   TTMLParserNative parser=new TTMLParserNative();
   SongInfoPtr ptr=parser.songInfoFromTTML(apple);
   check(ptr!=null&&ptr.get()!=null,"host parser returns owned JNI song pointer");
   check(ptr.get().hasTranslation("zh-Hans"),"direct host Apple TTML receives Chinese translation");
   PlayerLyricsViewFragment fragment=new PlayerLyricsViewFragment(vm);
-  fragment.F2(ptr);
+  bind(fragment,ptr);
   check(fragment.translation,"7.0 F2 binder selected actual Chinese translation");
   check(fragment.pronunciation&&Boolean.TRUE.equals(vm.pronunciationAvailable.getValue()),
     "verified Japanese romanization is selected in F2 despite Chinese system script");
@@ -273,12 +280,12 @@ public final class AppleMusic700SyntheticTests{
   SongInfoPtr secondary=parser.songInfoFromTTML(apple);
   check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
     "another native parse for the same song cannot erase the actual source of the still-visible lyric pointer");
-  fragment.F2(secondary);
+  bind(fragment,secondary);
   check(ContentLanguageExternalLyricsUi.lastGuard.getAsBoolean(),
     "a new native pointer for the same song does not invalidate the open source picker");
   check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
     "the picker follows a reloaded native pointer and highlights the provider actually applied");
-  fragment.F2(ptr);
+  bind(fragment,ptr);
   secondary.deallocate();
   check(!ContentLanguageExternalLyricsUi.lastActualSource.apply(false).isEmpty(),
     "the source picker reports an accepted pronunciation track independently");
@@ -289,12 +296,57 @@ public final class AppleMusic700SyntheticTests{
   try{check(com.apple.android.music.playback.util.LocaleUtil.matchToSystemLyricsScript(offered)==null,
     "scoped romanization selection never leaks into unrelated locale queries");}finally{offered.deallocate();}
   fragment.fixtureLocaleVeto=true;
-  fragment.F2(ptr);
+  bind(fragment,ptr);
   check(Boolean.TRUE.equals(vm.translationAvailable.getValue()),
     "locale-equals-original F2 veto is rescued only for proven native Chinese tracks");
   check(fragment.l0.o0.visibility==0,
     "7.0 generated binding subclass Y4 inherits translations_button o0 from X4 and still makes the menu visible");
-  String unrelated=apple.replace("こんにちは","ちがう歌").replace("世界です","ちがう歌詞")
+     // Same song, different load owner: source callbacks must resolve the new
+   // owner/pointer without reviving an earlier asynchronous parser attempt.
+   ContentLanguageExternalLyrics.select(id,true,"qq:001QQQTEST00000");
+   check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
+     "saving a provider preference alone does not move the actual-source checkmark");
+   vm.loadLyrics(song);
+   check(ContentLanguageExternalLyricsUi.lastActualSource.apply(true).isEmpty(),
+     "a revoked previous owner cannot leave its old pointer marked as the new source");
+   SongInfoPtr reloaded=parser.songInfoFromTTML(apple);
+   bind(fragment,reloaded);
+   check(ContentLanguageExternalLyricsUi.lastGuard.getAsBoolean()
+       &&"netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
+     "the picker follows a replacement owner after a same-song load and parser confirmation");
+   String official=apple.replace("<head></head>","<head><metadata><iTunesMetadata xmlns=\""+
+     ContentLanguageExternalLyricsDocument.ITUNES+"\"><translations><translation xml:lang=\"zh-Hans\">"+
+     "<text for=\"A1\">官方示例</text></translation></translations><transliterations>"+
+     "<transliteration xml:lang=\"ja-Latn\"><text for=\"A1\"><span begin=\"1s\" end=\"2.8s\">official fixture</span>"+
+     "</text></transliteration></transliterations></iTunesMetadata></metadata></head>");
+   ContentLanguageExternalLyrics.select(id,true,ContentLanguageExternalLyrics.APPLE);
+   ContentLanguageExternalLyrics.select(id,false,ContentLanguageExternalLyrics.APPLE);
+   vm.loadLyrics(song);
+   SongInfoPtr officialPtr=parser.songInfoFromTTML(official);
+   check(officialPtr.get().getTranslation().isEmpty()&&officialPtr.get().getPronunciation().isEmpty(),
+     "official candidate probing changes only the disposable original baseline, never an unbound host pointer");
+   fragment.fixtureLocaleVeto=false;
+   bind(fragment,officialPtr);
+   check(ContentLanguageExternalLyricsUi.lastOfficial.apply(true)&&ContentLanguageExternalLyricsUi.lastOfficial.apply(false),
+     "only original nonempty native translation and pronunciation produce Apple candidates");
+   check(ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true))
+       &&ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(false)),
+     "independently choosing Apple selects each real existing native language and updates both source marks");
+   check(officialPtr.get().data.equals(official),
+     "switching to Apple reparses the untouched document with no remaining external sidecar");
+   ContentLanguageExternalLyrics.select(id,false,"netease:100002");
+   vm.loadLyrics(song);
+   SongInfoPtr independent=parser.songInfoFromTTML(official);
+   bind(fragment,independent);
+   check(ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true))
+       &&"netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(false)),
+     "changing pronunciation back to external leaves official translation selected independently");
+   Song invalid=new Song();invalid.custom=true;
+   vm.loadLyrics(invalid);
+   check(!ContentLanguageExternalLyricsUi.lastGuard.getAsBoolean()
+       &&ContentLanguageExternalLyricsUi.lastActualSource.apply(true).isEmpty(),
+     "unsupported custom lyrics withdraw the former owner and its source marks immediately");
+   String unrelated=apple.replace("こんにちは","ちがう歌").replace("世界です","ちがう歌詞")
     .replace("さようなら","別の内容");
   Song next=new Song();next.id="456";next.title="Different Song";
   vm.loadLyrics(next);
@@ -316,8 +368,16 @@ public final class AppleMusic700SyntheticTests{
 }
 """)
 sources=[str(p) for p in src.rglob("*.java")]
-sources.append("app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyrics700Hooks.java")
+sources.extend(["app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyrics700Hooks.java",
+                "app/src/main/java/cn/cxits/amenhancer/ContentLanguageExternalLyricsWords.java",
+                "tests/ContentLanguageExternalLyricsWordsTests.java",
+                "tests/ContentLanguageLyricsNativeSourceTests.java"])
 subprocess.run(["javac","-parameters","--release","8","-encoding","UTF-8","-cp",
                 str(base),"-d",str(classes),*sources],check=True)
 subprocess.run(["java","-cp",f"{classes}:{base}",
-                "cn.cxits.amenhancer.AppleMusic700SyntheticTests"],check=True)
+                "cn.cxits.amenhancer.ContentLanguageExternalLyricsWordsTests"],check=True)
+subprocess.run(["java","-cp",f"{classes}:{base}",
+                "cn.cxits.amenhancer.ContentLanguageLyricsNativeSourceTests"],check=True)
+with tempfile.TemporaryDirectory(prefix="lyrics700-",dir=root) as disk:
+ subprocess.run(["java","-Damenhancer.fixture700.disk="+disk,"-cp",f"{classes}:{base}",
+                 "cn.cxits.amenhancer.AppleMusic700SyntheticTests"],check=True)

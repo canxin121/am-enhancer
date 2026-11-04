@@ -17,7 +17,55 @@ public final class ContentLanguageExternalLyricsDocumentTests {
         +"<p begin=\"00:01.000\" end=\"00:02.000\" itunes:key=\"L1\">こんにちは</p>"
         +"<p begin=\"00:03.000\" end=\"00:04.000\" itunes:key=\"L2\">世界です</p>"
         +"<p begin=\"00:05.000\" end=\"00:06.000\" itunes:key=\"L3\">さようなら</p></div></body></tt>";
+    private static String body(String document){return document.substring(document.indexOf("<body"));}
+    private static String multiWordApple(){
+        return BASE.replace("itunes:timing=\"Line\"","itunes:timing=\"Word\"")
+            .replace(">こんにちは</p>","><span begin=\"00:00:01.000\" end=\"00:00:01.200\">こ</span>"
+                +"<span begin=\"00:00:01.200\" end=\"00:00:02.000\">んにちは</span></p>")
+            .replace(">世界です</p>","><span begin=\"00:00:03.000\" end=\"00:00:03.400\">世界</span>"
+                +"<span begin=\"00:00:03.400\" end=\"00:00:04.000\">です</span></p>")
+            .replace(">さようなら</p>","><span begin=\"00:00:05.000\" end=\"00:00:05.200\">さ</span>"
+                +"<span begin=\"00:00:05.200\" end=\"00:00:06.000\">ようなら</span></p>");
+    }
+    private static String oneWordApple(){
+        return BASE.replace("itunes:timing=\"Line\"","itunes:timing=\"Word\"")
+            .replace(">こんにちは</p>","><span begin=\"00:00:01.100\" end=\"00:00:01.900\">こんにちは</span></p>")
+            .replace(">世界です</p>","><span begin=\"00:00:03.100\" end=\"00:00:03.900\">世界です</span></p>")
+            .replace(">さようなら</p>","><span begin=\"00:00:05.100\" end=\"00:00:05.900\">さようなら</span></p>");
+    }
+    /** Deliberately uses only the historical public package contract so this
+     * same regression can be compiled against the old implementation. It is a
+     * serialization/scope regression, not a real-device visual acceptance. */
+    private static void firstWordInjectionRegression(){
+        String original=multiWordApple();
+        String merged=ContentLanguageExternalLyricsDocument.merge(original,"",null,"ja-Latn",
+            new ContentLanguageExternalLyricsDocument.Material(ORIGINAL,"",ROMA));
+        check(!merged.contains("<transliterations>"),
+            "REGRESSION: a whole-line pronunciation must not bind to the first native word begin and split the original");
+        check(body(merged).equals(body(original)),"unsafe multi-word pronunciation leaves original body bytes unchanged");
+    }
+    private static int trackCount(String document,String type,String language)throws Exception{
+        DocumentBuilderFactory factory=DocumentBuilderFactory.newInstance();factory.setNamespaceAware(true);
+        org.w3c.dom.NodeList tracks=factory.newDocumentBuilder().parse(new InputSource(new StringReader(document)))
+            .getElementsByTagNameNS("*",type);
+        int count=0;
+        for(int i=0;i<tracks.getLength();i++)
+            if(language.equals(((org.w3c.dom.Element)tracks.item(i)).getAttributeNS(
+                "http://www.w3.org/XML/1998/namespace","lang")))count++;
+        return count;
+    }
+    private static int receiptRows(String apple,boolean translation,
+            ContentLanguageExternalLyricsDocument.Material t,ContentLanguageExternalLyricsDocument.Material p)throws Exception{
+        // Reflection keeps this file compilable against HEAD for the negative
+        // first-word regression; current production callers use the typed receipt.
+        java.lang.reflect.Method merge=ContentLanguageExternalLyricsDocument.class.getDeclaredMethod("mergeDetailed",
+            String.class,String.class,ContentLanguageExternalLyricsDocument.Material.class,
+            String.class,ContentLanguageExternalLyricsDocument.Material.class);
+        Object receipt=merge.invoke(null,apple,"zh-Hans",t,"ja-Latn",p);
+        return receipt.getClass().getDeclaredField(translation?"translationRows":"pronunciationRows").getInt(receipt);
+    }
     public static void main(String[] args)throws Exception {
+        firstWordInjectionRegression();
         List<ContentLanguageExternalLyricsDocument.Line> source=ContentLanguageExternalLyricsDocument.lines(ORIGINAL);
         check(source.size()==3,"three synchronized original lyrics");
         check(ContentLanguageExternalLyricsDocument.appleLineCount(BASE)==3,
@@ -59,27 +107,42 @@ public final class ContentLanguageExternalLyricsDocumentTests {
         String result=ContentLanguageExternalLyricsDocument.merge(BASE,"zh-Hans",sourceT,"ja-Latn",sourceP);
         check(result.length()>BASE.length()&&result.contains("<translations>")&&result.contains("<transliterations>"),"merge both independently verified TTML sidecars");
         check(result.contains("for=\"L1\">你好")&&result.contains("for=\"L3\">sayounara"),"source lines align with native line keys");
-        String wordApple=BASE.replace("itunes:timing=\"Line\"","itunes:timing=\"Word\"");
+        String wordApple=oneWordApple();
         String wordRoma=ContentLanguageExternalLyricsDocument.merge(wordApple,"",null,"ja-Latn",sourceP);
-        check(wordRoma.contains("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:01.000\" end=\"00:00:02.000\">konnichiwa</span>"),
-            "Word-timed Apple original receives pronunciation spans in the TTML namespace using its exact line interval");
-        check(wordRoma.substring(wordRoma.indexOf("<body>")).equals(wordApple.substring(wordApple.indexOf("<body>"))),
+        check(wordRoma.contains("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:01.100\" end=\"00:00:01.900\">konnichiwa</span>"),
+            "a genuine single-word complete scope uses the exact native word begin/end rather than the paragraph interval");
+        check(body(wordRoma).equals(body(wordApple)),
             "word-timed pronunciation sidecar never changes Apple's original word or line timestamps");
         String withUnmatched=wordApple.replace("</div></body>","<p begin=\"00:00:07.000\" end=\"00:00:08.000\" itunes:key=\"L4\">追加の声</p></div></body>");
         String paddedRoma=ContentLanguageExternalLyricsDocument.merge(withUnmatched,"",null,"ja-Latn",sourceP);
-        check(paddedRoma.contains("&#x200B;")&&paddedRoma.split("<text for=",-1).length-1==4,
-            "unmatched native karaoke keys retain an invisible timed token without invented romanization");
+        check(!paddedRoma.contains("&#x200B;")&&paddedRoma.split("<text for=",-1).length-1==3
+                &&!paddedRoma.contains("<text for=\"L4\">"),
+            "unmatched native karaoke scopes are omitted rather than padded with fake pronunciation words");
         check(!result.contains("<span xmlns=\"http://www.w3.org/ns/ttml\" begin="),
             "line-timed originals retain simple line pronunciation text rather than fabricated syllable timing");
-        String implicitWord=BASE.replace(" itunes:timing=\"Line\"", "")
-            .replace(">こんにちは</p>", "><span begin=\"00:00:01.000\" end=\"00:00:02.000\">こんにちは</span></p>");
+        String implicitWord=wordApple.replace(" itunes:timing=\"Word\"", "");
         check(ContentLanguageExternalLyricsDocument.wordTimed(implicitWord),
             "native Apple karaoke can infer Word timing from original spans without the explicit hint");
         String implicitRoma=ContentLanguageExternalLyricsDocument.merge(implicitWord,"",null,"ja-Latn",sourceP);
-        check(implicitRoma.contains("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:01.000\""),
-            "implicitly word-timed native originals receive real pronunciation word spans");
+        check(implicitRoma.contains("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:01.100\""),
+            "implicitly word-timed native originals require the same proved whole native-word scope");
         check(ContentLanguageExternalLyricsDocument.wordTimed(BASE.replace("itunes:timing=\"Line\"","itunes:timing = 'word'")),
             "namespace-aware timing detection handles XML attribute whitespace and lower-case values");
+        String unknownWordShape=BASE.replace("itunes:timing=\"Line\"","itunes:timing=\"Word\"");
+        check(ContentLanguageExternalLyricsDocument.merge(unknownWordShape,"",null,"ja-Latn",sourceP).equals(unknownWordShape),
+            "a Word hint without observable original word boundaries cannot authorize a fabricated pronunciation token");
+        String unknownEnd=wordApple.replace(" end=\"00:02.000\"","").replace(" end=\"00:04.000\"","").replace(" end=\"00:06.000\"","");
+        String knownWordEnds=ContentLanguageExternalLyricsDocument.merge(unknownEnd,"",null,"ja-Latn",sourceP);
+        check(knownWordEnds.contains("begin=\"00:00:01.100\" end=\"00:00:01.900\">konnichiwa")
+                &&body(knownWordEnds).equals(body(unknownEnd)),
+            "an omitted paragraph end may use proved native word clocks but never an invented four-second interval");
+        String unknownWordEnds=unknownEnd.replace(" end=\"00:00:01.900\"","")
+            .replace(" end=\"00:00:03.900\"","").replace(" end=\"00:00:05.900\"","");
+        check(ContentLanguageExternalLyricsDocument.merge(unknownWordEnds,"",null,"ja-Latn",sourceP).equals(unknownWordEnds),
+            "missing native word end fails closed instead of inventing a pronunciation interval");
+        check(receiptRows(multiWordApple(),true,sourceT,sourceP)==3
+                &&receiptRows(multiWordApple(),false,sourceT,sourceP)==0,
+            "successful subtitle translation cannot fabricate a pronunciation-write receipt for skipped multi-word lines");
 
         check(result.contains("<p begin=\"00:05.000\" end=\"00:06.000\" itunes:key=\"L3\">さようなら</p>"),"the original Apple native line stays byte-identical");
         check(result.contains("<head><metadata><iTunesMetadata"),
@@ -123,6 +186,125 @@ public final class ContentLanguageExternalLyricsDocumentTests {
         check(f.newDocumentBuilder().parse(new InputSource(new StringReader(synthesized))).getElementsByTagNameNS("*","p").getLength()==3,"synthetic fallback TTML has three time-bound lyric lines");
         check(ContentLanguageExternalLyricsDocument.detectLanguage(source).equals("ja"),"Japanese original detected by kana without interpreting Latin romaji as original");
         check(ContentLanguageExternalLyricsDocument.lines("[00:01]hi\n").size()==1,"empty and metadata lines skipped");
+        String partialOriginal=ORIGINAL.replace("こんにちは","こんにちはね").replace("世界です","世界ですね")
+            .replace("さようなら","さようならね");
+        ContentLanguageExternalLyricsDocument.Material fuzzy=new ContentLanguageExternalLyricsDocument.Material(
+            partialOriginal,TRANS,ROMA);
+        String independentlyAligned=ContentLanguageExternalLyricsDocument.merge(BASE,"zh-Hans",fuzzy,"ja-Latn",fuzzy);
+        check(independentlyAligned.contains("<translations>")&&!independentlyAligned.contains("<transliterations>"),
+            "a subtitle-quality partial sentence match does not authorize whole-line pronunciation on that native fragment");
+        String split=BASE
+            .replace("<p begin=\"00:01.000\" end=\"00:02.000\" itunes:key=\"L1\">こんにちは</p>",
+                "<p begin=\"00:01.000\" end=\"00:01.200\" itunes:key=\"L1a\">こ</p>"
+                +"<p begin=\"00:01.200\" end=\"00:02.000\" itunes:key=\"L1b\">んにちは</p>")
+            .replace("<p begin=\"00:03.000\" end=\"00:04.000\" itunes:key=\"L2\">世界です</p>",
+                "<p begin=\"00:03.000\" end=\"00:03.200\" itunes:key=\"L2a\">世</p>"
+                +"<p begin=\"00:03.200\" end=\"00:04.000\" itunes:key=\"L2b\">界です</p>")
+            .replace("<p begin=\"00:05.000\" end=\"00:06.000\" itunes:key=\"L3\">さようなら</p>",
+                "<p begin=\"00:05.000\" end=\"00:05.200\" itunes:key=\"L3a\">さ</p>"
+                +"<p begin=\"00:05.200\" end=\"00:06.000\" itunes:key=\"L3b\">ようなら</p>");
+        check(ContentLanguageExternalLyricsDocument.merge(split,"",null,"ja-Latn",sourceP).equals(split),
+            "a sentence spanning adjacent native p keys never lends its entire reading to any constituent key");
+        String background=BASE.replace("<tt xmlns=",
+            "<tt xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\" xmlns=")
+            .replace("<div>","<div><p begin=\"00:00.500\" end=\"00:00.900\" itunes:key=\"B1\" ttm:role=\"x-bg\">こんにちは</p>");
+        String foreground=ContentLanguageExternalLyricsDocument.merge(background,"",null,"ja-Latn",sourceP);
+        check(foreground.contains("<text for=\"L1\">")&&!foreground.contains("<text for=\"B1\">")
+                &&body(foreground).equals(body(background)),
+            "a standalone background-vocal p cannot inherit a same-text lead sentence reading");
+        String mixedBackground=background.replace(">世界です</p>",
+            ">世界です<span ttm:role=\"x-bg\">声</span></p>");
+        String mixed=ContentLanguageExternalLyricsDocument.merge(mixedBackground,"",null,"ja-Latn",sourceP);
+        check(!mixed.contains("<text for=\"L2\">")&&body(mixed).equals(body(mixedBackground)),
+            "mixed lead/background word scopes are skipped without changing either vocal structure");
+        String repeat=BASE.replace("</div></body>",
+            "<p begin=\"00:07.000\" end=\"00:08.000\" itunes:key=\"R4\">こんにちは</p></div></body>");
+        ContentLanguageExternalLyricsDocument.Material repeatedSource=new ContentLanguageExternalLyricsDocument.Material(
+            ORIGINAL+"\n[00:07.00]こんにちは","",ROMA+"\n[00:07.00]konnichi wa");
+        String repeatedPronunciation=ContentLanguageExternalLyricsDocument.merge(repeat,"",null,"ja-Latn",repeatedSource);
+        check(repeatedPronunciation.contains("<text for=\"L1\">konnichiwa</text>")
+                &&repeatedPronunciation.contains("<text for=\"R4\">konnichi wa</text>"),
+            "repeated chorus occurrences use their own source row instead of copying the first identical phrase");
+        ContentLanguageExternalLyricsDocument.Material shifted=new ContentLanguageExternalLyricsDocument.Material(
+            "[00:31.00]こんにちは\n[00:33.00]世界です\n[00:35.00]さようなら","",
+            "[00:41.00]konnichiwa\n[00:43.00]sekai desu\n[00:45.00]sayounara");
+        String shiftedPronunciation=ContentLanguageExternalLyricsDocument.merge(wordApple,"",null,"ja-Latn",shifted);
+        check(shiftedPronunciation.contains("begin=\"00:00:01.100\" end=\"00:00:01.900\">konnichiwa")
+                &&body(shiftedPronunciation).equals(body(wordApple)),
+            "independent recording-intro and source-auxiliary offsets preserve exact native word clocks");
+        String dense=BASE.replace("begin=\"00:03.000\"","begin=\"00:01.200\"").replace("end=\"00:04.000\"","end=\"00:01.400\"");
+        ContentLanguageExternalLyricsDocument.Material ambiguous=new ContentLanguageExternalLyricsDocument.Material(
+            "[00:01.00]こんにちは\n[00:01.20]世界です\n[00:05.00]さようなら","",
+            "[00:01.10]konnichiwa\n[00:01.10]sekai desu\n[00:05.00]sayounara");
+        check(ContentLanguageExternalLyricsDocument.merge(dense,"",null,"ja-Latn",ambiguous).equals(dense),
+            "ambiguous neighbouring pronunciation timestamps fail closed rather than binding the nearest row");
+        String sameLanguageHead="<head><metadata><iTunesMetadata xmlns=\""+ContentLanguageExternalLyricsDocument.ITUNES
+            +"\"><translations><translation xml:lang=\"zh-Hans\"><text for=\"L1\">旧翻译一</text></translation>"
+            +"<translation xml:lang=\"zh-Hans\"><text for=\"L1\">旧翻译二</text></translation>"
+            +"<translation xml:lang=\"en\"><text for=\"L1\">Original English</text></translation></translations>"
+            +"<transliterations><transliteration xml:lang=\"ja-Latn\"><text for=\"L1\">old reading one</text></transliteration>"
+            +"<transliteration xml:lang=\"ja-Latn\"><text for=\"L1\">old reading two</text></transliteration>"
+            +"<transliteration xml:lang=\"ko-Latn\"><text for=\"L1\">other reading</text></transliteration>"
+            +"</transliterations></iTunesMetadata></metadata></head>";
+        String duplicateLanguages=BASE.replace("<head></head>",sameLanguageHead);
+        String replaced=ContentLanguageExternalLyricsDocument.merge(duplicateLanguages,"zh-Hans",sourceT,"ja-Latn",sourceP);
+        check(trackCount(replaced,"translation","zh-Hans")==1&&trackCount(replaced,"transliteration","ja-Latn")==1
+                &&!replaced.contains("旧翻译")&&!replaced.contains("old reading"),
+            "selecting an external source replaces every conflicting same-language sidecar instead of appending an ambiguous duplicate");
+        check(trackCount(replaced,"translation","en")==1&&trackCount(replaced,"transliteration","ko-Latn")==1
+                &&body(replaced).equals(body(duplicateLanguages)),
+            "same-language source replacement preserves other languages and the exact original timeline/body");
+        String officialWord=multiWordApple().replace("<head></head>",sameLanguageHead);
+        String rejectedExternal=ContentLanguageExternalLyricsDocument.merge(officialWord,"zh-Hans",sourceT,"ja-Latn",sourceP);
+        check(trackCount(rejectedExternal,"transliteration","ja-Latn")==2
+                &&rejectedExternal.contains("old reading one")&&receiptRows(officialWord,false,sourceT,sourceP)==0,
+            "a rejected external pronunciation neither deletes an existing official track nor reports external rows as written");
+        String highPrecision=wordApple.replace("00:00:01.100","1.123456s").replace("00:00:01.900","1.987654s");
+        String precise=ContentLanguageExternalLyricsDocument.merge(highPrecision,"",null,"ja-Latn",sourceP);
+        check(precise.contains("begin=\"1.123456s\" end=\"1.987654s\">konnichiwa")
+                &&body(precise).equals(body(highPrecision)),
+            "native begin/end lexical precision is retained for the renderer's exact begin-clock lookup");
+        ContentLanguageExternalLyricsDocument.Material shiftedOrdinal=new ContentLanguageExternalLyricsDocument.Material(
+            ORIGINAL,"","[00:03.00]sekai desu\n[00:05.00]sayounara\n[00:07.00]extra reading");
+        check(ContentLanguageExternalLyricsDocument.merge(BASE,"",null,"ja-Latn",shiftedOrdinal).equals(BASE),
+            "a missing-first/additional-last auxiliary track cannot masquerade as an equally plausible ordinal clock offset");
+        String qrcOriginal="[31000,1000]こ(31000,200)んにちは(31200,800)\n"
+            +"[33000,1000]世界(33000,400)です(33400,600)\n"
+            +"[35000,1000]さ(35000,200)ようなら(35200,800)";
+        String qrcReading="[31000,1000]ko(31000,200)nni(31200,300)chiwa(31500,500)\n"
+            +"[33000,1000]se(33000,200)kai(33200,200)desu(33400,600)\n"
+            +"[35000,1000]sa(35000,200)you(35200,300)nara(35500,500)";
+        ContentLanguageExternalLyricsDocument.Material qrcWords=new ContentLanguageExternalLyricsDocument.Material(
+            qrcOriginal,"",qrcReading);
+        String mappedWords=ContentLanguageExternalLyricsDocument.merge(multiWordApple(),"",null,"ja-Latn",qrcWords);
+        check(mappedWords.contains("<text for=\"L1\"><span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:01.000\" end=\"00:00:01.200\">ko</span>")
+                &&mappedWords.contains("begin=\"00:00:01.200\" end=\"00:00:02.000\">nnichiwa</span>")
+                &&receiptRows(multiWordApple(),false,null,qrcWords)==3,
+            "proved QRC original character boundaries and exact romanization interval unions map each reading onto its native word");
+        check(body(mappedWords).equals(body(multiWordApple()))&&!mappedWords.contains(">konnichiwa</span>"),
+            "safe word pronunciation never places a whole sentence on the first word or changes original token boundaries");
+        ContentLanguageExternalLyricsDocument.Material crossesCharacterBoundary=new ContentLanguageExternalLyricsDocument.Material(
+            qrcOriginal.replace("こ(31000,200)んにちは(31200,800)","こんにちは(31000,1000)"),"",qrcReading);
+        String blockedCharacter=ContentLanguageExternalLyricsDocument.merge(multiWordApple(),"",null,"ja-Latn",crossesCharacterBoundary);
+        check(!blockedCharacter.contains("<text for=\"L1\">")&&receiptRows(multiWordApple(),false,null,crossesCharacterBoundary)==2,
+            "a source original word spanning multiple native words cannot be split by character count to guess readings");
+        ContentLanguageExternalLyricsDocument.Material crossesTimeBoundary=new ContentLanguageExternalLyricsDocument.Material(
+            qrcOriginal,"",qrcReading.replace("ko(31000,200)nni(31200,300)chiwa(31500,500)","konnichiwa(31000,1000)"));
+        String blockedInterval=ContentLanguageExternalLyricsDocument.merge(multiWordApple(),"",null,"ja-Latn",crossesTimeBoundary);
+        check(!blockedInterval.contains("<text for=\"L1\">")&&receiptRows(multiWordApple(),false,null,crossesTimeBoundary)==2,
+            "a phonetic source word spanning native-bound original intervals is skipped instead of sliced or attached to the first word");
+        String repeatedNativeWords=multiWordApple().replace("</div></body>",
+            "<p begin=\"00:07.000\" end=\"00:08.000\" itunes:key=\"R4\"><span begin=\"00:00:07.000\" end=\"00:00:07.200\">こ</span>"
+            +"<span begin=\"00:00:07.200\" end=\"00:00:08.000\">んにちは</span></p></div></body>");
+        ContentLanguageExternalLyricsDocument.Material repeatedQrc=new ContentLanguageExternalLyricsDocument.Material(
+            qrcOriginal+"\n[37000,1000]こ(37000,200)んにちは(37200,800)","",
+            qrcReading+"\n[37000,1000]ko(37000,200)nni(37200,300)chiwa(37500,500)");
+        String repeatedMapped=ContentLanguageExternalLyricsDocument.merge(repeatedNativeWords,"",null,"ja-Latn",repeatedQrc);
+        check(repeatedMapped.contains("<text for=\"R4\"><span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:07.000\" end=\"00:00:07.200\">ko</span>")
+                &&receiptRows(repeatedNativeWords,false,null,repeatedQrc)==4&&body(repeatedMapped).equals(body(repeatedNativeWords)),
+            "repeated word-timed choruses are independently bound to their own source occurrence and native clocks");
+        check(receiptRows(withUnmatched,false,null,sourceP)==3,
+            "merge receipt counts real pronunciation content and excludes unmatched native keys");
         System.out.println("External lyric document normalization: "+checks+" assertions passed (synthetic XML, not native device parser)");
     }
 }

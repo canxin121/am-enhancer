@@ -1,6 +1,12 @@
 package cn.cxits.amenhancer;
 
 import java.io.StringReader;
+import java.io.StringWriter;
+import javax.xml.transform.Transformer;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.OutputKeys;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.stream.StreamResult;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.*;
@@ -35,11 +41,47 @@ final class ContentLanguageExternalLyricsDocument {
             this.original=bounded(original);this.translation=bounded(translation);this.pronunciation=bounded(pronunciation);
         }
     }
+    /** Receipt for this merge only, never evidence of native parser acceptance. */
+    static final class MergeResult {
+        final String ttml;final int translationRows,pronunciationRows;
+        MergeResult(String ttml,int translationRows,int pronunciationRows){
+            this.ttml=ttml;this.translationRows=translationRows;this.pronunciationRows=pronunciationRows;
+        }
+    }
     private static final class Anchor {
-        final String key,text;final long ms,end;
-        Anchor(String key,String text,long ms){this(key,text,ms,ms+4000);}
+        final String key,text;final long ms,end;final Element paragraph;
+        Anchor(String key,String text,long ms){this(key,text,ms,-1,null);}
         Anchor(String key,String text,long ms,long end){
-            this.key=key;this.text=text;this.ms=ms;this.end=end>ms?end:ms+4000;
+            this(key,text,ms,end,null);
+        }
+        Anchor(String key,String text,long ms,long end,Element paragraph){
+            this.key=key;this.text=text;this.ms=ms;this.end=end;this.paragraph=paragraph;
+        }
+    }
+    /** Native word boundaries are evidence, not positions into an external LRC line. */
+    private static final class NativeWord {
+        final String text,beginClock,endClock;final long begin,end;
+        NativeWord(String text,long begin,long end,String beginClock,String endClock){
+            this.text=text;this.begin=begin;this.end=end;this.beginClock=beginClock;this.endClock=endClock;
+        }
+    }
+    /** A source sentence may cover several Apple paragraphs. Only a complete
+     * native scope can receive its pronunciation; a group's first key is never
+     * a surrogate for the entire group. */
+    private static final class PronunciationGroup {
+        final List<Anchor> paragraphs;final String original;
+        final List<NativeWord> words=new ArrayList<>();
+        final boolean completeWords;
+        PronunciationGroup(List<Anchor> paragraphs){
+            this.paragraphs=paragraphs;
+            StringBuilder text=new StringBuilder();
+            for(Anchor paragraph:paragraphs)text.append(paragraph.text);
+            original=text.toString();
+            boolean complete=paragraphs.size()==1&&paragraphs.get(0).paragraph!=null;
+            if(complete)complete=collectNativeWords(paragraphs.get(0).paragraph,words);
+            StringBuilder covered=new StringBuilder();
+            for(NativeWord word:words)covered.append(word.text);
+            completeWords=complete&&!words.isEmpty()&&original.equals(covered.toString());
         }
     }
     static String bounded(String value){
@@ -238,7 +280,7 @@ final class ContentLanguageExternalLyricsDocument {
                 StringBuilder original=new StringBuilder();
                 appendOriginal(element,original);
                 String text=normalized(original.toString());
-                if(!text.isEmpty())anchors.add(new Anchor(key,text,ms,clockMs(element.getAttribute("end"))));
+                if(!text.isEmpty())anchors.add(new Anchor(key,text,ms,clockMs(element.getAttribute("end")),element));
             }
             return anchors;
         }catch(Exception invalid){return Collections.emptyList();}
@@ -253,6 +295,242 @@ final class ContentLanguageExternalLyricsDocument {
                 if(!role.startsWith("x-")&&!"translation".equals(role))appendOriginal(child,out);
             }
         }
+    }
+    private static boolean nonOriginalRole(Element element){
+        String role=element.getAttributeNS("http://www.w3.org/ns/ttml#metadata","role");
+        if(role.isEmpty())role=element.getAttribute("ttm:role");
+        return role.startsWith("x-")||"translation".equals(role);
+    }
+    private static boolean backgroundScope(Anchor anchor){
+        if(anchor.paragraph==null)return true;
+        // A role may be on the paragraph, a containing voice group, or a child
+        // span. Mixed lead/background word vectors need their own proved map.
+        for(Node node=anchor.paragraph;node instanceof Element;node=node.getParentNode())
+            if(nonOriginalRole((Element)node))return true;
+        NodeList children=anchor.paragraph.getElementsByTagNameNS("*","*");
+        for(int i=0;i<children.getLength();i++)if(nonOriginalRole((Element)children.item(i)))return true;
+        return false;
+    }
+    private static boolean hasTimedChildren(Element element){
+        NodeList spans=element.getElementsByTagNameNS("*","span");
+        for(int i=0;i<spans.getLength();i++){
+            Element span=(Element)spans.item(i);
+            if(clockMs(span.getAttribute("begin"))>=0
+                    &&clockMs(span.getAttribute("end"))>clockMs(span.getAttribute("begin")))return true;
+        }
+        return false;
+    }
+    private static boolean collectNativeWords(Element element,List<NativeWord> words){
+        boolean complete=true;
+        for(Node child=element.getFirstChild();child!=null;child=child.getNextSibling()){
+            if(child.getNodeType()==Node.TEXT_NODE){
+                if(!normalized(child.getNodeValue()).isEmpty())complete=false;
+            }else if(child instanceof Element){
+                Element span=(Element)child;
+                if(nonOriginalRole(span)){complete=false;continue;}
+                long begin=clockMs(span.getAttribute("begin")),end=clockMs(span.getAttribute("end"));
+                if("span".equals(span.getLocalName())&&begin>=0&&end>begin&&!hasTimedChildren(span)){
+                    StringBuilder text=new StringBuilder();appendOriginal(span,text);
+                    String word=normalized(text.toString());
+                    if(!word.isEmpty())words.add(new NativeWord(word,begin,end,
+                        span.getAttribute("begin"),span.getAttribute("end")));
+                }else complete=collectNativeWords(span,words)&&complete;
+            }
+        }
+        return complete;
+    }
+    private static List<PronunciationGroup> pronunciationGroups(List<Anchor> apple,List<Line> source){
+        Set<String> sentences=new HashSet<>();
+        for(Line line:source)sentences.add(normalized(line.text));
+        Map<String,Integer> keys=new HashMap<>();
+        for(Anchor anchor:apple)keys.put(anchor.key,keys.getOrDefault(anchor.key,0)+1);
+        List<PronunciationGroup> groups=new ArrayList<>();
+        for(int i=0;i<apple.size();i++){
+            Anchor first=apple.get(i);
+            if(backgroundScope(first)||keys.get(first.key)!=1)continue;
+            if(sentences.contains(first.text)){
+                groups.add(new PronunciationGroup(Collections.singletonList(first)));continue;
+            }
+            // Recognize a full source sentence split over native p keys, but
+            // retain the entire scope. No individual key can represent it.
+            List<Anchor> parts=new ArrayList<>();parts.add(first);
+            StringBuilder text=new StringBuilder(first.text);
+            Anchor previous=first;
+            for(int j=i+1;j<Math.min(apple.size(),i+8);j++){
+                Anchor next=apple.get(j);
+                if(backgroundScope(next)||keys.get(next.key)!=1
+                        ||next.paragraph.getParentNode()!=first.paragraph.getParentNode()
+                        ||previous.end<previous.ms||next.ms<previous.end
+                        ||next.ms-previous.end>1200||next.ms-first.ms>30000)break;
+                parts.add(next);text.append(next.text);
+                if(sentences.contains(text.toString())){
+                    groups.add(new PronunciationGroup(new ArrayList<>(parts)));break;
+                }
+                if(text.length()>900)break;
+                previous=next;
+            }
+        }
+        return groups;
+    }
+    /** Establish a recording offset using complete, unique original sentences.
+     * Repeated chorus text alone cannot choose which occurrence is intended. */
+    private static Long pronunciationRecordingOffset(List<PronunciationGroup> groups,List<Line> source){
+        Map<String,Integer> appleCounts=new HashMap<>(),sourceCounts=new HashMap<>();
+        Map<String,Long> sourceTime=new HashMap<>();
+        for(PronunciationGroup group:groups)appleCounts.put(group.original,appleCounts.getOrDefault(group.original,0)+1);
+        for(Line line:source){
+            String text=normalized(line.text);sourceCounts.put(text,sourceCounts.getOrDefault(text,0)+1);
+            sourceTime.put(text,line.ms);
+        }
+        List<Long> differences=new ArrayList<>();
+        for(PronunciationGroup group:groups)
+            if(appleCounts.get(group.original)==1&&sourceCounts.getOrDefault(group.original,0)==1)
+                differences.add(group.paragraphs.get(0).ms-sourceTime.get(group.original));
+        if(differences.size()<2)return null;
+        Collections.sort(differences);long median=differences.get(differences.size()/2);
+        int consistent=0;
+        for(long difference:differences)if(Math.abs(difference-median)<=1500)consistent++;
+        return consistent>=Math.max(2,(int)Math.ceil(differences.size()*.80))?median:null;
+    }
+    private static int nearestAuxiliary(List<Line> candidates,long at,long offset){
+        int selected=-1;long best=Long.MAX_VALUE,next=Long.MAX_VALUE;
+        for(int i=0;i<candidates.size();i++){
+            long difference=Math.abs(candidates.get(i).ms-at-offset);
+            if(difference<best){next=best;best=difference;selected=i;}
+            else if(difference<next)next=difference;
+        }
+        // Unlike translated sentences, a wrong neighbouring phonetic line can
+        // corrupt reading order. A tie or near-tie is not an alignment proof.
+        return best<=450&&next-best>200?selected:-1;
+    }
+    private static Map<Integer,Integer> pronunciationAuxiliaryRows(List<Line> original,List<Line> extra){
+        if(original.size()<2||extra.size()<2)return Collections.emptyMap();
+        long offset=0;
+        if(original.size()==extra.size()){
+            List<Long> differences=new ArrayList<>();
+            for(int i=0;i<original.size();i++)differences.add(extra.get(i).ms-original.get(i).ms);
+            Collections.sort(differences);long median=differences.get(differences.size()/2);
+            int consistent=0;
+            for(long difference:differences)if(Math.abs(difference-median)<=200)consistent++;
+            if(consistent>=Math.ceil(differences.size()*.90))offset=median;
+        }
+        if(Math.abs(offset)>450){
+            int unchangedPairs=0;
+            for(int i=0;i<original.size();i++){
+                int selected=nearestAuxiliary(extra,original.get(i).ms,0);
+                if(selected>=0&&nearestAuxiliary(original,extra.get(selected).ms,0)==i)unchangedPairs++;
+            }
+            // An apparent ordinal offset can instead be a missing first line
+            // plus an added last line. If both clocks have substantial support,
+            // timestamps alone cannot decide which pronunciation belongs here.
+            if(unchangedPairs>=Math.max(2,(int)Math.ceil(Math.min(original.size(),extra.size())*.50)))
+                return Collections.emptyMap();
+        }
+        Map<Integer,Integer> matches=new LinkedHashMap<>();
+        int previous=-1;
+        for(int i=0;i<original.size();i++){
+            int selected=nearestAuxiliary(extra,original.get(i).ms,offset);
+            if(selected<0||selected<=previous||extra.get(selected).text.trim().isEmpty())continue;
+            if(nearestAuxiliary(original,extra.get(selected).ms,-offset)!=i)continue;
+            matches.put(i,selected);previous=selected;
+        }
+        return matches.size()>=2?matches:Collections.emptyMap();
+    }
+    /** Pronunciation has a stricter scope contract than subtitle translation.
+     * Line LRC is not a word vector. Apple's Word renderer looks up each
+     * pronunciation by the original word's begin clock. A line-sized span
+     * beginning at the first word therefore annotates only that word; its end
+     * clock cannot expand the scope to the remaining original sentence. */
+    private static String pronunciationAdditions(String lang,List<Anchor> apple,List<Line> original,
+                                                List<Line> extra,Material material,boolean wordTimed){
+        if(lang==null||lang.isEmpty()||original.size()<2||extra.size()<2)return "";
+        List<PronunciationGroup> groups=pronunciationGroups(apple,original);
+        Long recordingOffset=pronunciationRecordingOffset(groups,original);
+        if(recordingOffset==null)return "";
+        Map<Integer,Integer> auxiliary=pronunciationAuxiliaryRows(original,extra);
+        if(auxiliary.isEmpty())return "";
+        List<ContentLanguageExternalLyricsWords.Line> timedOriginal=wordTimed?
+            ContentLanguageExternalLyricsWords.parse(material.original):Collections.emptyList();
+        List<ContentLanguageExternalLyricsWords.Line> timedExtra=wordTimed?
+            ContentLanguageExternalLyricsWords.parse(material.pronunciation):Collections.emptyList();
+        List<String> originalText=new ArrayList<>();
+        for(Line line:original)originalText.add(normalized(line.text));
+        StringBuilder texts=new StringBuilder();Set<Integer> used=new HashSet<>();
+        int previous=-1;
+        for(PronunciationGroup group:groups){
+            if(group.paragraphs.size()!=1)continue;
+            Anchor paragraph=group.paragraphs.get(0);
+            if(wordTimed&&!group.completeWords)continue;
+            int selected=-1;long best=Long.MAX_VALUE,next=Long.MAX_VALUE;
+            for(int i=0;i<original.size();i++){
+                if(!group.original.equals(originalText.get(i)))continue;
+                long difference=Math.abs(paragraph.ms-original.get(i).ms-recordingOffset);
+                if(difference<best){next=best;best=difference;selected=i;}
+                else if(difference<next)next=difference;
+            }
+            if(selected<0||best>1500||next-best<=200||selected<=previous
+                    ||used.contains(selected)||!auxiliary.containsKey(selected))continue;
+            Line extraLine=extra.get(auxiliary.get(selected));String value=extraLine.text;
+            if(value.replaceAll("[\\s\\p{Z}\\p{Cf}]","").isEmpty())continue;
+            List<ContentLanguageExternalLyricsWords.Word> readings=Collections.emptyList();
+            if(wordTimed){
+                readings=nativeReadings(group,original.get(selected),extraLine,timedOriginal,timedExtra);
+                if(readings.size()!=group.words.size())continue;
+            }
+            used.add(selected);previous=selected;
+            texts.append("<text for=\"").append(escape(paragraph.key)).append("\">");
+            if(wordTimed){
+                for(int i=0;i<group.words.size();i++){
+                    NativeWord word=group.words.get(i);
+                    texts.append("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"")
+                        .append(escape(word.beginClock)).append("\" end=\"").append(escape(word.endClock)).append("\">")
+                        .append(escape(readings.get(i).text)).append("</span>");
+                }
+            }else texts.append(escape(value));
+            texts.append("</text>");
+        }
+        if(texts.length()==0)return "";
+        return "<transliterations><transliteration xml:lang=\""+escape(lang)+"\">"+texts
+            +"</transliteration></transliterations>";
+    }
+    private static ContentLanguageExternalLyricsWords.Line richLine(
+            List<ContentLanguageExternalLyricsWords.Line> lines,Line expected){
+        ContentLanguageExternalLyricsWords.Line selected=null;String text=normalized(expected.text);
+        for(ContentLanguageExternalLyricsWords.Line line:lines){
+            if(line.begin!=expected.ms||!text.equals(normalized(line.text)))continue;
+            if(selected!=null)return null;
+            selected=line;
+        }
+        return selected;
+    }
+    private static List<ContentLanguageExternalLyricsWords.Word> nativeReadings(
+            PronunciationGroup group,Line original,Line pronunciation,
+            List<ContentLanguageExternalLyricsWords.Line> timedOriginal,
+            List<ContentLanguageExternalLyricsWords.Line> timedExtra){
+        Anchor paragraph=group.paragraphs.get(0);
+        List<ContentLanguageExternalLyricsWords.Word> nativeWords=new ArrayList<>();
+        for(NativeWord word:group.words){
+            if(word.begin<paragraph.ms||paragraph.end>paragraph.ms&&word.end>paragraph.end)
+                return Collections.emptyList();
+            nativeWords.add(new ContentLanguageExternalLyricsWords.Word(word.text,word.begin,word.end));
+        }
+        // A complete single native word is already a safe whole-reading
+        // scope. Several native words need source word evidence as well.
+        if(nativeWords.size()==1){
+            NativeWord word=group.words.get(0);
+            return Collections.singletonList(new ContentLanguageExternalLyricsWords.Word(
+                pronunciation.text,word.begin,word.end));
+        }
+        ContentLanguageExternalLyricsWords.Line source=richLine(timedOriginal,original),
+            reading=richLine(timedExtra,pronunciation);
+        if(source==null||reading==null)return Collections.emptyList();
+        List<ContentLanguageExternalLyricsWords.Word> projected=
+            ContentLanguageExternalLyricsWords.align(source,reading,nativeWords);
+        if(projected.size()!=nativeWords.size())return Collections.emptyList();
+        for(int i=0;i<projected.size();i++)
+            if(projected.get(i).begin!=nativeWords.get(i).begin||projected.get(i).end!=nativeWords.get(i).end
+                    ||projected.get(i).text.replaceAll("[\\s\\p{Z}\\p{Cf}]","").isEmpty())return Collections.emptyList();
+        return projected;
     }
     private static long clockMs(String clock){
         try{
@@ -351,7 +629,7 @@ final class ContentLanguageExternalLyricsDocument {
         return consistent>=Math.ceil(sampled*.70)?median:0;
     }
     private static String additions(String group,String element,String lang,List<Anchor> apple,Map<String,Long> anchors,
-                                    List<Line> original,List<Line> extra,boolean timedRomanization){
+                                    List<Line> original,List<Line> extra){
         if(anchors.isEmpty()||extra.isEmpty()||lang==null||lang.isEmpty())return "";
         long offset=auxiliaryOffset(original,extra);
         Map<String,String> mapped=new LinkedHashMap<>();Set<Integer> used=new HashSet<>();
@@ -387,41 +665,32 @@ final class ContentLanguageExternalLyricsDocument {
             if(!emitted.add(line.key))continue;
             String value=mapped.getOrDefault(line.key," ");
             b.append("<text for=\"").append(escape(line.key)).append("\">");
-            if(timedRomanization){
-                // Apple's Word-timed native parser requires pronunciation
-                // word spans. The source offers a line, not proven syllable
-                // timing: represent one line-sized token with Apple's exact
-                // line begin/end rather than invent per-syllable clocks.
-                b.append("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"")
-                    .append(time(line.ms)).append("\" end=\"").append(time(line.end))
-                    .append("\">");
-                // Native Word pronunciation requires a token vector for each
-                // body key. A formatting-only zero-width placeholder carries
-                // no guessed phonetics and renders no text for an unmatched
-                // line, but preserves the track's native key coverage.
-                b.append(value.trim().isEmpty()?"&#x200B;":escape(value)).append("</span>");
-            }else b.append(escape(value));
+            b.append(escape(value));
             b.append("</text>");
         }
         return b.append("</").append(element).append("></").append(group).append('>').toString();
     }
     /**
-     * Keep Apple's original TTML byte-identical. Only append a valid Apple-style
-     * iTunesMetadata sidecar if an external original independently matches >=68%
-     * of the verified Apple line anchors. A mismatch cannot fabricate timing.
+     * Keep Apple's original body byte-identical. Subtitle translations retain
+     * their ordered text alignment; pronunciation additionally requires an
+     * exact complete original sentence and a supported native rendering scope.
      */
     static String merge(String apple,String translationLang,Material translation,
                         String pronunciationLang,Material pronunciation){
-        if(apple==null||apple.isEmpty()||apple.length()>MAX_TEXT)return apple;
-        List<Anchor> anchor=appleAnchors(apple);if(anchor.isEmpty())return apple;
+        return mergeDetailed(apple,translationLang,translation,pronunciationLang,pronunciation).ttml;
+    }
+    static MergeResult mergeDetailed(String apple,String translationLang,Material translation,
+                                     String pronunciationLang,Material pronunciation){
+        if(apple==null||apple.isEmpty()||apple.length()>MAX_TEXT)return new MergeResult(apple,0,0);
+        List<Anchor> anchor=appleAnchors(apple);if(anchor.isEmpty())return new MergeResult(apple,0,0);
         List<Line> originalT=translation==null?Collections.emptyList():lines(translation.original);
         List<Line> originalP=pronunciation==null?Collections.emptyList():lines(pronunciation.original);
         String trans=translation==null?"":additions("translations","translation",translationLang,anchor,
-            align(anchor,originalT),originalT,lines(translation.translation),false);
-        boolean wordTimed=wordTimed(apple);
-        String roma=pronunciation==null?"":additions("transliterations","transliteration",pronunciationLang,anchor,
-            align(anchor,originalP),originalP,lines(pronunciation.pronunciation),wordTimed);
-        if(trans.isEmpty()&&roma.isEmpty())return apple;
+            align(anchor,originalT),originalT,lines(translation.translation));
+        String roma=pronunciation==null?"":pronunciationAdditions(pronunciationLang,anchor,
+            originalP,lines(pronunciation.pronunciation),pronunciation,wordTimed(apple));
+        int translationRows=populatedRows(trans),pronunciationRows=populatedRows(roma);
+        if(trans.isEmpty()&&roma.isEmpty())return new MergeResult(apple,0,0);
         // Preserve the exact native lyric body/word timings. Insert sidecars
         // only within head/metadata/iTunesMetadata, as Apple-style TTML expects.
         int headEnd=apple.indexOf("</head>");
@@ -430,39 +699,98 @@ final class ContentLanguageExternalLyricsDocument {
             int appleEnd=apple.lastIndexOf("</iTunesMetadata>",headEnd);
             if(appleEnd>=0&&metadataEnd>=0&&appleEnd<metadataEnd){
                 String merged=apple;
-                if(!trans.isEmpty())merged=intoGroup(merged,"translations",trans);
-                if(!roma.isEmpty())merged=intoGroup(merged,"transliterations",roma);
-                return merged;
+                if(!trans.isEmpty()){
+                    String changed=intoGroup(merged,"translations",trans);
+                    if(changed.equals(merged))translationRows=0;
+                    merged=changed;
+                }
+                if(!roma.isEmpty()){
+                    String changed=intoGroup(merged,"transliterations",roma);
+                    if(changed.equals(merged))pronunciationRows=0;
+                    merged=changed;
+                }
+                return new MergeResult(merged,translationRows,pronunciationRows);
             }
             String insert="<iTunesMetadata xmlns=\""+ITUNES+"\">"+trans+roma+"</iTunesMetadata>";
-            if(metadataEnd>=0)return apple.substring(0,metadataEnd)+insert+apple.substring(metadataEnd);
-            return apple.substring(0,headEnd)+"<metadata>"+insert+"</metadata>"+apple.substring(headEnd);
+            if(metadataEnd>=0)return new MergeResult(apple.substring(0,metadataEnd)+insert+apple.substring(metadataEnd),
+                translationRows,pronunciationRows);
+            return new MergeResult(apple.substring(0,headEnd)+"<metadata>"+insert+"</metadata>"+apple.substring(headEnd),
+                translationRows,pronunciationRows);
         }
         Matcher start=Pattern.compile("<(?:[A-Za-z][A-Za-z0-9_-]*:)?tt(?:\\s[^>]*)?>").matcher(apple);
-        if(!start.find())return apple;
+        if(!start.find())return new MergeResult(apple,0,0);
         String insert="<head><metadata><iTunesMetadata xmlns=\""+ITUNES+"\">"+
             trans+roma+"</iTunesMetadata></metadata></head>";
-        return apple.substring(0,start.end())+insert+apple.substring(start.end());
+        return new MergeResult(apple.substring(0,start.end())+insert+apple.substring(start.end()),
+            translationRows,pronunciationRows);
+    }
+    private static int populatedRows(String sidecar){
+        if(sidecar.isEmpty())return 0;
+        try{
+            NodeList rows=xml(sidecar).getElementsByTagNameNS("*","text");int populated=0;
+            for(int i=0;i<rows.getLength();i++)
+                if(!rows.item(i).getTextContent().replaceAll("[\\s\\p{Z}\\p{Cf}]", "").isEmpty())populated++;
+            return populated;
+        }catch(Exception invalid){return 0;}
     }
     /** Reuse existing Apple metadata containers rather than introducing a
      * second iTunesMetadata with conflicting native selection behavior. */
-    private static String intoGroup(String xml,String group,String sidecar){
-        int begin=sidecar.indexOf('>')+1,end=sidecar.lastIndexOf("</"+group+">");
-        if(begin<=0||end<begin)return xml;
-        String child=sidecar.substring(begin,end);
-        int headEnd=xml.indexOf("</head>");
-        int groupEnd=xml.lastIndexOf("</"+group+">",headEnd);
-        if(groupEnd>=0)return xml.substring(0,groupEnd)+child+xml.substring(groupEnd);
-        int itunesEnd=xml.lastIndexOf("</iTunesMetadata>",headEnd);
-        if(itunesEnd<0)return xml;
-        return xml.substring(0,itunesEnd)+sidecar+xml.substring(itunesEnd);
+    private static String intoGroup(String base,String group,String sidecar){
+        try{
+            Document document=xml(base);
+            NodeList heads=document.getElementsByTagNameNS("*","head");
+            if(heads.getLength()!=1)return base;
+            Element head=(Element)heads.item(0);
+            NodeList boxes=head.getElementsByTagNameNS(ITUNES,"iTunesMetadata");
+            if(boxes.getLength()!=1)return base;
+            Element box=(Element)boxes.item(0),target=null;
+            for(Node child=box.getFirstChild();child!=null;child=child.getNextSibling())
+                if(child instanceof Element&&group.equals(child.getLocalName())&&ITUNES.equals(child.getNamespaceURI())){
+                    if(target!=null)return base;
+                    target=(Element)child;
+                }
+            if(target==null){target=document.createElementNS(ITUNES,group);box.appendChild(target);}
+            Document addition=xml("<iTunesMetadata xmlns=\""+ITUNES+"\">"+sidecar+"</iTunesMetadata>");
+            String element=group.equals("translations")?"translation":"transliteration";
+            NodeList tracks=addition.getElementsByTagNameNS(ITUNES,element);
+            if(tracks.getLength()!=1)return base;
+            Element replacement=(Element)tracks.item(0);
+            String language=replacement.getAttributeNS("http://www.w3.org/XML/1998/namespace","lang");
+            if(language.isEmpty())return base;
+            // Appending a duplicate language does not prove which track the
+            // parser selected. Replace only this axis/language; the caller
+            // retains the untouched official document for an Apple selection.
+            for(Node child=target.getFirstChild();child!=null;){
+                Node next=child.getNextSibling();
+                if(child instanceof Element&&element.equals(child.getLocalName())
+                        &&ITUNES.equals(child.getNamespaceURI())
+                        &&language.equalsIgnoreCase(((Element)child).getAttributeNS(
+                            "http://www.w3.org/XML/1998/namespace","lang")))target.removeChild(child);
+                child=next;
+            }
+            target.appendChild(document.importNode(replacement,true));
+            int headEnd=base.indexOf("</head>"),headStart=base.lastIndexOf("<head",headEnd);
+            if(headStart<0||headEnd<headStart)return base;
+            Transformer transformer=TransformerFactory.newInstance().newTransformer();
+            transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION,"yes");
+            transformer.setOutputProperty(OutputKeys.INDENT,"no");
+            StringWriter rendered=new StringWriter();
+            transformer.transform(new DOMSource(head),new StreamResult(rendered));
+            // Only head is serialized; no original p, word or clock is emitted
+            // through a serializer, even when duplicate official tracks exist.
+            return base.substring(0,headStart)+rendered+base.substring(headEnd+7);
+        }catch(Exception unsupported){return base;}
     }
     /** Build a line-timed TTML fallback only from a source with verified song identity. */
     static String synthesize(String sourceLanguage,String translationLang,Material translation,
                              String pronunciationLang,Material pronunciation){
+        return synthesizeDetailed(sourceLanguage,translationLang,translation,pronunciationLang,pronunciation).ttml;
+    }
+    static MergeResult synthesizeDetailed(String sourceLanguage,String translationLang,Material translation,
+                                          String pronunciationLang,Material pronunciation){
         Material base=translation!=null&&!lines(translation.original).isEmpty()?translation:pronunciation;
-        if(base==null)return "";
-        List<Line> lines=lines(base.original);if(lines.size()<2)return "";
+        if(base==null)return new MergeResult("",0,0);
+        List<Line> lines=lines(base.original);if(lines.size()<2)return new MergeResult("",0,0);
         String language=sourceLanguage==null||sourceLanguage.isEmpty()?detectLanguage(lines):sourceLanguage;
         StringBuilder b=new StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?><tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\"")
             .append(ITUNES).append("\" xml:lang=\"").append(escape(language))
@@ -476,10 +804,10 @@ final class ContentLanguageExternalLyricsDocument {
             anchors.add(new Anchor(key,normalized(line.text),line.ms));
             b.append("<p begin=\"").append(time(line.ms)).append("\" end=\"").append(time(end))
                 .append("\" itunes:key=\"").append(key).append("\">").append(escape(line.text)).append("</p>");
-            if(b.length()>MAX_TEXT/2)return "";
+            if(b.length()>MAX_TEXT/2)return new MergeResult("",0,0);
         }
         b.append("</div></body></tt>");
-        return merge(b.toString(),translationLang,translation,pronunciationLang,pronunciation);
+        return mergeDetailed(b.toString(),translationLang,translation,pronunciationLang,pronunciation);
     }
     static String detectLanguage(List<Line> lines){
         int kana=0,hangul=0,han=0,latin=0;

@@ -94,6 +94,17 @@ public final class ContentLanguageHostNativeTranslationTests {
             "the real native translation menu item is enabled after attaching Chinese material");
         check("zh-Hans".equals(fragment.fixtureTranslationTarget),
             "the menu's native hasTranslation lookup uses the advertised localization");
+        check(ContentLanguageExternalLyricsUi.currentSong.getAsBoolean()
+                &&"netease:100002".equals(ContentLanguageExternalLyricsUi.actualSource.apply(true)),
+            "6.5.3 source rows receive the exact native-applied provider callback");
+        check(!ContentLanguageExternalLyricsUi.appleAvailable.apply(true)
+                &&!ContentLanguageExternalLyricsUi.appleAvailable.apply(false),
+            "external tracks never become fake Apple candidates in either independent source list");
+        check(!ContentLanguageExternalLyricsUi.actualSource.apply(false).isEmpty(),
+            "safe whole-line pronunciation has its own native-confirmed source independently of translation");
+        ContentLanguageExternalLyrics.select(identity,true,"qq:001QQQTEST00000");
+        check("netease:100002".equals(ContentLanguageExternalLyricsUi.actualSource.apply(true)),
+            "saving another preference does not claim it is already applied to the current pointer");
         String other=APPLE.replace("こんにちは","無関係").replace("世界です","違う歌").replace("さようなら","別の曲");
         SongInfoPtr foreign=parser.songInfoFromTTML(other);
         check(!foreign.get().data.contains("<translations>"),
@@ -105,6 +116,51 @@ public final class ContentLanguageHostNativeTranslationTests {
         check(recovered!=null&&!recovered.dead&&!recovered.get().data.contains("<translations>"),
             "an Apple native parser that rejects sidecar returns the untouched official original");
         recovered.deallocate();
+        // A same-song load revokes the old parse but the picker follows the
+        // new current pointer after native catalog/queue assignment.
+        vm.loadLyrics(item);
+        check(ContentLanguageExternalLyricsUi.actualSource.apply(true).isEmpty(),
+            "an old pointer loses its source mark while its replacement is still unconfirmed");
+        SongInfoPtr refreshed=parser.songInfoFromTTML(APPLE);
+        refreshed.get().setAdamId(123);refreshed.get().setQueueId(7);
+        vm.lyrics.setValue(new kotlin.Pair<>(refreshed,null));
+        XposedBridge.invoke(update,fragment,refreshed);
+        check(ContentLanguageExternalLyricsUi.currentSong.getAsBoolean()
+                &&"netease:100002".equals(ContentLanguageExternalLyricsUi.actualSource.apply(true)),
+            "the open source picker survives same-song owner replacement and reads the new pointer");
+        injected.deallocate();injected=refreshed;
+        String official=APPLE.replace("<head></head>","<head><metadata><iTunesMetadata xmlns=\""+
+            ContentLanguageExternalLyricsDocument.ITUNES+"\"><translations><translation xml:lang=\"zh-Hans\">"+
+            "<text for=\"A1\">官方示例</text></translation></translations></iTunesMetadata></metadata></head>");
+        ContentLanguageExternalLyrics.select(identity,true,ContentLanguageExternalLyrics.APPLE);
+        vm.loadLyrics(item);
+        SongInfoPtr restoredOfficial=parser.songInfoFromTTML(official);
+        check(restoredOfficial.get().getTranslation().isEmpty(),
+            "probing an independent original baseline never changes an unbound host pointer's selection");
+        restoredOfficial.get().setAdamId(123);restoredOfficial.get().setQueueId(7);
+        vm.lyrics.setValue(new kotlin.Pair<>(restoredOfficial,null));
+        XposedBridge.invoke(update,fragment,restoredOfficial);
+        check("zh-Hans".equals(restoredOfficial.get().getTranslation())
+                &&ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyricsUi.actualSource.apply(true)),
+            "choosing Apple selects an existing official language after binding even when policy language differs");
+        check(ContentLanguageExternalLyricsUi.appleAvailable.apply(true)
+                &&!ContentLanguageExternalLyricsUi.appleAvailable.apply(false),
+            "a nonempty official translation does not fabricate an official pronunciation option");
+        check(restoredOfficial.get().data.contains("官方示例")
+                &&restoredOfficial.get().data.substring(restoredOfficial.get().data.indexOf("<body")).equals(
+                    official.substring(official.indexOf("<body"))),
+            "switching translation to Apple preserves its original track and body while pronunciation stays independent");
+        injected.deallocate();injected=restoredOfficial;
+        Song broken=new Song();broken.fixtureIdentityFailure=true;
+        vm.loadLyrics(broken);
+        check(!ContentLanguageExternalLyricsUi.currentSong.getAsBoolean()
+                &&ContentLanguageExternalLyricsUi.actualSource.apply(true).isEmpty(),
+            "a failing new-song identity getter revokes the old source before identity inspection");
+        Song unsupportedSong=new Song();unsupportedSong.custom=true;
+        vm.loadLyrics(unsupportedSong);
+        check(!ContentLanguageExternalLyricsUi.currentSong.getAsBoolean()
+                &&ContentLanguageExternalLyricsUi.actualSource.apply(true).isEmpty(),
+            "an unsupported new song revokes the preceding song's picker and selected source");
         ContentLanguageLyricsHooks.invalidateAccount();
         check("en-US".equals(vm.getCurrentSystemLyricsLanguage()),
             "signing out immediately revokes this ViewModel's injected-language binding");

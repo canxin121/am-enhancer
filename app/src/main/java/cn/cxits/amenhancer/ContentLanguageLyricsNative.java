@@ -23,10 +23,16 @@ final class ContentLanguageLyricsNative {
                 throw new NoSuchMethodException("Lyric selection ABI");
         }
         song.getDeclaredMethod("getLanguage");
+        song.getDeclaredMethod("getTranslation"); song.getDeclaredMethod("getPronunciation");
         if (song.getDeclaredMethod("getScript").getReturnType() != String.class) throw new NoSuchMethodException("Lyric script readback ABI");
         song.getDeclaredMethod("getAdamId"); song.getDeclaredMethod("getQueueId");
         song.getDeclaredMethod("setAdamId", long.class); song.getDeclaredMethod("setQueueId", long.class);
         song.getDeclaredMethod("setLyricsId", String.class); song.getDeclaredMethod("getSections");
+        Class<?> line=Class.forName("com.apple.android.music.ttml.javanative.model.LyricsLine$LyricsLineNative",false,loader);
+        Class<?> word=Class.forName("com.apple.android.music.ttml.javanative.model.LyricsWord$LyricsWordNative",false,loader);
+        for(String member:Arrays.asList("getHtmlLineText","getHtmlTranslationLineText","getHtmlPronunciationLineText"))
+            if(line.getMethod(member).getReturnType()!=String.class)throw new NoSuchMethodException("Lyric line text ABI");
+        if(word.getMethod("getHtmlLineText").getReturnType()!=String.class)throw new NoSuchMethodException("Lyric word text ABI");
     }
     static final class Parsed implements AutoCloseable {
         final Object pointer, song;
@@ -192,6 +198,113 @@ final class ContentLanguageLyricsNative {
         return !target.isEmpty() && Boolean.TRUE.equals(call(song,"has"+field,new Class<?>[]{String.class},target))
             && Boolean.TRUE.equals(call(song,"set"+field,new Class<?>[]{String.class},target));
     }
+    /** Evidence copied only from a disposable parse of the unmodified Apple
+     * document. Language keys alone never establish an official candidate. */
+    static final class Tracks {
+        static final Tracks NONE=new Tracks(Collections.emptyList(),Collections.emptyList());
+        final List<String> translations,pronunciations;
+        Tracks(List<String> translations,List<String> pronunciations){
+            this.translations=Collections.unmodifiableList(new ArrayList<>(translations));
+            this.pronunciations=Collections.unmodifiableList(new ArrayList<>(pronunciations));
+        }
+        List<String> languages(boolean translation){return translation?translations:pronunciations;}
+        boolean available(boolean translation){return !languages(translation).isEmpty();}
+        boolean contains(boolean translation,String language){return languages(translation).contains(language);}
+        String preferred(boolean translation,String requested){
+            List<String> offered=languages(translation);
+            if(offered.isEmpty())return "";
+            String matched=ContentLanguageLyricsPolicy.matchLanguage(requested==null?"":requested,offered);
+            return matched.isEmpty()?offered.get(0):matched;
+        }
+    }
+    /** The caller must release this original parse, never publish it. Probing
+     * selects tracks to inspect their real native text; live pointers are not
+     * suitable because an empty previous selection cannot be assumed restorable. */
+    static Tracks inspectOriginalTracks(Object disposableOriginal){
+        return new Tracks(inspectAxis(disposableOriginal,true),inspectAxis(disposableOriginal,false));
+    }
+    private static List<String> inspectAxis(Object song,boolean translation){
+        List<String> verified=new ArrayList<>();
+        try{
+            int checked=0;
+            for(String language:languages(song,translation?"Translation":"Pronunciation")){
+                if(++checked>24)break;
+                if(language.isEmpty())continue;
+                if(selectTrack(song,translation,language))verified.add(language);
+            }
+        }catch(Exception unavailable){/* Incomplete evidence never creates a candidate. */}
+        return verified;
+    }
+    static String selectedLanguage(Object song,boolean translation){
+        try{return Objects.toString(call(song,translation?"getTranslation":"getPronunciation"),"");}
+        catch(Exception unavailable){return "";}
+    }
+    /** Selection requires the setter, exact readback and nonempty native text. */
+    static boolean selectTrack(Object song,boolean translation,String language){
+        if(song==null||language==null||language.isEmpty())return false;
+        String axis=translation?"Translation":"Pronunciation";
+        try{
+            return Boolean.TRUE.equals(call(song,"has"+axis,new Class<?>[]{String.class},language))
+                &&Boolean.TRUE.equals(call(song,"set"+axis,new Class<?>[]{String.class},language))
+                &&selectedTrack(song,translation,language);
+        }catch(Exception unavailable){return false;}
+    }
+    static boolean selectedTrack(Object song,boolean translation,String language){
+        if(song==null||language==null||language.isEmpty()||!language.equals(selectedLanguage(song,translation)))return false;
+        try{
+            return Boolean.TRUE.equals(call(song,translation?"hasTranslation":"hasPronunciation",
+                new Class<?>[]{String.class},language))&&hasNonemptyLines(song,translation);
+        }catch(Exception unavailable){return false;}
+    }
+    static String actualSource(Object song,boolean translation,String externalSource,String externalLanguage,
+                               boolean accepted,Tracks original){
+        String language=selectedLanguage(song,translation);
+        if(!selectedTrack(song,translation,language))return "";
+        if(!externalSource.isEmpty()&&externalLanguage.equals(language))return accepted?externalSource:"";
+        return original!=null&&original.contains(translation,language)?ContentLanguageExternalLyrics.APPLE:"";
+    }
+    static boolean hasNonemptyLines(Object song,boolean translation)throws Exception{
+        Object sections=call(song,"getSections");
+        if(sections==null)return false;
+        try{
+            int count=boundedSize(sections,128),checked=0;
+            for(int i=0;i<count;i++){
+                Object sectionPtr=call(sections,"get",new Class<?>[]{long.class},(long)i);
+                try{
+                    Object section=call(sectionPtr,"get"),lines=call(section,"getLines");
+                    try{
+                        int n=boundedSize(lines,1024);
+                        for(int j=0;j<n&&checked++<512;j++){
+                            Object linePtr=call(lines,"get",new Class<?>[]{long.class},(long)j);
+                            try{
+                                Object line=call(linePtr,"get");
+                                if(visibleText(Objects.toString(call(line,translation?"getHtmlTranslationLineText":"getHtmlPronunciationLineText"),"")))return true;
+                            }finally{release(linePtr);}
+                        }
+                        if(checked>=512)return false;
+                    }finally{release(lines);}
+                }finally{release(sectionPtr);}
+            }
+            return false;
+        }finally{release(sections);}
+    }
+    static boolean visibleText(String html){
+        if(html==null||html.isEmpty())return false;
+        String value=html.replaceAll("<[^>]*>","").replaceAll(
+            "(?i)&(?:nbsp|ensp|emsp|thinsp|hairsp|shy|zwnj|zwj|lrm|rlm|NoBreak|ZeroWidthSpace|Tab|NewLine);","");
+        java.util.regex.Matcher entities=java.util.regex.Pattern.compile(
+            "(?i)&#(x[0-9a-f]{1,6}|[0-9]{1,7});").matcher(value);
+        StringBuffer decoded=new StringBuffer();
+        while(entities.find()){
+            String token=entities.group(1);
+            int point=Integer.parseInt(token.charAt(0)=='x'||token.charAt(0)=='X'?token.substring(1):token,
+                token.charAt(0)=='x'||token.charAt(0)=='X'?16:10);
+            String text=Character.isValidCodePoint(point)?new String(Character.toChars(point)):entities.group();
+            entities.appendReplacement(decoded,java.util.regex.Matcher.quoteReplacement(text));
+        }
+        entities.appendTail(decoded);
+        return !decoded.toString().replaceAll("[\\s\\p{Z}\\p{Cf}]","").isEmpty();
+    }
     private static List<String> languages(Object song, String field) throws Exception {
         Object vector = call(song, "get" + field + "Languages");
         if (vector == null) return Collections.emptyList();
@@ -227,13 +340,22 @@ final class ContentLanguageLyricsNative {
                             Object linePtr = call(lines,"get",new Class<?>[]{long.class},(long)j);
                             try {
                                 Object line = call(linePtr,"get"); value.append('#').append(call(line,"getLineId")); timings(line,value);
+                                value.append('t').append(ContentLanguageCache.digest(
+                                    Objects.toString(call(line,"getHtmlLineText"),"")));
                                 Object words = call(line,"getWords");
                                 try {
                                     int wordCount = boundedSize(words,10000); value.append(':').append(wordCount);
                                     for(int k=0;k<wordCount;k++) {
                                         if(++total[1]>100000) throw new IllegalStateException("Lyric word bound");
                                         Object wordPtr=call(words,"get",new Class<?>[]{long.class},(long)k);
-                                        try {Object word=call(wordPtr,"get");value.append('_').append(call(word,"getWordId"));timings(word,value);}
+                                        try {
+                                            Object word=call(wordPtr,"get");
+                                            value.append('_').append(call(word,"getWordId"));timings(word,value);
+                                            // Same clocks/counts do not prove the original text survived.
+                                            // This fingerprint stays in memory and is never logged.
+                                            value.append('t').append(ContentLanguageCache.digest(
+                                                Objects.toString(call(word,"getHtmlLineText"),"")));
+                                        }
                                         finally {release(wordPtr);}
                                     }
                                 } finally {release(words);}

@@ -63,8 +63,15 @@ import java.util.function.BooleanSupplier;
 /** UI spy only; actual Android rows are compiled in the APK. */
 final class ContentLanguageExternalLyricsUi{
  static int installed,stale;static String lastSong="";
+ static BooleanSupplier currentSong;static java.util.function.Function<Boolean,String> actualSource;
+ static java.util.function.Function<Boolean,Boolean> appleAvailable;static Runnable reload;
  static boolean attach(Object popup,ContentLanguageCache.Item item,BooleanSupplier current){
+  return attach(popup,item,current,()->{},axis->"",axis->false);
+ }
+ static boolean attach(Object popup,ContentLanguageCache.Item item,BooleanSupplier current,Runnable update,
+     java.util.function.Function<Boolean,String> source,java.util.function.Function<Boolean,Boolean> apple){
   if(!(popup instanceof android.widget.PopupWindow)||item==null||!current.getAsBoolean()){stale++;return false;}
+  currentSong=current;actualSource=source;appleAvailable=apple;reload=update;
   installed++;lastSong=item.catalogId;((android.widget.PopupWindow)popup).sourceRows=2;
   return true;
  }
@@ -148,8 +155,8 @@ static final class AuthorizationRequiredException extends Exception{}static fina
 package com.apple.android.music.model;public interface PlaybackItem{}
 ''',
 "com/apple/android/music/model/Song.java": r'''
-package com.apple.android.music.model;public class Song implements PlaybackItem{public String id="123",title="Original title",artist="Original artist",album="Original album";public long persistent=91,queue=7;public boolean custom,uploaded,downloaded=true;
-public String getId(){return id;}public String getSubscriptionStoreId(){return id;}public int getContentType(){return 1;}public boolean hasCustomLyrics(){return custom;}public boolean isArtistUploadedContent(){return uploaded;}
+package com.apple.android.music.model;public class Song implements PlaybackItem{public String id="123",title="Original title",artist="Original artist",album="Original album";public long persistent=91,queue=7;public boolean custom,uploaded,downloaded=true,fixtureIdentityFailure;
+public String getId(){return id;}public String getSubscriptionStoreId(){if(fixtureIdentityFailure)throw new IllegalStateException("synthetic identity getter failed");return id;}public int getContentType(){return 1;}public boolean hasCustomLyrics(){return custom;}public boolean isArtistUploadedContent(){return uploaded;}
 public long getPersistentId(){return persistent;}public long getQueueId(){return queue;}public boolean isDownloaded(){return downloaded;}public String getTitle(){return title;}public String getArtistName(){return artist;}public String getCollectionName(){return album;}}
 ''',
 "com/apple/android/music/player/viewmodel/PlayerLyricsViewModel.java": r'''
@@ -312,9 +319,24 @@ public static class Strings extends com.apple.android.mediaservices.javanative.c
 public static class Vector extends Owned{final List<Object> items;public Vector(Object...v){items=Arrays.asList(v);}public long size(){check();return items.size();}public Object get(long i){check();return items.get((int)i);}}
 public static class Ref extends Owned{final Object value;public Ref(Object v){value=v;}public Object get(){check();return value;}}
 public static class Timing extends Owned{final int clock;Timing(int c){clock=c;}public int getBegin(){check();return clock;}public int getEnd(){check();return clock+500;}}
-public static class Word extends Timing{Word(int c){super(c);}public int getWordId(){return 1;}}
-public static class Line extends Timing{Line(int c){super(c);}public int getLineId(){return 1;}public Vector getWords(){return new Vector(new Ref(new Word(clock)));}}
-public static class Section extends Timing{Section(int c){super(c);}public Vector getLines(){return new Vector(new Ref(new Line(clock)));}}
+public static class Word extends Timing{final SongInfoNative song;Word(int c,SongInfoNative s){super(c);song=s;}public int getWordId(){return 1;}public String getHtmlLineText(){return song!=null&&song.data.contains("native-changed-word")?"changed word":"original word";}}
+public static class Line extends Timing{
+ final SongInfoNative song;Line(int c,SongInfoNative s){super(c);song=s;}public int getLineId(){return 1;}
+ public Vector getWords(){return song!=null&&song.data.contains("native-empty-words")?new Vector():new Vector(new Ref(new Word(clock,song)));}
+ public Vector getPronunciationWords(){return getHtmlPronunciationLineText().isEmpty()?new Vector():getWords();}
+ public String getHtmlLineText(){return song!=null&&song.data.contains("native-changed-line")?"changed line":"original line";}
+ public String getHtmlTranslationLineText(){
+  if(song==null||song.translation.isEmpty()||song.data.contains("native-empty-track"))return "";
+  if(song.data.contains("native-blank-track"))return "<span>&nbsp;\u200B&#160;</span>";
+  return song.data.contains("<translation ")||song.data.contains("native-track-content")?"fixture translation":"";
+ }
+ public String getHtmlPronunciationLineText(){
+  if(song==null||song.pronunciation.isEmpty()||song.data.contains("native-empty-track"))return "";
+  if(song.data.contains("native-blank-track"))return "<span>&nbsp;\u200B&#xA0;</span>";
+  return song.data.contains("<transliteration ")||song.data.contains("native-track-content")?"fixture pronunciation":"";
+ }
+}
+public static class Section extends Timing{final SongInfoNative song;Section(int c,SongInfoNative s){super(c);song=s;}public Vector getLines(){return new Vector(new Ref(new Line(clock,song)));}}
 public static class SongInfoNative extends Owned{
 public SongInfoPtr fixturePointer;
 public long adam,queue;public String lyricsId="",translation="",script="",pronunciation="";public final String data;public int translationSets,scriptSets,scriptChecks,scriptResets;
@@ -326,17 +348,25 @@ public long getAdamId(){if(!fixtureAdamAssigned)throw new AssertionError("uninit
 public long getQueueId(){if(!fixtureQueueAssigned)throw new AssertionError("uninitialized native QueueId read");return queue;}
 public void setAdamId(long id){fixtureAdamAssigned=true;fixtureAdamWrites.incrementAndGet();adam=data.contains("adam-assignment-rejected")?999:id;}
 public void setQueueId(long q){fixtureQueueAssigned=true;queue=data.contains("queue-assignment-rejected")?999:q;com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.atQueue(this,q);}public void setLyricsId(String id){lyricsId=id;}
-public String getLanguage(){if(data.contains("unified-source-ja"))return "ja";if(data.contains("unified-source-ko"))return "ko";if(data.contains("original-script-hant"))return "zh-Hant";if(data.contains("original-script-hans"))return "zh-Hans";if(data.contains("original-script-region"))return "zh-TW";if(data.contains("original-script-malformed"))return "zh_Hant";return "en";}public String getScript(){return script;}public int getDuration(){return 1000;}public long getTiming(){return 1;}public Vector getSections(){return new Vector(new Ref(new Section(data.contains("changed-clock")?99:0)));}
-public String getTranslation(){return translation;}public Strings generateLegacyLyricsLines(String ignored){return new Strings("original first","original second");}
+public String getLanguage(){if(data.contains("xml:lang=\"ja\""))return "ja";if(data.contains("unified-source-ja"))return "ja";if(data.contains("unified-source-ko"))return "ko";if(data.contains("original-script-hant"))return "zh-Hant";if(data.contains("original-script-hans"))return "zh-Hans";if(data.contains("original-script-region"))return "zh-TW";if(data.contains("original-script-malformed"))return "zh_Hant";return "en";}public String getScript(){return script;}public int getDuration(){return 1000;}public long getTiming(){return 1;}public Vector getSections(){return new Vector(new Ref(new Section(data.contains("changed-clock")?99:0,this)));}
+public String getTranslation(){return translation;}public String getPronunciation(){return pronunciation;}public Strings generateLegacyLyricsLines(String ignored){return new Strings("original first","original second");}
 public Strings generateLegacyLyricsLinesTranslations(String language,String ignored){return hasTranslation(language)?new Strings("translated first","translated second"):new Strings();}
 public Strings getTranslationLanguages(){if(data.contains("<translation xml:lang=\"zh-Hans\""))return new Strings("zh-Hans");if(data.contains("unified-no-translation"))return new Strings();if(data.contains("menu-translation-zh-only"))return new Strings("zh-Hans");if(data.contains("unified-source-"))return new Strings("zh-Hans","en-US");return data.contains("missing")?new Strings("de"):new Strings("fr","en-US");}
 public Strings getScriptLanguages(){if(data.contains("original-script-noextras"))return new Strings();if(data.contains("original-script-hant"))return new Strings("zh-Hans");if(data.contains("original-script-hans"))return new Strings("zh-Hant");return new Strings("en-Latn","zh-Hant");}public Strings getPronunciationLanguages(){if(data.contains("<transliteration xml:lang=\"ja-Latn\""))return new Strings("ja-Latn");if(data.contains("menu-no-pronunciation"))return new Strings();if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return new Strings("ja-Latn","ko-Latn");return new Strings("en-Latn");}
 public boolean hasTranslation(String s){if(data.contains("<translation xml:lang=\"zh-Hans\""))return "zh-Hans".equals(s);if(data.contains("unified-no-translation"))return false;if(data.contains("menu-translation-zh-only"))return "zh-Hans".equals(s);if(data.contains("unified-source-"))return s.equals("zh-Hans")||s.equals("en-US");return !data.contains("missing")&&(s.equals("fr")||s.equals("en-US"));}
 public boolean hasScript(String s){scriptChecks++;if(data.contains("original-script-noextras"))return false;if(data.contains("original-script-hant"))return s.equals("zh-Hans");if(data.contains("original-script-hans"))return s.equals("zh-Hant");return s.equals("en-Latn")||s.equals("zh-Hant");}public boolean hasPronunciation(String s){if(data.contains("<transliteration xml:lang=\"ja-Latn\""))return "ja-Latn".equals(s);if(data.contains("menu-no-pronunciation"))return false;if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return s.equals("ja-Latn")||s.equals("ko-Latn");return s.equals("en-Latn");}
-public boolean setTranslation(String s){translationSets++;if(data.contains("reject"))return false;if(!hasTranslation(s))return false;translation=s;return true;}
-public boolean setScript(String s){scriptSets++;if(s.isEmpty()){scriptResets++;if(data.contains("script-reset-reject"))return false;if(data.contains("script-reset-noeffect"))return true;script="";return true;}if(!hasScript(s))return false;script=s;return true;}public boolean setPronunciation(String s){if(data.contains("menu-selection-rejected")||!hasPronunciation(s))return false;pronunciation=s;return true;}
+public boolean setTranslation(String s){translationSets++;if(data.contains("reject"))return false;if(!hasTranslation(s))return false;if(!data.contains("native-selection-noeffect"))translation=s;return true;}
+public boolean setScript(String s){scriptSets++;if(s.isEmpty()){scriptResets++;if(data.contains("script-reset-reject"))return false;if(data.contains("script-reset-noeffect"))return true;script="";return true;}if(!hasScript(s))return false;script=s;return true;}public boolean setPronunciation(String s){if(data.contains("menu-selection-rejected")||!hasPronunciation(s))return false;if(!data.contains("native-selection-noeffect"))pronunciation=s;return true;}
 }
 }
+''',
+"com/apple/android/music/ttml/javanative/model/LyricsLine.java": r'''
+package com.apple.android.music.ttml.javanative.model;
+public class LyricsLine{public static class LyricsLineNative extends SongInfo.Line{public LyricsLineNative(){super(0,null);}}}
+''',
+"com/apple/android/music/ttml/javanative/model/LyricsWord.java": r'''
+package com.apple.android.music.ttml.javanative.model;
+public class LyricsWord{public static class LyricsWordNative extends SongInfo.Word{public LyricsWordNative(){super(0,null);}}}
 ''',
 "com/apple/android/music/ttml/javanative/TTMLParser.java": r'''
 package com.apple.android.music.ttml.javanative;
@@ -392,20 +422,22 @@ module = Path("app/src/main/java/cn/cxits/amenhancer")
 production = [module / (name + ".java") for name in (
     "ContentLanguageTrace", "ContentLanguagePolicy", "ContentLanguageCache", "ContentLanguageLyricsPolicy", "ContentLanguageLyricsCache",
     "ContentLanguageLyricsNative", "ContentLanguageLyricsHooks", "ContentLanguageLyricsStaticHooks",
-    "ContentLanguageExternalLyricsDocument", "ContentLanguageExternalLyricsQrcCodec",
+    "ContentLanguageExternalLyricsDocument", "ContentLanguageExternalLyricsWords", "ContentLanguageExternalLyricsQrcCodec",
     "ContentLanguageExternalLyricsProvider", "ContentLanguageExternalLyrics")]
 # The same menu regression can compile against an older production tree that
 # does not contain or install this adapter; it must then fail on menu behavior.
 menu_adapter = module / "ContentLanguageLyricsMenuHooks.java"
 if menu_adapter.exists():
     production.append(menu_adapter)
-sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java"), Path("tests/ContentLanguageLyricsMenuTests.java"), Path("tests/ContentLanguageExternalLyricsDocumentTests.java"), Path("tests/ContentLanguageExternalLyricsProviderTests.java"), Path("tests/ContentLanguageExternalLyricsLiveProbe.java"), Path("tests/ContentLanguageHostNativeTranslationTests.java")]
+sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java"), Path("tests/ContentLanguageLyricsMenuTests.java"), Path("tests/ContentLanguageExternalLyricsDocumentTests.java"), Path("tests/ContentLanguageExternalLyricsProviderTests.java"), Path("tests/ContentLanguageExternalLyricsLiveProbe.java"), Path("tests/ContentLanguageHostNativeTranslationTests.java"), Path("tests/ContentLanguageLyricsNativeSourceTests.java"), Path("tests/ContentLanguageExternalLyricsWordsTests.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
 subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
 # A cache hit from an earlier fixture run must never masquerade as an
 # uncached first-load result. Keep one fresh, isolated disk per invocation.
 with tempfile.TemporaryDirectory(prefix="lyrics-test-", dir=root) as scratch:
     test_disk = Path(scratch)
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsNativeSourceTests"], check=True)
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageExternalLyricsWordsTests"], check=True)
     subprocess.run(["java", "-Damenhancer.externalLyrics.disableNetwork=true", "-cp", str(classes),
                     "cn.cxits.amenhancer.ContentLanguageExternalLyricsDocumentTests"], check=True)
     subprocess.run(["java", "-cp", str(classes),

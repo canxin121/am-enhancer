@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -19,20 +20,18 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /**
- * A native, themed source gallery: actual applied track first, followed by
- * real Apple/QQ/NetEase song cards. AUTO and OFF are internal policy values,
- * never selectable fake providers. Only the owning native JNI pointer can
- * declare a provider "in use"; a downloaded candidate is not a display claim.
+ * A compact, host-themed song list of real Apple/QQ/NetEase candidates.
+ * Only the owning native lyric track can mark a row as applied. Persisting a
+ * choice or downloading a candidate never changes the checkmark by itself.
  */
 final class ContentLanguageSourcePicker {
     private ContentLanguageSourcePicker(){}
     private static int px(Context context,float dp){
         return (int)(context.getResources().getDisplayMetrics().density*dp+.5f);
     }
-    private static GradientDrawable background(int color,int radius,int stroke,int border){
+    private static GradientDrawable iconBackground(int color,int radius){
         GradientDrawable out=new GradientDrawable();
         out.setColor(color);out.setCornerRadius(radius);
-        if(stroke>0)out.setStroke(stroke,border);
         return out;
     }
     private static int color(Context context,int attribute,int fallback){
@@ -57,6 +56,13 @@ final class ContentLanguageSourcePicker {
         if(bold)v.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         return v;
     }
+    private static TextView singleLine(Context ctx,String value,float size,int color){
+        TextView view=text(ctx,value,size,color,false);
+        view.setSingleLine(true);
+        view.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        view.setIncludeFontPadding(false);
+        return view;
+    }
     private static LinearLayout column(Context context){
         LinearLayout box=new LinearLayout(context);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -68,101 +74,79 @@ final class ContentLanguageSourcePicker {
         if("apple".equals(provider))return "Apple Music";
         return "未知来源";
     }
-    private static String appliedName(String key){
-        if("apple".equals(key))return "Apple Music";
-        if(key!=null&&key.startsWith("qq:"))return "QQ 音乐";
-        if(key!=null&&key.startsWith("netease:"))return "网易云音乐";
-        return "";
-    }
     private static String providerMonogram(String provider){
         if("qq".equals(provider))return "Q";
         if("netease".equals(provider))return "云";
         return "AM";
     }
-    private static int providerColor(String provider){
-        if("qq".equals(provider))return Color.rgb(222,170,39);
-        if("netease".equals(provider))return Color.rgb(213,64,65);
-        return Color.rgb(125,111,163);
+    private static int providerColor(String provider,boolean darkTheme){
+        if("qq".equals(provider))return darkTheme?Color.rgb(85,201,133):Color.rgb(31,145,91);
+        if("netease".equals(provider))return darkTheme?Color.rgb(235,92,103):Color.rgb(210,52,66);
+        return darkTheme?Color.rgb(255,96,118):Color.rgb(224,46,75);
     }
-    private static String identity(ContentLanguageExternalLyrics.DisplayOption option){
-        StringBuilder info=new StringBuilder();
-        if(!option.album.isEmpty())info.append(option.album);
-        if(option.durationSeconds>0){
-            if(info.length()>0)info.append("  ·  ");
-            long duration=option.durationSeconds;
-            info.append(duration/60).append(':');
-            if(duration%60<10)info.append('0');
-            info.append(duration%60);
-        }
-        return info.toString();
+    private static String details(ContentLanguageExternalLyrics.DisplayOption option){
+        String provider=providerName(option.provider);
+        return option.album.isEmpty()?provider:option.album+" · "+provider;
     }
-    private static String status(ContentLanguageExternalLyrics.DisplayOption item,String pending,String selected){
-        if(item.applied)return "正在使用";
-        if(item.key.equals(pending))return "正在应用 · 等待原生歌词确认";
-        if(item.key.equals(selected))return "已选择 · 等待原生歌词应用";
-        if(item.apple)return "官方轨道可用";
-        if(!item.ready)return "可选择 · 选择后获取";
-        if(!item.available)return "暂未提供此类歌词";
-        return item.score>=85?"高相关 · 可切换":item.score>=50?"可能匹配 · 可切换":"待核对版本 · 可切换";
-    }
-    private static LinearLayout card(Context ctx,ContentLanguageExternalLyrics.DisplayOption item,
-                                     int fg,int subtle,int surface,int accent,boolean darkTheme,
-                                     String pending,String selected,BooleanSupplier current,Runnable onSelected){
-        LinearLayout outer=column(ctx);
-        int radius=px(ctx,18);
-        outer.setBackground(background(item.applied
-                ?(darkTheme?Color.rgb(35,45,44):Color.rgb(234,246,242)):surface,
-                radius,px(ctx,item.applied?2:1),
-                item.applied?accent:(darkTheme?Color.rgb(64,64,68):Color.rgb(228,229,234))));
-        outer.setPadding(px(ctx,15),px(ctx,14),px(ctx,15),px(ctx,14));
-        outer.setElevation(px(ctx,item.applied?2:1));
+    private static LinearLayout songRow(Context ctx,ContentLanguageExternalLyrics.DisplayOption item,
+                                        int primary,int secondary,int accent,boolean darkTheme,
+                                        BooleanSupplier current,Runnable onSelected){
+        LinearLayout row=new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(px(ctx,78));
+        row.setPaddingRelative(px(ctx,22),px(ctx,10),px(ctx,18),px(ctx,10));
         TypedValue ripple=new TypedValue();
         if(ctx.getTheme().resolveAttribute(android.R.attr.selectableItemBackground,ripple,true)
                 &&ripple.resourceId!=0)
-            outer.setForeground(ctx.getDrawable(ripple.resourceId));
-        LinearLayout heading=new LinearLayout(ctx);heading.setGravity(Gravity.CENTER_VERTICAL);
-        TextView logo=text(ctx,providerMonogram(item.provider),17,
-            "qq".equals(item.provider)?Color.rgb(57,47,20):Color.WHITE,true);
+            row.setBackgroundResource(ripple.resourceId);
+
+        TextView logo=text(ctx,providerMonogram(item.provider),"apple".equals(item.provider)?11:15,
+            providerColor(item.provider,darkTheme),true);
         logo.setGravity(Gravity.CENTER);
-        logo.setBackground(background(providerColor(item.provider),px(ctx,13),0,0));
-        heading.addView(logo,new LinearLayout.LayoutParams(px(ctx,42),px(ctx,42)));
+        logo.setBackground(iconBackground(
+            darkTheme?Color.rgb(48,48,52):Color.rgb(242,242,247),px(ctx,6)));
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(logo,new LinearLayout.LayoutParams(px(ctx,34),px(ctx,34)));
+
         LinearLayout labels=column(ctx);
-        labels.setPadding(px(ctx,12),0,px(ctx,5),0);
-        TextView provider=text(ctx,providerName(item.provider),12,subtle,true);
-        labels.addView(provider);
-        TextView title=text(ctx,item.title.isEmpty()?"未知歌曲":item.title,17,fg,true);
-        title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        labels.addView(title);
-        heading.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-        if(item.applied){
-            TextView check=text(ctx,"✓",22,accent,true);
-            check.setGravity(Gravity.CENTER);
-            heading.addView(check,new LinearLayout.LayoutParams(px(ctx,28),px(ctx,36)));
-        }else{
-            TextView arrow=text(ctx,"›",25,subtle,false);
-            arrow.setGravity(Gravity.CENTER);
-            heading.addView(arrow,new LinearLayout.LayoutParams(px(ctx,28),px(ctx,36)));
-        }
-        outer.addView(heading);
-        TextView artist=text(ctx,item.artist.isEmpty()?"歌手信息暂无":item.artist,14,subtle,false);
-        artist.setPadding(0,px(ctx,10),0,0);artist.setMaxLines(2);
-        outer.addView(artist);
-        String details=identity(item);
-        if(!details.isEmpty()){
-            TextView album=text(ctx,details,12,subtle,false);
-            album.setPadding(0,px(ctx,5),0,0);album.setMaxLines(2);
-            outer.addView(album);
-        }
-        TextView state=text(ctx,status(item,pending,selected),12,
-            item.applied?accent:(item.key.equals(pending)?accent:subtle),item.applied);
-        state.setPadding(0,px(ctx,11),0,0);
-        outer.addView(state);
-        outer.setContentDescription(providerName(item.provider)+"，"+item.title+"，"+
-            item.artist+"，"+status(item,pending,selected));
-        outer.setOnClickListener(v->{
+        labels.setPaddingRelative(px(ctx,12),0,px(ctx,8),0);
+        labels.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        labels.addView(singleLine(ctx,item.title.isEmpty()?"未知歌曲":item.title,16,primary));
+        TextView artist=singleLine(ctx,item.artist.isEmpty()?"未知歌手":item.artist,13,secondary);
+        artist.setPadding(0,px(ctx,4),0,0);
+        labels.addView(artist);
+        TextView album=singleLine(ctx,details(item),11.5f,secondary);
+        album.setPadding(0,px(ctx,3),0,0);
+        labels.addView(album);
+        row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+
+        // Reserve the same trailing space in every row; only native confirmation
+        // supplies a checkmark. A saved preference is not an applied track.
+        TextView check=text(ctx,item.applied?"✓":"",21,accent,true);
+        check.setGravity(Gravity.CENTER);
+        check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(check,new LinearLayout.LayoutParams(px(ctx,28),px(ctx,34)));
+        row.setContentDescription(item.title+"，"+item.artist+"，"+details(item)
+            +(item.applied?"，当前正在使用":""));
+        row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        row.setAccessibilityDelegate(new View.AccessibilityDelegate(){
+            @Override public void onInitializeAccessibilityNodeInfo(View host,AccessibilityNodeInfo info){
+                super.onInitializeAccessibilityNodeInfo(host,info);
+                info.setClassName(android.widget.RadioButton.class.getName());
+                info.setCheckable(true);info.setChecked(item.applied);
+            }
+        });
+        row.setOnClickListener(v->{
             if(!item.applied&&current.getAsBoolean())onSelected.run();
         });
-        return outer;
+        return row;
+    }
+    private static void addDivider(Context context,LinearLayout entries,int dividerColor){
+        View divider=new View(context);divider.setBackgroundColor(dividerColor);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,Math.max(1,px(context,.5f)));
+        params.setMarginStart(px(context,68));params.setMarginEnd(px(context,22));
+        entries.addView(divider,params);
     }
     static void show(Context context,ContentLanguageCache.Item song,boolean translation,
                      BooleanSupplier current,Runnable onUpdate,
@@ -170,37 +154,45 @@ final class ContentLanguageSourcePicker {
                      Function<Boolean,Boolean> appleAvailable){
         if(context==null||song==null||!current.getAsBoolean())return;
         ContentLanguageExternalLyrics.observe(song,onUpdate);
-        int primary=textColor(context),accent=color(context,android.R.attr.colorAccent,Color.rgb(32,139,117));
+        int primary=textColor(context);
         boolean darkTheme=dark(primary);
-        int surface=darkTheme?Color.rgb(36,36,40):Color.WHITE;
-        int subtle=darkTheme?Color.rgb(171,172,179):Color.rgb(111,115,125);
-        int canvas=darkTheme?Color.rgb(23,23,27):Color.rgb(248,249,251);
+        int accent=color(context,android.R.attr.colorAccent,Color.rgb(250,45,72));
+        int secondary=color(context,android.R.attr.textColorSecondary,
+            darkTheme?Color.rgb(174,174,181):Color.rgb(108,108,115));
+        int canvas=color(context,android.R.attr.colorBackgroundFloating,
+            darkTheme?Color.rgb(28,28,30):Color.WHITE);
+        int dividerColor=darkTheme?Color.rgb(59,59,63):Color.rgb(228,228,232);
         LinearLayout root=column(context);
-        root.setPadding(px(context,21),px(context,21),px(context,21),px(context,6));
-        root.setBackground(background(canvas,px(context,23),0,0));
-        TextView heading=text(context,translation?"翻译来源":"注音来源",23,primary,true);
-        root.addView(heading);
-        TextView summary=text(context,song.originalTitle+"  ·  "+song.originalArtist,14,primary,false);
-        summary.setMaxLines(2);
-        summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        summary.setPadding(0,px(context,7),0,px(context,4));
-        root.addView(summary);
-        TextView hint=text(context,"智能选用最合适的来源，点选卡片即可切换",12,subtle,false);
-        hint.setPadding(0,0,0,px(context,15));
-        root.addView(hint);
-        ScrollView scroll=new ScrollView(context);
+        root.setPadding(0,px(context,20),0,0);
+        root.setBackgroundColor(canvas);
+        LinearLayout header=column(context);
+        header.setPaddingRelative(px(context,22),0,px(context,22),px(context,14));
+        header.addView(text(context,translation?"翻译来源":"注音来源",20,primary,true));
+        TextView summary=singleLine(context,song.originalTitle+" · "+song.originalArtist,13,secondary);
+        summary.setPadding(0,px(context,7),0,0);
+        header.addView(summary);
+        root.addView(header);
+
+        final int maxListHeight=Math.min(px(context,440),
+            (int)(context.getResources().getDisplayMetrics().heightPixels*.55));
+        ScrollView scroll=new ScrollView(context){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                int limit=View.MeasureSpec.getMode(heightSpec)==View.MeasureSpec.UNSPECIFIED
+                    ?maxListHeight:Math.min(maxListHeight,View.MeasureSpec.getSize(heightSpec));
+                super.onMeasure(widthSpec,View.MeasureSpec.makeMeasureSpec(limit,View.MeasureSpec.AT_MOST));
+            }
+        };
         scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);
         LinearLayout entries=column(context);
         scroll.addView(entries);
-        root.addView(scroll,new LinearLayout.LayoutParams(-1,
-            Math.min(px(context,570),(int)(context.getResources().getDisplayMetrics().heightPixels*.67))));
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
         AlertDialog dialog=new AlertDialog.Builder(context)
             .setView(root)
             .setNegativeButton("完成",null)
             .setNeutralButton("刷新",null).create();
         dialog.show();
-        // Native AlertDialog buttons dismiss by default. Refresh is not a
-        // navigation action: retain the visible cards and refresh them live.
+        // Refresh retains the visible list and lets native callbacks confirm
+        // any new source. Never optimistically select a downloaded candidate.
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
             if(current.getAsBoolean()){
                 ContentLanguageExternalLyrics.refresh(song);
@@ -208,13 +200,13 @@ final class ContentLanguageSourcePicker {
             }
         });
         Handler main=new Handler(Looper.getMainLooper());
-        final String[] prior={""},pending={""};
-        final long[] pendingSince={0};
+        final String[] prior={""};
         Runnable render=new Runnable(){
             @Override public void run(){
+                main.removeCallbacks(this);
                 if(!dialog.isShowing())return;
                 if(!current.getAsBoolean()){
-                    dialog.dismiss(); // Never keep a previous song's choices open.
+                    dialog.dismiss();
                     return;
                 }
                 String actual="";
@@ -226,56 +218,33 @@ final class ContentLanguageSourcePicker {
                 if(actual==null)actual="";
                 List<ContentLanguageExternalLyrics.DisplayOption> options=
                     ContentLanguageExternalLyrics.displayOptions(song,translation,actual,official);
-                String selected=ContentLanguageExternalLyrics.selected(song,translation);
-                if(!pending[0].isEmpty()&&pending[0].equals(actual))pending[0]="";
-                if(!pending[0].isEmpty()&&android.os.SystemClock.elapsedRealtime()-pendingSince[0]>10000)
-                    pending[0]="";
-                StringBuilder state=new StringBuilder(actual).append('|').append(selected)
-                    .append('|').append(official).append('|').append(pending[0]);
+                boolean searching=ContentLanguageExternalLyrics.searching(song);
+                StringBuilder state=new StringBuilder(actual).append('|').append(official)
+                    .append('|').append(searching);
                 for(ContentLanguageExternalLyrics.DisplayOption item:options)
                     state.append('|').append(item.key).append(':').append(item.ready).append(':')
-                        .append(item.available).append(':').append(item.applied);
+                        .append(item.available).append(':').append(item.applied).append(':')
+                        .append(item.title).append(':').append(item.artist).append(':').append(item.album);
                 if(!state.toString().equals(prior[0])){
                     prior[0]=state.toString();
                     int position=scroll.getScrollY();
                     entries.removeAllViews();
-                    String active=appliedName(actual);
-                    for(ContentLanguageExternalLyrics.DisplayOption item:options)
-                        if(item.applied){active=providerName(item.provider);break;}
-                    boolean verified=!active.isEmpty();
-                    if(!verified)active=options.isEmpty()?"正在搜索可用来源":"等待原生歌词确认来源";
-                    LinearLayout currentBox=column(context);
-                    currentBox.setPadding(px(context,15),px(context,12),px(context,15),px(context,12));
-                    currentBox.setBackground(background(
-                        verified?(darkTheme?Color.rgb(28,48,44):Color.rgb(232,247,241)):surface,
-                        px(context,15),px(context,1),
-                        verified?accent:(darkTheme?Color.rgb(66,66,71):Color.rgb(228,230,233))));
-                    currentBox.addView(text(context,verified?"当前实际使用":"来源状态",11,subtle,true));
-                    TextView currentText=text(context,active,16,verified?accent:primary,true);
-                    currentText.setPadding(0,px(context,4),0,0);
-                    currentBox.addView(currentText);
-                    LinearLayout.LayoutParams currentParams=new LinearLayout.LayoutParams(-1,-2);
-                    currentParams.bottomMargin=px(context,18);
-                    entries.addView(currentBox,currentParams);
                     if(options.isEmpty()){
-                        TextView empty=text(context,ContentLanguageExternalLyrics.searching(song)
-                            ?"正在搜索网易云音乐与 QQ 音乐…":"暂无可用候选，可点击刷新重试",
-                            14,subtle,false);
-                        empty.setPadding(px(context,12),px(context,24),0,px(context,24));
+                        TextView empty=text(context,searching
+                            ?"正在搜索歌词来源…":"暂无可用来源，可点击刷新重试",14,secondary,false);
+                        empty.setPaddingRelative(px(context,22),px(context,24),px(context,22),px(context,24));
                         entries.addView(empty);
                     }
-                    for(ContentLanguageExternalLyrics.DisplayOption option:options){
-                        LinearLayout item=card(context,option,primary,subtle,surface,
-                            accent,darkTheme,pending[0],selected,current,()->{
-                                pending[0]=option.key;
-                                pendingSince[0]=android.os.SystemClock.elapsedRealtime();
-                                ContentLanguageExternalLyrics.select(song,translation,option.key);
-                                prior[0]="";
-                                main.post(this);
-                            });
-                        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
-                        params.bottomMargin=px(context,11);
-                        entries.addView(item,params);
+                    for(int i=0;i<options.size();i++){
+                        ContentLanguageExternalLyrics.DisplayOption option=options.get(i);
+                        if(i>0)addDivider(context,entries,dividerColor);
+                        LinearLayout row=songRow(context,option,primary,secondary,accent,darkTheme,current,()->{
+                            ContentLanguageExternalLyrics.select(song,translation,option.key);
+                            prior[0]="";
+                            main.removeCallbacks(this);
+                            main.post(this);
+                        });
+                        entries.addView(row,new LinearLayout.LayoutParams(-1,-2));
                     }
                     scroll.post(()->scroll.scrollTo(0,position));
                 }

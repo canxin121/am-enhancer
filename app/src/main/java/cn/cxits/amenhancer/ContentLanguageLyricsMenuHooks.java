@@ -4,6 +4,7 @@ import android.content.pm.PackageInfo;
 import java.lang.reflect.*;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.concurrent.atomic.AtomicLong;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -121,10 +122,23 @@ final class ContentLanguageLyricsMenuHooks {
             if(popup==null)return;
             Class<?> ui=Class.forName("cn.cxits.amenhancer.ContentLanguageExternalLyricsUi",false,
                 ContentLanguageLyricsMenuHooks.class.getClassLoader());
-            Method attach=ui.getDeclaredMethod("attach",Object.class,ContentLanguageCache.Item.class,BooleanSupplier.class);
+            Method attach=ui.getDeclaredMethod("attach",Object.class,ContentLanguageCache.Item.class,
+                BooleanSupplier.class,Runnable.class,Function.class,Function.class);
             attach.setAccessible(true);
-            BooleanSupplier stillCurrent=()->{try{return frame.externalCurrent();}catch(Exception ended){return false;}};
-            Object applied=attach.invoke(null,popup,frame.external.item(),stillCurrent);
+            BooleanSupplier stillCurrent=()->{try{
+                return frame.vm==vmField.get(frame.fragment)
+                    &&frame.external.current(frame.vm,pointerField.get(frame.fragment));
+            }catch(Exception ended){return false;}};
+            Function<Boolean,String> source=translation->{try{
+                return stillCurrent.getAsBoolean()?ContentLanguageLyricsHooks.actualSource(
+                    frame.vm,pointerField.get(frame.fragment),translation):"";
+            }catch(Exception ended){return "";}};
+            Function<Boolean,Boolean> apple=translation->{try{
+                return stillCurrent.getAsBoolean()&&ContentLanguageLyricsHooks.appleOption(
+                    frame.vm,pointerField.get(frame.fragment),translation);
+            }catch(Exception ended){return false;}};
+            Runnable reload=()->{if(stillCurrent.getAsBoolean())ContentLanguageLyricsHooks.externalResultReady(frame.external.item());};
+            Object applied=attach.invoke(null,popup,frame.external.item(),stillCurrent,reload,source,apple);
             sourceMenuState(Boolean.TRUE.equals(applied)?"ATTACHED":"POPUP_LAYOUT_UNSUPPORTED");
         }catch(Throwable failure){report(failure);}
     }
