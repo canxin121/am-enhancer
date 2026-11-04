@@ -53,6 +53,11 @@ final class ContentLanguageLyricsStaticHooks {
             });
             XposedBridge.hookMethod(getter,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam p){
                 if(p.hasThrowable())return;
+                // The real host's R2 binder and popup both re-query this
+                // system-language field even when a verified Chinese
+                // translation exists on the current native lyric pointer.
+                // Change only this identified ViewModel's getter result.
+                if(ContentLanguageLyricsHooks.projectExternalLanguage(p))return;
                 if(ContentLanguageLyricsMenuHooks.projectLanguage(p))return;
                 ContentLanguageLyricsHooks.NativeSelection c=current();
                 if(c!=null&&c.vm()==p.thisObject&&!c.wanted.translation.isEmpty()){p.setResult(c.translation());hits.incrementAndGet();}

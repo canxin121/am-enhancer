@@ -35,6 +35,11 @@ final class ContentLanguageLyricsHooks {
     private static volatile Set<String> revokedSources=Collections.emptySet();
     private static final List<Owner> owners=new ArrayList<>();
     private static final List<Projection> pointers=new ArrayList<>();
+    private static final List<HostLyricMaterial> hostMaterials=new ArrayList<>();
+    private static final ThreadLocal<Boolean> moduleParserCall=ThreadLocal.withInitial(()->false);
+    private static final ThreadLocal<HostParserAttempt> hostParserCall=new ThreadLocal<>();
+    private static final ThreadLocal<Projection> nativeBindScope=new ThreadLocal<>();
+    private static final AtomicLong hostParserApplied=new AtomicLong(),hostParserRejected=new AtomicLong();
     private static final ThreadLocal<Publication> publishing=new ThreadLocal<>();
     private static volatile Method loadMethod,timelineMethod;
     private static boolean installed;
@@ -54,6 +59,7 @@ final class ContentLanguageLyricsHooks {
             boolean materialChanged=!next.key().equals(selection.key()),changed=!next.configurationKey().equals(selection.configurationKey());selection=next;revision=incoming;
             if(changed){
                 epoch.incrementAndGet();lastClear=null;if(materialChanged){active=Collections.emptyMap();conflicts=Collections.emptySet();revokedSources=Collections.emptySet();}pointers.clear();
+                hostMaterials.clear();
                 ContentLanguageLyricsHooks.state=next.active()?(account.isEmpty()||materialChanged?"WAITING_RESOURCE":"READY"):"DISABLED";refreshObserved();
             }
         }catch(IllegalArgumentException invalid){lastFailure="INVALID_LYRIC_POLICY";}
@@ -61,6 +67,7 @@ final class ContentLanguageLyricsHooks {
     static synchronized void invalidateAccount(){
         ContentLanguageExternalLyrics.invalidateAccount();
         account="";hostEpoch=-1;epoch.incrementAndGet();lastClear=null;active=Collections.emptyMap();conflicts=Collections.emptySet();revokedSources=Collections.emptySet();pointers.clear();state="ACCOUNT_CHANGED";
+        hostMaterials.clear();
         // Do not reload an old account's item during sign out. New host load calls establish fresh owners.
         owners.clear();
     }
@@ -105,6 +112,15 @@ final class ContentLanguageLyricsHooks {
             // Do not widen the generic native reflection helper or unrelated members.
             buildMap.setAccessible(true);timelineMethod=buildMap;
             XposedBridge.hookMethod(load,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){beforeLoad(p,load);}});
+            // Apple's ordinary lyric download uses its own parser and does not
+            // pass through our optional official cache. Add validated external
+            // sidecars at that exact parser boundary as well.
+            Method hostParser=Class.forName(ContentLanguageLyricsNative.PARSER,false,classLoader)
+                .getDeclaredMethod("songInfoFromTTML",String.class);
+            XposedBridge.hookMethod(hostParser,new XC_MethodHook(){
+                protected void beforeHookedMethod(MethodHookParam p){beforeHostParser(p);}
+                protected void afterHookedMethod(MethodHookParam p){afterHostParser(p,hostParser);}
+            });
             Method resultValue=Class.forName("androidx.lifecycle.MutableLiveData",false,classLoader).getDeclaredMethod("setValue",Object.class);
             XposedBridge.hookMethod(resultValue,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){guardResult(p);}});
             XposedBridge.hookMethod(buildMap,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){guardMap(p);}});
@@ -114,8 +130,15 @@ final class ContentLanguageLyricsHooks {
             Method update=fragment.getDeclaredMethod("R2",ptr),showPronunciation=fragment.getDeclaredMethod("F2",ptr),showTranslation=fragment.getDeclaredMethod("G2",ptr);
             if(update.getReturnType()!=void.class||showPronunciation.getReturnType()!=boolean.class||showTranslation.getReturnType()!=boolean.class)throw new NoSuchMethodException("Lyric fragment ABI");
             XposedBridge.hookMethod(update,new XC_MethodHook(){
-                protected void beforeHookedMethod(MethodHookParam p){associateNative(p.thisObject,p.args[0]);}
-                protected void afterHookedMethod(MethodHookParam p){if(!p.hasThrowable())afterSelection(p.thisObject,p.args[0]);}
+                protected void beforeHookedMethod(MethodHookParam p){
+                    associateNative(p.thisObject,p.args[0]);
+                    Projection scoped=projection(p.args[0]);
+                    nativeBindScope.set(scoped);
+                }
+                protected void afterHookedMethod(MethodHookParam p){
+                    try{if(!p.hasThrowable())afterSelection(p.thisObject,p.args[0]);}
+                    finally{nativeBindScope.remove();}
+                }
             });
             XposedBridge.hookMethod(showTranslation,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam p){projectVisible(p,true);}});
             XposedBridge.hookMethod(showPronunciation,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam p){projectVisible(p,false);}});
@@ -130,6 +153,8 @@ final class ContentLanguageLyricsHooks {
         b.putLong("loads",loads.get());b.putLong("cacheReads",reads.get());b.putLong("nativeSelections",selections.get());b.putLong("rebuilds",rebuilds.get());
         b.putLong("unavailable",missing.get());b.putLong("failures",failed.get());b.putInt("records",active.size());
         b.putLong("staleResultsWithdrawn",staleResults.get());
+        b.putLong("hostExternalNativeAccepted",hostParserApplied.get());
+        b.putLong("hostExternalNativeRejected",hostParserRejected.get());
         b.putInt("withdrawnSources",revokedSources.size());b.putString("staticReads",ContentLanguageLyricsStaticHooks.diagnostics());
         ContentLanguageLyricsCache.Store disk=store;if(disk!=null){b.putLong("bytes",disk.bytes());b.putLong("quota",disk.quota());b.putInt("corruptRecords",disk.corruptRecords());}
         ContentLanguageLyricsCache.ClearResult clearing=lastClear;if(clearing!=null)b.putBundle("lastClear",clearReport(clearing));
@@ -235,7 +260,7 @@ final class ContentLanguageLyricsHooks {
             if(!storefront.matches("[a-z]{2}")||(!item.storefront.isEmpty()&&!item.storefront.equals(storefront)))return ContentLanguageCache.Outcome.UNMATCHED;
             Document document=fetch(source,item.catalogId,storefront,wanted,"");check(current);
             String sourceLanguage;
-            try(ContentLanguageLyricsNative.Parsed original=nativeApi.parse(document.ttml,item.catalogId,0,document.lyricsId)){
+            try(ContentLanguageLyricsNative.Parsed original=parseNative(document.ttml,item.catalogId,0,document.lyricsId)){
                 sourceLanguage=Objects.toString(ContentLanguageLyricsNative.call(original.song,"getLanguage"),"");
             }
             if(wanted.automatic||!wanted.script.isEmpty()||(!wanted.pronunciationScript.isEmpty()&&wanted.pronunciation.isEmpty())){
@@ -246,8 +271,8 @@ final class ContentLanguageLyricsHooks {
                 }
             }
             ContentLanguageLyricsNative.Choice choice;
-            try(ContentLanguageLyricsNative.Parsed original=nativeApi.parse(document.ttml,item.catalogId,0,document.lyricsId);
-                ContentLanguageLyricsNative.Parsed localized=nativeApi.parse(document.localizations.isEmpty()?document.ttml:document.localizations,item.catalogId,0,document.lyricsId)){
+            try(ContentLanguageLyricsNative.Parsed original=parseNative(document.ttml,item.catalogId,0,document.lyricsId);
+                ContentLanguageLyricsNative.Parsed localized=parseNative(document.localizations.isEmpty()?document.ttml:document.localizations,item.catalogId,0,document.lyricsId)){
                 if(!document.localizations.isEmpty()&&!nativeApi.timeline(original.song).equals(nativeApi.timeline(localized.song)))
                     throw new IdentityException("Lyric localization timeline mismatch");
                 choice=nativeApi.select(localized.song,wanted);
@@ -323,7 +348,7 @@ final class ContentLanguageLyricsHooks {
     private static final class Document{final String ttml,localizations,lyricsId;Document(String t,String l,String id){ttml=t;localizations=l;lyricsId=id;}}
     private static final class IdentityException extends IOException{IdentityException(String message){super(message);}}
     private static ContentLanguageLyricsNative.Parsed parseRecord(ContentLanguageLyricsCache.Record record,long queue)throws Exception{
-        return nativeApi.parse(record.localizations.isEmpty()?record.ttml:record.localizations,record.catalogId,queue,record.lyricsId);
+        return parseNative(record.localizations.isEmpty()?record.ttml:record.localizations,record.catalogId,queue,record.lyricsId);
     }
     /** In-memory owner evidence only; the content worker verifies native provenance. */
     static synchronized boolean observedCurrent(ContentLanguageCache.Item item,String materialKey) {
@@ -357,13 +382,23 @@ final class ContentLanguageLyricsHooks {
             ContentLanguageExternalLyrics.observe(identity,durationSeconds,()->externalResultReady(identity));
             ContentLanguageLyricsCache.Reference ref=active.get(identity.sourceId+"\n"+identity.catalogId);
             if(ref==null||!ref.accepts(identity)||account.isEmpty()){
-                ContentLanguageExternalLyrics.Projection external=ContentLanguageExternalLyrics.project(identity,"",
-                    selection.forSource("").translation,"",false,false);
-                if(external.ttml!=null&&!external.ttml.isEmpty()){
-                    owner.moduleManaged=true;p.setResult(null);
-                    final long token=epoch.get();
-                    worker.execute(()->publishExternal(owner,external,token,original));
-                    return;
+                // If Apple has its own original TTML, allow its ordinary
+                // loader to run: the native parser hook can attach external
+                // translations without sacrificing Apple's word timing.
+                // Synthesize a line-based fallback only when the song is
+                // explicitly known not to have Apple lyrics.
+                boolean hostHasLyrics=true;
+                try{hostHasLyrics=Boolean.TRUE.equals(ContentLanguageLyricsNative.call(item,"hasLyrics"));}
+                catch(Exception unavailable){/* Old host: preserve its load. */}
+                if(!hostHasLyrics){
+                    ContentLanguageExternalLyrics.Projection external=ContentLanguageExternalLyrics.project(identity,"",
+                        selection.forSource("").translation,"",false,false);
+                    if(external.ttml!=null&&!external.ttml.isEmpty()){
+                        owner.moduleManaged=true;p.setResult(null);
+                        final long token=epoch.get();
+                        worker.execute(()->publishExternal(owner,external,token,original));
+                        return;
+                    }
                 }
                 ContentLanguageRuntime.observeVisibleLyrics(identity);return;
             }
@@ -385,8 +420,9 @@ final class ContentLanguageLyricsHooks {
                     if(overlay.ttml!=null&&!overlay.ttml.equals(official)){
                         ContentLanguageLyricsNative.Parsed combined=null;
                         try{
-                            combined=nativeApi.parse(overlay.ttml,identity.catalogId,queue,record.lyricsId);
-                            ContentLanguageLyricsNative.Choice selected=nativeApi.select(combined.song,selection);
+                            combined=parseNative(overlay.ttml,identity.catalogId,queue,record.lyricsId);
+                            ContentLanguageLyricsNative.Choice selected=selectWithExternal(
+                                combined.song,overlay,nativeApi.select(combined.song,selection));
                             check(current);
                             if(!nativeApi.timeline(parsed.song).equals(nativeApi.timeline(combined.song)))
                                 throw new IOException("External TTML changed the verified Apple lyric timeline");
@@ -414,8 +450,9 @@ final class ContentLanguageLyricsHooks {
         ContentLanguageLyricsNative.Parsed parsed=null;
         try{
             check(current);
-            parsed=nativeApi.parse(external.ttml,owner.identity.catalogId,owner.queue,"external-lyrics");
-            ContentLanguageLyricsNative.Choice choice=nativeApi.select(parsed.song,selection);
+            parsed=parseNative(external.ttml,owner.identity.catalogId,owner.queue,"external-lyrics");
+            ContentLanguageLyricsNative.Choice choice=selectWithExternal(
+                parsed.song,external,nativeApi.select(parsed.song,selection));
             check(current);
             // A syntactically accepted TTML is not enough: at least one
             // requested auxiliary axis must be recognized by Apple's native
@@ -527,7 +564,11 @@ final class ContentLanguageLyricsHooks {
         Object live=ContentLanguageLyricsNative.call(vm,"getLyricsResult");
         owners.removeIf(o->o.vm.get()==null||o.vm.get()==vm);Owner next=new Owner(vm,item,live,identity,queue,epoch.get(),account);owners.add(next);while(owners.size()>16)owners.remove(0);return next;
     }
-    private static synchronized void forget(Object vm){owners.removeIf(o->o.vm.get()==null||o.vm.get()==vm);pointers.removeIf(p->p.owner.vm.get()==null||p.owner.vm.get()==vm);}
+    private static synchronized void forget(Object vm){
+        owners.removeIf(o->o.vm.get()==null||o.vm.get()==vm);
+        pointers.removeIf(p->p.owner.vm.get()==null||p.owner.vm.get()==vm);
+        hostMaterials.removeIf(m->m.owner.vm.get()==null||m.owner.vm.get()==vm||m.pointer.get()==null);
+    }
     private static synchronized boolean isCurrent(Owner owner){return owners.contains(owner)&&owner.vm.get()!=null&&owner.item.get()!=null;}
     private static Projection projection(Object pointer){
         if(pointer==null||!enabled()||account.isEmpty()||!ContentLanguageRuntime.isAuditedHost())return null;
@@ -623,6 +664,8 @@ final class ContentLanguageLyricsHooks {
         /** Null follows the host; empty disables a requested but unavailable menu axis. */
         String menuTranslation()throws Exception{
             if(!menuCurrent())return null;
+            String added=hostTranslationLanguage(projection.owner.vm.get(),pointer());
+            if(!added.isEmpty())return added;
             if(duplicateTranslation)return "";
             ContentLanguageLyricsNative.Choice choice=projection.choice;
             if(choice.translationStatus.equals("FOLLOW_HOST"))return null;
@@ -635,6 +678,8 @@ final class ContentLanguageLyricsHooks {
             return choice.pronunciationAvailable&&choice.pronunciationStatus.equals("AVAILABLE")?choice.pronunciation:"";
         }
         String translation(){
+            String added=hostTranslationLanguage(projection.owner.vm.get(),pointer());
+            if(!added.isEmpty())return added;
             if(duplicateTranslation)return "";
             if(projection.choice.translationAvailable)return projection.choice.translation;
             if(!wanted.translation.isEmpty())return wanted.translation;
@@ -642,7 +687,10 @@ final class ContentLanguageLyricsHooks {
             catch(Exception failure){recordFailure("LYRICS_NATIVE_TRUST",failure);return "";}
         }
         boolean translationAvailable()throws Exception{
-            if(!current()||duplicateTranslation)return false;if(!wanted.translation.isEmpty())return projection.choice.translationAvailable;
+            if(!current())return false;
+            if(!hostTranslationLanguage(projection.owner.vm.get(),pointer()).isEmpty())return true;
+            if(duplicateTranslation)return false;
+            if(!wanted.translation.isEmpty())return projection.choice.translationAvailable;
             Object song=ContentLanguageLyricsNative.call(pointer(),"get");String selected=Objects.toString(ContentLanguageLyricsNative.call(song,"getTranslation"),"");
             return !selected.isEmpty()&&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasTranslation",new Class<?>[]{String.class},selected));
         }
@@ -666,6 +714,179 @@ final class ContentLanguageLyricsHooks {
     private static final class Owner{
         final WeakReference<Object> vm,item,live;final ContentLanguageCache.Item identity;final long queue,generation;final String namespace;volatile boolean moduleManaged;
         Owner(Object v,Object i,Object l,ContentLanguageCache.Item id,long q,long generation,String namespace){vm=new WeakReference<>(v);item=new WeakReference<>(i);live=new WeakReference<>(l);identity=id;queue=q;this.generation=generation;this.namespace=namespace;}
+    }
+    /** Native pointer provenance is attached only after the host TTML parser
+     * confirms that the third-party sidecar retained Apple's original timing. */
+    private static final class HostLyricMaterial{
+        final Owner owner;final WeakReference<Object> pointer;final String translation,pronunciation;
+        HostLyricMaterial(Owner owner,Object pointer,String translation,String pronunciation){
+            this.owner=owner;this.pointer=new WeakReference<>(pointer);
+            this.translation=translation;this.pronunciation=pronunciation;
+        }
+    }
+    private static final class HostParserAttempt{
+        final Owner owner;final String original;
+        final ContentLanguageExternalLyrics.Projection overlay;
+        HostParserAttempt(Owner owner,String original,ContentLanguageExternalLyrics.Projection overlay){
+            this.owner=owner;this.original=original;this.overlay=overlay;
+        }
+    }
+    /** Prevent the native parser hook from intercepting this module's own
+     * validation/rebuild parse and thereby recursively adding sidecars. */
+    private static ContentLanguageLyricsNative.Parsed parseNative(String ttml,String catalog,long queue,String lyricsId)throws Exception{
+        boolean previous=moduleParserCall.get();moduleParserCall.set(true);
+        try{return nativeApi.parse(ttml,catalog,queue,lyricsId);}
+        finally{moduleParserCall.set(previous);}
+    }
+    private static ContentLanguageLyricsNative.Choice selectWithExternal(
+            Object song,ContentLanguageExternalLyrics.Projection material,ContentLanguageLyricsNative.Choice original)throws Exception{
+        String translation=original.translation,pronunciation=original.pronunciation;
+        String translationStatus=original.translationStatus,pronunciationStatus=original.pronunciationStatus;
+        boolean translated=original.translationAvailable,pronounced=original.pronunciationAvailable;
+        if(!translated&&!material.translationSource.isEmpty()&&!material.translationLanguage.isEmpty()
+                &&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasTranslation",
+                    new Class<?>[]{String.class},material.translationLanguage))
+                &&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"setTranslation",
+                    new Class<?>[]{String.class},material.translationLanguage))){
+            translated=true;translation=material.translationLanguage;translationStatus="AVAILABLE";
+        }
+        if(!pronounced&&!material.pronunciationSource.isEmpty()&&!material.pronunciationLanguage.isEmpty()
+                &&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasPronunciation",
+                    new Class<?>[]{String.class},material.pronunciationLanguage))
+                &&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"setPronunciation",
+                    new Class<?>[]{String.class},material.pronunciationLanguage))){
+            pronounced=true;pronunciation=material.pronunciationLanguage;pronunciationStatus="AVAILABLE";
+        }
+        return new ContentLanguageLyricsNative.Choice(original.sourceLanguage,translation,original.script,pronunciation,
+            translationStatus,original.scriptStatus,pronunciationStatus,translated,original.scriptAvailable,pronounced);
+    }
+    private static boolean currentHostOwner(Owner owner){
+        if(owner==null||!enabled()||account.isEmpty()||!ContentLanguageRuntime.isAuditedHost()
+                ||owner.generation!=epoch.get()||!account.equals(owner.namespace)||!isCurrent(owner))return false;
+        try{
+            Object item=owner.item.get();ContentLanguageCache.Item identity=identity(item);
+            return identity!=null&&same(owner.identity,identity)
+                &&owner.queue==((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue();
+        }catch(Exception invalid){return false;}
+    }
+    private static void beforeHostParser(XC_MethodHook.MethodHookParam p){
+        if(moduleParserCall.get()||hostParserCall.get()!=null||p.args.length!=1
+                ||!(p.args[0] instanceof String)||!enabled()||account.isEmpty())return;
+        String original=(String)p.args[0];
+        if(original.length()<120||original.length()>ContentLanguageExternalLyricsDocument.MAX_TEXT
+                ||!original.contains("<tt")||!original.contains("</tt>"))return;
+        List<Owner> snapshot;
+        synchronized(ContentLanguageLyricsHooks.class){snapshot=new ArrayList<>(owners);}
+        HostParserAttempt found=null;
+        for(Owner owner:snapshot){
+            if(!currentHostOwner(owner)||owner.moduleManaged)continue;
+            // A candidate must be grounded in the currently observed Apple
+            // catalog song AND the actual text of the TTML being parsed.
+            ContentLanguageExternalLyrics.Projection overlay=ContentLanguageExternalLyrics.project(
+                owner.identity,original,selection.forSource("").translation,"",false,false);
+            if(overlay.ttml==null||overlay.ttml.equals(original))continue;
+            if(found!=null&&!same(found.owner.identity,owner.identity))return;
+            found=new HostParserAttempt(owner,original,overlay);
+        }
+        if(found==null)return;
+        hostParserCall.set(found);
+        p.args[0]=found.overlay.ttml;
+    }
+    private static void afterHostParser(XC_MethodHook.MethodHookParam p,Method nativeMethod){
+        HostParserAttempt attempted=hostParserCall.get();hostParserCall.remove();
+        if(attempted==null)return;
+        String outcome="REJECTED_NATIVE";
+        Object result=p.getResult();
+        try{
+            if(p.hasThrowable()||result==null||!currentHostOwner(attempted.owner))
+                throw new IOException("Stale or failed augmented native parse");
+            Object song=ContentLanguageLyricsNative.call(result,"get");
+            if(song==null)throw new IOException("Missing song in native parse");
+            ContentLanguageExternalLyrics.Projection overlay=attempted.overlay;
+            boolean translated=!overlay.translationSource.isEmpty()
+                &&!overlay.translationLanguage.isEmpty()
+                &&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasTranslation",
+                    new Class<?>[]{String.class},overlay.translationLanguage));
+            boolean pronounced=!overlay.pronunciationSource.isEmpty()
+                &&!overlay.pronunciationLanguage.isEmpty()
+                &&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasPronunciation",
+                    new Class<?>[]{String.class},overlay.pronunciationLanguage));
+            if(!translated&&!pronounced)throw new IOException("Native parser ignored external sidecars");
+            try(ContentLanguageLyricsNative.Parsed baseline=parseNative(attempted.original,
+                    attempted.owner.identity.catalogId,attempted.owner.queue,"host-baseline")){
+                if(!nativeApi.timeline(baseline.song).equals(nativeApi.timeline(song)))
+                    throw new IOException("Native lyric timeline changed");
+            }
+            synchronized(ContentLanguageLyricsHooks.class){
+                if(!currentHostOwner(attempted.owner))throw new IOException("Lyric owner changed");
+                hostMaterials.removeIf(m->m.pointer.get()==null||m.owner==attempted.owner);
+                hostMaterials.add(new HostLyricMaterial(attempted.owner,result,
+                    translated?overlay.translationLanguage:"",pronounced?overlay.pronunciationLanguage:""));
+                while(hostMaterials.size()>24)hostMaterials.remove(0);
+            }
+            hostParserApplied.incrementAndGet();
+            outcome=translated?"APPLIED_TRANSLATION":"APPLIED_PRONUNCIATION";
+        }catch(Throwable failure){
+            fatal(failure);hostParserRejected.incrementAndGet();
+            outcome=failure instanceof IOException?"NO_NATIVE_LOCALIZATION":"PARSER_FAILURE";
+            try{
+                Object restored=XposedBridge.invokeOriginalMethod(nativeMethod,p.thisObject,
+                    new Object[]{attempted.original});
+                if(restored!=null){
+                    p.setResult(restored);
+                    if(result!=null&&result!=restored)ContentLanguageLyricsNative.release(result);
+                }
+            }catch(Throwable fallbackFailure){fatal(fallbackFailure);}
+        }finally{
+            if(hostParserApplied.get()+hostParserRejected.get()<=40)try{
+                HostRuntime.log("CONTENT_EXTERNAL_LYRIC_NATIVE","state="+outcome);
+            }catch(RuntimeException diagnosticFailure){/* Diagnostics cannot reject a native lyric. */}
+        }
+    }
+    /** The exact live native pointer must advertise the language before we
+     * let Apple's ViewModel or popup choose it. No global locale mutation. */
+    static String hostTranslationLanguage(Object vm,Object pointer){
+        if(vm==null||pointer==null)return "";
+        List<HostLyricMaterial> snapshot;
+        synchronized(ContentLanguageLyricsHooks.class){snapshot=new ArrayList<>(hostMaterials);}
+        for(HostLyricMaterial m:snapshot){
+            if(m.owner.vm.get()!=vm||m.pointer.get()!=pointer||!currentHostOwner(m.owner)
+                    ||m.translation.isEmpty())continue;
+            try{
+                if(!nativeIdentity(m.owner,pointer))continue;
+                Object song=ContentLanguageLyricsNative.call(pointer,"get");
+                if(Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasTranslation",
+                        new Class<?>[]{String.class},m.translation)))return m.translation;
+            }catch(Exception ignored){}
+        }
+        return "";
+    }
+    static boolean projectExternalLanguage(XC_MethodHook.MethodHookParam p){
+        if(p.hasThrowable())return false;
+        try{
+            Object vm=p.thisObject;
+            Object live=ContentLanguageLyricsNative.call(vm,"getLyricsResult");
+            Object pair=live==null?null:ContentLanguageLyricsNative.call(live,"getValue");
+            Object ptr=pair==null?null:ContentLanguageLyricsNative.call(pair,"getFirst");
+            String language=hostTranslationLanguage(vm,ptr);
+            if(language.isEmpty()){
+                // Module-managed translation changes may only project during
+                // the exact R2 native binder call; they must not leak into
+                // the VM's unspecialized system language getter.
+                Projection managed=nativeBindScope.get();
+                if(managed!=null&&managed.owner.vm.get()==vm
+                        &&managed.pointer.get()==ptr&&managed.choice.translationAvailable
+                        &&!managed.choice.translation.isEmpty()){
+                    Object song=ContentLanguageLyricsNative.call(ptr,"get");
+                    if(Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasTranslation",
+                            new Class<?>[]{String.class},managed.choice.translation)))
+                        language=managed.choice.translation;
+                }
+            }
+            if(language.isEmpty())return false;
+            p.setResult(language);
+            return true;
+        }catch(Exception ignored){return false;}
     }
     private static final class Publication{final Owner owner;final Object pair;boolean delivered;Publication(Owner owner,Object pair){this.owner=owner;this.pair=pair;}}
     private static final class Projection{
@@ -736,12 +957,30 @@ final class ContentLanguageLyricsHooks {
         try{
             Object vm=field(fragment,"h1");if(vm!=p.owner.vm.get())return;
             long token=epoch.get();ContentLanguageLyricsPolicy.Selection wanted=selection;
+            String existingLanguage=p.choice!=null&&p.choice.translationAvailable?p.choice.translation:"";
             ContentLanguageLyricsNative.Choice choice=nativeApi.select(ContentLanguageLyricsNative.call(pointer,"get"),wanted);
             if(token!=epoch.get()||token!=p.epoch||!isCurrent(p.owner))return;
+            if(!existingLanguage.isEmpty()&&!choice.translationAvailable){
+                Object song=ContentLanguageLyricsNative.call(pointer,"get");
+                if(Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"hasTranslation",
+                        new Class<?>[]{String.class},existingLanguage))
+                    &&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(song,"setTranslation",
+                        new Class<?>[]{String.class},existingLanguage)))
+                    choice=new ContentLanguageLyricsNative.Choice(choice.sourceLanguage,existingLanguage,choice.script,
+                        choice.pronunciation,"AVAILABLE",choice.scriptStatus,choice.pronunciationStatus,
+                        true,choice.scriptAvailable,choice.pronunciationAvailable);
+            }
             p.choice=choice;selections.incrementAndGet();
             boolean duplicateTranslation=sameLanguageTranslation(wanted,p.choice);
-            boolean trans=!duplicateTranslation&&availability(vm,p.choice.translationStatus,p.choice.translationAvailable,true),pron=availability(vm,p.choice.pronunciationStatus,p.choice.pronunciationAvailable,false);
-            if(duplicateTranslation||!p.choice.translationStatus.equals("FOLLOW_HOST"))value(ContentLanguageLyricsNative.call(vm,"getTranslationAvailableLiveResult"),trans);
+            String externalLanguage=hostTranslationLanguage(vm,pointer);
+            boolean externalAvailable=!externalLanguage.isEmpty()
+                &&Boolean.TRUE.equals(ContentLanguageLyricsNative.call(ContentLanguageLyricsNative.call(pointer,"get"),
+                    "setTranslation",new Class<?>[]{String.class},externalLanguage));
+            boolean trans=externalAvailable||!duplicateTranslation
+                &&availability(vm,p.choice.translationStatus,p.choice.translationAvailable,true);
+            boolean pron=availability(vm,p.choice.pronunciationStatus,p.choice.pronunciationAvailable,false);
+            if(externalAvailable||duplicateTranslation||!p.choice.translationStatus.equals("FOLLOW_HOST"))
+                value(ContentLanguageLyricsNative.call(vm,"getTranslationAvailableLiveResult"),trans);
             if(!p.choice.pronunciationStatus.equals("FOLLOW_HOST"))value(ContentLanguageLyricsNative.call(vm,"getPronunciationAvailableLiveResult"),pron);
             Object adapter=field(fragment,"i0");boolean showT=trans&&selected(vm,true),showP=pron&&selected(vm,false);
             if(adapter!=null){setField(adapter,"d",showT);setField(adapter,"e",showP);Object observable=field(adapter,"a");if(observable!=null)ContentLanguageLyricsNative.call(observable,"b");}

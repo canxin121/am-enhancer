@@ -34,9 +34,14 @@ final class ContentLanguageExternalLyrics {
         }
     }
     static final class Projection {
-        final String ttml,translationSource,pronunciationSource;
+        final String ttml,translationSource,pronunciationSource,translationLanguage,pronunciationLanguage;
         Projection(String ttml,String translationSource,String pronunciationSource){
+            this(ttml,translationSource,pronunciationSource,"","");
+        }
+        Projection(String ttml,String translationSource,String pronunciationSource,
+                   String translationLanguage,String pronunciationLanguage){
             this.ttml=ttml;this.translationSource=translationSource;this.pronunciationSource=pronunciationSource;
+            this.translationLanguage=translationLanguage;this.pronunciationLanguage=pronunciationLanguage;
         }
     }
     private static final class Entry {
@@ -276,6 +281,11 @@ final class ContentLanguageExternalLyrics {
         }
         if(t==null&&p==null)return new Projection(apple,"","");
         String tLanguage=validTranslation(wantedTranslation,t);
+        // The available QQ/NetEase translation is Chinese even when Apple's
+        // system-language getter is en-US or an unrelated storefront locale.
+        // Attach it truthfully as Chinese; the native lyric ViewModel must use
+        // the advertised material language, never relabel it as English.
+        if(t!=null&&tLanguage.isEmpty())tLanguage=validTranslation("zh-Hans",t);
         if(tLanguage.isEmpty())t=null;
         String original=p!=null?p.original:t!=null?t.original:"";
         if(apple==null||apple.isEmpty()){
@@ -302,7 +312,8 @@ final class ContentLanguageExternalLyrics {
             :ContentLanguageExternalLyricsDocument.merge(apple,tLanguage,mt,pLanguage,mp);
         if(adapted==null||adapted.isEmpty())return new Projection(apple,"","");
         if(adapted.equals(apple))return new Projection(apple,"","");
-        return new Projection(adapted,t==null?"":t.key(),p==null?"":p.key());
+        return new Projection(adapted,t==null?"":t.key(),p==null?"":p.key(),
+            t==null?"":tLanguage,p==null?"":pLanguage);
     }
     private static String validTranslation(String wanted,ContentLanguageExternalLyricsProvider.Candidate c){
         if(c==null)return "";
