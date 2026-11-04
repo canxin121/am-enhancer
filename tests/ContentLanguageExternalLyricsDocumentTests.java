@@ -67,6 +67,16 @@ public final class ContentLanguageExternalLyricsDocumentTests {
             "word-timed pronunciation sidecar never changes Apple's original word or line timestamps");
         check(!result.contains("<span xmlns=\"http://www.w3.org/ns/ttml\" begin="),
             "line-timed originals retain simple line pronunciation text rather than fabricated syllable timing");
+        String implicitWord=BASE.replace(" itunes:timing=\"Line\"", "")
+            .replace(">こんにちは</p>", "><span begin=\"00:00:01.000\" end=\"00:00:02.000\">こんにちは</span></p>");
+        check(ContentLanguageExternalLyricsDocument.wordTimed(implicitWord),
+            "native Apple karaoke can infer Word timing from original spans without the explicit hint");
+        String implicitRoma=ContentLanguageExternalLyricsDocument.merge(implicitWord,"",null,"ja-Latn",sourceP);
+        check(implicitRoma.contains("<span xmlns=\"http://www.w3.org/ns/ttml\" begin=\"00:00:01.000\""),
+            "implicitly word-timed native originals receive real pronunciation word spans");
+        check(ContentLanguageExternalLyricsDocument.wordTimed(BASE.replace("itunes:timing=\"Line\"","itunes:timing = 'word'")),
+            "namespace-aware timing detection handles XML attribute whitespace and lower-case values");
+
         check(result.contains("<p begin=\"00:05.000\" end=\"00:06.000\" itunes:key=\"L3\">さようなら</p>"),"the original Apple native line stays byte-identical");
         check(result.contains("<head><metadata><iTunesMetadata"),
             "Apple-style auxiliary tracks live in head/metadata rather than directly under head");

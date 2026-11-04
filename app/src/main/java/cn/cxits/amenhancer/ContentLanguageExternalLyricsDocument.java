@@ -91,7 +91,9 @@ final class ContentLanguageExternalLyricsDocument {
      * punctuation, short ad-libs and alternate written forms. Never compares
      * translated text with an original-language lyric track. */
     static int textSimilarity(String left,String right){
-        String a=normalized(left),b=normalized(right);
+        return normalizedSimilarity(normalized(left),normalized(right));
+    }
+    private static int normalizedSimilarity(String a,String b){
         if(a.isEmpty()||b.isEmpty())return 0;
         if(a.equals(b))return 100;
         int shorter=Math.min(a.length(),b.length()),longer=Math.max(a.length(),b.length());
@@ -141,7 +143,7 @@ final class ContentLanguageExternalLyricsDocument {
         int[] previous=new int[external.size()+1],current=new int[external.size()+1];
         for(int a=1;a<=original.size();a++){
             for(int b=1;b<=external.size();b++){
-                int quality=textSimilarity(original.get(a-1),external.get(b-1));
+                int quality=normalizedSimilarity(original.get(a-1),external.get(b-1));
                 current[b]=Math.max(previous[b],current[b-1]);
                 if(quality>=60)current[b]=Math.max(current[b],previous[b-1]+quality);
             }
@@ -158,6 +160,28 @@ final class ContentLanguageExternalLyricsDocument {
     /** Safe counters for live diagnostics. No original lyric text escapes. */
     static int appleLineCount(String appleTtml){return appleText(appleTtml).size();}
     static int appleKeyedLineCount(String appleTtml){return appleAnchors(appleTtml).size();}
+    static boolean wordTimed(String appleTtml){
+        try{
+            Document document=xml(appleTtml);
+            Element root=document.getDocumentElement();
+            String timing=root.getAttributeNS(ITUNES,"timing").trim();
+            if(timing.isEmpty())timing=root.getAttribute("itunes:timing").trim();
+            if(timing.equalsIgnoreCase("word")||timing.equalsIgnoreCase("syllable"))return true;
+            if(timing.equalsIgnoreCase("line"))return false;
+            // Actual Apple documents can omit the hint and let the native
+            // parser infer karaoke from timed original word spans. A literal
+            // search for itunes:timing="Word" missed those real documents.
+            NodeList bodies=document.getElementsByTagNameNS("*","body");
+            if(bodies.getLength()==0)return false;
+            NodeList spans=((Element)bodies.item(0)).getElementsByTagNameNS("*","span");
+            for(int i=0;i<Math.min(spans.getLength(),10000);i++){
+                Element span=(Element)spans.item(i);
+                long start=clockMs(span.getAttribute("begin")),end=clockMs(span.getAttribute("end"));
+                if(start>=0&&end>start)return true;
+            }
+        }catch(Exception invalid){/* Never infer word clocks from lyric text. */}
+        return false;
+    }
     static int sourceSimilarity(String first,String second){
         return orderedSimilarity(sourceText(first),sourceText(second));
     }
@@ -251,13 +275,15 @@ final class ContentLanguageExternalLyricsDocument {
         // phrase and prevent subsequent lines from aligning. Ordered weighted
         // LCS preserves the most globally consistent set of Apple line keys.
         int n=apple.size(),m=source.size();
+        List<String> normalizedSource=new ArrayList<>();
+        for(Line line:source)normalizedSource.add(normalized(line.text));
         int[][] dp=new int[n+1][m+1];
         byte[][] path=new byte[n+1][m+1]; // 1 skip Apple, 2 skip source, 3 match
         for(int i=1;i<=n;i++)for(int j=1;j<=m;j++){
             int best=dp[i-1][j],direction=1;
             if(dp[i][j-1]>best){best=dp[i][j-1];direction=2;}
             Anchor a=apple.get(i-1);Line b=source.get(j-1);
-            int similarity=textSimilarity(a.text,b.text);
+            int similarity=normalizedSimilarity(a.text,normalizedSource.get(j-1));
             if(similarity>=64){
                 int drift=(int)Math.min(18,Math.abs(a.ms-b.ms)/5000L);
                 int matched=dp[i-1][j-1]+similarity-drift;
@@ -368,7 +394,7 @@ final class ContentLanguageExternalLyricsDocument {
         List<Line> originalP=pronunciation==null?Collections.emptyList():lines(pronunciation.original);
         String trans=translation==null?"":additions("translations","translation",translationLang,anchor,
             align(anchor,originalT),originalT,lines(translation.translation),false);
-        boolean wordTimed=apple.contains("itunes:timing=\"Word\"")||apple.contains("itunes:timing='Word'");
+        boolean wordTimed=wordTimed(apple);
         String roma=pronunciation==null?"":additions("transliterations","transliteration",pronunciationLang,anchor,
             align(anchor,originalP),originalP,lines(pronunciation.pronunciation),wordTimed);
         if(trans.isEmpty()&&roma.isEmpty())return apple;
