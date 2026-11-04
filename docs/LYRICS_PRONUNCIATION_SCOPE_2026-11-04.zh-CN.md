@@ -1,5 +1,7 @@
 # 外部注音作用范围与来源真实性修复
 
+> 后续实机反馈揭示 `539e00d` 的原生 ABI 回归：不存在的 `SongInfoNative.getPronunciation()` 使歌词 Hook 与来源入口未能安装。本文件保留当时的对齐分析和离线结果；该 APK 不能视为已验收版本。后续源码修复及更正后的验证见 [原生 ABI 回归记录](LYRICS_NATIVE_ABI_REGRESSION_2026-11-04.zh-CN.md)。
+
 ## 本轮状态
 
 起点为 `build/lyrics-source-worktree` 的 `fix/lyrics-actual-source-v7 @ 5f1b07f997a3b6a936cc08f0f6b6e528e24f9d23`，工作树干净。稳定 `main @ 2fe40d8` 未修改。公开版本保持 `0.1.0 / 4008`。

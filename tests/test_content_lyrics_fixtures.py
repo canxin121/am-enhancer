@@ -313,17 +313,39 @@ public static void setLyricsTranslationSelected(boolean value){try{java.lang.ref
 package com.apple.android.music.ttml.javanative.model;
 import java.util.*;
 public class SongInfo{
-public static class Owned{public volatile boolean dead;public void deallocate(){dead=true;}void check(){if(dead)throw new IllegalStateException("synthetic owned pointer used after release");}}
-public static class SongInfoPtr extends Owned{final SongInfoNative song;public volatile java.util.concurrent.CountDownLatch fixtureReleased;public SongInfoPtr(SongInfoNative s){song=s;s.fixturePointer=this;cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("pointer_created","pointer="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(this));}public SongInfoNative get(){check();return song;}public void deallocate(){super.deallocate();java.util.concurrent.CountDownLatch signal=fixtureReleased;if(signal!=null)signal.countDown();cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("pointer_released","pointer="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(this));}}
+public static class Owned{
+ private static final java.util.concurrent.atomic.AtomicLong addresses=new java.util.concurrent.atomic.AtomicLong(100);
+ public volatile boolean dead;public long fixtureAddress=addresses.incrementAndGet();
+ public long address(){return dead?0:fixtureAddress;}
+ protected boolean fixtureDispatch(String name,Class<?>[] types,Object...args){
+  try{java.lang.reflect.Method method=getClass().getMethod(name,types);
+   if(de.robv.android.xposed.XposedBridge.isOriginal(method)||!de.robv.android.xposed.XposedBridge.hooks.containsKey(method))return false;
+   de.robv.android.xposed.XposedBridge.invoke(method,this,args);return true;
+  }catch(RuntimeException error){throw error;}catch(Exception error){throw new RuntimeException(error);}
+ }
+ public void close(){if(fixtureDispatch("close",new Class<?>[0]))return;deallocate();}
+ public void deallocate(boolean value){if(fixtureDispatch("deallocate",new Class<?>[]{boolean.class},value))return;if(value)deallocate();}
+ public void deallocate(){if(fixtureDispatch("deallocate",new Class<?>[0]))return;dead=true;}
+ void check(){if(dead)throw new IllegalStateException("synthetic owned pointer used after release");}
+}
+public static class SongInfoPtr extends Owned{final SongInfoNative song;public volatile java.util.concurrent.CountDownLatch fixtureReleased;public SongInfoPtr(SongInfoNative s){song=s;s.fixturePointer=this;cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("pointer_created","pointer="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(this));}public SongInfoNative get(){check();return song;}public void deallocate(){if(fixtureDispatch("deallocate",new Class<?>[0]))return;super.deallocate();java.util.concurrent.CountDownLatch signal=fixtureReleased;if(signal!=null)signal.countDown();cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.record("pointer_released","pointer="+cn.cxits.amenhancer.ContentLanguageLyricsFixtureDiagnostics.ref(this));}}
 public static class Strings extends com.apple.android.mediaservices.javanative.common.StringVector.StringVectorNative{public Strings(String...v){super(v);}}
 public static class Vector extends Owned{final List<Object> items;public Vector(Object...v){items=Arrays.asList(v);}public long size(){check();return items.size();}public Object get(long i){check();return items.get((int)i);}}
 public static class Ref extends Owned{final Object value;public Ref(Object v){value=v;}public Object get(){check();return value;}}
 public static class Timing extends Owned{final int clock;Timing(int c){clock=c;}public int getBegin(){check();return clock;}public int getEnd(){check();return clock+500;}}
 public static class Word extends Timing{final SongInfoNative song;Word(int c,SongInfoNative s){super(c);song=s;}public int getWordId(){return 1;}public String getHtmlLineText(){return song!=null&&song.data.contains("native-changed-word")?"changed word":"original word";}}
+public static class PronunciationWord extends Timing{
+ final SongInfoNative song;PronunciationWord(int c,SongInfoNative s){super(c+s.fixturePronunciationWordOffset);song=s;}
+ public int getWordId(){return 1;}public String getHtmlLineText(){return song.fixturePronunciationWordText.isEmpty()?"fixture pronunciation "+song.pronunciation:song.fixturePronunciationWordText;}
+}
 public static class Line extends Timing{
  final SongInfoNative song;Line(int c,SongInfoNative s){super(c);song=s;}public int getLineId(){return 1;}
  public Vector getWords(){return song!=null&&song.data.contains("native-empty-words")?new Vector():new Vector(new Ref(new Word(clock,song)));}
- public Vector getPronunciationWords(){return getHtmlPronunciationLineText().isEmpty()?new Vector():getWords();}
+  public Vector getPronunciationWords(){
+   if(song==null||song.pronunciation.isEmpty()||song.fixtureEmptyPronunciation||song.data.contains("native-empty-track")||song.data.contains("native-blank-track"))return new Vector();
+   if(!song.data.contains("<transliteration ")&&!song.data.contains("native-track-content"))return new Vector();
+   return new Vector(new Ref(new PronunciationWord(clock,song)));
+  }
  public String getHtmlLineText(){return song!=null&&song.data.contains("native-changed-line")?"changed line":"original line";}
  public String getHtmlTranslationLineText(){
   if(song==null||song.translation.isEmpty()||song.data.contains("native-empty-track"))return "";
@@ -331,14 +353,18 @@ public static class Line extends Timing{
   return song.data.contains("<translation ")||song.data.contains("native-track-content")?"fixture translation":"";
  }
  public String getHtmlPronunciationLineText(){
-  if(song==null||song.pronunciation.isEmpty()||song.data.contains("native-empty-track"))return "";
+   if(song==null||song.pronunciation.isEmpty()||song.fixtureEmptyPronunciation||song.data.contains("native-empty-track"))return "";
   if(song.data.contains("native-blank-track"))return "<span>&nbsp;\u200B&#xA0;</span>";
-  return song.data.contains("<transliteration ")||song.data.contains("native-track-content")?"fixture pronunciation":"";
+   if(song.data.contains("native-word-only-pronunciation"))return "";
+   if(!song.fixturePronunciationText.isEmpty())return song.fixturePronunciationText;
+   return song.data.contains("<transliteration ")||song.data.contains("native-track-content")?"fixture pronunciation "+song.pronunciation:"";
  }
 }
 public static class Section extends Timing{final SongInfoNative song;Section(int c,SongInfoNative s){super(c);song=s;}public Vector getLines(){return new Vector(new Ref(new Line(clock,song)));}}
 public static class SongInfoNative extends Owned{
 public SongInfoPtr fixturePointer;
+public String fixturePronunciationText="",fixturePronunciationWordText="";
+public int fixturePronunciationWordOffset;public boolean fixtureEmptyPronunciation;
 public long adam,queue;public String lyricsId="",translation="",script="",pronunciation="";public final String data;public int translationSets,scriptSets,scriptChecks,scriptResets;
 public static volatile long fixtureDefaultAdam;
 public static final java.util.concurrent.atomic.AtomicInteger fixtureAdamWrites=new java.util.concurrent.atomic.AtomicInteger();
@@ -349,14 +375,29 @@ public long getQueueId(){if(!fixtureQueueAssigned)throw new AssertionError("unin
 public void setAdamId(long id){fixtureAdamAssigned=true;fixtureAdamWrites.incrementAndGet();adam=data.contains("adam-assignment-rejected")?999:id;}
 public void setQueueId(long q){fixtureQueueAssigned=true;queue=data.contains("queue-assignment-rejected")?999:q;com.apple.android.music.ttml.javanative.TTMLParser.TTMLParserNative.atQueue(this,q);}public void setLyricsId(String id){lyricsId=id;}
 public String getLanguage(){if(data.contains("xml:lang=\"ja\""))return "ja";if(data.contains("unified-source-ja"))return "ja";if(data.contains("unified-source-ko"))return "ko";if(data.contains("original-script-hant"))return "zh-Hant";if(data.contains("original-script-hans"))return "zh-Hans";if(data.contains("original-script-region"))return "zh-TW";if(data.contains("original-script-malformed"))return "zh_Hant";return "en";}public String getScript(){return script;}public int getDuration(){return 1000;}public long getTiming(){return 1;}public Vector getSections(){return new Vector(new Ref(new Section(data.contains("changed-clock")?99:0,this)));}
-public String getTranslation(){return translation;}public String getPronunciation(){return pronunciation;}public Strings generateLegacyLyricsLines(String ignored){return new Strings("original first","original second");}
+public String getTranslation(){return translation;}public Strings generateLegacyLyricsLines(String ignored){return new Strings("original first","original second");}
 public Strings generateLegacyLyricsLinesTranslations(String language,String ignored){return hasTranslation(language)?new Strings("translated first","translated second"):new Strings();}
 public Strings getTranslationLanguages(){if(data.contains("<translation xml:lang=\"zh-Hans\""))return new Strings("zh-Hans");if(data.contains("unified-no-translation"))return new Strings();if(data.contains("menu-translation-zh-only"))return new Strings("zh-Hans");if(data.contains("unified-source-"))return new Strings("zh-Hans","en-US");return data.contains("missing")?new Strings("de"):new Strings("fr","en-US");}
-public Strings getScriptLanguages(){if(data.contains("original-script-noextras"))return new Strings();if(data.contains("original-script-hant"))return new Strings("zh-Hans");if(data.contains("original-script-hans"))return new Strings("zh-Hant");return new Strings("en-Latn","zh-Hant");}public Strings getPronunciationLanguages(){if(data.contains("<transliteration xml:lang=\"ja-Latn\""))return new Strings("ja-Latn");if(data.contains("menu-no-pronunciation"))return new Strings();if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return new Strings("ja-Latn","ko-Latn");return new Strings("en-Latn");}
+public Strings getScriptLanguages(){if(data.contains("original-script-noextras"))return new Strings();if(data.contains("original-script-hant"))return new Strings("zh-Hans");if(data.contains("original-script-hans"))return new Strings("zh-Hant");return new Strings("en-Latn","zh-Hant");}public Strings getPronunciationLanguages(){if(data.contains("native-two-pronunciations"))return new Strings("en-Latn","ja-Latn");if(data.contains("<transliteration xml:lang=\"ja-Latn\""))return new Strings("ja-Latn");if(data.contains("menu-no-pronunciation"))return new Strings();if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return new Strings("ja-Latn","ko-Latn");return new Strings("en-Latn");}
 public boolean hasTranslation(String s){if(data.contains("<translation xml:lang=\"zh-Hans\""))return "zh-Hans".equals(s);if(data.contains("unified-no-translation"))return false;if(data.contains("menu-translation-zh-only"))return "zh-Hans".equals(s);if(data.contains("unified-source-"))return s.equals("zh-Hans")||s.equals("en-US");return !data.contains("missing")&&(s.equals("fr")||s.equals("en-US"));}
-public boolean hasScript(String s){scriptChecks++;if(data.contains("original-script-noextras"))return false;if(data.contains("original-script-hant"))return s.equals("zh-Hans");if(data.contains("original-script-hans"))return s.equals("zh-Hant");return s.equals("en-Latn")||s.equals("zh-Hant");}public boolean hasPronunciation(String s){if(data.contains("<transliteration xml:lang=\"ja-Latn\""))return "ja-Latn".equals(s);if(data.contains("menu-no-pronunciation"))return false;if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return s.equals("ja-Latn")||s.equals("ko-Latn");return s.equals("en-Latn");}
+public boolean hasScript(String s){scriptChecks++;if(data.contains("original-script-noextras"))return false;if(data.contains("original-script-hant"))return s.equals("zh-Hans");if(data.contains("original-script-hans"))return s.equals("zh-Hant");return s.equals("en-Latn")||s.equals("zh-Hant");}public boolean hasPronunciation(String s){if(data.contains("native-two-pronunciations"))return s.equals("en-Latn")||s.equals("ja-Latn");if(data.contains("<transliteration xml:lang=\"ja-Latn\""))return "ja-Latn".equals(s);if(data.contains("menu-no-pronunciation"))return false;if(data.contains("unified-source-ja")||data.contains("unified-source-ko"))return s.equals("ja-Latn")||s.equals("ko-Latn");return s.equals("en-Latn");}
 public boolean setTranslation(String s){translationSets++;if(data.contains("reject"))return false;if(!hasTranslation(s))return false;if(!data.contains("native-selection-noeffect"))translation=s;return true;}
-public boolean setScript(String s){scriptSets++;if(s.isEmpty()){scriptResets++;if(data.contains("script-reset-reject"))return false;if(data.contains("script-reset-noeffect"))return true;script="";return true;}if(!hasScript(s))return false;script=s;return true;}public boolean setPronunciation(String s){if(data.contains("menu-selection-rejected")||!hasPronunciation(s))return false;if(!data.contains("native-selection-noeffect"))pronunciation=s;return true;}
+private Boolean fixtureSelection(String name,String value){
+ try{java.lang.reflect.Method method=SongInfoNative.class.getDeclaredMethod(name,String.class);
+  if(de.robv.android.xposed.XposedBridge.isOriginal(method)||!de.robv.android.xposed.XposedBridge.hooks.containsKey(method))return null;
+  return (Boolean)de.robv.android.xposed.XposedBridge.invoke(method,this,value);
+ }catch(RuntimeException error){throw error;}catch(Exception error){throw new RuntimeException(error);}
+}
+public boolean setScript(String s){
+ Boolean intercepted=fixtureSelection("setScript",s);if(intercepted!=null)return intercepted;
+ scriptSets++;if(s.isEmpty()){scriptResets++;if(data.contains("script-reset-reject"))return false;if(data.contains("script-reset-noeffect"))return true;script="";return true;}if(!hasScript(s))return false;script=s;return true;
+}
+public boolean setPronunciation(String s){
+ Boolean intercepted=fixtureSelection("setPronunciation",s);if(intercepted!=null)return intercepted;
+ if(data.contains("native-pronunciation-throws"))throw new IllegalStateException("synthetic native pronunciation setter failed");
+ if(data.contains("native-pronunciation-rejected")||data.contains("menu-selection-rejected")||!hasPronunciation(s))return false;
+ if(!data.contains("native-selection-noeffect"))pronunciation=s;return true;
+}
 }
 }
 ''',
@@ -429,7 +470,7 @@ production = [module / (name + ".java") for name in (
 menu_adapter = module / "ContentLanguageLyricsMenuHooks.java"
 if menu_adapter.exists():
     production.append(menu_adapter)
-sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java"), Path("tests/ContentLanguageLyricsMenuTests.java"), Path("tests/ContentLanguageExternalLyricsDocumentTests.java"), Path("tests/ContentLanguageExternalLyricsProviderTests.java"), Path("tests/ContentLanguageExternalLyricsLiveProbe.java"), Path("tests/ContentLanguageHostNativeTranslationTests.java"), Path("tests/ContentLanguageLyricsNativeSourceTests.java"), Path("tests/ContentLanguageExternalLyricsWordsTests.java")]
+sources = [*src.rglob("*.java"), *production, Path("tests/ContentLanguageLyricsTests.java"), Path("tests/ContentLanguageLyricsOwnershipTests.java"), Path("tests/ContentLanguageLyricsFixtureDiagnostics.java"), Path("tests/ContentLanguageAutomaticLyricsTests.java"), Path("tests/ContentLanguageUnifiedLyricsTests.java"), Path("tests/ContentLanguageUnifiedAcquisitionTests.java"), Path("tests/ContentLanguageLyricsMenuTests.java"), Path("tests/ContentLanguageExternalLyricsDocumentTests.java"), Path("tests/ContentLanguageExternalLyricsProviderTests.java"), Path("tests/ContentLanguageExternalLyricsLiveProbe.java"), Path("tests/ContentLanguageHostNativeTranslationTests.java"), Path("tests/ContentLanguageLyricsNativeSourceTests.java"), Path("tests/ContentLanguagePronunciationLifetimeTests.java"), Path("tests/ContentLanguageExternalLyricsWordsTests.java")]
 compiler = [shutil.which("javac")] if shutil.which("javac") else ["java", "com.sun.tools.javac.Main"]
 subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(classes), *map(str, sources)], check=True)
 # A cache hit from an earlier fixture run must never masquerade as an
@@ -437,6 +478,7 @@ subprocess.run([*compiler, "--release", "8", "-encoding", "UTF-8", "-d", str(cla
 with tempfile.TemporaryDirectory(prefix="lyrics-test-", dir=root) as scratch:
     test_disk = Path(scratch)
     subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageLyricsNativeSourceTests"], check=True)
+    subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguagePronunciationLifetimeTests"], check=True)
     subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageExternalLyricsWordsTests"], check=True)
     subprocess.run(["java", "-Damenhancer.externalLyrics.disableNetwork=true", "-cp", str(classes),
                     "cn.cxits.amenhancer.ContentLanguageExternalLyricsDocumentTests"], check=True)

@@ -355,7 +355,14 @@ public final class ContentLanguageLyricsTests {
     }
     private static void hooks(Path root)throws Exception{
         ContentLanguageLyricsHooks.install(ContentLanguageLyricsTests.class.getClassLoader());
-        check(XposedBridge.hooks.size()==19,"nineteen actual hook callbacks include native TTML sidecar interception and scoped menu");
+        check(XposedBridge.hooks.size()==24,"native TTML, scoped menu, track setters and shared-pointer lifetime hooks registered");
+        check(XposedBridge.hooks.containsKey(SongInfo.SongInfoNative.class.getMethod("setPronunciation",String.class))
+                && XposedBridge.hooks.containsKey(SongInfo.SongInfoNative.class.getMethod("setScript",String.class)),
+                "real pronunciation and original-script setters are observed independently");
+        check(XposedBridge.hooks.containsKey(SongInfo.SongInfoPtr.class.getMethod("close"))
+                && XposedBridge.hooks.containsKey(SongInfo.SongInfoPtr.class.getMethod("deallocate"))
+                && XposedBridge.hooks.containsKey(SongInfo.SongInfoPtr.class.getMethod("deallocate",boolean.class)),
+                "all public shared-pointer release paths revoke selection evidence");
         ContentLanguageLyricsHooks.onConfig(config(1,"fr-FR","host"));check(ContentLanguageLyricsHooks.enabled(),"lyric targets independent");
         Path path=root.resolve("runtime");ContentLanguageLyricsHooks.ready(path.toFile(),ACCOUNT,10);
         ContentLanguageHostSource source=new ContentLanguageHostSource();response("good","123","syllable-lyrics",RAW,LOCALIZED);

@@ -57,11 +57,14 @@ final class ContentLanguageLyrics700Hooks {
         final String translationSource,pronunciationSource;
         final ContentLanguageLyricsNative.Tracks official;
         volatile boolean translationAccepted,pronunciationAccepted;
+        volatile ContentLanguageLyricsNative.PronunciationProof pronunciationProof;
         Material(Owner owner,Object ptr,String trans,String pron,String transSource,String pronSource,
-                 ContentLanguageLyricsNative.Tracks official,boolean acceptedTranslation,boolean acceptedPronunciation){
+                 ContentLanguageLyricsNative.Tracks official,boolean acceptedTranslation,
+                 ContentLanguageLyricsNative.PronunciationProof acceptedPronunciation){
             this.owner=owner;this.ptr=new WeakReference<>(ptr);translation=trans;pronunciation=pron;
             translationSource=transSource;pronunciationSource=pronSource;this.official=official;
-            translationAccepted=acceptedTranslation;pronunciationAccepted=acceptedPronunciation;
+            translationAccepted=acceptedTranslation;pronunciationProof=acceptedPronunciation;
+            pronunciationAccepted=acceptedPronunciation!=null;
         }
     }
     private static final class Attempt {
@@ -215,6 +218,7 @@ final class ContentLanguageLyrics700Hooks {
             // Parse the untouched document once for official-track evidence.
             // Inspecting a live SongInfoPtr would itself change the selection.
             baseline=XposedBridge.invokeOriginalMethod(nativeMethod,p.thisObject,new Object[]{apple});
+            ContentLanguageLyricsNative.registerPointer(baseline);
             Object original=baseline==null?null:call(baseline,"get");
             if(original==null)return;
             String timeline=nativeTimeline.timeline(original),source=str(call(original,"getLanguage"));
@@ -250,7 +254,8 @@ final class ContentLanguageLyrics700Hooks {
         // An unaugmented asynchronous parser result is not yet assigned to
         // this owner. Preserve it until the fragment validates native identity.
         boolean translated=!overlay.translationSource.isEmpty()&&ContentLanguageLyricsNative.selectTrack(song,true,trans);
-        boolean pronounced=!overlay.pronunciationSource.isEmpty()&&ContentLanguageLyricsNative.selectTrack(song,false,pron);
+        ContentLanguageLyricsNative.PronunciationProof pronounced=overlay.pronunciationSource.isEmpty()?null:
+            ContentLanguageLyricsNative.selectPronunciation(song,pron);
         synchronized(lock){
             if(!current(attempted.owner))return;
             materials.removeIf(m->m.ptr.get()==null||m.ptr.get()==result);
@@ -260,6 +265,7 @@ final class ContentLanguageLyrics700Hooks {
         }
     }
     private static void afterParser(XC_MethodHook.MethodHookParam p,Method nativeMethod){
+        if(!p.hasThrowable())ContentLanguageLyricsNative.registerPointer(p.getResult());
         Attempt attempted=activeParser.get();activeParser.remove();
         if(attempted==null)return;
         Object result=p.getResult();
@@ -285,6 +291,7 @@ final class ContentLanguageLyrics700Hooks {
             try{
                 Object restored=XposedBridge.invokeOriginalMethod(nativeMethod,p.thisObject,new Object[]{attempted.original});
                 if(restored!=null){
+                    ContentLanguageLyricsNative.registerPointer(restored);
                     p.setResult(restored);
                     if(result!=null&&result!=restored)ContentLanguageLyricsNative.release(result);
                     if(current(attempted.owner)){
@@ -339,9 +346,7 @@ final class ContentLanguageLyrics700Hooks {
         for(Material m:snapshot){
             if(m.owner.vm.get()!=vm||m.ptr.get()!=ptr||!current(m.owner))continue;
             try{
-                Object song=call(ptr,"get");
-                if(song==null||!m.owner.identity.catalogId.equals(str(call(song,"getAdamId")))
-                        ||m.owner.queue!=((Number)call(song,"getQueueId")).longValue())continue;
+                if(!ContentLanguageLyricsNative.matchesIdentity(ptr,m.owner.identity.catalogId,m.owner.queue))continue;
                 return m;
             }catch(Exception stale){/* A released/unassigned pointer cannot prove its owner. */}
         }
@@ -353,10 +358,10 @@ final class ContentLanguageLyrics700Hooks {
         Material accepted=material(vm,ptr);
         if(accepted==null)return "";
         try{
-            return ContentLanguageLyricsNative.actualSource(call(ptr,"get"),translation,
+            return ContentLanguageLyricsNative.actualSourceForPointer(ptr,translation,
                 translation?accepted.translationSource:accepted.pronunciationSource,
                 translation?accepted.translation:accepted.pronunciation,
-                translation?accepted.translationAccepted:accepted.pronunciationAccepted,accepted.official);
+                translation?accepted.translationAccepted:accepted.pronunciationAccepted,accepted.official,accepted.pronunciationProof);
         }catch(Exception released){return "";}
     }
     private static boolean appleOption(Object vm,Object ptr,boolean translation){
@@ -386,7 +391,10 @@ final class ContentLanguageLyrics700Hooks {
                             new Class<?>[]{Object.class},Boolean.TRUE);
                 }
                 if(song!=null&&!selected.pronunciation.isEmpty()){
-                    selected.pronunciationAccepted=ContentLanguageLyricsNative.selectTrack(song,false,selected.pronunciation);
+                    ContentLanguageLyricsNative.PronunciationProof proof=ContentLanguageLyricsNative.selectPronunciation(
+                        song,selected.pronunciation,selected.pronunciationProof);
+                    selected.pronunciationAccepted=proof!=null;
+                    if(proof!=null&&selected.pronunciationProof==null)selected.pronunciationProof=proof;
                     if(selected.pronunciationAccepted)
                         ContentLanguageLyricsNative.call(call(vm,"getPronunciationAvailableLiveResult"),"setValue",
                             new Class<?>[]{Object.class},Boolean.TRUE);
@@ -507,6 +515,7 @@ final class ContentLanguageLyrics700Hooks {
                     ||clicked.getReturnType()!=void.class||getter.getReturnType()!=String.class)
                 throw new IllegalStateException("7.0 lyric binding ABI mismatch");
             // Complete preflight first; Xposed hooks are process-lifetime.
+            ContentLanguageLyricsHooks.installNativeTrackObservers(loader);
             host=context;loadMethod=load;nativeTimeline=timeline;
             XC_MethodHook revocation=new XC_MethodHook(){
                 protected void beforeHookedMethod(MethodHookParam p){if(ready)clearAccount();}

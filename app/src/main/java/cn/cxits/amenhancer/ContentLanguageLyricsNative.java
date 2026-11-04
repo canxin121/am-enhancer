@@ -1,6 +1,7 @@
 package cn.cxits.amenhancer;
 
 import java.lang.reflect.*;
+import java.lang.ref.WeakReference;
 import java.util.*;
 
 /** Audited native parser/member boundary; only calls selection APIs after advertised availability. */
@@ -23,7 +24,16 @@ final class ContentLanguageLyricsNative {
                 throw new NoSuchMethodException("Lyric selection ABI");
         }
         song.getDeclaredMethod("getLanguage");
-        song.getDeclaredMethod("getTranslation"); song.getDeclaredMethod("getPronunciation");
+        if (song.getDeclaredMethod("getTranslation").getReturnType() != String.class)
+            throw new NoSuchMethodException("Lyric translation readback ABI");
+        // Neither audited host exposes getPronunciation(). address() belongs to
+        // the public JavaCPP Pointer base, not SongInfoNative's declared ABI.
+        if (song.getMethod("address").getReturnType() != long.class
+                || pointer.getMethod("address").getReturnType() != long.class
+                || pointer.getMethod("deallocate").getReturnType() != void.class
+                || pointer.getMethod("deallocate", boolean.class).getReturnType() != void.class
+                || pointer.getMethod("close").getReturnType() != void.class)
+            throw new NoSuchMethodException("Lyric pointer lifecycle ABI");
         if (song.getDeclaredMethod("getScript").getReturnType() != String.class) throw new NoSuchMethodException("Lyric script readback ABI");
         song.getDeclaredMethod("getAdamId"); song.getDeclaredMethod("getQueueId");
         song.getDeclaredMethod("setAdamId", long.class); song.getDeclaredMethod("setQueueId", long.class);
@@ -33,6 +43,226 @@ final class ContentLanguageLyricsNative {
         for(String member:Arrays.asList("getHtmlLineText","getHtmlTranslationLineText","getHtmlPronunciationLineText"))
             if(line.getMethod(member).getReturnType()!=String.class)throw new NoSuchMethodException("Lyric line text ABI");
         if(word.getMethod("getHtmlLineText").getReturnType()!=String.class)throw new NoSuchMethodException("Lyric word text ABI");
+        synchronized(pronunciationLock){pointerRootTypes.add(pointer);}
+    }
+
+    /* SongInfoNative has a boolean pronunciation setter but no getter. Evidence
+     * therefore follows one registered parser result, never a language default
+     * or the lifetime of a Java wrapper returned by SongInfoPtr.get(). */
+    private static final Object pronunciationLock=new Object();
+    private static final ArrayList<PointerLife> pointerLives=new ArrayList<>();
+    private static final Set<Class<?>> pointerRootTypes=new HashSet<>();
+    // Pointer equality/hashCode can depend on a mutable native address. Use
+    // weak Java identity and keep each retired root until that root is gone.
+    private static final ArrayList<WeakReference<Object>> retiredPointers=new ArrayList<>();
+    private static long nextPointerGeneration;
+    private static final Set<Method> observedPronunciationSetters=new HashSet<>();
+    static void pronunciationObserverInstalled(Method method){synchronized(pronunciationLock){observedPronunciationSetters.add(method);}}
+    private static final class PointerLife {
+        final WeakReference<Object> pointer;
+        final Class<?> songType;
+        final long address,pointerAddress,generation;
+        long revision;
+        int mutations;
+        boolean revoked,overlap;
+        PronunciationProof selected;
+        PointerLife(Object pointer,Object song,long address,long pointerAddress){
+            this.pointer=new WeakReference<>(pointer);songType=song.getClass();
+            this.address=address;this.pointerAddress=pointerAddress;generation=++nextPointerGeneration;
+        }
+    }
+    static final class PronunciationProof {
+        private final PointerLife life;
+        final String language;
+        private final String fingerprint;
+        private PronunciationProof(PointerLife life,String language,String fingerprint){
+            this.life=life;this.language=language;this.fingerprint=fingerprint;
+        }
+        private boolean sameContent(PronunciationProof other){
+            return other!=null&&life==other.life&&language.equals(other.language)
+                &&fingerprint.equals(other.fingerprint);
+        }
+    }
+    static final class PronunciationAttempt {
+        final PointerLife life;
+        final long revision;
+        private boolean finished;
+        PronunciationAttempt(PointerLife life,long revision){this.life=life;this.revision=revision;}
+    }
+    private static long nativeAddress(Object value){
+        try{return value==null?0:((Number)call(value,"address")).longValue();}
+        catch(Exception unavailable){return 0;}
+    }
+    private static boolean live(PointerLife life){
+        Object pointer=life.pointer.get();
+        return !life.revoked&&pointer!=null&&nativeAddress(pointer)==life.pointerAddress
+            &&life.pointerAddress!=0;
+    }
+    private static void revoke(PointerLife life){life.revoked=true;life.selected=null;life.revision++;}
+    private static void prunePointerLives(){
+        for(Iterator<PointerLife> it=pointerLives.iterator();it.hasNext();){
+            PointerLife life=it.next();
+            if(!live(life)){revoke(life);it.remove();}
+        }
+    }
+    private static boolean retiredPointer(Object pointer){
+        boolean retired=false;
+        for(Iterator<WeakReference<Object>> it=retiredPointers.iterator();it.hasNext();){
+            Object root=it.next().get();
+            if(root==null)it.remove();
+            else if(root==pointer)retired=true;
+        }
+        return retired;
+    }
+    /** Idempotent for the same parser result, new generation for a new result
+     * even if native allocation reuses an old song address. No identity is set. */
+    static void registerPointer(Object pointer){
+        if(pointer==null)return;
+        synchronized(pronunciationLock){
+            // A release observer runs before JavaCPP has cleared the address.
+            // A late parser callback must not resurrect that same Java root.
+            if(retiredPointer(pointer))return;
+            try{
+                // A closed root must never reach its native shared-pointer getter.
+                long pointerAddress=nativeAddress(pointer);
+                if(pointerAddress==0)return;
+                Object song=call(pointer,"get");
+                long address=nativeAddress(song);
+                if(song==null||address==0)return;
+                prunePointerLives();
+                for(PointerLife life:pointerLives)
+                    if(life.pointer.get()==pointer&&life.songType==song.getClass()
+                            &&life.address==address&&life.pointerAddress==pointerAddress)return;
+                for(Iterator<PointerLife> it=pointerLives.iterator();it.hasNext();){
+                    PointerLife life=it.next();
+                    if(life.pointer.get()==pointer||life.songType==song.getClass()&&life.address==address){
+                        revoke(life);it.remove();
+                    }
+                }
+                pointerLives.add(new PointerLife(pointer,song,address,pointerAddress));
+                while(pointerLives.size()>64){revoke(pointerLives.get(0));pointerLives.remove(0);}
+            }catch(Exception unavailable){/* An unregistered result cannot prove a source. */}
+        }
+    }
+    static void forgetPointer(Object pointer){
+        synchronized(pronunciationLock){
+            boolean lyricRoot=false;
+            for(Class<?> type:pointerRootTypes)if(type.isInstance(pointer)){lyricRoot=true;break;}
+            if(!lyricRoot)return;
+            if(!retiredPointer(pointer))retiredPointers.add(new WeakReference<>(pointer));
+            for(Iterator<PointerLife> it=pointerLives.iterator();it.hasNext();){
+                PointerLife life=it.next();
+                if(life.pointer.get()==pointer){revoke(life);it.remove();}
+            }
+        }
+    }
+    static boolean registeredPointer(Object pointer){
+        synchronized(pronunciationLock){
+            prunePointerLives();
+            for(PointerLife life:pointerLives)if(life.pointer.get()==pointer)return true;
+            return false;
+        }
+    }
+    static boolean matchesIdentity(Object pointer,String catalog,long queue)throws Exception{
+        synchronized(pronunciationLock){
+            if(!registeredPointer(pointer))return false;
+            Object song=call(pointer,"get");
+            boolean identity=catalog.equals(Long.toString(((Number)call(song,"getAdamId")).longValue()))
+                &&queue==((Number)call(song,"getQueueId")).longValue();
+            // Keep the shared-pointer root strongly reachable through the last
+            // borrowed native read, including when GC retires the owning view.
+            return registeredPointer(pointer)&&identity;
+        }
+    }
+    static String actualSourceForPointer(Object pointer,boolean translation,String source,String language,
+            boolean accepted,Tracks original,PronunciationProof expected)throws Exception{
+        synchronized(pronunciationLock){
+            if(!registeredPointer(pointer))return "";
+            String actual=actualSource(call(pointer,"get"),translation,source,language,accepted,original,expected);
+            return registeredPointer(pointer)?actual:"";
+        }
+    }
+    private static PointerLife lifeFor(Object song){
+        if(song==null)return null;
+        long address=nativeAddress(song);
+        if(address==0)return null;
+        synchronized(pronunciationLock){
+            prunePointerLives();
+            for(PointerLife life:pointerLives)
+                if(life.address==address&&life.songType==song.getClass())return life;
+        }
+        return null;
+    }
+    static PronunciationAttempt beforePronunciation(Object song){
+        PointerLife life=lifeFor(song);
+        synchronized(pronunciationLock){
+            if(life==null||!live(life))return new PronunciationAttempt(null,0);
+            life.selected=null;
+            if(++life.mutations>1)life.overlap=true;
+            return new PronunciationAttempt(life,++life.revision);
+        }
+    }
+    static void invalidatePronunciation(Object song){
+        PointerLife life=lifeFor(song);
+        synchronized(pronunciationLock){
+            if(life!=null){life.selected=null;life.revision++;if(life.mutations>0)life.overlap=true;}
+        }
+    }
+    private static boolean finishMutation(PronunciationAttempt attempt){
+        if(attempt==null||attempt.life==null||attempt.finished)return false;
+        attempt.finished=true;
+        PointerLife life=attempt.life;
+        if(life.mutations>0)life.mutations--;
+        if(!live(life)||!pointerLives.contains(life))return false;
+        if(life.revision!=attempt.revision||life.overlap||life.mutations!=0){
+            life.selected=null;life.revision++;
+            if(life.mutations==0)life.overlap=false;
+            return false;
+        }
+        return true;
+    }
+    static void afterScript(PronunciationAttempt attempt){
+        synchronized(pronunciationLock){
+            if(finishMutation(attempt)){attempt.life.selected=null;attempt.life.revision++;}
+        }
+    }
+    /** Capture the pre-call life/revision, never resolve a reused address in the
+     * after callback and accidentally authorize another parser result. */
+    static void afterPronunciation(Object song,String language,boolean accepted,PronunciationAttempt attempt){
+        if(attempt==null||attempt.life==null)return;
+        PointerLife life=attempt.life;
+        synchronized(pronunciationLock){
+            // Overlapping operations cannot label content until a later
+            // isolated native selection succeeds, regardless of finish order.
+            if(!finishMutation(attempt)||!accepted||language==null||language.isEmpty())return;
+            try{
+                Object root=life.pointer.get();
+                if(root==null||lifeFor(song)!=life
+                        ||!Boolean.TRUE.equals(call(song,"hasPronunciation",new Class<?>[]{String.class},language)))return;
+                String fingerprint=trackFingerprint(song,false);
+                // Reading the root after the borrowed traversal also pins it
+                // against JavaCPP's GC-driven destructor for the whole scan.
+                if(nativeAddress(root)==life.pointerAddress&&!life.revoked&&!fingerprint.isEmpty())
+                    life.selected=new PronunciationProof(life,language,fingerprint);
+            }catch(Exception unavailable){/* Setter success without real content is insufficient. */}
+        }
+    }
+    static PronunciationProof pronunciationProof(Object song){
+        synchronized(pronunciationLock){
+            PointerLife life=lifeFor(song);
+            PronunciationProof proof=life==null?null:life.selected;
+            Object root=life==null?null:life.pointer.get();
+            if(proof==null||root==null||life.mutations!=0||life.overlap)return null;
+            try{
+                // All root destruction observers take this same lock before
+                // entering JavaCPP, so a fingerprint cannot scan freed storage.
+                String fingerprint=trackFingerprint(song,false);
+                if(nativeAddress(root)==life.pointerAddress&&!life.revoked&&pointerLives.contains(life)
+                        &&life.selected==proof&&!fingerprint.isEmpty()&&proof.fingerprint.equals(fingerprint))return proof;
+            }catch(Exception unavailable){/* Withdraw incomplete native evidence. */}
+            if(life.selected==proof){life.selected=null;life.revision++;}
+            return null;
+        }
     }
     static final class Parsed implements AutoCloseable {
         final Object pointer, song;
@@ -78,6 +308,7 @@ final class ContentLanguageLyricsNative {
             if (pointer == null) throw new IllegalStateException("Lyric parser returned no pointer");
             Object song = call(pointer, "get");
             if (song == null || Boolean.TRUE.equals(optional(song, "isNull"))) throw new IllegalStateException("Lyric parser returned no song");
+            registerPointer(pointer);
             // The audited native constructors do not initialize AdamId/QueueId.
             // These are application-owned fields, not an identity embedded in TTML.
             // Callers must first validate the exact response envelope or persistent
@@ -203,13 +434,23 @@ final class ContentLanguageLyricsNative {
     static final class Tracks {
         static final Tracks NONE=new Tracks(Collections.emptyList(),Collections.emptyList());
         final List<String> translations,pronunciations;
+        private final Map<String,String> translationContent,pronunciationContent;
         Tracks(List<String> translations,List<String> pronunciations){
+            this(translations,pronunciations,Collections.emptyMap(),Collections.emptyMap());
+        }
+        Tracks(List<String> translations,List<String> pronunciations,
+               Map<String,String> translationContent,Map<String,String> pronunciationContent){
             this.translations=Collections.unmodifiableList(new ArrayList<>(translations));
             this.pronunciations=Collections.unmodifiableList(new ArrayList<>(pronunciations));
+            this.translationContent=Collections.unmodifiableMap(new HashMap<>(translationContent));
+            this.pronunciationContent=Collections.unmodifiableMap(new HashMap<>(pronunciationContent));
         }
         List<String> languages(boolean translation){return translation?translations:pronunciations;}
         boolean available(boolean translation){return !languages(translation).isEmpty();}
         boolean contains(boolean translation,String language){return languages(translation).contains(language);}
+        private boolean matches(boolean translation,String language,String fingerprint){
+            return !fingerprint.isEmpty()&&fingerprint.equals((translation?translationContent:pronunciationContent).get(language));
+        }
         String preferred(boolean translation,String requested){
             List<String> offered=languages(translation);
             if(offered.isEmpty())return "";
@@ -217,30 +458,60 @@ final class ContentLanguageLyricsNative {
             return matched.isEmpty()?offered.get(0):matched;
         }
     }
-    /** The caller must release this original parse, never publish it. Probing
-     * selects tracks to inspect their real native text; live pointers are not
-     * suitable because an empty previous selection cannot be assumed restorable. */
+    /** Inspect only a registered disposable parse of the untouched document;
+     * never switch a live pointer just to discover official languages. */
     static Tracks inspectOriginalTracks(Object disposableOriginal){
-        return new Tracks(inspectAxis(disposableOriginal,true),inspectAxis(disposableOriginal,false));
+        Map<String,String> translations=new HashMap<>(),pronunciations=new HashMap<>();
+        List<String> t=inspectAxis(disposableOriginal,true,translations),
+            p=inspectAxis(disposableOriginal,false,pronunciations);
+        return new Tracks(t,p,translations,pronunciations);
     }
-    private static List<String> inspectAxis(Object song,boolean translation){
+    private static List<String> inspectAxis(Object song,boolean translation,Map<String,String> content){
         List<String> verified=new ArrayList<>();
         try{
             int checked=0;
             for(String language:languages(song,translation?"Translation":"Pronunciation")){
                 if(++checked>24)break;
-                if(language.isEmpty())continue;
-                if(selectTrack(song,translation,language))verified.add(language);
+                if(language.isEmpty()||!selectTrack(song,translation,language))continue;
+                String fingerprint=trackFingerprint(song,translation);
+                if(!fingerprint.isEmpty()){verified.add(language);content.put(language,fingerprint);}
             }
         }catch(Exception unavailable){/* Incomplete evidence never creates a candidate. */}
         return verified;
     }
     static String selectedLanguage(Object song,boolean translation){
-        try{return Objects.toString(call(song,translation?"getTranslation":"getPronunciation"),"");}
+        if(!translation){
+            PronunciationProof proof=pronunciationProof(song);
+            return proof==null?"":proof.language;
+        }
+        try{return Objects.toString(call(song,"getTranslation"),"");}
         catch(Exception unavailable){return "";}
     }
-    /** Selection requires the setter, exact readback and nonempty native text. */
+    /** Translation has a getter; pronunciation requires a successful observed
+     * native setter on this life and real content. No synthetic getter exists. */
+    static PronunciationProof selectPronunciation(Object song,String language){
+        return selectPronunciation(song,language,null);
+    }
+    /** Return this selection's immutable receipt under one guard. A later bind
+     * may reselect it, but cannot replace the expected provider content. */
+    static PronunciationProof selectPronunciation(Object song,String language,PronunciationProof expected){
+        if(song==null||language==null||language.isEmpty())return null;
+        synchronized(pronunciationLock){
+            PointerLife life=lifeFor(song);
+            Object root=life==null?null:life.pointer.get();
+            if(life==null||root==null||life.mutations!=0||life.overlap)return null;
+            try{
+                if(!Boolean.TRUE.equals(call(song,"hasPronunciation",new Class<?>[]{String.class},language))
+                        ||!Boolean.TRUE.equals(call(song,"setPronunciation",new Class<?>[]{String.class},language)))return null;
+                PronunciationProof proof=pronunciationProof(song);
+                return nativeAddress(root)==life.pointerAddress&&!life.revoked&&proof!=null
+                    &&proof.life==life&&language.equals(proof.language)
+                    &&(expected==null||expected.sameContent(proof))?proof:null;
+            }catch(Exception unavailable){return null;}
+        }
+    }
     static boolean selectTrack(Object song,boolean translation,String language){
+        if(!translation)return selectPronunciation(song,language)!=null;
         if(song==null||language==null||language.isEmpty())return false;
         String axis=translation?"Translation":"Pronunciation";
         try{
@@ -250,7 +521,12 @@ final class ContentLanguageLyricsNative {
         }catch(Exception unavailable){return false;}
     }
     static boolean selectedTrack(Object song,boolean translation,String language){
-        if(song==null||language==null||language.isEmpty()||!language.equals(selectedLanguage(song,translation)))return false;
+        if(song==null||language==null||language.isEmpty())return false;
+        if(!translation){
+            PronunciationProof proof=pronunciationProof(song);
+            return proof!=null&&language.equals(proof.language);
+        }
+        if(!language.equals(selectedLanguage(song,true)))return false;
         try{
             return Boolean.TRUE.equals(call(song,translation?"hasTranslation":"hasPronunciation",
                 new Class<?>[]{String.class},language))&&hasNonemptyLines(song,translation);
@@ -258,12 +534,82 @@ final class ContentLanguageLyricsNative {
     }
     static String actualSource(Object song,boolean translation,String externalSource,String externalLanguage,
                                boolean accepted,Tracks original){
-        String language=selectedLanguage(song,translation);
-        if(!selectedTrack(song,translation,language))return "";
-        if(!externalSource.isEmpty()&&externalLanguage.equals(language))return accepted?externalSource:"";
-        return original!=null&&original.contains(translation,language)?ContentLanguageExternalLyrics.APPLE:"";
+        return actualSource(song,translation,externalSource,externalLanguage,accepted,original,null);
     }
+    static String actualSource(Object song,boolean translation,String externalSource,String externalLanguage,
+                               boolean accepted,Tracks original,PronunciationProof expectedPronunciation){
+        if(!translation){
+            PronunciationProof current=pronunciationProof(song);
+            if(current==null)return "";
+            if(!externalSource.isEmpty()&&externalLanguage.equals(current.language))
+                return accepted&&current.sameContent(expectedPronunciation)?externalSource:"";
+            return original!=null&&original.matches(false,current.language,current.fingerprint)
+                ?ContentLanguageExternalLyrics.APPLE:"";
+        }
+        String language=selectedLanguage(song,true);
+        if(!selectedTrack(song,true,language))return "";
+        if(!externalSource.isEmpty()&&externalLanguage.equals(language))return accepted?externalSource:"";
+        try{
+            return original!=null&&original.matches(true,language,trackFingerprint(song,true))
+                ?ContentLanguageExternalLyrics.APPLE:"";
+        }catch(Exception unavailable){return "";}
+    }
+    /** In-memory digest only: include all bounded line content and real
+     * pronunciation word scopes, never output lyrics or these hashes to logs. */
+    private static String trackFingerprint(Object song,boolean translation)throws Exception{
+        Object sections=call(song,"getSections");
+        if(sections==null)return "";
+        StringBuilder text=new StringBuilder();
+        int linesRead=0,wordsRead=0;
+        boolean visible=false;
+        try{
+            int count=boundedSize(sections,128);text.append(count).append('|');
+            for(int i=0;i<count;i++){
+                Object sectionPtr=call(sections,"get",new Class<?>[]{long.class},(long)i);
+                try{
+                    Object section=call(sectionPtr,"get"),lines=call(section,"getLines");
+                    try{
+                        int n=boundedSize(lines,512);
+                        if((linesRead+=n)>512)throw new IllegalStateException("Lyric track line bound");
+                        text.append(n).append('|');
+                        for(int j=0;j<n;j++){
+                            Object linePtr=call(lines,"get",new Class<?>[]{long.class},(long)j);
+                            try{
+                                Object line=call(linePtr,"get");timings(line,text);
+                                String html=Objects.toString(call(line,translation?"getHtmlTranslationLineText":"getHtmlPronunciationLineText"),"");
+                                visible|=visibleText(html);appendText(text,html);
+                                if(!translation){
+                                    Object words=call(line,"getPronunciationWords");
+                                    try{
+                                        int size=words==null?0:boundedSize(words,4096);
+                                        if((wordsRead+=size)>4096)throw new IllegalStateException("Lyric track word bound");
+                                        text.append(size).append('|');
+                                        for(int k=0;k<size;k++){
+                                            Object wordPtr=call(words,"get",new Class<?>[]{long.class},(long)k);
+                                            try{
+                                                Object word=call(wordPtr,"get");timings(word,text);
+                                                String value=Objects.toString(call(word,"getHtmlLineText"),"");
+                                                visible|=visibleText(value);appendText(text,value);
+                                            }finally{release(wordPtr);}
+                                        }
+                                    }finally{release(words);}
+                                }
+                            }finally{release(linePtr);}
+                        }
+                    }finally{release(lines);}
+                }finally{release(sectionPtr);}
+            }
+        }finally{release(sections);}
+        return visible?ContentLanguageCache.digest(text.toString()):"";
+    }
+    private static void appendText(StringBuilder out,String text){
+        if(text.length()>65536||out.length()+text.length()>2*ContentLanguageLyricsCache.MAX_DOCUMENT_BYTES)
+            throw new IllegalStateException("Lyric track content bound");
+        out.append(text.length()).append(':').append(text).append('|');
+    }
+
     static boolean hasNonemptyLines(Object song,boolean translation)throws Exception{
+        if(!translation)return !trackFingerprint(song,false).isEmpty();
         Object sections=call(song,"getSections");
         if(sections==null)return false;
         try{
@@ -377,9 +723,33 @@ final class ContentLanguageLyricsNative {
     }
     static Object call(Object owner,String method)throws Exception {return call(owner,method,new Class<?>[0]);}
     static Object call(Object owner,String method,Class<?>[] types,Object...args)throws Exception {
-        try{return owner.getClass().getMethod(method,types).invoke(owner,args);}
+        if((method.equals("setPronunciation")||method.equals("setScript"))&&types.length==1&&types[0]==String.class)
+            synchronized(pronunciationLock){
+                // Module-originated calls must not dereference a song wrapper
+                // after its registered shared-pointer root was destroyed.
+                if(lifeFor(owner)==null)return Boolean.FALSE;
+                return invoke(owner,method,types,args);
+            }
+        return invoke(owner,method,types,args);
+    }
+    private static Object invoke(Object owner,String method,Class<?>[] types,Object...args)throws Exception {
+        Method reflected=owner.getClass().getMethod(method,types);
+        PronunciationAttempt attempt=null;
+        boolean pronunciation=method.equals("setPronunciation")&&types.length==1&&types[0]==String.class;
+        boolean script=method.equals("setScript")&&types.length==1&&types[0]==String.class;
+        synchronized(pronunciationLock){
+            if(observedPronunciationSetters.contains(reflected)){pronunciation=false;script=false;}
+        }
+        if(pronunciation||script)attempt=beforePronunciation(owner);
+        Object result=null;boolean returned=false;
+        try{result=reflected.invoke(owner,args);returned=true;return result;}
         catch(InvocationTargetException e){Throwable cause=e.getCause();if(cause instanceof LinkageError)throw new IllegalStateException("Lyric native implementation unavailable",cause);if(cause instanceof Error)throw (Error)cause;if(cause instanceof Exception)throw (Exception)cause;throw e;}
+        finally{
+            if(pronunciation)afterPronunciation(owner,args.length==1?Objects.toString(args[0],""):"",
+                returned&&Boolean.TRUE.equals(result),attempt);
+            else if(script)afterScript(attempt);
+        }
     }
     private static Object optional(Object owner,String name){try{return call(owner,name);}catch(Exception unavailable){return null;}}
-    static void release(Object owned){if(owned!=null)try{call(owned,"deallocate");}catch(Exception ignored){}}
+    static void release(Object owned){if(owned!=null){forgetPointer(owned);try{call(owned,"deallocate");}catch(Exception ignored){}}}
 }

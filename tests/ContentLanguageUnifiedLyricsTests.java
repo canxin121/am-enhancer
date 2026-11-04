@@ -158,9 +158,16 @@ public final class ContentLanguageUnifiedLyricsTests {
         boolean rejectPronunciation;
 
         NativeSong(String source, String[] translations, String[] scripts, String[] pronunciations) {
-            super("synthetic unified-selection document");
+            super("synthetic unified-selection document native-track-content");
             this.source = source; this.translations = translations.clone();
             this.scripts = scripts.clone(); this.pronunciations = pronunciations.clone();
+            // Real selections belong to the parser-owned shared-pointer root.
+            fixturePointer = new SongInfo.SongInfoPtr(this);
+            ContentLanguageLyricsNative.registerPointer(fixturePointer);
+        }
+        @Override public void deallocate() {
+            ContentLanguageLyricsNative.release(fixturePointer);
+            super.deallocate();
         }
         @Override public String getLanguage() { return source; }
         @Override public SongInfo.Strings getTranslationLanguages() { return new SongInfo.Strings(translations); }

@@ -97,6 +97,49 @@ final class ContentLanguageLyricsHooks {
         }
         refreshObserved();
     }
+    private static final Set<Class<?>> nativeTrackObserverClasses=new HashSet<>();
+    /** Observe only audited native methods. Their result/exception is untouched;
+     * receipts apply solely to parser roots registered by this lyric adapter. */
+    static synchronized void installNativeTrackObservers(ClassLoader classLoader)throws Exception{
+        Class<?> song=Class.forName(ContentLanguageLyricsNative.SONG,false,classLoader);
+        if(nativeTrackObserverClasses.contains(song))return;
+        Class<?> pointer=Class.forName(ContentLanguageLyricsNative.POINTER,false,classLoader);
+        Method pronunciation=song.getDeclaredMethod("setPronunciation",String.class),
+            script=song.getDeclaredMethod("setScript",String.class);
+        Method[] releases={pointer.getMethod("deallocate"),pointer.getMethod("deallocate",boolean.class),
+            pointer.getMethod("close")};
+        for(Method setter:new Method[]{pronunciation,script}){
+            final boolean isScript=setter==script;
+            XposedBridge.hookMethod(setter,new XC_MethodHook(){
+                private final ThreadLocal<ArrayDeque<ContentLanguageLyricsNative.PronunciationAttempt>> calls=new ThreadLocal<>();
+                protected void beforeHookedMethod(MethodHookParam p){
+                    ArrayDeque<ContentLanguageLyricsNative.PronunciationAttempt> stack=calls.get();
+                    if(stack==null){stack=new ArrayDeque<>();calls.set(stack);}
+                    stack.push(ContentLanguageLyricsNative.beforePronunciation(p.thisObject));
+                }
+                protected void afterHookedMethod(MethodHookParam p){
+                    ArrayDeque<ContentLanguageLyricsNative.PronunciationAttempt> stack=calls.get();
+                    ContentLanguageLyricsNative.PronunciationAttempt attempt=stack==null||stack.isEmpty()?null:stack.pop();
+                    try{
+                        if(isScript)ContentLanguageLyricsNative.afterScript(attempt);
+                        else ContentLanguageLyricsNative.afterPronunciation(p.thisObject,
+                            p.args.length==1?Objects.toString(p.args[0],""):"",
+                            !p.hasThrowable()&&Boolean.TRUE.equals(p.getResult()),attempt);
+                    }finally{if(stack==null||stack.isEmpty())calls.remove();}
+                }
+            });
+            ContentLanguageLyricsNative.pronunciationObserverInstalled(setter);
+        }
+        XC_MethodHook release=new XC_MethodHook(){
+            protected void beforeHookedMethod(MethodHookParam p){
+                // JavaCPP declares these methods on a shared base class. Do not
+                // make unrelated native/audio pointers wait on lyric inspection.
+                if(pointer.isInstance(p.thisObject))ContentLanguageLyricsNative.forgetPointer(p.thisObject);
+            }
+        };
+        for(Method method:releases)XposedBridge.hookMethod(method,release);
+        nativeTrackObserverClasses.add(song);
+    }
     static synchronized void install(ClassLoader classLoader){
         if(installed)return;installed=true;loader=classLoader;
         try{
@@ -128,6 +171,7 @@ final class ContentLanguageLyricsHooks {
             Method resultValue=Class.forName("androidx.lifecycle.MutableLiveData",false,classLoader)
                 .getDeclaredMethod("setValue",Object.class);
             Method cleared=vm.getDeclaredMethod("onCleared");
+            installNativeTrackObservers(classLoader);
             XposedBridge.hookMethod(load,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam p){beforeLoad(p,load);}});
             // Apple's ordinary lyric download uses its own parser and does not
             // pass through our optional official cache. Add validated external
@@ -762,6 +806,7 @@ final class ContentLanguageLyricsHooks {
         final String translation,pronunciation,translationSource,pronunciationSource;
         final ContentLanguageLyricsNative.Tracks official;
         volatile boolean translationAccepted,pronunciationAccepted;
+        volatile ContentLanguageLyricsNative.PronunciationProof pronunciationProof;
         HostLyricMaterial(Owner owner,Object pointer,ContentLanguageExternalLyrics.Projection overlay,
                           ContentLanguageLyricsNative.Tracks official){
             this.owner=owner;this.pointer=new WeakReference<>(pointer);this.official=official;
@@ -811,12 +856,17 @@ final class ContentLanguageLyricsHooks {
         return new ContentLanguageLyricsNative.Choice(original.sourceLanguage,translation,original.script,pronunciation,
             translationStatus,original.scriptStatus,pronunciationStatus,translated,original.scriptAvailable,pronounced);
     }
+    private static void selectMaterialPronunciation(Object song,HostLyricMaterial material){
+        ContentLanguageLyricsNative.PronunciationProof proof=ContentLanguageLyricsNative.selectPronunciation(
+            song,material.pronunciation,material.pronunciationProof);
+        material.pronunciationAccepted=proof!=null;
+        if(proof!=null&&material.pronunciationProof==null)material.pronunciationProof=proof;
+    }
     private static ContentLanguageLyricsNative.Choice selectMaterial(
             Object song,HostLyricMaterial material,ContentLanguageLyricsNative.Choice original){
         if(!material.translation.isEmpty())
             material.translationAccepted=ContentLanguageLyricsNative.selectTrack(song,true,material.translation);
-        if(!material.pronunciation.isEmpty())
-            material.pronunciationAccepted=ContentLanguageLyricsNative.selectTrack(song,false,material.pronunciation);
+        if(!material.pronunciation.isEmpty())selectMaterialPronunciation(song,material);
         if(original==null)return null;
         boolean translated=material.translation.isEmpty()?original.translationAvailable:material.translationAccepted;
         boolean pronounced=material.pronunciation.isEmpty()?original.pronunciationAvailable:material.pronunciationAccepted;
@@ -850,6 +900,7 @@ final class ContentLanguageLyricsHooks {
         Object baseline=null;
         try{
             baseline=XposedBridge.invokeOriginalMethod(nativeMethod,p.thisObject,new Object[]{original});
+            ContentLanguageLyricsNative.registerPointer(baseline);
             Object originalSong=baseline==null?null:ContentLanguageLyricsNative.call(baseline,"get");
             if(originalSong==null)return;
             String timeline=nativeApi.timeline(originalSong);
@@ -880,6 +931,7 @@ final class ContentLanguageLyricsHooks {
         }
     }
     private static void afterHostParser(XC_MethodHook.MethodHookParam p,Method nativeMethod){
+        if(!p.hasThrowable())ContentLanguageLyricsNative.registerPointer(p.getResult());
         HostParserAttempt attempted=hostParserCall.get();hostParserCall.remove();
         if(attempted==null)return;
         String outcome="ORIGINAL_TRACKS_VERIFIED";
@@ -896,8 +948,7 @@ final class ContentLanguageLyricsHooks {
             // including when the other axis was externally augmented.
             material.translationAccepted=!material.translationSource.isEmpty()
                 &&ContentLanguageLyricsNative.selectTrack(song,true,material.translation);
-            material.pronunciationAccepted=!material.pronunciationSource.isEmpty()
-                &&ContentLanguageLyricsNative.selectTrack(song,false,material.pronunciation);
+            if(!material.pronunciationSource.isEmpty())selectMaterialPronunciation(song,material);
             boolean translated=!material.translationSource.isEmpty()&&material.translationAccepted;
             boolean pronounced=!material.pronunciationSource.isEmpty()&&material.pronunciationAccepted;
             if(attempted.augmented()&&!translated&&!pronounced)
@@ -915,6 +966,7 @@ final class ContentLanguageLyricsHooks {
             try{
                 Object restored=XposedBridge.invokeOriginalMethod(nativeMethod,p.thisObject,new Object[]{attempted.original});
                 if(restored!=null){
+                    ContentLanguageLyricsNative.registerPointer(restored);
                     p.setResult(restored);
                     if(result!=null&&result!=restored)ContentLanguageLyricsNative.release(result);
                     if(currentHostOwner(attempted.owner)){
@@ -948,10 +1000,10 @@ final class ContentLanguageLyricsHooks {
         HostLyricMaterial material=hostMaterial(vm,pointer);
         if(material==null)return "";
         try{
-            return ContentLanguageLyricsNative.actualSource(ContentLanguageLyricsNative.call(pointer,"get"),translation,
+            return ContentLanguageLyricsNative.actualSourceForPointer(pointer,translation,
                 translation?material.translationSource:material.pronunciationSource,
                 translation?material.translation:material.pronunciation,
-                translation?material.translationAccepted:material.pronunciationAccepted,material.official);
+                translation?material.translationAccepted:material.pronunciationAccepted,material.official,material.pronunciationProof);
         }catch(Exception unavailable){return "";}
     }
     static boolean appleOption(Object vm,Object pointer,boolean translation){
@@ -1046,9 +1098,7 @@ final class ContentLanguageLyricsHooks {
     }
     private static boolean nativeIdentity(Owner owner,Object pointer)throws Exception{
         Object item=owner.item.get();ContentLanguageCache.Item current=identity(item);if(current==null||!same(owner.identity,current))return false;
-        Object song=ContentLanguageLyricsNative.call(pointer,"get");
-        return owner.identity.catalogId.equals(Long.toString(((Number)ContentLanguageLyricsNative.call(song,"getAdamId")).longValue()))
-            &&owner.queue==((Number)ContentLanguageLyricsNative.call(song,"getQueueId")).longValue()
+        return ContentLanguageLyricsNative.matchesIdentity(pointer,owner.identity.catalogId,owner.queue)
             &&owner.queue==((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue();
     }
     private static void afterSelection(Object fragment,Object pointer){

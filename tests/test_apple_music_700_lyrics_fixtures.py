@@ -323,7 +323,7 @@ public static void main(String[] args)throws Exception{
    ContentLanguageExternalLyrics.select(id,false,ContentLanguageExternalLyrics.APPLE);
    vm.loadLyrics(song);
    SongInfoPtr officialPtr=parser.songInfoFromTTML(official);
-   check(officialPtr.get().getTranslation().isEmpty()&&officialPtr.get().getPronunciation().isEmpty(),
+   check(officialPtr.get().getTranslation().isEmpty()&&officialPtr.get().pronunciation.isEmpty(),
      "official candidate probing changes only the disposable original baseline, never an unbound host pointer");
    fragment.fixtureLocaleVeto=false;
    bind(fragment,officialPtr);
@@ -371,13 +371,16 @@ sources=[str(p) for p in src.rglob("*.java")]
 sources.extend(["app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyrics700Hooks.java",
                 "app/src/main/java/cn/cxits/amenhancer/ContentLanguageExternalLyricsWords.java",
                 "tests/ContentLanguageExternalLyricsWordsTests.java",
-                "tests/ContentLanguageLyricsNativeSourceTests.java"])
+                "tests/ContentLanguageLyricsNativeSourceTests.java",
+                "tests/ContentLanguagePronunciationLifetimeTests.java"])
 subprocess.run(["javac","-parameters","--release","8","-encoding","UTF-8","-cp",
                 str(base),"-d",str(classes),*sources],check=True)
 subprocess.run(["java","-cp",f"{classes}:{base}",
                 "cn.cxits.amenhancer.ContentLanguageExternalLyricsWordsTests"],check=True)
 subprocess.run(["java","-cp",f"{classes}:{base}",
                 "cn.cxits.amenhancer.ContentLanguageLyricsNativeSourceTests"],check=True)
+subprocess.run(["java","-cp",f"{classes}:{base}",
+                "cn.cxits.amenhancer.ContentLanguagePronunciationLifetimeTests"],check=True)
 with tempfile.TemporaryDirectory(prefix="lyrics700-",dir=root) as disk:
  subprocess.run(["java","-Damenhancer.fixture700.disk="+disk,"-cp",f"{classes}:{base}",
                  "cn.cxits.amenhancer.AppleMusic700SyntheticTests"],check=True)
