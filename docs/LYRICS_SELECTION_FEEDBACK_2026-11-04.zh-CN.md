@@ -93,4 +93,21 @@
 
 两版重复运行的 Native、生命周期及词证据用例没有重复计为新的独立用例。整合日志保存在项目根的 `build/lyrics-feedback-20261104T151528Z/`。UI 回归已通过新 `tests/test_content_lyrics_feedback.py` 接入完整构建，使用真正的两份 UI 源码与 Android API 类路径，不仅检查字符串存在。
 
-代码提交、完整构建与签名产物身份将在完成后补记。本文件中的测试均不代表手机实际延迟、原生 renderer 或深浅色界面的视觉验收。
+## 最终构建与待安装产物
+
+代码提交：`35a9be10c2eb6a05bcdcd64213ab652772748326`。完整命令 `AMHIFI_UNSIGNED_ONLY=1 bash build.sh` 已执行，实际退出码 **0**。全项目核心、隐私、歌词、CTest 与图标资源门禁通过。仅有既有 Java 8 source/target、deprecated/unchecked API 及测试反射 final 字段的提示。
+
+签名后的产物：
+
+- 版本：`0.1.0 / 4008`
+- Build ID：`3de89c9936da989c23ef0ec1b27696c8f27570ae5214096907feb7b8176d0164`
+- APK：`/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-feedback-20261104T151528Z/AM-Enhancer-0.1.0-35a9be1-signed.apk`
+- APK SHA-256：`4a535fc6ce340ef98f4a480be4862717277faa5c8a6c91627f5af90d91c37742`
+- 未签名 APK SHA-256：`258027c01c6e0cf3b0d8f5b972c8dccbc395c0b893a3a5df9a12c3c02b5d95e5`
+- 使用与上次实际回读安装的 `4c38e74` 模块一致的本地证书；没有导出私钥。
+- V2（API 24–27 单独核验）和 V3（manifest 适用范围）均通过；16 KiB ZIP 对齐、固定版本、图标与 Xposed 入口通过。
+- 签名没有改变编译载荷；内嵌 BuildStamp 资源与 DEX 一致；三个 USB 原生库与音频桥接 DEX 与保留基线逐字节相同。
+
+详细脱敏记录见 [加载与选择修复证据](evidence/lyrics-selection-feedback-20261104.json)。
+
+签名后再次检查时间为 `2026-11-04T16:00:47.321216+00:00`，ADB 列表为空，Mac USB 枚举也未发现 Android 手机。因此本轮没有尝试安装，没有新的实际注入回执，也没有手机视觉或耗时验收。上次已回读核验的安装提交是 `4c38e74`；不能据此推断此刻手机上的实际状态。新包已准备完成，连接手机后仍须先核对当前设备和签名，再保留数据覆盖安装。

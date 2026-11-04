@@ -1,0 +1,167 @@
+{
+  "schema": 1,
+  "recordedAtUtc": "2026-11-04T16:02:13.151958+00:00",
+  "status": "source-and-signed-build-verified-installation-waits-for-device",
+  "sourceCommit": "35a9be10c2eb6a05bcdcd64213ab652772748326",
+  "branch": "fix/lyrics-actual-source-v7",
+  "baseCodeCommit": "4c38e74fd5ce9fcb6b8eb8465cee54dee9df06a4",
+  "stableMainCommit": "2fe40d88197a64c6ed251dd6e19ed37cf26a10c3",
+  "findingsBasis": "Source branches, actual 6.5.3/7.0.0 APK static ABI, and synthetic regressions; no new on-device incident trace was available.",
+  "fixes": [
+    "separate bounded search, explicit download, per-provider prefetch and cache workers",
+    "publish search pages before the second query completes; retain cached material and share active fetches",
+    "manual source intent never falls through to another AUTO candidate",
+    "per-account/song/axis/request/attempt progress and native binding receipts",
+    "independent translation and pronunciation success, including setter exceptions",
+    "proved multi-paragraph word scopes with shared-key ambiguity rejection",
+    "compact row loading/applying/failure feedback and audited native user-toggle feedback"
+  ],
+  "integration": [
+    {
+      "name": "fixtures653",
+      "exitCode": 0,
+      "elapsedSeconds": 28.19,
+      "log": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-feedback-20261104T151528Z/fixtures653.log"
+    },
+    {
+      "name": "fixtures700",
+      "exitCode": 0,
+      "elapsedSeconds": 4.1,
+      "log": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-feedback-20261104T151528Z/fixtures700.log"
+    },
+    {
+      "name": "feedback_ui",
+      "exitCode": 0,
+      "elapsedSeconds": 2.25,
+      "log": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-feedback-20261104T151528Z/feedback_ui.log"
+    }
+  ],
+  "checks": {
+    "nativeProvenance": 37,
+    "pronunciationLifetime": 134,
+    "qrcWords": 77,
+    "document": 77,
+    "providerCacheRequests": 110,
+    "hostNativeCachedReader": 34,
+    "automaticDemand": 14,
+    "unifiedPolicy": 151,
+    "unifiedAcquisition": 32,
+    "productionHooks": 309,
+    "ownership": 11,
+    "nativeMenu653": 97,
+    "apple700": 55,
+    "realUiDecisionMethods": 79
+  },
+  "negativeRegressions": [
+    {
+      "case": "safe source sentence spanning multiple native paragraphs was skipped",
+      "oldRunExit": 1,
+      "fixedRunExit": 0,
+      "record": "build/lyrics-feedback-document/before-regression.json",
+      "root": "lyrics worktree"
+    },
+    {
+      "case": "overlapping whole-sentence and fragment scopes emitted a duplicate native for key",
+      "oldRunExit": 1,
+      "fixedRunExit": 0,
+      "record": "build/doc-shared-scope-review/red.log",
+      "root": "lyrics worktree"
+    },
+    {
+      "case": "native toggle before cold-cache load failed to follow the restored manual source",
+      "oldFailed": true,
+      "fixedIncludedInProvider110": true
+    }
+  ],
+  "build": {
+    "command": "AMHIFI_UNSIGNED_ONLY=1 bash build.sh",
+    "exitCode": 0,
+    "log": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-feedback-20261104T151528Z/full-build-feedback-35a9be1.log",
+    "keyGateOutput": [
+      "AM Enhancer core: 12468 assertions passed",
+      "Log privacy: 115 assertions passed",
+      "ADB diagnostic privacy and bounds: 51 assertions",
+      "100% tests passed out of 2",
+      "AM_ENHANCER_ICON_RESOURCES_PASSED=17"
+    ]
+  },
+  "unsignedArtifact": {
+    "sourceCommit": "35a9be10c2eb6a05bcdcd64213ab652772748326",
+    "apk": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-source-worktree/dist/am-enhancer-0.1.0-unsigned.apk",
+    "apkSha256": "258027c01c6e0cf3b0d8f5b972c8dccbc395c0b893a3a5df9a12c3c02b5d95e5",
+    "stamp": {
+      "schema": 1,
+      "buildId": "3de89c9936da989c23ef0ec1b27696c8f27570ae5214096907feb7b8176d0164",
+      "buildEpoch": 1793807595,
+      "sourceCommit": "35a9be10c2eb6a05bcdcd64213ab652772748326",
+      "versionName": "0.1.0",
+      "versionCode": 4008
+    },
+    "buildStampMatchesDex": true,
+    "versionUnchanged": true,
+    "zipIntegrityPassed": true,
+    "zipAlignment": 16384,
+    "native": [
+      {
+        "abi": "arm64-v8a",
+        "sha256": "bdb3688354695c8ea25ae8ccd900033f682b07d4ef8491749176c65d270a0ac0",
+        "zipOffset": 1196032
+      },
+      {
+        "abi": "armeabi-v7a",
+        "sha256": "81effd5b587cd26b3a78c0158208be2b4d005f675be71d09444518227c76f4d2",
+        "zipOffset": 2621440
+      },
+      {
+        "abi": "x86_64",
+        "sha256": "736d50b3394665de59660bc63eb859e06ba390ee125f4c3b6ab4b25d65b4f7f8",
+        "zipOffset": 3588096
+      }
+    ],
+    "nativePayloadUnchangedFromBaseline": true,
+    "bridgePayloadUnchangedFromBaseline": true
+  },
+  "signedArtifact": {
+    "sourceCommit": "35a9be10c2eb6a05bcdcd64213ab652772748326",
+    "signedApk": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-feedback-20261104T151528Z/AM-Enhancer-0.1.0-35a9be1-signed.apk",
+    "signedApkSha256": "4a535fc6ce340ef98f4a480be4862717277faa5c8a6c91627f5af90d91c37742",
+    "unsignedApkSha256": "258027c01c6e0cf3b0d8f5b972c8dccbc395c0b893a3a5df9a12c3c02b5d95e5",
+    "stamp": {
+      "schema": 1,
+      "buildId": "3de89c9936da989c23ef0ec1b27696c8f27570ae5214096907feb7b8176d0164",
+      "buildEpoch": 1793807595,
+      "sourceCommit": "35a9be10c2eb6a05bcdcd64213ab652772748326",
+      "versionName": "0.1.0",
+      "versionCode": 4008
+    },
+    "certificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "matchesPreviouslyVerifiedInstalledCertificate": true,
+    "previouslyVerifiedInstalledSourceCommit": "4c38e74fd5ce9fcb6b8eb8465cee54dee9df06a4",
+    "v2VerifiedInApi24To27Range": true,
+    "v3VerifiedForManifestApiRange": true,
+    "zipAlignment": 16384,
+    "compiledPayloadUnchanged": true,
+    "nativePayloadUnchangedFromBaseline": true,
+    "bridgePayloadUnchangedFromBaseline": true,
+    "versionUnchanged": true,
+    "iconsPresent": true,
+    "noLauncher": true,
+    "xposedEntryPresent": true,
+    "installedInThisRepairRound": false,
+    "realDeviceAcceptancePassed": false
+  },
+  "deviceAvailability": {
+    "checkedAtUtc": "2026-11-04T16:00:47.321216+00:00",
+    "adbExit": 0,
+    "devices": [],
+    "installAttempted": false
+  },
+  "androidPhoneAlsoAbsentFromMacUsbEnumeration": true,
+  "installedInThisRepairRound": false,
+  "realDeviceAcceptancePassed": false,
+  "remaining": [
+    "new signed APK is not installed because no device is connected",
+    "real-device rendering, source switching and measured latency still require verification",
+    "line-only pronunciation without reliable native word alignment remains rejected with visible feedback"
+  ]
+}
