@@ -56,6 +56,7 @@ final class HostRuntime {
     }
 
     private static boolean pollStarted,observerRegistered;private static long lastConfigError;
+    private static final AtomicBoolean coldConfigApplied=new AtomicBoolean();
     private static final Runnable reload=()->{try{applyConfiguration(read());}catch(Throwable error){long now=SystemClock.elapsedRealtime();if(now-lastConfigError>30000){lastConfigError=now;log("CONFIG_REFRESH_FAILED",error.getClass().getSimpleName()+": "+error.getMessage());}}};
     private static final ContentObserver configObserver=new ContentObserver(control){public void onChange(boolean self){control.removeCallbacks(reload);control.post(reload);}};
     static synchronized void startConfigPolling(){
@@ -74,6 +75,11 @@ final class HostRuntime {
         if(rendererProbeComplete&&!rendererCandidateAvailable&&LiveRouteState.get().usb&&!PlaybackSafety.blocked())
             PlaybackSafety.trip("host_renderer_unavailable",new IllegalStateException(audioCompatibilityError),
                 "Apple renderer/AudioSink contract not matched; no USB takeover or speaker fallback");
+        Bundle content=next.getBundle("contentLanguages");
+        if(content!=null&&coldConfigApplied.compareAndSet(false,true))
+            log("CONFIG_COLD_APPLIED","persisted_content=true has_selection="
+                +content.containsKey("contentLanguage")+" revision_present="
+                +content.containsKey("revision")+" no_settings_activity=true");
     }
     static Bundle read(){Context c=context;if(c==null)return Bundle.EMPTY;Bundle b=ModuleAccess.call(c,"runtimeHello",RuntimeIdentity.hello());if(!b.getBoolean("runtimeMatches")){
         log("RUNTIME_RELOAD_REQUIRED","loaded="+BuildStamp.ID+" installed="+(b.getBundle("runtime")==null?"unknown":b.getBundle("runtime").getString("installedBuildId")));

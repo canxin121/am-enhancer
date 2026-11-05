@@ -19,6 +19,11 @@
     <intent-filter><action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/></intent-filter>
     <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/usb_audio_device_filter"/>
   </activity>
+  <!-- Apple requests only this fixed, read-only config URI when an Android
+       package-visibility grant did not survive replacement/cold process start. -->
+  <receiver android:name=".HostAccessRecoveryReceiver" android:exported="true">
+   <intent-filter><action android:name="cn.cxits.amenhancer.RESTORE_HOST_ACCESS"/></intent-filter>
+  </receiver>
   <!-- Re-grant only the exact existing host control URI after replacing the module APK. -->
   <receiver android:name=".HostAccessPackageUpdatedReceiver" android:exported="false">
    <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>

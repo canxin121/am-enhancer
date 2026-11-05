@@ -23,6 +23,10 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 if(q.hasThrowable())return;
                 Context host=(Context)q.args[0];Application app=(Application)q.thisObject;
                 HostRuntime.context=host;
+                // Re-acquire the exact read-only control provider URI before
+                // first cold config load, even when Android package visibility
+                // was revoked by an in-place module update. No settings UI.
+                ModuleAccess.requestColdAccess(host);
                 // 7.0.0 moved its lyrics popup, settings and obfuscated
                 // MediaApi. Audit the exact runtime ABI without enabling
                 // unrelated old hooks or altering audio output.

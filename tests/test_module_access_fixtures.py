@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Three JVM regressions against production ModuleAccess; no device or real URI grants."""
+"""ModuleAccess permission and cold-start recovery regressions; synthetic Android only."""
 from pathlib import Path
 import argparse
 import subprocess
@@ -15,13 +15,13 @@ fixtures = {
     'android/net/Uri.java': '''package android.net; public final class Uri { private final String value; private Uri(String v){value=v;} public static Uri parse(String v){return new Uri(v);} public boolean equals(Object o){return o instanceof Uri && value.equals(((Uri)o).value);} public int hashCode(){return value.hashCode();} }''',
     'android/os/Bundle.java': 'package android.os; public class Bundle {}',
     'android/os/SystemClock.java': 'package android.os; public final class SystemClock { public static volatile long now=1000; public static long elapsedRealtime(){return now;} }',
-    'android/util/Log.java': '''package android.util; public final class Log { public static final java.util.List<String> messages=new java.util.concurrent.CopyOnWriteArrayList<>(); public static int i(String t,String s){messages.add(s);return 0;} }''',
-    'android/content/Context.java': 'package android.content; public abstract class Context { public abstract String getPackageName(); public abstract ContentResolver getContentResolver(); }',
+    'android/util/Log.java': '''package android.util; public final class Log { public static final java.util.List<String> messages=new java.util.concurrent.CopyOnWriteArrayList<>(); public static int i(String t,String s){messages.add(s);return 0;}public static int w(String t,String s){messages.add(s);return 0;} }''',
+    'android/content/Context.java': 'package android.content; public abstract class Context { public static final java.util.List<Intent> sent=new java.util.concurrent.CopyOnWriteArrayList<>();public abstract String getPackageName(); public abstract ContentResolver getContentResolver();public void sendBroadcast(Intent i){sent.add(i);} }',
     'android/content/ContentProviderClient.java': 'package android.content; public class ContentProviderClient {}',
     'android/content/ContentResolver.java': '''package android.content; public abstract class ContentResolver { public android.os.Bundle call(android.net.Uri u,String m,String a,android.os.Bundle b){return new android.os.Bundle();} public ContentProviderClient acquireUnstableContentProviderClient(android.net.Uri u){return new ContentProviderClient();} public abstract java.util.List<UriPermission> getPersistedUriPermissions(); public abstract void takePersistableUriPermission(android.net.Uri u,int flags); }''',
     'android/content/UriPermission.java': '''package android.content; public final class UriPermission { private final android.net.Uri uri; private final boolean read; public UriPermission(android.net.Uri u,boolean r){uri=u;read=r;} public android.net.Uri getUri(){return uri;} public boolean isReadPermission(){return read;} }''',
-    'android/content/Intent.java': '''package android.content; public class Intent { public static final int FLAG_GRANT_READ_URI_PERMISSION=1; public Intent(String a){} public Intent setComponent(ComponentName c){return this;} }''',
-    'android/content/ComponentName.java': 'package android.content; public class ComponentName { public ComponentName(String p,String c){} }',
+    'android/content/Intent.java': '''package android.content; public class Intent { public static final int FLAG_GRANT_READ_URI_PERMISSION=1;public final String action;public ComponentName component; public Intent(String a){action=a;} public Intent setComponent(ComponentName c){component=c;return this;} }''',
+    'android/content/ComponentName.java': 'package android.content; public class ComponentName {public final String pkg,cls; public ComponentName(String p,String c){pkg=p;cls=c;} }',
     'android/content/ActivityNotFoundException.java': 'package android.content; public class ActivityNotFoundException extends RuntimeException {}',
     'android/app/Activity.java': '''package android.app; public abstract class Activity extends android.content.Context { public boolean isFinishing(){return false;} public boolean isDestroyed(){return false;} public void startActivityForResult(android.content.Intent i,int request){} }''',
     'cn/cxits/amenhancer/HostApp.java': 'package cn.cxits.amenhancer; final class HostApp { static final String PACKAGE="com.apple.android.music"; }',
@@ -37,7 +37,11 @@ public final class ModuleAccessFixtureTests {
     static final class Resolver extends ContentResolver {
         final List<UriPermission> permissions=new CopyOnWriteArrayList<>();
         final AtomicInteger calls=new AtomicInteger(),active=new AtomicInteger(),peak=new AtomicInteger();
-        volatile boolean offered=true,record=true;volatile CountDownLatch entered,release;
+        volatile boolean offered=true,record=true,unknownAuthority;volatile CountDownLatch entered,release;
+        public android.os.Bundle call(Uri uri,String method,String arg,android.os.Bundle data){
+            if(unknownAuthority)throw new IllegalArgumentException("Unknown authority "+ConfigProvider.AUTH);
+            return new android.os.Bundle();
+        }
         public List<UriPermission> getPersistedUriPermissions(){return new ArrayList<>(permissions);}
         public void takePersistableUriPermission(Uri uri,int flags){
             check(ConfigProvider.URI.equals(uri)&&flags==Intent.FLAG_GRANT_READ_URI_PERMISSION,"only exact control read grant may be taken");
@@ -52,6 +56,35 @@ public final class ModuleAccessFixtureTests {
     public static void main(String[] args)throws Exception {
         Resolver resolver=new Resolver();Context context=context(resolver);
         switch(args[0]) {
+        case "cold_start":
+            Context.sent.clear();
+            ModuleAccess.requestColdAccess(context);
+            check(Context.sent.size()==1,"Apple startup sends one explicit recovery request without opening settings");
+            Intent sent=Context.sent.get(0);
+            check(ModuleAccess.COLD_ACCESS_ACTION.equals(sent.action),"only exact fixed recovery action");
+            check(sent.component!=null&&ModuleAccess.MODULE.equals(sent.component.pkg)
+                    &&(ModuleAccess.MODULE+".HostAccessRecoveryReceiver").equals(sent.component.cls),
+                  "recovery targets only the installed module receiver");
+            for(int i=0;i<20;i++)ModuleAccess.requestColdAccess(context);
+            check(Context.sent.size()==1,"rapid repeated polls do not spam exported broadcasts");
+            SystemClock.now+=12001;ModuleAccess.requestColdAccess(context);
+            check(Context.sent.size()==2,"bounded retry permits recovery if Android drops first broadcast");
+            Context other=new Context(){public String getPackageName(){return "other.app";}
+                public ContentResolver getContentResolver(){return resolver;}};
+            ModuleAccess.requestColdAccess(other);
+            check(Context.sent.size()==2,"unrelated host cannot trigger cold access recovery");
+            break;
+        case "missing_provider":
+            Context.sent.clear();resolver.unknownAuthority=true;
+            try{ModuleAccess.call(context,"runtimeHello",null);throw new AssertionError("hidden provider must fail");}
+            catch(ModuleAccess.Unavailable expected){}
+            check(Context.sent.size()==1,"unknown provider triggers silent exact-module recovery");
+            try{ModuleAccess.call(context,"runtimeHello",null);throw new AssertionError("retry before grant must fail");}
+            catch(ModuleAccess.Unavailable expected){}
+            check(Context.sent.size()==1,"poll retries do not send an unlimited broadcast storm");
+            resolver.unknownAuthority=false;
+            check(ModuleAccess.call(context,"runtimeHello",null)!=null,"restored provider returns saved configuration without opening settings");
+            break;
         case "sticky_failure":
             resolver.offered=false;check(ModuleAccess.call(context,"read",null)!=null,"temporary permission failure must retain working provider IPC");
             for(int i=0;i<20;i++)ModuleAccess.rememberGrant(context);
@@ -89,7 +122,7 @@ for relative, body in fixtures.items():
     path.write_text(body)
 subprocess.run(['javac', '--release', '8', '-d', str(classes), *map(str, src.rglob('*.java')), args.implementation], check=True)
 failed = False
-for case in ('sticky_failure', 'exact_readback', 'concurrent_attempt'):
+for case in ('sticky_failure', 'exact_readback', 'concurrent_attempt', 'cold_start', 'missing_provider'):
     result = subprocess.run(['java', '-cp', str(classes), 'cn.cxits.amenhancer.ModuleAccessFixtureTests', case], timeout=15)
     failed |= result.returncode != 0
 raise SystemExit(1 if failed else 0)

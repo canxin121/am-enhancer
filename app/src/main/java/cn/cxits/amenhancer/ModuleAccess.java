@@ -9,7 +9,10 @@ import java.util.concurrent.atomic.AtomicReference;
 final class ModuleAccess {
     static final String MODULE="cn.cxits.amenhancer";
     static final int CONNECT_REQUEST=28174;
-    private static final long PERSIST_RETRY_MS=30_000L;
+    static final String COLD_ACCESS_ACTION="cn.cxits.amenhancer.RESTORE_HOST_ACCESS";
+    private static final long PERSIST_RETRY_MS=30_000L, COLD_ACCESS_RETRY_MS=12_000L;
+    private static final java.util.concurrent.atomic.AtomicLong lastColdAccess=
+        new java.util.concurrent.atomic.AtomicLong(-COLD_ACCESS_RETRY_MS);
     private static final AtomicBoolean persistInFlight=new AtomicBoolean();
     private static final AtomicReference<GrantState> grantState=new AtomicReference<>(new GrantState(false,0));
     private static final class GrantState {
@@ -18,6 +21,24 @@ final class ModuleAccess {
     }
     private ModuleAccess(){}
     private static void retryGrant(){grantState.set(new GrantState(false,0));}
+    /** One-way explicit visibility recovery; no settings Activity, USB action,
+     * caller-provided URI, or permission request. The module receiver validates
+     * the platform sender identity before granting its fixed read-only URI. */
+    static void requestColdAccess(Context c){
+        if(c==null||!HostApp.PACKAGE.equals(c.getPackageName()))return;
+        long now=SystemClock.elapsedRealtime(),previous=lastColdAccess.get();
+        if(now<previous||now-previous<COLD_ACCESS_RETRY_MS
+                ||!lastColdAccess.compareAndSet(previous,now))return;
+        Intent intent=new Intent(COLD_ACCESS_ACTION)
+            .setComponent(new ComponentName(MODULE,MODULE+".HostAccessRecoveryReceiver"));
+        try{
+            c.sendBroadcast(intent);
+            android.util.Log.i("AMEnhancer","HOST_ACCESS_COLD_REQUEST: explicit module receiver; read only");
+        }catch(RuntimeException unavailable){
+            android.util.Log.w("AMEnhancer","HOST_ACCESS_COLD_UNAVAILABLE: "
+                +unavailable.getClass().getSimpleName());
+        }
+    }
     static final class Unavailable extends IllegalStateException {
         Unavailable(Throwable cause){super("Apple Music 暂时看不到模块服务。请在原生设置中点选“语言与地区”或“日志”连接模块；不需要开启 USB 独占。若仍失败，请确认模块与 Apple Music 位于同一用户或工作资料。",cause);}
     }
@@ -31,11 +52,13 @@ final class ModuleAccess {
     }
     static Bundle call(Context c,String method,Bundle args){
         try{Bundle value=c.getContentResolver().call(ConfigProvider.URI,method,null,args);if(value==null)throw new IllegalStateException("Module provider returned no reply to "+method);rememberGrant(c);return value;}
-        catch(IllegalArgumentException error){if(unavailable(error)){retryGrant();throw new Unavailable(error);}throw error;}
+        catch(IllegalArgumentException error){if(unavailable(error)){
+            retryGrant();requestColdAccess(c);throw new Unavailable(error);
+        }throw error;}
     }
     static ContentProviderClient acquire(Context c){
         ContentProviderClient result=c.getContentResolver().acquireUnstableContentProviderClient(ConfigProvider.URI);
-        if(result==null){retryGrant();throw new Unavailable(null);}rememberGrant(c);return result;
+        if(result==null){retryGrant();requestColdAccess(c);throw new Unavailable(null);}rememberGrant(c);return result;
     }
     static void connect(Activity activity){
         if(activity==null||activity.isFinishing()||activity.isDestroyed())throw new IllegalStateException("请返回 Apple Music 设置页后再连接模块。");

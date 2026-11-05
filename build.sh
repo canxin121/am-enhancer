@@ -87,6 +87,7 @@ python3 tests/test_content_queue_display_fixtures.py
 python3 tests/test_content_visible_rows_fixtures.py
 python3 tests/test_content_library_rows_fixtures.py
 python3 tests/test_content_inventory_fixtures.py
+python3 tests/test_module_access_fixtures.py
 python3 tests/test_host_access_regrant_fixtures.py
 python3 tests/test_content_lyrics_fixtures.py
 python3 tests/test_content_lyrics_feedback.py "$ANDROID"
