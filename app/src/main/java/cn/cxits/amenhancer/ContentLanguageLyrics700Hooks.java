@@ -274,7 +274,11 @@ final class ContentLanguageLyrics700Hooks {
         }finally{ContentLanguageLyricsNative.release(baseline);}
     }
     private static String requestedOfficial(Owner owner,boolean translation,ContentLanguageLyricsNative.Tracks official){
-        return ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyrics.selected(owner.identity,translation))
+        String policy=ContentLanguageExternalLyrics.selected(owner.identity,translation);
+        // Native, nonempty official material wins AUTO per axis, without
+        // competing against QQ/NetEase scores. Manual choices still override.
+        return ContentLanguageExternalLyrics.APPLE.equals(policy)
+            ||ContentLanguageExternalLyrics.AUTO.equals(policy)
             ?official.preferred(translation,translation?"zh-Hans":""):"";
     }
     private static Material prepareMaterial(Attempt attempted,Object result,Object song){

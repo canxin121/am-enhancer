@@ -360,6 +360,17 @@ public final class ContentLanguageHostNativeTranslationTests {
             "switching translation to Apple preserves its original track and body while pronunciation stays independent");
         injected.deallocate();injected=restoredOfficial;
         injected=officialCandidateReloads(official,identity,item,vm,fragment,parser,injected);
+        // A default AUTO policy must select a genuinely nonempty Apple track
+        // even when an already-downloaded external result scores higher and
+        // Apple's language differs from the host configuration.
+        ContentLanguageExternalLyrics.select(identity,true,ContentLanguageExternalLyrics.AUTO);
+        vm.loadLyrics(item);
+        SongInfoPtr autoOfficial=bindOfficialFixture(parser,official,item,vm,fragment);
+        check(ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageLyricsHooks.actualSource(vm,autoOfficial,true)),
+            "AUTO chooses a verified Apple translation regardless of external metadata ranking");
+        check(ContentLanguageExternalLyricsUi.appleAvailable.apply(true),
+            "AUTO Apple selection retains the original official source card");
+        injected.deallocate();injected=autoOfficial;
         independentCachedAxes(account,identity,item,vm,fragment);
         Song broken=new Song();broken.fixtureIdentityFailure=true;
         vm.loadLyrics(broken);

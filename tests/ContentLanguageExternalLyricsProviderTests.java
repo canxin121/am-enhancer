@@ -619,6 +619,27 @@ public final class ContentLanguageExternalLyricsProviderTests {
                 &&ContentLanguageExternalLyrics.requestState(current,true).reasonCode.equals("SOURCE_UNAVAILABLE"),
             "an unavailable explicit Apple choice stays explicit and reports failure instead of silently borrowing an external provider");
         ContentLanguageExternalLyrics.select(current,true,ContentLanguageExternalLyrics.AUTO);
+        ContentLanguageExternalLyrics.select(current,false,ContentLanguageExternalLyrics.AUTO);
+        ContentLanguageExternalLyrics.Projection bothNative=ContentLanguageExternalLyrics.project(
+            current,official,"zh-Hans","ja",true,true);
+        check(bothNative.translationSource.isEmpty()&&bothNative.pronunciationSource.isEmpty()
+                &&bothNative.ttml.equals(official),
+            "AUTO uses both verified official axes without scoring any downloaded external candidate");
+        ContentLanguageExternalLyrics.Projection nativeTranslationOnly=ContentLanguageExternalLyrics.project(
+            current,official,"zh-Hans","ja",true,false);
+        check(nativeTranslationOnly.translationSource.isEmpty(),
+            "official translation always wins its own axis even when external pronunciation is requested");
+        ContentLanguageExternalLyrics.Projection nativePronunciationOnly=ContentLanguageExternalLyrics.project(
+            current,official,"zh-Hans","ja",false,true);
+        check(nativePronunciationOnly.pronunciationSource.isEmpty(),
+            "official pronunciation always wins independently from external translation ranking");
+        ContentLanguageExternalLyrics.select(current,true,"netease:100002");
+        ContentLanguageExternalLyrics.Projection manualWithOfficial=ContentLanguageExternalLyrics.project(
+            current,official,"zh-Hans","ja",true,true);
+        check("netease:100002".equals(manualWithOfficial.translationSource)
+                &&manualWithOfficial.pronunciationSource.isEmpty(),
+            "a user's explicit external translation remains selectable while AUTO pronunciation prefers Apple");
+        ContentLanguageExternalLyrics.select(current,true,ContentLanguageExternalLyrics.AUTO);
         ContentLanguageExternalLyrics.Projection byLyrics=ContentLanguageExternalLyrics.project(
             current,official,"zh-Hans","ja",false,false);
         check("netease:100002".equals(byLyrics.translationSource),

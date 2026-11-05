@@ -892,7 +892,11 @@ final class ContentLanguageLyricsHooks {
         }catch(Exception invalid){/* Pending/released JNI state is not evidence that playback changed. */}
     }
     private static String requestedOfficial(Owner owner,boolean translation,ContentLanguageLyricsNative.Tracks official,String preferred){
-        return ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyrics.selected(owner.identity,translation))
+        String policy=ContentLanguageExternalLyrics.selected(owner.identity,translation);
+        // A proven nonempty original Apple track wins AUTO unconditionally.
+        // An explicit manual external provider remains the user's override.
+        return ContentLanguageExternalLyrics.APPLE.equals(policy)
+            ||ContentLanguageExternalLyrics.AUTO.equals(policy)
             ?official.preferred(translation,preferred):"";
     }
     private static final class HostParserAttempt{

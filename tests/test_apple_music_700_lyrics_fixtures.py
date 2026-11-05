@@ -442,6 +442,18 @@ public static void main(String[] args)throws Exception{
      "independently choosing Apple selects each real existing native language and updates both source marks");
    check(officialPtr.get().data.equals(official),
      "switching to Apple reparses the untouched document with no remaining external sidecar");
+   ContentLanguageExternalLyrics.select(id,true,ContentLanguageExternalLyrics.AUTO);
+   ContentLanguageExternalLyrics.select(id,false,ContentLanguageExternalLyrics.AUTO);
+   vm.loadLyrics(song);
+   SongInfoPtr automaticallyOfficial=parser.songInfoFromTTML(official);
+   bind(fragment,automaticallyOfficial);
+   check(ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true))
+       &&ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(false)),
+     "7.0 AUTO binds verified official translation AND pronunciation without comparing external scores");
+   check(ContentLanguageExternalLyricsUi.lastOfficial.apply(true)
+       &&ContentLanguageExternalLyricsUi.lastOfficial.apply(false),
+     "AUTO Apple priority retains both verified official candidate cards");
+   officialPtr.deallocate();
    ContentLanguageExternalLyrics.select(id,false,"netease:100002");
    vm.loadLyrics(song);
    check(ContentLanguageExternalLyricsUi.lastOfficial.apply(true)&&ContentLanguageExternalLyricsUi.lastOfficial.apply(false),

@@ -19,6 +19,10 @@
     <intent-filter><action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/></intent-filter>
     <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/usb_audio_device_filter"/>
   </activity>
+  <!-- Re-grant only the exact existing host control URI after replacing the module APK. -->
+  <receiver android:name=".HostAccessPackageUpdatedReceiver" android:exported="false">
+   <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+  </receiver>
   <receiver android:name=".UsbPackageUpdatedReceiver" android:exported="false">
    <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
   </receiver>

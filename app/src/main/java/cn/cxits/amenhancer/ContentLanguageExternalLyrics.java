@@ -612,6 +612,11 @@ final class ContentLanguageExternalLyrics {
         }
         return text.toString();
     }
+    /** A verified native Apple track is an absolute AUTO winner for that axis.
+     * Manual QQ/NetEase is still an explicit user choice, not AUTO ranking. */
+    static boolean nativeWinsAutomatic(String selected,boolean verifiedNativeAvailable){
+        return verifiedNativeAvailable&&(AUTO.equals(selected)||APPLE.equals(selected));
+    }
     static Projection project(ContentLanguageCache.Item item,String apple,String wantedTranslation,String nativeSourceLanguage,
                               boolean nativeTranslation,boolean nativePronunciation){
         Entry e=find(item,false);if(e==null)return new Projection(apple,"","");
@@ -622,9 +627,9 @@ final class ContentLanguageExternalLyrics {
             if(apple!=null&&!apple.isEmpty()&&apple.length()<ContentLanguageExternalLyricsDocument.MAX_TEXT)
                 e.nativeOriginal=apple;
             selectionRevision=e.selectionRevision;
-            t=nativeTranslation&&(AUTO.equals(e.choiceT)||APPLE.equals(e.choiceT))
+            t=nativeWinsAutomatic(e.choiceT,nativeTranslation)
                 ?null:pick(e,true,apple,nativeTranslation);
-            p=nativePronunciation&&(AUTO.equals(e.choiceP)||APPLE.equals(e.choiceP))
+            p=nativeWinsAutomatic(e.choiceP,nativePronunciation)
                 ?null:pick(e,false,apple,nativePronunciation);
             manuallyChosen=t!=null&&!AUTO.equals(e.choiceT)||p!=null&&!AUTO.equals(e.choiceP);
         }
