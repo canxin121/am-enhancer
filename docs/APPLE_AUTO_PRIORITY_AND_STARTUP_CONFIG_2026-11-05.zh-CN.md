@@ -15,3 +15,12 @@ HostRuntime 在 Apple Music 的 Application.attach 就启动配置轮询，权�
 - Receiver 在 Manifest 中不可导出，授权唯一目标和唯一精确 URI。
 
 模拟器验证不是实机证明：ROM 可能拒绝 URI grant 或未及时投递包更新广播；此时仍可通过设置显式连接。源码编译、完整构建、签名、手机安装与实际冷启动验收分开记录。版本维持 0.1.0 (4008)，稳定 main 不修改。
+
+## 完整构建与签名结果
+
+修复源码提交：3764aefe741858c300e88df1c07e8a8ee2b781d5。完整构建命令 AMHIFI_UNSIGNED_ONLY=1 bash build.sh 已以退出码 0 完成。
+针对性回归：旧版 6.5 AUTO 原生 Apple 选择失败；新版 6.5 149 项、7.0 59 项、Provider 137 项，模块包更新读取授权 11 项均通过。
+正式签名包：/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-official-priority-startup-20261105/AM-Enhancer-0.1.0-3764aef-signed.apk。
+SHA-256：1aaa6f97789efd0a673699aae328263200db008c16452ecfd75f1a6a22c47761。
+证书、API24-27 的 V2、V3、16 KiB ZIP 对齐、内嵌提交与 DEX 和三架构原生 USB、桥接 DEX 相对上一版本逐字节一致性校验通过。
+本轮没有在线 ADB 手机，未声称已覆盖安装或在实体机上验证更新后无需进入设置。签名包不会自动替换手机当前 APK，实机权限恢复需在下一次覆盖更新中由系统广播确认。独立机器证据：docs/evidence/apple-auto-startup-config-20261105.json。

@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "recordedAtUtc": "2026-11-05T01:12:19.241733+00:00",
+  "status": "code-reviewed-complete-build-signed-device-not-currently-validated",
+  "sourceCommit": "3764aefe741858c300e88df1c07e8a8ee2b781d5",
+  "branch": "fix/lyrics-actual-source-v7",
+  "stableMainCommit": "2fe40d88197a64c6ed251dd6e19ed37cf26a10c3",
+  "oldProductionNativeAutoTestFailed": true,
+  "newProductionNativeAutoTests": {
+    "apple653HostBoundAssertions": 149,
+    "apple700PopupAssertions": 59,
+    "providerCacheAssertions": 137
+  },
+  "hostAccessRecovery": {
+    "fixtureAssertions": 11,
+    "simulatedColdProviderUnavailableToReadableWithoutSettings": true,
+    "grantTarget": "com.apple.android.music",
+    "uri": "content://cn.cxits.amenhancer.config/control",
+    "grantMode": "read only; persistable attempted, temporary on unsupported ROM",
+    "systemBroadcast": "android.intent.action.MY_PACKAGE_REPLACED",
+    "realPlatformGrantAcceptance": "not tested this turn"
+  },
+  "build": {
+    "sourceCommit": "3764aefe741858c300e88df1c07e8a8ee2b781d5",
+    "command": "AMHIFI_UNSIGNED_ONLY=1 bash build.sh",
+    "exitCode": 0,
+    "elapsedSeconds": 385.52,
+    "log": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-official-priority-startup-20261105/full-build-3764aef.log"
+  },
+  "gates": [
+    "AM Enhancer core: 12468 assertions passed",
+    "Log privacy: 115 assertions passed",
+    "ADB diagnostic privacy and bounds: 51 assertions",
+    "Module update host access restoration: 11 assertions passed; synthetic platform grants only",
+    "Host-owned native TTML and translation menu: 149 assertions passed (synthetic Apple parser and ViewModel)",
+    "Apple Music 7 synthetic lyric popup/translation: 59 assertions (no device JNI or LSPosed acceptance)",
+    "100% tests passed out of 2",
+    "AM_ENHANCER_ICON_RESOURCES_PASSED=17"
+  ],
+  "artifact": {
+    "sourceCommit": "3764aefe741858c300e88df1c07e8a8ee2b781d5",
+    "stamp": {
+      "schema": 1,
+      "buildId": "1657e6987fcfa40ecaaf86066242377fd058c8fd4c3294015a96d002df5cb095",
+      "buildEpoch": 1793840664,
+      "sourceCommit": "3764aefe741858c300e88df1c07e8a8ee2b781d5",
+      "versionName": "0.1.0",
+      "versionCode": 4008
+    },
+    "unsignedSha256": "c5f27199c4daebfe326c22de00b9127b5843a87041fdc984c710dfc3657785a9",
+    "signedApk": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-official-priority-startup-20261105/AM-Enhancer-0.1.0-3764aef-signed.apk",
+    "signedSha256": "1aaa6f97789efd0a673699aae328263200db008c16452ecfd75f1a6a22c47761",
+    "certificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "v2VerifiedAtSdk24To27": true,
+    "v3Verified": true,
+    "zipAlignment": 16384,
+    "buildStampMatchesDex": true,
+    "signedPayloadUnchanged": true,
+    "previousReleaseCommit": "48e20f1",
+    "nativePayloadUnchangedFromBaseline": true,
+    "bridgePayloadUnchangedFromBaseline": true,
+    "native": [
+      {
+        "abi": "arm64-v8a",
+        "sha256": "bdb3688354695c8ea25ae8ccd900033f682b07d4ef8491749176c65d270a0ac0",
+        "zipOffset": 1212416
+      },
+      {
+        "abi": "armeabi-v7a",
+        "sha256": "81effd5b587cd26b3a78c0158208be2b4d005f675be71d09444518227c76f4d2",
+        "zipOffset": 2637824
+      },
+      {
+        "abi": "x86_64",
+        "sha256": "736d50b3394665de59660bc63eb859e06ba390ee125f4c3b6ab4b25d65b4f7f8",
+        "zipOffset": 3604480
+      }
+    ],
+    "noLauncher": true,
+    "iconResourcesPresent": true,
+    "versionUnchanged": true
+  },
+  "onlineAdbDevices": 0,
+  "installationPerformedThisTurn": false,
+  "deviceAcceptancePerformedThisTurn": false,
+  "usbNativePayloadUnchanged": true,
+  "bridgeDexUnchanged": true,
+  "publicVersionUnchanged": true,
+  "stableMainUnchanged": true,
+  "evidenceRoot": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-official-priority-startup-20261105"
+}
