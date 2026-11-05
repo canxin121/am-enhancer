@@ -93,6 +93,7 @@ python3 tests/test_host_cold_activity_fixtures.py
 python3 tests/test_content_lyrics_fixtures.py
 python3 tests/test_content_lyrics_feedback.py "$ANDROID"
 python3 tests/test_apple_music_700_abi.py
+python3 tests/test_apple_music_700_settings_fixtures.py
 python3 tests/test_apple_music_700_lyrics_fixtures.py
 python3 tests/test_content_runtime_fixtures.py
 javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/FailureLatch.java tests/FailureLatchTests.java

@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Compiles production Compose settings injection against audited 7.0 raw model shapes.
+No APK, device, settings state or USB state is mutated by these JVM fixtures."""
+from pathlib import Path
+import subprocess
+import shutil
+
+work=Path('build/settings700-fixtures')
+src=work/'src'
+classes=work/'classes'
+src.mkdir(parents=True,exist_ok=True)
+if classes.exists():shutil.rmtree(classes)
+classes.mkdir(parents=True)
+fake={
+ 'android/content/Context.java': '''
+package android.content;
+import android.content.pm.PackageManager;
+public class Context {
+ public String packageName="com.apple.android.music";
+ public PackageManager manager=new PackageManager();
+ public String getPackageName(){return packageName;}
+ public PackageManager getPackageManager(){return manager;}
+}''',
+ 'android/content/Intent.java': '''
+package android.content;
+import android.net.Uri;
+public class Intent {
+ public static final String ACTION_VIEW="android.intent.action.VIEW";
+ public static final String CATEGORY_BROWSABLE="android.intent.category.BROWSABLE";
+ public Intent(String action,Uri u){}
+ public Intent addCategory(String category){return this;}
+}''',
+ 'android/content/DialogInterface.java': '''
+package android.content;
+public interface DialogInterface {
+ interface OnClickListener {void onClick(DialogInterface d,int which);}
+}''',
+ 'android/content/pm/PackageInfo.java': '''
+package android.content.pm;
+public class PackageInfo {
+ public String versionName="7.0.0";
+ public long getLongVersionCode(){return 1614;}
+}''',
+ 'android/content/pm/PackageManager.java': '''
+package android.content.pm;
+public class PackageManager {
+ public final PackageInfo info=new PackageInfo();
+ public PackageInfo getPackageInfo(String name,int flags){return info;}
+}''',
+ 'android/app/Activity.java': '''
+package android.app;
+import android.content.Context;import android.content.Intent;
+public class Activity extends Context {
+ public boolean destroyed;
+ public int links;
+ public void startActivity(Intent i){links++;}
+}''',
+ 'android/app/PendingIntent.java': '''
+package android.app;
+public class PendingIntent {}''',
+ 'android/app/AlertDialog.java': '''
+package android.app;
+import android.content.DialogInterface;
+public class AlertDialog {
+ public static final class Builder {
+  public Builder(Activity owner){}
+  public Builder setTitle(String title){return this;}
+  public Builder setMessage(String text){return this;}
+  public Builder setPositiveButton(String title,DialogInterface.OnClickListener cb){return this;}
+  public Builder setNegativeButton(String title,DialogInterface.OnClickListener cb){return this;}
+  public AlertDialog show(){return new AlertDialog();}
+ }
+}''',
+ 'android/net/Uri.java': '''
+package android.net;
+public class Uri {
+ public static Uri parse(String source){return new Uri();}
+}''',
+ 'android/os/Handler.java': '''
+package android.os;
+public class Handler {public boolean post(Runnable action){action.run();return true;}}''',
+ 'android/os/Bundle.java': '''
+package android.os;
+import java.util.*;
+public class Bundle {
+ private final Map<String,Object> map=new HashMap<>();
+ public static final Bundle EMPTY=new Bundle();
+ public boolean getBoolean(String key,boolean defaultValue){Object v=map.get(key);return v instanceof Boolean?(Boolean)v:defaultValue;}
+ public String getString(String key,String defaultValue){Object v=map.get(key);return v instanceof String?(String)v:defaultValue;}
+ public void putBoolean(String key,boolean val){map.put(key,val);}
+ public void putString(String key,String val){map.put(key,val);}
+ @SuppressWarnings("unchecked") public <T> T getParcelable(String key){return (T)map.get(key);}
+}''',
+ 'de/robv/android/xposed/XC_MethodHook.java': '''
+package de.robv.android.xposed;
+public class XC_MethodHook {
+ protected void beforeHookedMethod(MethodHookParam p){}
+ protected void afterHookedMethod(MethodHookParam p){}
+ public static class MethodHookParam {
+  public Object thisObject, result;public Object[] args;public Throwable throwable;
+  public Object getResult(){return result;}
+  public void setResult(Object x){result=x;}
+  public boolean hasThrowable(){return throwable!=null;}
+ }
+}''',
+ 'de/robv/android/xposed/XposedBridge.java': '''
+package de.robv.android.xposed;
+import java.lang.reflect.*;import java.util.*;
+public final class XposedBridge {
+ public static final Map<Method,XC_MethodHook> hooks=new HashMap<>();
+ public static void hookMethod(Method method,XC_MethodHook callback){hooks.put(method,callback);}
+ public static Object invoke(Object instance,Method method,Object...args)throws Exception{
+  XC_MethodHook listener=hooks.get(method);
+  XC_MethodHook.MethodHookParam p=new XC_MethodHook.MethodHookParam();
+  p.thisObject=instance;p.args=args;
+  if(listener!=null)listener.beforeHookedMethod(p);
+  try{p.result=method.invoke(instance,args);}catch(InvocationTargetException err){p.throwable=err.getCause();}
+  if(listener!=null)listener.afterHookedMethod(p);
+  if(p.throwable!=null)throw new RuntimeException(p.throwable);
+  return p.result;
+ }
+}''',
+ 'kotlin/Unit.java': '''
+package kotlin;
+public final class Unit {
+ public static final Unit f62987a=new Unit();
+ private Unit(){}
+}''',
+ 'pi/a.java': '''
+package pi;
+public interface a<T> {T invoke();}
+''',
+ 'pi/l.java': '''
+package pi;
+public interface l<T,R> {R invoke(T value);}
+''',
+ 'com/apple/android/music/settings2/model/b$a.java': '''
+package com.apple.android.music.settings2.model;
+import java.util.List;
+public class b$a {
+ public final String a;
+ public final List<?> f49978c;
+ public b$a(String title,List<?> list,CharSequence content,int mask){
+  a=title;f49978c=list;
+ }
+}''',
+ 'com/apple/android/music/settings2/model/b$b$b.java': '''
+package com.apple.android.music.settings2.model;
+import pi.a;import kotlin.Unit;
+public class b$b$b {
+ public final String f49991b,f49992c;
+ public final a<Unit> f49999j;
+ public b$b$b(String title,String summary,boolean ignored,String other,Object format,a<Unit> click,int mask){
+  f49991b=title;f49992c=(mask&4)!=0?null:summary;f49999j=click;
+ }
+}''',
+ 'com/apple/android/music/settings2/model/b$b$e.java': '''
+package com.apple.android.music.settings2.model;
+import pi.l;import kotlin.Unit;
+public class b$b$e {
+ public final boolean f50014b;
+ public final String f50015c,f50016d;
+ public final l<Boolean,Unit> f50018f;
+ public b$b$e(boolean state,String title,String summary,boolean enabled,l<Boolean,Unit> onChange){
+  f50014b=state;f50015c=title;f50016d=summary;f50018f=onChange;
+ }
+}''',
+ 'com/apple/android/music/settings2/model/SettingsViewModel.java': '''
+package com.apple.android.music.settings2.model;
+import java.util.*;
+public class SettingsViewModel {
+ public List<Object> getPreferenceItems(boolean online,Object a,Object b,Object c,Object d,
+ Object e,Object f,Object g,Object h,Object i,Object j,Object k,Object l,
+ Object m,Object n,Object o,Object p,Object q,Object r,Object s,Object t,
+ Object u,Object v,Object w) {
+  List<Object> rows=new ArrayList<>();
+  rows.add(new b$a("资料库",new ArrayList<>(),null,58));
+  rows.add(new b$a("音频",new ArrayList<>(),null,58));
+  rows.add(new b$a("关于",new ArrayList<>(),null,58));
+  return rows;
+ }
+}''',
+ 'com/apple/android/music/settings2/fragment/SettingsFragment.java': '''
+package com.apple.android.music.settings2.fragment;
+import android.app.Activity;import java.util.*;import java.lang.reflect.*;
+import de.robv.android.xposed.XposedBridge;
+import com.apple.android.music.settings2.model.SettingsViewModel;
+public class SettingsFragment {
+ public final Activity activity;
+ public final SettingsViewModel vm=new SettingsViewModel();
+ public List<?> rendered;
+ public SettingsFragment(Activity a){activity=a;}
+ public Activity getActivity(){return activity.destroyed?null:activity;}
+ public void PageContent(Object composer,int flags){
+  try{
+   Method target=null;
+   for(Method m:vm.getClass().getDeclaredMethods())
+    if(m.getName().equals("getPreferenceItems"))target=m;
+   Object[] args=new Object[target.getParameterTypes().length];
+   args[0]=Boolean.TRUE;
+   rendered=(List<?>)XposedBridge.invoke(vm,target,args);
+  }catch(Exception ex){throw new RuntimeException(ex);}
+ }
+}''',
+ 'cn/cxits/amenhancer/HostApp.java': '''
+package cn.cxits.amenhancer;final class HostApp {static final String PACKAGE="com.apple.android.music";}''',
+ 'cn/cxits/amenhancer/AppleMusic700Abi.java': '''
+package cn.cxits.amenhancer;final class AppleMusic700Abi {
+ static boolean isExact700(String name,long code){return "7.0.0".equals(name)&&code==1614;}
+}''',
+ 'cn/cxits/amenhancer/HostRuntime.java': '''
+package cn.cxits.amenhancer;
+import android.os.Bundle;import java.util.*;
+final class HostRuntime {
+ static Bundle config=new Bundle();
+ static List<String> events=new ArrayList<>();
+ static void log(String key,String value){events.add(key);}
+ static void applyConfiguration(Bundle b){config=b;}
+}''',
+ 'cn/cxits/amenhancer/UiStyle.java': '''
+package cn.cxits.amenhancer;import android.app.Activity;
+final class UiStyle {static boolean alive(Activity a){return a!=null&&!a.destroyed;}
+static String clean(String s,int n){return s==null?"":s.substring(0,Math.min(s.length(),n));}}''',
+ 'cn/cxits/amenhancer/UiCalls.java': '''
+package cn.cxits.amenhancer;
+import android.os.Bundle;import android.os.Handler;import android.app.Activity;import java.util.function.Consumer;
+final class UiCalls {
+ static final Handler main=new Handler();
+ static String lastOp="";
+ static void run(Activity a,String op,Bundle extra,Consumer<Bundle> done,Consumer<Throwable> failed) {
+  lastOp=op;done.accept(HostRuntime.config);
+ }
+}''',
+ 'cn/cxits/amenhancer/ContentLanguagePanel.java': '''
+package cn.cxits.amenhancer;
+import android.app.Activity;import android.os.Bundle;import java.util.function.Consumer;
+final class ContentLanguagePanel {
+ static int opened=0;
+ static String summary(Bundle b){return "简体中文 · 跟随账号地区";}
+ static Object show(Activity a,Bundle state,Consumer<Bundle> saved){opened++;return new Object();}
+}''',
+ 'cn/cxits/amenhancer/UsbSettingsPanel.java': '''
+package cn.cxits.amenhancer;
+import android.app.Activity;
+final class UsbSettingsPanel {static int opened;static void show(Activity a){opened++;}}''',
+ 'cn/cxits/amenhancer/AudioInfoPanel.java': '''
+package cn.cxits.amenhancer;
+import android.app.Activity;import android.os.Bundle;
+final class AudioInfoPanel {static int opened;static Object show(Activity a,Bundle b){opened++;return null;}}''',
+ 'cn/cxits/amenhancer/OutputSettingsPanel.java': '''
+package cn.cxits.amenhancer;
+import android.app.Activity;
+final class OutputSettingsPanel {static int opened;static void show(Activity a){opened++;}}''',
+ 'cn/cxits/amenhancer/LogPanel.java': '''
+package cn.cxits.amenhancer;
+import android.app.Activity;
+final class LogPanel {static int opened;static Object show(Activity a){opened++;return null;}}''',
+ 'cn/cxits/amenhancer/AutomaticUsbUi.java': '''
+package cn.cxits.amenhancer;
+import android.app.Activity;import android.os.Bundle;import java.util.function.Consumer;
+final class AutomaticUsbUi {
+ static int calls;static boolean lastValue;
+ static void set(Activity a,boolean enabled,Bundle state,Consumer<Bundle> done,Runnable cancelled,Consumer<Throwable> failed){
+  calls++;lastValue=enabled;
+  state.putBoolean("usbAutoEnabled",enabled);done.accept(state);
+ }
+}''',
+ 'cn/cxits/amenhancer/ModuleAccess.java': '''
+package cn.cxits.amenhancer;import android.app.Activity;
+final class ModuleAccess {static int connected;static void connect(Activity a){connected++;}}''',
+ 'cn/cxits/amenhancer/EnhancerUpdateChannel.java': '''
+package cn.cxits.amenhancer;
+final class EnhancerUpdateChannel {
+ static final String PROJECT_REPO="https://github.com/project",PUBLIC_REPO="https://github.com/releases",
+ AUTHOR="https://github.com/author",BLOG="https://blog.invalid";
+}''',
+ 'cn/cxits/amenhancer/HostUiLaunch.java': '''
+package cn.cxits.amenhancer;
+import android.app.*;final class HostUiLaunch {static void send(Activity a,PendingIntent p){}}
+''',
+ 'cn/cxits/amenhancer/BuildStamp.java': '''
+package cn.cxits.amenhancer;final class BuildStamp {static final String ID="0123456789abcdef";}''',
+ 'cn/cxits/amenhancer/Apple700SettingsFixtures.java': r'''
+package cn.cxits.amenhancer;
+import android.app.Activity;
+import de.robv.android.xposed.XposedBridge;
+import com.apple.android.music.settings2.fragment.SettingsFragment;
+import com.apple.android.music.settings2.model.*;
+import java.lang.reflect.*;
+import java.util.*;
+public final class Apple700SettingsFixtures {
+ static int checks;
+ static void check(boolean good,String reason){checks++;if(!good)throw new AssertionError(reason);}
+ public static void main(String[] args)throws Exception{
+  Activity app=new Activity();
+  app.manager.info.versionName="7.0.1";
+  AppleSettings700.install(app,Apple700SettingsFixtures.class.getClassLoader());
+  check(XposedBridge.hooks.isEmpty(),"7.0.1 may not receive 7.0.0 Compose injection");
+  app.manager.info.versionName="7.0.0";
+  AppleSettings700.install(app,Apple700SettingsFixtures.class.getClassLoader());
+  check(XposedBridge.hooks.size()==2,"hook only PageContent and getPreferenceItems");
+  SettingsFragment page=new SettingsFragment(app);
+  Method compositor=SettingsFragment.class.getDeclaredMethod("PageContent",Object.class,int.class);
+  XposedBridge.invoke(page,compositor,new Object(),Integer.valueOf(0));
+  check(page.rendered.size()==4,"one native category appended preserving 3 Apple categories");
+  check(((b$a)page.rendered.get(0)).a.equals("资料库")
+     &&((b$a)page.rendered.get(1)).a.equals("音频")
+     &&((b$a)page.rendered.get(3)).a.equals("关于"),
+     "Apple categories keep their order, content and identity");
+  Object category=page.rendered.get(2);
+  check(category instanceof b$a && ((b$a)category).a.equals("AM Enhancer"),
+      "the 7.0 native category has expected title");
+  List<?> rows=((b$a)category).f49978c;
+  check(rows.size()==12 && rows.get(0) instanceof b$b$e,
+      "all 12 direct native settings entries are present with real Compose switch");
+  String[] expected={"USB 独占","输出设备","音频信息","输出规格","语言与地区",
+      "日志","检查更新","安装更新","项目 GitHub","APK 发布仓库","作者 GitHub","作者博客"};
+  for(int i=0;i<rows.size();i++){
+   String value=i==0?((b$b$e)rows.get(i)).f50015c:((b$b$b)rows.get(i)).f49991b;
+   check(expected[i].equals(value),"row "+i+" has exact supported label");
+  }
+  check(!((b$b$e)rows.get(0)).f50014b&&AutomaticUsbUi.calls==0,
+      "rendering never turns USB on or changes persistent settings");
+  check(((b$b$b)rows.get(4)).f49992c.contains("简体中文"),
+      "language summary reflects existing persistent module configuration");
+  ((b$b$b)rows.get(4)).f49999j.invoke();
+  check(ContentLanguagePanel.opened==1&&UiCalls.lastOp.equals("state"),
+      "language row opens real editor via provider state instead of a fake label");
+  ((b$b$b)rows.get(5)).f49999j.invoke();
+  check(LogPanel.opened==1,"log row opens the existing usable log panel");
+  ((b$b$b)rows.get(2)).f49999j.invoke();
+  check(AudioInfoPanel.opened==1,"audio diagnostics row opens existing live panel");
+  ((b$b$b)rows.get(1)).f49999j.invoke();
+  check(UsbSettingsPanel.opened==1,"device row uses existing device panel");
+  ((b$b$b)rows.get(3)).f49999j.invoke();
+  check(OutputSettingsPanel.opened==1,"output format row uses existing settings panel");
+  ((b$b$e)rows.get(0)).f50018f.invoke(Boolean.TRUE);
+  check(AutomaticUsbUi.calls==1&&AutomaticUsbUi.lastValue
+      &&HostRuntime.config.getBoolean("usbAutoEnabled",false),
+      "user toggle alone requests one verified USB change");
+  XposedBridge.invoke(page,compositor,new Object(),Integer.valueOf(0));
+  check(page.rendered.size()==4&&((b$a)page.rendered.get(2)).f49978c.size()==12,
+      "Compose recompose never duplicates the injected section");
+  Method getter=SettingsViewModel.class.getDeclaredMethods()[0];
+  Object[] params=new Object[getter.getParameterCount()];params[0]=Boolean.TRUE;
+  List<?> outside=(List<?>)XposedBridge.invoke(page.vm,getter,params);
+  check(outside.size()==3,"ViewModel query outside actual PageContent stays Apple-original");
+  app.destroyed=true;
+  ((b$b$b)rows.get(5)).f49999j.invoke();
+  check(LogPanel.opened==1,"detached callback cannot act on a closed settings Activity");
+  check(HostRuntime.events.contains("HOST_SETTINGS_700_ATTACHED"),
+       "one auditable native settings attachment receipt is emitted");
+  System.out.println("Apple Music 7.0 native Compose settings: "+checks+" assertions passed (synthetic model and lifecycle)");
+ }
+}'''
+}
+for path,source in fake.items():
+ dest=src/path
+ dest.parent.mkdir(parents=True,exist_ok=True)
+ dest.write_text(source)
+production=Path('app/src/main/java/cn/cxits/amenhancer/AppleSettings700.java')
+subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),str(production),
+                *map(str,src.rglob('*.java'))],check=True)
+subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.Apple700SettingsFixtures'],check=True)

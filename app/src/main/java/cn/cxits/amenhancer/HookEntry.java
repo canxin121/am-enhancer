@@ -31,6 +31,13 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 // MediaApi. Audit the exact runtime ABI without enabling
                 // unrelated old hooks or altering audio output.
                 initializeSafely("HOST_700_ABI_PROBE_FAILED",()->AppleMusic700Abi.inspect(host,p.classLoader));
+                // 7.0 settings are Compose model rows, not androidx.preference.
+                // Attach only to the audited settings2 PageContent and
+                // getPreferenceItems lifecycle. Preserve every Apple row.
+                if(p.packageName.equals(p.processName))
+                    initializeSafely("HOST_700_SETTINGS_INIT_FAILED",
+                        ()->{try{AppleSettings700.install(host,p.classLoader);}
+                            catch(Exception mismatch){throw new IllegalStateException(mismatch);}});
                 // Lyrics 7.0.0 uses its own independently audited Fragment,
                 // native parser and popup. Never reuse the 6.5.x hooks here.
                 if(p.packageName.equals(p.processName))
