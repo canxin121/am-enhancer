@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "recordedAtUtc": "2026-11-05T00:39:01.141444+00:00",
+  "status": "source-fixed-full-build-and-signing-verified-device-not-connected",
+  "sourceCommit": "48e20f1e3eeafd82edb7d5118b3b30ac6e105d98",
+  "branch": "fix/lyrics-actual-source-v7",
+  "oldProductionCommit": "3a12bbaee49f007b5b8f80f4b77a332135dc8081",
+  "rootCause": "6.5 load removed owner/material while official availability was pointer-scoped, removing the Apple row until rebind",
+  "fix": "Positive original nonempty-track availability follows the exact playback owner through reload; actual source remains exact-pointer/content proof",
+  "beforeAfterWithSameRegressionAndFixtures": [
+    {
+      "case": "before",
+      "exitCode": 1,
+      "output": "",
+      "failures": [
+        "Exception in thread \"main\" java.lang.AssertionError: pending-owner-0: VERIFIED_APPLE_ROW_MUST_NOT_DISAPPEAR during a same-playback reload"
+      ]
+    },
+    {
+      "case": "after",
+      "exitCode": 0,
+      "output": "Host-owned native TTML and translation menu: 147 assertions passed (synthetic Apple parser and ViewModel)\n",
+      "failures": []
+    }
+  ],
+  "productionFilesChanged": [
+    "app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsHooks.java"
+  ],
+  "fullBuild": {
+    "sourceCommit": "48e20f1e3eeafd82edb7d5118b3b30ac6e105d98",
+    "command": "AMHIFI_UNSIGNED_ONLY=1 bash build.sh",
+    "exitCode": 0,
+    "elapsedSeconds": 374.7,
+    "log": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-official-stability-20261105/full-build-48e20f1.log"
+  },
+  "verifiedGates": [
+    "AM Enhancer core: 12468 assertions passed",
+    "Log privacy: 115 assertions passed",
+    "ADB diagnostic privacy and bounds: 51 assertions",
+    "Host-owned native TTML and translation menu: 147 assertions passed (synthetic Apple parser and ViewModel)",
+    "ContentLanguageLyricsFeedbackTests: 91 checks passed",
+    "Apple Music 7 synthetic lyric popup/translation: 57 assertions (no device JNI or LSPosed acceptance)",
+    "100% tests passed out of 2",
+    "AM_ENHANCER_ICON_RESOURCES_PASSED=17"
+  ],
+  "artifact": {
+    "sourceCommit": "48e20f1e3eeafd82edb7d5118b3b30ac6e105d98",
+    "stamp": {
+      "schema": 1,
+      "buildId": "b88561b7fe6ef57f87773df1654705cf1ef831d2b8db86d0b1fb96e7d4eb030d",
+      "buildEpoch": 1793838700,
+      "sourceCommit": "48e20f1e3eeafd82edb7d5118b3b30ac6e105d98",
+      "versionName": "0.1.0",
+      "versionCode": 4008
+    },
+    "unsignedSha256": "9ab71b66b3d1341a8d99e4f5fe47fd78daaa29c2ca49441ebd017328c5f805b9",
+    "signedApk": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-official-stability-20261105/AM-Enhancer-0.1.0-48e20f1-signed.apk",
+    "signedSha256": "dbe5ccfd59922da0e8f442fb7129d5c1c798d8b03f28745d61f5554f8fd106ce",
+    "certificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "v2VerifiedAtSdk24To27": true,
+    "v3Verified": true,
+    "zipAlignment": 16384,
+    "buildStampMatchesDex": true,
+    "signedPayloadUnchanged": true,
+    "previousReleaseCommit": "3a12bba",
+    "nativePayloadUnchangedFromBaseline": true,
+    "bridgePayloadUnchangedFromBaseline": true,
+    "native": [
+      {
+        "abi": "arm64-v8a",
+        "sha256": "bdb3688354695c8ea25ae8ccd900033f682b07d4ef8491749176c65d270a0ac0",
+        "zipOffset": 1212416
+      },
+      {
+        "abi": "armeabi-v7a",
+        "sha256": "81effd5b587cd26b3a78c0158208be2b4d005f675be71d09444518227c76f4d2",
+        "zipOffset": 2637824
+      },
+      {
+        "abi": "x86_64",
+        "sha256": "736d50b3394665de59660bc63eb859e06ba390ee125f4c3b6ab4b25d65b4f7f8",
+        "zipOffset": 3604480
+      }
+    ],
+    "noLauncher": true,
+    "iconResourcesPresent": true,
+    "versionUnchanged": true
+  },
+  "deviceConnection": {
+    "checkedAtUtc": "2026-11-05T00:39:00.877401+00:00",
+    "adbDevices": [],
+    "usbRecognizedPhoneProducts": [],
+    "currentDeviceVerified": false,
+    "installationAttempted": false
+  },
+  "installationPerformed": false,
+  "realDeviceAcceptancePerformed": false,
+  "historicalDeviceRecordNotUsedAsLiveValidation": true,
+  "validationScope": "JVM production hook/cache/menu paths plus Android compile and signed APK checks; no current device acceptance",
+  "stableMainCommit": "2fe40d88197a64c6ed251dd6e19ed37cf26a10c3",
+  "stableMainCleanAndUnchanged": true,
+  "versionUnchanged": true,
+  "audioNativeAndBridgePayloadsIdenticalToPreviousRelease": true,
+  "privacy": "Only synthetic test results, counts, commit and artifact identity; no account IDs or runtime lyrics",
+  "evidenceDirectory": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-official-stability-20261105"
+}

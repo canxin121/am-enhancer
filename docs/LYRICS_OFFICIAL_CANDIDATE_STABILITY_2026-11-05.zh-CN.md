@@ -36,3 +36,22 @@
 以上是源码与 JVM 生产路径回归，不是手机实机验收。本轮开始及修复回归期间 `adb devices -l` 无设备，未把上轮设备记录当作本轮实机验证。
 
 完整构建、签名与最终设备连接状态在完成后单独追加；版本固定为 `0.1.0 (4008)`，稳定 main 保持不变。
+
+## 完整构建与签名结果
+
+源码提交：`48e20f1e3eeafd82edb7d5118b3b30ac6e105d98`。完整命令 `AMHIFI_UNSIGNED_ONLY=1 bash build.sh` 退出码 0。
+
+完整构建内再次通过 6.5 host-owned／菜单 147 项、7.0 57 项、UI 反馈 91 项回归；核心、隐私、原生 CTest 和资源门禁均通过。旧、新生产类在相同最终回归上的对照结果已保存，没有把此前诊断包或合成测试说成真机验收。
+
+签名 APK：`/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-official-stability-20261105/AM-Enhancer-0.1.0-48e20f1-signed.apk`。
+
+- 签名包 SHA-256：`dbe5ccfd59922da0e8f442fb7129d5c1c798d8b03f28745d61f5554f8fd106ce`。
+- 内嵌 Build ID：`b88561b7fe6ef57f87773df1654705cf1ef831d2b8db86d0b1fb96e7d4eb030d`。
+- 版本保持 `0.1.0 (4008)`。
+- V2 独立检查、V3、16 KiB 对齐、ZIP、内嵌提交与 DEX 一致性通过。
+- 三架构 USB 原生库、legacy bridge DEX 与上一版 `3a12bba` 逐字节一致。
+- 使用现有本地证书，与上一版已验证 APK 相同；本轮无设备，不能声称已核对当前手机的证书。
+
+最后连接检查中 ADB 无设备，USB 也未发现已知 Android 手机。因此本轮**没有覆盖安装，也没有新的手机显示验收**；手机上旧版不会因为源码或 Mac 上的 APK 更新而自行修好。
+
+完整脱敏证据见 `docs/evidence/lyrics-official-candidate-stability-20261105.json`。后续仅证据文档提交不改变此 APK 的源码提交。稳定 main 未修改。
