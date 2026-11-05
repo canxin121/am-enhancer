@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "timeUtc": "2026-11-05T10:53:14.701762+00:00",
+  "sourceCommit": "4f27d3bdcbe463e08a3d5811f6f1e86f58cef461",
+  "baseMain": "ef180e71907dcb80445e95b3280bede07e43a9c3",
+  "branch": "fix/apple700-native-settings",
+  "status": "signed-release-installed-and-7.0-settings-and-public-search-finalizer-verified",
+  "build": {
+    "command": "AMHIFI_UNSIGNED_ONLY=1 bash build.sh",
+    "exitCode": 0,
+    "elapsedSeconds": 408.6,
+    "gateReceipts": [
+      "Host-owned native TTML and translation menu: 149 assertions passed (synthetic Apple parser and ViewModel)",
+      "Apple Music 7.0 native Compose settings: 30 assertions passed (synthetic model and lifecycle)",
+      "Apple Music 7.0 catalog locale and public editorial: 36 assertions passed (synthetic host/query/finalizer; actual HTTP/UI must be checked separately)",
+      "Apple Music 7 synthetic lyric popup/translation: 67 assertions (no device JNI or LSPosed acceptance)",
+      "100% tests passed out of 2"
+    ]
+  },
+  "formalRelease": {
+    "signedSha256": "62b56e198b26516268f3b459a6e5856c764733c0029a19d39abaa77849ee902c",
+    "sourceStamp": {
+      "schema": 1,
+      "buildId": "51b16c2777e6aa99d25b79283f9346766b5b4e063b8046b070f8418efd85e4bb",
+      "buildEpoch": 1793872970,
+      "sourceCommit": "4f27d3bdcbe463e08a3d5811f6f1e86f58cef461",
+      "versionName": "0.1.0",
+      "versionCode": 4008
+    },
+    "sameSigner": true,
+    "version": "0.1.0 (4008)",
+    "v2Api24To27": true,
+    "v3": true,
+    "zipAlignmentBytes": 16384,
+    "usbElfUnchanged": true,
+    "audioBridgeDexUnchanged": true,
+    "signedApkOnMac": "/Volumes/Rc20/Projects/am_enhance_project/build/apple700-settings-evidence-20261105/AM-Enhancer-0.1.0-4f27d3b-signed.apk"
+  },
+  "device": {
+    "model": "RMX3125",
+    "appleMusic": "7.0.0 (1614)",
+    "inPlaceUpdateRetainedData": true,
+    "installedApkMatchedSigned": true,
+    "correctHookBuild": true,
+    "composeSettingsCategoryVisible": true,
+    "nativeLanguageEditorFunctional": true,
+    "savedContentLanguage": "zh-Hans",
+    "selectedDisplayRegion": "cn",
+    "settingsAndAccountRegionUnmodified": true,
+    "publicSearchResultsUiVisible": true,
+    "auditedPublicSearchLanguageFinalizerHits": 5
+  },
+  "limitations": {
+    "serverTranslatedEveryResultNotVerified": true,
+    "allCatalogCategoriesNotVerified": true,
+    "personalizedHomeAndLibraryNotRetargeted": true,
+    "accountCountryAndPlaybackUnchanged": true,
+    "publicDisplayRegionResponseNotVerified": true
+  },
+  "privateEvidenceDirectory": "/Volumes/Rc20/Projects/am_enhance_project/build/apple700-settings-evidence-20261105"
+}
