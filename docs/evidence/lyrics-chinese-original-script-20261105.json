@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "recordedAtUtc": "2026-11-05T07:07:10.139022+00:00",
+  "sourceCommit": "c8d4cbf0aa81e5f5cb4f06c95c2a9d87a617a312",
+  "sourceBranch": "fix/lyrics-hans-original-preserve",
+  "parentMainCommit": "635599caafac4b83e2ecf183a05c685387cb9c8a",
+  "issue": "zh-Hans preferences were not respected when auto-selecting Apple zh-Hant-only auxiliary track or injecting Chinese translation into same-language source",
+  "regressions": {
+    "failFirstOldProduction": true,
+    "oldFailure": "AUTO zh-Hans must not silently fall back to a verified zh-Hant translation",
+    "patchedNativeAndProviderTestsPassed": true,
+    "manualAppleOverridePreserved": true,
+    "sameLanguageAutomaticTranslationSkipped": true,
+    "nativeScriptReadbackAndOriginalTimingGuarded": true
+  },
+  "build": {
+    "command": "AMHIFI_UNSIGNED_ONLY=1 bash build.sh",
+    "exitCode": 0,
+    "gates": [
+      "Host-owned native TTML and translation menu: 149 assertions passed",
+      "Apple Music 7 synthetic lyric popup/translation: 67 assertions",
+      "100% tests passed out of 2",
+      "AM_ENHANCER_ICON_RESOURCES_PASSED=17",
+      "Compilation complete: unsigned APK only; no signing key accessed."
+    ],
+    "initialCompiledUnsignedSha256": "add7062a061be901540f5e96dc9155672de6bd2b9051580848de5546922ab827"
+  },
+  "release": {
+    "signedApk": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-hans-evidence-20261105/AM-Enhancer-0.1.0-c8d4cbf-signed.apk",
+    "signedSha256": "a0d79b4ca9d5dc94cc5624b8af1aa26c717b1c3496ac0868806754f4f628362b",
+    "certificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "version": "0.1.0 (4008)",
+    "v2Sdk24To27": true,
+    "v3": true,
+    "nativeZipAligned16KiB": true,
+    "threeUsbNativeArchitecturesByteIdentical": true,
+    "legacyBridgeDexByteIdentical": true,
+    "nativeRestoredFromPreviousVerifiedRelease": true,
+    "stamp": {
+      "schema": 1,
+      "buildId": "3d5402117f2a2fa88fa465aa85ffdfa9f3ee84896910f6d4584ea4f926a7da07",
+      "buildEpoch": 1793861037,
+      "sourceCommit": "c8d4cbf0aa81e5f5cb4f06c95c2a9d87a617a312",
+      "versionName": "0.1.0",
+      "versionCode": 4008
+    }
+  },
+  "device": {
+    "model": "RMX3125",
+    "appleMusicVersion": "7.0.0 (1614)",
+    "installedApkMatchesSigned": true,
+    "preservedModuleData": true,
+    "correctDexInjectedVerifiedSeparately": true,
+    "publicSong": "JJ Lin - 凍結 (Apple Music catalog song 1071516337)",
+    "observedPlaybackSeconds": 44,
+    "sameSongEverySample": true,
+    "samples": [
+      {
+        "label": "release-freeze-paused",
+        "hansCount": 12,
+        "hantCount": 0,
+        "visibleWordNodes": 76,
+        "contentSha256": "bb2f70f5e0f6582e591a77931fbee67dc4aaa49164a80519ac360f66b59d6c4b"
+      },
+      {
+        "label": "release-freeze-after-22s",
+        "hansCount": 17,
+        "hantCount": 0,
+        "visibleWordNodes": 81,
+        "contentSha256": "e94235b85649b38d8994f945c4b309161077ef25dc87c3ba60b662f010cd4672"
+      },
+      {
+        "label": "release-freeze-after-44s",
+        "hansCount": 27,
+        "hantCount": 0,
+        "visibleWordNodes": 73,
+        "contentSha256": "dd7255b5b0d6541ece38c087f881d03a8d0224efd831a22dca12d043423bb5c1"
+      }
+    ],
+    "noTraditionalReplacementDetected": true,
+    "leftPausedOnLyricsPage": true,
+    "hookReceiptNotAvailableInFinalUiSnapshot": true,
+    "separateCurrentBuildHookReceiptVerified": true
+  },
+  "limitations": {
+    "oldRealDeviceHantTransitionNotCaptured": true,
+    "otherChineseSongsNotAllSampled": true,
+    "realDevice6_5_3NotTestedThisTurn": true,
+    "noAudioHardwareAcceptanceClaim": true,
+    "userPreferencesUnchanged": true,
+    "usbAudioSourceUnchanged": true
+  },
+  "evidenceDirectory": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-hans-evidence-20261105"
+}
