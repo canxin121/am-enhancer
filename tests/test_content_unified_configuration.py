@@ -2,7 +2,7 @@
 """Exercise real unified configuration dispatch with synthetic Android resources.
 
 The production ContentLanguageHooks and ContentLanguagePolicy are compiled intact.
-Only Android storage/resource objects and the three downstream consumer boundaries
+Only Android storage/resource objects and the four downstream consumer boundaries
 are simulated. No device, network, Apple implementation or persistent user data is used.
 """
 from pathlib import Path
@@ -109,13 +109,16 @@ final class ContentLanguageTrace {static void bindInjectedBuild(String build,Str
 package cn.cxits.amenhancer;
 import android.os.Bundle;
 final class ConfigurationConsumers {
-    static Bundle request,lyrics,runtime;
-    static int requestCalls,lyricsCalls,runtimeCalls;
-    static int total(){return requestCalls+lyricsCalls+runtimeCalls;}
+    static Bundle request,lyrics,runtime,request700;
+    static int requestCalls,lyricsCalls,runtimeCalls,request700Calls;
+    static int total(){return requestCalls+lyricsCalls+runtimeCalls+request700Calls;}
 }
 final class ContentLanguageRequestHooks {
     static void onConfig(Bundle value){ConfigurationConsumers.request=value;ConfigurationConsumers.requestCalls++;}
     static void install(ClassLoader loader){}
+}
+final class ContentLanguage700RequestHooks {
+    static void onConfig(Bundle value){ConfigurationConsumers.request700=value;ConfigurationConsumers.request700Calls++;}
 }
 final class ContentLanguageLyricsHooks {
     static void onConfig(Bundle value){ConfigurationConsumers.lyrics=value;ConfigurationConsumers.lyricsCalls++;}
@@ -177,10 +180,13 @@ public final class ContentUnifiedConfigurationTests {
     static Bundle dispatch(Bundle raw,String expected){
         Map<String,Object> before=frozen(raw);
         int requests=ConfigurationConsumers.requestCalls,lyrics=ConfigurationConsumers.lyricsCalls,runtime=ConfigurationConsumers.runtimeCalls;
+        int requests700=ConfigurationConsumers.request700Calls;
         ContentLanguageHooks.onConfig(raw);
         equal(ConfigurationConsumers.requestCalls,requests+1,"request consumer called exactly once");
         equal(ConfigurationConsumers.lyricsCalls,lyrics+1,"lyrics consumer called exactly once");
         equal(ConfigurationConsumers.runtimeCalls,runtime+1,"runtime consumer called exactly once");
+        equal(ConfigurationConsumers.request700Calls,requests700+1,"7.0 catalog consumer called exactly once");
+        check(ConfigurationConsumers.request700==raw,"7.0 request consumer receives original persisted reading and region settings, not the host-locale projection");
         Bundle effective=ConfigurationConsumers.request,content=effective.getBundle("contentLanguages");
         check(effective==ConfigurationConsumers.lyrics&&effective==ConfigurationConsumers.runtime,"all consumers receive the same resolved snapshot");
         check(effective!=raw,"unified root snapshot is cloned");
@@ -279,8 +285,9 @@ public final class ContentUnifiedConfigurationTests {
             old.putString("lyricPronunciationDisplay","off");old.putLong("revision",++revision);
             legacy.putBundle("contentLanguages",old);Map<String,Object> oldCopy=frozen(legacy);
             int legacyBefore=ConfigurationConsumers.total();ContentLanguageHooks.onConfig(legacy);
-            equal(ConfigurationConsumers.total(),legacyBefore+3,"legacy configuration still reaches all boundaries");
-            check(ConfigurationConsumers.request==legacy&&ConfigurationConsumers.lyrics==legacy&&ConfigurationConsumers.runtime==legacy,"legacy dispatch preserves existing bundle identity");
+            equal(ConfigurationConsumers.total(),legacyBefore+4,"legacy configuration still reaches all boundaries");
+            check(ConfigurationConsumers.request==legacy&&ConfigurationConsumers.lyrics==legacy&&ConfigurationConsumers.runtime==legacy
+                    &&ConfigurationConsumers.request700==legacy,"legacy dispatch preserves existing bundle identity");
             equal(frozen(legacy),oldCopy,"legacy separate lyric and display contracts remain untouched");
             equal(old.getString("lyricTranslationLanguage",""),"fr-FR","legacy lyrics do not inherit catalog language implicitly");
             equal(old.getString("lyricPronunciationScript",""),"Latn","legacy manual pronunciation remains available to old fixtures");
