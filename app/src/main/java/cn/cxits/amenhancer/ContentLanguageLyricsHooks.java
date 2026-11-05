@@ -423,9 +423,9 @@ final class ContentLanguageLyricsHooks {
 
     private static void beforeLoad(XC_MethodHook.MethodHookParam p,Method original){
         if(!enabled()||!ContentLanguageRuntime.isAuditedHost()||nativeApi==null||p.args.length!=1)return;
-        // Identity/queue getters can fail before observe() creates the new
-        // owner. Revoke the preceding song even on that exceptional path.
-        forget(p.thisObject);
+        // Resolve playback identity before the atomic owner replacement. Keep
+        // verified official availability only for this same playback; invalid
+        // identities and exceptions still revoke the previous owner completely.
         try{
             Object item=p.args[0];ContentLanguageCache.Item identity=identity(item);if(identity==null){forget(p.thisObject);return;}
             long queue=((Number)ContentLanguageLyricsNative.call(item,"getQueueId")).longValue();
@@ -515,7 +515,7 @@ final class ContentLanguageLyricsHooks {
                 }catch(Exception failure){recordFailure(phase,failure);fallback(owner,current,original);}
                 finally{if(parsed!=null)parsed.close();}
             });
-        }catch(Throwable failure){fatal(failure);recordFailure("LYRICS_LOAD",failure);}
+        }catch(Throwable failure){forget(p.thisObject);fatal(failure);recordFailure("LYRICS_LOAD",failure);}
     }
     private static void publishExternal(Owner owner,ContentLanguageExternalLyrics.Projection external,long token,Method original){
         ContentLanguageLyricsCache.Guard current=()->token==epoch.get()&&account.equals(owner.namespace)&&isCurrent(owner);
@@ -643,11 +643,20 @@ final class ContentLanguageLyricsHooks {
         &&a.originalTitle.equals(b.originalTitle)&&a.originalArtist.equals(b.originalArtist)&&a.originalAlbum.equals(b.originalAlbum);}
     private static synchronized Owner observe(Object vm,Object item,ContentLanguageCache.Item identity,long queue)throws Exception{
         Object live=ContentLanguageLyricsNative.call(vm,"getLyricsResult");
+        Owner next=new Owner(vm,item,live,identity,queue,epoch.get(),account);
+        for(Owner old:owners)if(samePlayback(old,next)){
+            next.verifiedOfficialAxes=old.verifiedOfficialAxes;break;
+        }
         owners.removeIf(o->o.vm.get()==null||o.vm.get()==vm);
         pointers.removeIf(p->p.pointer.get()==null||p.owner.vm.get()==null||p.owner.vm.get()==vm);
         hostMaterials.removeIf(m->m.pointer.get()==null||m.owner.vm.get()==null||m.owner.vm.get()==vm);
-        Owner next=new Owner(vm,item,live,identity,queue,epoch.get(),account);
         owners.add(next);while(owners.size()>16)owners.remove(0);return next;
+    }
+    /** Playback identity is separate from a parser attempt or native pointer. */
+    private static boolean samePlayback(Owner a,Owner b){
+        return a!=null&&b!=null&&a.vm.get()!=null&&a.vm.get()==b.vm.get()
+            &&a.generation==b.generation&&a.namespace.equals(b.namespace)
+            &&a.queue==b.queue&&same(a.identity,b.identity);
     }
     private static synchronized void forget(Object vm){
         owners.removeIf(o->o.vm.get()==null||o.vm.get()==vm);
@@ -714,10 +723,9 @@ final class ContentLanguageLyricsHooks {
     static final class ExternalMenuSong {
         final Owner owner;
         final WeakReference<Object> vm,pointer;
-        final boolean hasPointer;
         ExternalMenuSong(Owner owner,Object vm,Object pointer){
             this.owner=owner;this.vm=new WeakReference<>(vm);
-            this.pointer=new WeakReference<>(pointer);hasPointer=pointer!=null;
+            this.pointer=new WeakReference<>(pointer);
         }
         ContentLanguageCache.Item item(){return owner.identity;}
         boolean current(){return current(vm.get(),pointer.get());}
@@ -726,8 +734,7 @@ final class ContentLanguageLyricsHooks {
         boolean current(Object currentVm,Object currentPointer){
             if(!enabled()||account.isEmpty()||!account.equals(owner.namespace)
                     ||owner.generation!=epoch.get()||currentVm==null
-                    ||currentVm!=vm.get()||owner.vm.get()!=currentVm
-                    ||hasPointer&&currentPointer==null)return false;
+                    ||currentVm!=vm.get()||owner.vm.get()!=currentVm)return false;
             Owner latest=null;
             synchronized(ContentLanguageLyricsHooks.class){
                 for(Owner candidate:owners)if(candidate.vm.get()==currentVm
@@ -736,6 +743,9 @@ final class ContentLanguageLyricsHooks {
                         &&currentHostOwner(candidate)){latest=candidate;break;}
             }
             if(latest==null)return false;
+            // A load can briefly clear the visible pointer without changing the
+            // playback. Keep only the picker alive; actualSource(null) is empty.
+            // Any nonnull pointer still needs the exact native song/queue match.
             try{return currentPointer==null||nativeIdentity(latest,currentPointer);}
             catch(Exception stale){return false;}
         }
@@ -807,6 +817,10 @@ final class ContentLanguageLyricsHooks {
     }
     private static final class Owner{
         final WeakReference<Object> vm,item,live;final ContentLanguageCache.Item identity;final long queue,generation;final String namespace;volatile boolean moduleManaged;
+        // Positive evidence from original nonempty tracks after exact native
+        // identity binding; never a selected-provider flag or copied lyric text.
+        // Expired by playback/account/queue changes, not by same-song parsing.
+        volatile int verifiedOfficialAxes;
         Owner(Object v,Object i,Object l,ContentLanguageCache.Item id,long q,long generation,String namespace){vm=new WeakReference<>(v);item=new WeakReference<>(i);live=new WeakReference<>(l);identity=id;queue=q;this.generation=generation;this.namespace=namespace;}
     }
     /** Native pointer provenance is attached only after the host TTML parser
@@ -865,6 +879,11 @@ final class ContentLanguageLyricsHooks {
                     ContentLanguageExternalLyrics.nativeResult(material.pronunciationRequest,false,identity);
                 }
                 return;
+            }
+            synchronized(ContentLanguageLyricsHooks.class){
+                if(!currentHostOwner(material.owner))return;
+                material.owner.verifiedOfficialAxes|=(material.official.available(true)?1:0)
+                    |(material.official.available(false)?2:0);
             }
             externalNativeBound(material.owner.identity,true,material.translationRequest,
                 actualSource(vm,pointer,true),material.translationFailure);
@@ -1077,8 +1096,16 @@ final class ContentLanguageLyricsHooks {
         }catch(Exception unavailable){return "";}
     }
     static boolean appleOption(Object vm,Object pointer,boolean translation){
-        HostLyricMaterial material=hostMaterial(vm,pointer);
-        return material!=null&&material.official.available(translation);
+        // A verified original Apple candidate belongs to this playback, not the
+        // temporary pointer replaced by an external choice. actualSource() still
+        // requires exact current pointer, native selection and content evidence.
+        if(vm==null)return false;
+        List<Owner> snapshot;
+        synchronized(ContentLanguageLyricsHooks.class){snapshot=new ArrayList<>(owners);}
+        int axis=translation?1:2;
+        for(Owner owner:snapshot)if(owner.vm.get()==vm&&currentHostOwner(owner)
+                &&(owner.verifiedOfficialAxes&axis)!=0)return true;
+        return false;
     }
     private static String hostTrackLanguage(Object vm,Object pointer,boolean translation){
         HostLyricMaterial material=hostMaterial(vm,pointer);

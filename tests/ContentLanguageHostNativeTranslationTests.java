@@ -76,6 +76,149 @@ public final class ContentLanguageHostNativeTranslationTests {
             "the rejected pronunciation never inherits the successful translation's source mark");
     }
 
+    private static SongInfoPtr bindOfficialFixture(TTMLParserNative parser,String original,Song item,
+            PlayerLyricsViewModel vm,PlayerLyricsViewFragment fragment)throws Exception{
+        SongInfoPtr ptr=parser.songInfoFromTTML(original);
+        ptr.get().setAdamId(Long.parseLong(item.id));ptr.get().setQueueId(item.queue);
+        vm.lyrics.setValue(new kotlin.Pair<>(ptr,null));
+        XposedBridge.invoke(PlayerLyricsViewFragment.class.getDeclaredMethod("R2",SongInfoPtr.class),fragment,ptr);
+        return ptr;
+    }
+    private static void expectOfficialRow(ContentLanguageCache.Item item,String stage){
+        check(ContentLanguageExternalLyricsUi.currentSong.getAsBoolean(),stage+": same playback keeps the picker open");
+        boolean official=ContentLanguageExternalLyricsUi.appleAvailable.apply(true);
+        check(official,stage+": VERIFIED_APPLE_ROW_MUST_NOT_DISAPPEAR during a same-playback reload");
+        check(!ContentLanguageExternalLyricsUi.appleAvailable.apply(false),stage+": translation evidence does not invent pronunciation");
+        java.util.List<ContentLanguageExternalLyrics.DisplayOption> rows=ContentLanguageExternalLyrics.displayOptions(
+            item,true,ContentLanguageExternalLyricsUi.actualSource.apply(true),official);
+        check(rows.stream().filter(o->o.apple).count()==1,stage+": exactly one real Apple candidate remains in the production list");
+    }
+    private static SongInfoPtr officialCandidateReloads(String official,ContentLanguageCache.Item identity,Song item,
+            PlayerLyricsViewModel vm,PlayerLyricsViewFragment fragment,TTMLParserNative parser,SongInfoPtr current)throws Exception{
+        for(int cycle=0;cycle<3;cycle++){
+            String choice=cycle==1?ContentLanguageExternalLyrics.APPLE:"netease:100002";
+            ContentLanguageExternalLyrics.select(identity,true,choice);
+            expectOfficialRow(identity,"saved-choice-"+cycle);
+            vm.loadLyrics(item);
+            // The old pointer is visible; its same-playback replacement is not parsed yet.
+            expectOfficialRow(identity,"pending-owner-"+cycle);
+            check(!choice.equals(ContentLanguageExternalLyricsUi.actualSource.apply(true)),
+                "pending reload cannot optimistically check the newly selected provider");
+            SongInfoPtr old=current;fragment.a1=null;
+            expectOfficialRow(identity,"temporary-null-pointer-"+cycle);
+            check(ContentLanguageExternalLyricsUi.actualSource.apply(true).isEmpty(),
+                "a missing visible native pointer has no actual-source mark");
+            fragment.a1=old;Handler.drain();
+            expectOfficialRow(identity,"coalesced-reload-"+cycle);
+            current=bindOfficialFixture(parser,official,item,vm,fragment);
+            expectOfficialRow(identity,"bound-"+cycle);
+            check(choice.equals(ContentLanguageExternalLyricsUi.actualSource.apply(true)),
+                "only a successful native bind changes the source checkmark: cycle="+cycle+" expected="+choice
+                    +" actual="+ContentLanguageExternalLyricsUi.actualSource.apply(true)
+                    +" phase="+ContentLanguageExternalLyrics.requestState(identity,true).phase
+                    +" reason="+ContentLanguageExternalLyrics.requestState(identity,true).reasonCode);
+            old.deallocate();
+        }
+        // A response missing a localization does not negate previously verified
+        // official content for this playback, and does not make external content Apple.
+        ContentLanguageExternalLyrics.select(identity,true,"netease:100002");
+        vm.loadLyrics(item);Handler.drain();
+        SongInfoPtr withoutOfficial=bindOfficialFixture(parser,APPLE,item,vm,fragment);
+        expectOfficialRow(identity,"localized-response-gap");
+        check("netease:100002".equals(ContentLanguageExternalLyricsUi.actualSource.apply(true)),
+            "retained official availability never relabels external material as Apple");
+        current.deallocate();current=withoutOfficial;
+        Song next=new Song();next.title=item.title;next.artist=item.artist;next.album=item.album;next.queue=item.queue+1;
+        vm.loadLyrics(next);
+        check(!ContentLanguageLyricsHooks.appleOption(vm,current,true),
+            "a new queue occurrence cannot inherit prior official-track evidence");
+        check(!ContentLanguageExternalLyricsUi.currentSong.getAsBoolean(),
+            "an old open picker is revoked by a genuine playback queue change");
+        SongInfoPtr newQueue=bindOfficialFixture(parser,APPLE,next,vm,fragment);
+        check(!ContentLanguageLyricsHooks.appleOption(vm,newQueue,true)
+                &&!ContentLanguageLyricsHooks.appleOption(vm,newQueue,false),
+            "external-only material on a new playback never fabricates either Apple candidate");
+        SongInfoPtr emptyOfficial=bindOfficialFixture(parser,
+            official.replace("<head>","<head><metadata>native-empty-track</metadata>"),next,vm,fragment);
+        check(!ContentLanguageLyricsHooks.appleOption(vm,emptyOfficial,true)
+                &&!ContentLanguageLyricsHooks.appleOption(vm,emptyOfficial,false),
+            "advertised official languages with empty native content do not seed candidate evidence");
+        emptyOfficial.deallocate();
+        vm.loadLyrics(item);
+        check(!ContentLanguageLyricsHooks.appleOption(vm,null,true),
+            "returning to an old queue re-establishes official content rather than reviving a global sticky flag");
+        Handler.drain();
+        SongInfoPtr restored=bindOfficialFixture(parser,official,item,vm,fragment);
+        expectOfficialRow(identity,"restored-after-new-evidence");
+        current.deallocate();newQueue.deallocate();return restored;
+    }
+    private static SongInfoPtr cachedOfficialCandidateReloads(File root,String account,String official,
+            ContentLanguageCache.Item identity,Song item,PlayerLyricsViewModel vm,PlayerLyricsViewFragment fragment)throws Exception{
+        // Use a policy whose language is present in the original track. The
+        // real cache intentionally retains an older document when a forced
+        // replacement is incomplete for its requested localization policy.
+        Bundle policy=new Bundle(),outer=new Bundle();policy.putLong("revision",2L);
+        policy.putString("lyricTranslationLanguage","zh-Hans");outer.putBundle("contentLanguages",policy);
+        ContentLanguageLyricsHooks.onConfig(outer);
+        ContentLanguageLyricsHooks.ready(root,account,10L);
+        JSONObject attributes=new JSONObject().put("ttml",official)
+            .put("playParams",new JSONObject().put("id","official-row-cache-fixture"));
+        JSONObject.documents.put("official-row-cache-response",new JSONObject().put("data",new org.json.JSONArray()
+            .put(new JSONObject().put("id",identity.catalogId).put("type","syllable-lyrics").put("attributes",attributes))));
+        ContentLanguageHostSource source=new ContentLanguageHostSource();source.response="official-row-cache-response";
+        ContentLanguageCache.Outcome result=ContentLanguageLyricsHooks.rebuild(source,identity,true,true,t->true,
+            new ContentLanguageCache.Ticket(account,"en-US",1,"official-row-cache"));
+        check(result==ContentLanguageCache.Outcome.VERIFIED||result==ContentLanguageCache.Outcome.OFFICIAL_UNAVAILABLE,
+            "an authenticated original document with official translation reaches the real cache path");
+        ContentLanguageExternalLyrics.select(identity,true,ContentLanguageExternalLyrics.APPLE);
+        vm.loadLyrics(item);
+        awaitApplied(vm,fragment,ContentLanguageExternalLyrics.APPLE);
+        XposedBridge.invoke(d0.class.getDeclaredMethod("onClick",android.view.View.class),new d0(fragment),new android.view.View());
+        expectOfficialRow(identity,"cached-original-bound");
+        java.lang.reflect.Field field=ContentLanguageLyricsHooks.class.getDeclaredField("worker");field.setAccessible(true);
+        java.util.concurrent.ScheduledExecutorService worker=(java.util.concurrent.ScheduledExecutorService)field.get(null);
+        java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.Future<?> blocked=worker.submit(()->{
+            entered.countDown();
+            try{if(!release.await(8,TimeUnit.SECONDS))throw new AssertionError("cache reload gate timed out");}
+            catch(InterruptedException error){Thread.currentThread().interrupt();throw new AssertionError(error);}
+        });
+        check(entered.await(2,TimeUnit.SECONDS),"cache worker is held before the replacement native parse");
+        try{
+            ContentLanguageExternalLyrics.select(identity,true,"netease:100002");
+            vm.loadLyrics(item);
+            expectOfficialRow(identity,"cached-reload-pending");
+            SongInfoPtr old=fragment.a1;fragment.a1=null;
+            expectOfficialRow(identity,"cached-null-pointer");
+            check(ContentLanguageExternalLyricsUi.actualSource.apply(true).isEmpty(),
+                "cache loading with no displayed pointer never claims an applied source");
+            fragment.a1=old;
+        }finally{release.countDown();blocked.get(3,TimeUnit.SECONDS);}
+        awaitApplied(vm,fragment,"netease:100002");
+        expectOfficialRow(identity,"cached-external-bound");
+        check("netease:100002".equals(ContentLanguageExternalLyricsUi.actualSource.apply(true)),
+            "cached external translation stays external while its official alternative remains available");
+        ContentLanguageExternalLyrics.select(identity,true,ContentLanguageExternalLyrics.APPLE);
+        vm.loadLyrics(item);
+        expectOfficialRow(identity,"cached-switch-back-pending");
+        awaitApplied(vm,fragment,ContentLanguageExternalLyrics.APPLE);
+        expectOfficialRow(identity,"cached-official-restored");
+        return fragment.a1;
+    }
+    private static void awaitApplied(PlayerLyricsViewModel vm,PlayerLyricsViewFragment fragment,String source)throws Exception{
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);
+        while(System.nanoTime()<deadline){
+            Handler.drain();
+            if(source.equals(ContentLanguageLyricsHooks.actualSource(vm,fragment.a1,true)))return;
+            Thread.sleep(10);
+        }
+        throw new AssertionError("expected exact bound source from cached reader: "+source
+            +" actual="+ContentLanguageLyricsHooks.actualSource(vm,fragment.a1,true)
+            +" pointerPresent="+(fragment.a1!=null)
+            +" cacheReads="+ContentLanguageLyricsHooks.status().getLong("cacheReads",0)
+            +" state="+ContentLanguageLyricsHooks.status().getString("state","")
+            +" failure="+ContentLanguageLyricsHooks.status().getString("failure",""));
+    }
     public static void main(String[] args)throws Exception{
         Method fixture=ContentLanguageExternalLyricsProviderTests.class.getDeclaredMethod("fake",String.class,JSONObject.class);
         fixture.setAccessible(true);
@@ -200,6 +343,8 @@ public final class ContentLanguageHostNativeTranslationTests {
         SongInfoPtr restoredOfficial=parser.songInfoFromTTML(official);
         check(restoredOfficial.get().getTranslation().isEmpty(),
             "probing an independent original baseline never changes an unbound host pointer's selection");
+        check(!ContentLanguageLyricsHooks.appleOption(vm,null,true),
+            "an unbound parser result alone cannot publish a verified official candidate");
         restoredOfficial.get().setAdamId(123);restoredOfficial.get().setQueueId(7);
         vm.lyrics.setValue(new kotlin.Pair<>(restoredOfficial,null));
         XposedBridge.invoke(update,fragment,restoredOfficial);
@@ -214,6 +359,7 @@ public final class ContentLanguageHostNativeTranslationTests {
                     official.substring(official.indexOf("<body"))),
             "switching translation to Apple preserves its original track and body while pronunciation stays independent");
         injected.deallocate();injected=restoredOfficial;
+        injected=officialCandidateReloads(official,identity,item,vm,fragment,parser,injected);
         independentCachedAxes(account,identity,item,vm,fragment);
         Song broken=new Song();broken.fixtureIdentityFailure=true;
         vm.loadLyrics(broken);
@@ -225,7 +371,12 @@ public final class ContentLanguageHostNativeTranslationTests {
         check(!ContentLanguageExternalLyricsUi.currentSong.getAsBoolean()
                 &&ContentLanguageExternalLyricsUi.actualSource.apply(true).isEmpty(),
             "an unsupported new song revokes the preceding song's picker and selected source");
+        injected.deallocate();
+        injected=cachedOfficialCandidateReloads(new File(args[0]),account,official,identity,item,vm,fragment);
         ContentLanguageLyricsHooks.invalidateAccount();
+        check(!ContentLanguageLyricsHooks.appleOption(vm,injected,true)
+                &&!ContentLanguageLyricsHooks.appleOption(vm,null,false),
+            "account invalidation withdraws official availability including null-pointer windows");
         check("en-US".equals(vm.getCurrentSystemLyricsLanguage()),
             "signing out immediately revokes this ViewModel's injected-language binding");
         injected.deallocate();parser.deallocate();
