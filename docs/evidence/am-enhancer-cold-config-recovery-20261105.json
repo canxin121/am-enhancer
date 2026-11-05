@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "recordedAtUtc": "2026-11-05T02:37:35.458110+00:00",
+  "status": "full-build-signed-installed-7.0-cold-start-saved-configuration-verified",
+  "sourceCommit": "efe26e1a0c47afd771a539a1b47254ba75931211",
+  "branch": "fix/lyrics-actual-source-v7",
+  "documentationNotPartOfBuiltCode": true,
+  "mainCommit": "2fe40d88197a64c6ed251dd6e19ed37cf26a10c3",
+  "fullBuild": {
+    "sourceCommit": "efe26e1a0c47afd771a539a1b47254ba75931211",
+    "command": "AMHIFI_UNSIGNED_ONLY=1 bash build.sh",
+    "exitCode": 0,
+    "elapsedSeconds": 384.8,
+    "log": "/tmp/amhifi_fullbuild_efe26e1_20261105.log"
+  },
+  "buildGateReceipts": [
+    "AM Enhancer core: 12468 assertions passed",
+    "Log privacy: 115 assertions passed",
+    "ADB diagnostic privacy and bounds: 51 assertions",
+    "Module update and cold host access restoration: 21 assertions passed; synthetic platform grants only",
+    "Cold Activity bootstrap: 11 assertions passed; synthetic lifecycle only",
+    "Host-owned native TTML and translation menu: 149 assertions passed (synthetic Apple parser and ViewModel)",
+    "Apple Music 7 synthetic lyric popup/translation: 59 assertions (no device JNI or LSPosed acceptance)",
+    "100% tests passed out of 2",
+    "AM_ENHANCER_ICON_RESOURCES_PASSED=17"
+  ],
+  "signedArtifact": {
+    "sourceCommit": "efe26e1a0c47afd771a539a1b47254ba75931211",
+    "stamp": {
+      "schema": 1,
+      "buildId": "fbaf57396a4e6a1f251afb6c4b0b1d9e74a706fe2d19e4b447438885ad2e63fb",
+      "buildEpoch": 1793845343,
+      "sourceCommit": "efe26e1a0c47afd771a539a1b47254ba75931211",
+      "versionName": "0.1.0",
+      "versionCode": 4008
+    },
+    "unsignedSha256": "ba8001292da3272c190a1f366125a61dbcfb0eeb2e36a5262d46807be9a3a825",
+    "signedApk": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-coldstart-20261105/AM-Enhancer-0.1.0-efe26e1-signed.apk",
+    "signedSha256": "ab47e584b8d35890f1bc20a14ab47225c32b4f595f96b7aac22e8b85d14cb81b",
+    "certificateSha256": "eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999",
+    "v2VerifiedAtSdk24To27": true,
+    "v3Verified": true,
+    "zipAlignment": 16384,
+    "buildStampMatchesDex": true,
+    "signedPayloadUnchanged": true,
+    "previousReleaseCommit": "a0df114",
+    "nativePayloadUnchangedFromBaseline": true,
+    "bridgePayloadUnchangedFromBaseline": true,
+    "native": [
+      {
+        "abi": "arm64-v8a",
+        "sha256": "bdb3688354695c8ea25ae8ccd900033f682b07d4ef8491749176c65d270a0ac0",
+        "zipOffset": 1212416
+      },
+      {
+        "abi": "armeabi-v7a",
+        "sha256": "81effd5b587cd26b3a78c0158208be2b4d005f675be71d09444518227c76f4d2",
+        "zipOffset": 2637824
+      },
+      {
+        "abi": "x86_64",
+        "sha256": "736d50b3394665de59660bc63eb859e06ba390ee125f4c3b6ab4b25d65b4f7f8",
+        "zipOffset": 3604480
+      }
+    ],
+    "noLauncher": true,
+    "iconResourcesPresent": true,
+    "versionUnchanged": true
+  },
+  "installedDevice": {
+    "model": "RMX3125",
+    "androidVersion": "11",
+    "appleMusic": "7.0.0 (1614)",
+    "preservedModuleData": true,
+    "sameCertificateVerified": true,
+    "installedApkReadbackMatchesSignedSha256": true,
+    "bootstrapPermissionExactlyScopedAndPersisted": true,
+    "appleMainActivityResumed": true,
+    "settingsScreenOpened": false
+  },
+  "realColdStart": {
+    "oldApproachAfter17SecondsStillMissingConfig": true,
+    "diagnosticFirstTransparentBootstrapSeconds": 1.45,
+    "diagnosticSecondColdStartSeconds": 0.15,
+    "formalReleaseRepeatedColdStartSeconds": 1.81,
+    "formalExactSourceHookAndPersistedConfigApplied": true,
+    "formalColdStartSampleFile": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-coldstart-20261105/acceptance-rmx3125/final-efe-coldstart-repeat.json",
+    "formalCurrentStateFile": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-coldstart-20261105/acceptance-rmx3125/final-efe-verified-status.json",
+    "firstFormalRun": {
+      "observedSeconds": 1.88,
+      "source": "previous current-PID log inspection (in conversation), prior ring-buffer no longer available",
+      "notUsedAsOnlyFormalMachineProof": true
+    },
+    "noSettingsNavigation": true
+  },
+  "securityScope": {
+    "hostUidVerifiedByPlatformActivityCaller": true,
+    "fixedAppleHost": "com.apple.android.music",
+    "fixedControlUri": "content://cn.cxits.amenhancer.config/control",
+    "readOnlyPermission": true,
+    "writeOrUsbPermissionAdded": false,
+    "bootAttemptsMaxPerProcess": 2,
+    "bootAttemptGapSeconds": 10
+  },
+  "boundaries": {
+    "real653DeviceTestedThisTurn": false,
+    "allLyricsVisualQualityTestedThisTurn": false,
+    "usbNativePayloadUnchanged": true,
+    "bridgeDexUnchanged": true,
+    "publicVersionUnchanged": true
+  },
+  "evidenceDirectory": "/Volumes/Rc20/Projects/am_enhance_project/build/lyrics-coldstart-20261105"
+}
