@@ -39,6 +39,8 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 // This must start before any optional initializer. A failure in
                 // lifecycle/volume/UI setup cannot strand the initial config.
                 HostRuntime.startConfigPolling();
+                if(p.packageName.equals(p.processName))
+                    initializeSafely("HOST_COLD_CONFIG_CONNECTOR_FAILED",()->HostColdStartupConnector.install(app));
                 initializeSafely("USB_VOLUME_INIT_FAILED",()->UsbVolumeController.initialize(host,app));
                 initializeSafely("HOST_FOREGROUND_INIT_FAILED",()->HostForegroundPlayback.initialize(app));
                 initializeSafely("QUALITY_BADGE_INIT_FAILED",()->QualityBadgeUi.initialize(app));

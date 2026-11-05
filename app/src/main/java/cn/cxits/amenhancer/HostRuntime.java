@@ -56,7 +56,8 @@ final class HostRuntime {
     }
 
     private static boolean pollStarted,observerRegistered;private static long lastConfigError;
-    private static final AtomicBoolean coldConfigApplied=new AtomicBoolean();
+    static final AtomicBoolean coldConfigApplied=new AtomicBoolean();
+    static volatile boolean coldConfigAccessMissing;
     private static final Runnable reload=()->{try{applyConfiguration(read());}catch(Throwable error){long now=SystemClock.elapsedRealtime();if(now-lastConfigError>30000){lastConfigError=now;log("CONFIG_REFRESH_FAILED",error.getClass().getSimpleName()+": "+error.getMessage());}}};
     private static final ContentObserver configObserver=new ContentObserver(control){public void onChange(boolean self){control.removeCallbacks(reload);control.post(reload);}};
     static synchronized void startConfigPolling(){
@@ -81,10 +82,23 @@ final class HostRuntime {
                 +content.containsKey("contentLanguage")+" revision_present="
                 +content.containsKey("revision")+" no_settings_activity=true");
     }
-    static Bundle read(){Context c=context;if(c==null)return Bundle.EMPTY;Bundle b=ModuleAccess.call(c,"runtimeHello",RuntimeIdentity.hello());if(!b.getBoolean("runtimeMatches")){
+    static Bundle read(){Context c=context;if(c==null)return Bundle.EMPTY;Bundle b;
+        try{b=ModuleAccess.call(c,"runtimeHello",RuntimeIdentity.hello());coldConfigAccessMissing=false;}
+        catch(ModuleAccess.Unavailable failure){coldConfigAccessMissing=true;throw failure;}
+        if(!b.getBoolean("runtimeMatches")){
         log("RUNTIME_RELOAD_REQUIRED","loaded="+BuildStamp.ID+" installed="+(b.getBundle("runtime")==null?"unknown":b.getBundle("runtime").getString("installedBuildId")));
         Bundle safe=new Bundle(b);safe.putString("mode","off");safe.putBoolean("armed",false);return safe;
     }return b;}
+    /** The platform-verified transparent bootstrap grants the same provider
+     * URI as manual connection. Refresh on the control worker after it returns. */
+    static void refreshColdConfigSoon(){
+        control.postDelayed(()->{
+            if(!coldConfigAccessMissing||coldConfigApplied.get())return;
+            try{applyConfiguration(read());}
+            catch(ModuleAccess.Unavailable pending){/* Regular bounded poll remains active. */}
+            catch(RuntimeException unexpected){log("CONFIG_COLD_RETRY_FAILED",unexpected.getClass().getSimpleName());}
+        },400);
+    }
     static void report(String text){log("STATUS",text);control.post(()->{try{Bundle b=new Bundle();b.putString("status",text);context.getContentResolver().call(ConfigProvider.URI,"report",null,b);}catch(Throwable ignored){}});}
     static void reportAudio(Bundle audio){
         control.post(()->{try{context.getContentResolver().call(ConfigProvider.URI,"audio",null,audio);}catch(Throwable ignored){}});
