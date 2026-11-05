@@ -12,6 +12,7 @@ final class ContentLanguageHooks {
         long incoming=selected.getLong("revision",0);if(incoming<languageRevision)return;languageRevision=incoming;
         Bundle effective=effectiveConfiguration(state,hostLocale());
         ContentLanguageRequestHooks.onConfig(effective);
+        ContentLanguage700RequestHooks.onConfig(state);
         ContentLanguageLyricsHooks.onConfig(effective);
         ContentLanguageRuntime.onConfig(effective);
     }

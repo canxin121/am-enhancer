@@ -38,6 +38,10 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                     initializeSafely("HOST_700_SETTINGS_INIT_FAILED",
                         ()->{try{AppleSettings700.install(host,p.classLoader);}
                             catch(Exception mismatch){throw new IllegalStateException(mismatch);}});
+                if(p.packageName.equals(p.processName))
+                    initializeSafely("CONTENT_700_REQUEST_INIT_FAILED",
+                        ()->{try{ContentLanguage700RequestHooks.install(host,p.classLoader);}
+                            catch(Exception mismatch){throw new IllegalStateException(mismatch);}});
                 // Lyrics 7.0.0 uses its own independently audited Fragment,
                 // native parser and popup. Never reuse the 6.5.x hooks here.
                 if(p.packageName.equals(p.processName))

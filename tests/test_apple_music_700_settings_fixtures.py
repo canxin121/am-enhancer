@@ -89,6 +89,11 @@ public class Bundle {
  public String getString(String key,String defaultValue){Object v=map.get(key);return v instanceof String?(String)v:defaultValue;}
  public void putBoolean(String key,boolean val){map.put(key,val);}
  public void putString(String key,String val){map.put(key,val);}
+ public boolean containsKey(String key){return map.containsKey(key);}
+ public long getLong(String key,long fallback){Object value=map.get(key);return value instanceof Long?(Long)value:fallback;}
+ public void putLong(String key,long value){map.put(key,value);}
+ public Bundle getBundle(String key){Object value=map.get(key);return value instanceof Bundle?(Bundle)value:null;}
+ public void putBundle(String key,Bundle value){map.put(key,value);}
  @SuppressWarnings("unchecked") public <T> T getParcelable(String key){return (T)map.get(key);}
 }''',
  'de/robv/android/xposed/XC_MethodHook.java': '''
