@@ -20,7 +20,7 @@ fixtures = {
     'android/content/ContentProviderClient.java': 'package android.content; public class ContentProviderClient {}',
     'android/content/ContentResolver.java': '''package android.content; public abstract class ContentResolver { public android.os.Bundle call(android.net.Uri u,String m,String a,android.os.Bundle b){return new android.os.Bundle();} public ContentProviderClient acquireUnstableContentProviderClient(android.net.Uri u){return new ContentProviderClient();} public abstract java.util.List<UriPermission> getPersistedUriPermissions(); public abstract void takePersistableUriPermission(android.net.Uri u,int flags); }''',
     'android/content/UriPermission.java': '''package android.content; public final class UriPermission { private final android.net.Uri uri; private final boolean read; public UriPermission(android.net.Uri u,boolean r){uri=u;read=r;} public android.net.Uri getUri(){return uri;} public boolean isReadPermission(){return read;} }''',
-    'android/content/Intent.java': '''package android.content; public class Intent { public static final int FLAG_GRANT_READ_URI_PERMISSION=1;public final String action;public ComponentName component; public Intent(String a){action=a;} public Intent setComponent(ComponentName c){component=c;return this;} }''',
+    'android/content/Intent.java': '''package android.content; public class Intent { public static final int FLAG_GRANT_READ_URI_PERMISSION=1,FLAG_RECEIVER_FOREGROUND=0x10000000;public final String action;public ComponentName component;public int flags; public Intent(String a){action=a;} public Intent setComponent(ComponentName c){component=c;return this;}public Intent addFlags(int f){flags|=f;return this;} }''',
     'android/content/ComponentName.java': 'package android.content; public class ComponentName {public final String pkg,cls; public ComponentName(String p,String c){pkg=p;cls=c;} }',
     'android/content/ActivityNotFoundException.java': 'package android.content; public class ActivityNotFoundException extends RuntimeException {}',
     'android/app/Activity.java': '''package android.app; public abstract class Activity extends android.content.Context { public boolean isFinishing(){return false;} public boolean isDestroyed(){return false;} public void startActivityForResult(android.content.Intent i,int request){} }''',
@@ -65,6 +65,8 @@ public final class ModuleAccessFixtureTests {
             check(sent.component!=null&&ModuleAccess.MODULE.equals(sent.component.pkg)
                     &&(ModuleAccess.MODULE+".HostAccessRecoveryReceiver").equals(sent.component.cls),
                   "recovery targets only the installed module receiver");
+            check(sent.flags==Intent.FLAG_RECEIVER_FOREGROUND,
+                  "cold recovery asks for prompt system dispatch rather than a deferrable background broadcast");
             for(int i=0;i<20;i++)ModuleAccess.requestColdAccess(context);
             check(Context.sent.size()==1,"rapid repeated polls do not spam exported broadcasts");
             SystemClock.now+=12001;ModuleAccess.requestColdAccess(context);

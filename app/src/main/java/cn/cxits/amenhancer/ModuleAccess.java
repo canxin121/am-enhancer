@@ -30,7 +30,11 @@ final class ModuleAccess {
         if(now<previous||now-previous<COLD_ACCESS_RETRY_MS
                 ||!lastColdAccess.compareAndSet(previous,now))return;
         Intent intent=new Intent(COLD_ACCESS_ACTION)
-            .setComponent(new ComponentName(MODULE,MODULE+".HostAccessRecoveryReceiver"));
+            .setComponent(new ComponentName(MODULE,MODULE+".HostAccessRecoveryReceiver"))
+            // A regular background broadcast can be deferred until after the
+            // lyrics UI is already visible. Request prompt system dispatch
+            // to this fixed receiver; the receiver still validates the UID.
+            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         try{
             c.sendBroadcast(intent);
             android.util.Log.i("AMEnhancer","HOST_ACCESS_COLD_REQUEST: explicit module receiver; read only");
