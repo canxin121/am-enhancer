@@ -84,8 +84,41 @@ public final class ContentLanguageLyricsNativeSourceTests {
         ContentLanguageLyricsNative.Tracks apple=ContentLanguageLyricsNative.inspectOriginalTracks(original);
         check(apple.available(true)&&apple.available(false),"real nonempty native tracks are recorded independently");
         check("en-US".equals(apple.preferred(true,"en-US")),"an existing requested official language is preferred");
-        check("fr".equals(apple.preferred(true,"zh-Hans")),"an explicit Apple selection falls back to a verified language, never an invented key");
+        ContentLanguageLyricsNative.Tracks onlyTraditional=new ContentLanguageLyricsNative.Tracks(
+            java.util.Arrays.asList("zh-Hant"),java.util.Collections.emptyList());
+        check(onlyTraditional.preferred(true,"zh-Hans").isEmpty(),
+            "AUTO zh-Hans must not silently fall back to a verified zh-Hant translation");
+        check(onlyTraditional.preferred(false,"zh-Latn").isEmpty(),
+            "an unavailable original pronunciation cannot borrow another axis");
+        check("zh-Hans".equals(new ContentLanguageLyricsNative.Tracks(
+            java.util.Arrays.asList("zh-Hant","zh-Hans"),java.util.Collections.emptyList())
+            .preferred(true,"zh-Hans")),
+            "official simplified alternative wins regardless of ordering and provider score");
 
+        check("fr".equals(apple.preferredExplicit(true,"zh-Hans")),"an explicit Apple selection falls back to a verified language, never an invented key");
+
+        ContentLanguageLyricsPolicy.Selection hans=
+            ContentLanguageLyricsPolicy.Selection.automatic("zh-Hans");
+        SongInfoNative originalHans=owned("original-script-hans");
+        originalHans.script="zh-Hant";
+        check("ORIGINAL_RESTORED".equals(ContentLanguageLyricsNative.enforcePreferredOriginalScript(
+                originalHans,hans.forSource(originalHans.getLanguage())))
+                &&originalHans.getScript().isEmpty(),
+            "an originally simplified native lyric restores the original after an unintended traditional overlay");
+        SongInfoNative originalHant=owned("original-script-hant");
+        check("TARGET_APPLIED".equals(ContentLanguageLyricsNative.enforcePreferredOriginalScript(
+                originalHant,hans.forSource(originalHant.getLanguage())))
+                &&"zh-Hans".equals(originalHant.getScript()),
+            "a genuine Apple zh-Hans glyph variant is selected over traditional original");
+        SongInfoNative unofferedHant=owned("original-script-hant original-script-noextras");
+        check("NO_MATCHING_VARIANT".equals(ContentLanguageLyricsNative.enforcePreferredOriginalScript(
+                unofferedHant,hans.forSource(unofferedHant.getLanguage())))
+                &&unofferedHant.getScript().isEmpty(),
+            "unoffered Chinese glyph variants are never invented or applied");
+        SongInfoNative japanese=owned("unified-source-ja");
+        check("NOT_REQUESTED".equals(ContentLanguageLyricsNative.enforcePreferredOriginalScript(
+                japanese,hans.forSource(japanese.getLanguage()))),
+            "non-Chinese original has no Chinese glyph transformation");
         SongInfoNative mixed=owned("native-track-content");
         check(ContentLanguageLyricsNative.selectTrack(mixed,true,"fr"),"external target has setter/getter/content confirmation");
         check("qq:fixture".equals(ContentLanguageLyricsNative.actualSource(mixed,true,"qq:fixture","fr",true,apple)),

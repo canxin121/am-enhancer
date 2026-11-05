@@ -627,7 +627,11 @@ final class ContentLanguageExternalLyrics {
             if(apple!=null&&!apple.isEmpty()&&apple.length()<ContentLanguageExternalLyricsDocument.MAX_TEXT)
                 e.nativeOriginal=apple;
             selectionRevision=e.selectionRevision;
-            t=nativeWinsAutomatic(e.choiceT,nativeTranslation)
+            // Chinese (or any already-matching source language) needs no
+            // Chinese-to-Chinese AUTO translation. Its real original script
+            // is not a translation axis and must survive delayed downloads.
+            t=AUTO.equals(e.choiceT)&&(wantedTranslation==null||wantedTranslation.isEmpty())
+                ||nativeWinsAutomatic(e.choiceT,nativeTranslation)
                 ?null:pick(e,true,apple,nativeTranslation);
             p=nativeWinsAutomatic(e.choiceP,nativePronunciation)
                 ?null:pick(e,false,apple,nativePronunciation);

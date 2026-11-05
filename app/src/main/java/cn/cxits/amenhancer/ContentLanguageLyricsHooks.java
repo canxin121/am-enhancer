@@ -46,6 +46,11 @@ final class ContentLanguageLyricsHooks {
     private ContentLanguageLyricsHooks(){}
     static boolean enabled(){return selection.active();}
     static String selectionKey(){return selection.key();}
+    /** The 6.5 and 7.0 adapters must honor the same persisted reading
+     * preference when deciding whether an Apple native track is applicable. */
+    static ContentLanguageLyricsPolicy.Selection configuredForSource(String language){
+        return selection.forSource(language);
+    }
     static synchronized void onConfig(Bundle state){
         Bundle b=state==null?null:state.getBundle("contentLanguages");if(b==null)return;
         long incoming=b.getLong("revision",0);if(incoming<revision)return;
@@ -837,10 +842,17 @@ final class ContentLanguageLyricsHooks {
                           ContentLanguageLyricsNative.Tracks official){
             this.owner=owner;this.pointer=new WeakReference<>(pointer);this.official=official;
             translationSource=overlay.translationSource;pronunciationSource=overlay.pronunciationSource;
+            String originalLanguage="";
+            try{
+                Object song=ContentLanguageLyricsNative.call(pointer,"get");
+                if(song!=null)originalLanguage=Objects.toString(
+                    ContentLanguageLyricsNative.call(song,"getLanguage"),"");
+            }catch(Exception unbound){/* No native language evidence: never guess another script. */}
+            ContentLanguageLyricsPolicy.Selection perSource=configuredForSource(originalLanguage);
             translation=!translationSource.isEmpty()?overlay.translationLanguage:
-                requestedOfficial(owner,true,official,selection.translation);
+                requestedOfficial(owner,true,official,perSource);
             pronunciation=!pronunciationSource.isEmpty()?overlay.pronunciationLanguage:
-                requestedOfficial(owner,false,official,selection.pronunciation);
+                requestedOfficial(owner,false,official,perSource);
             translationRequest=sourceRequest(owner.identity,true,translationSource,translation,overlay.translationRequest);
             pronunciationRequest=sourceRequest(owner.identity,false,pronunciationSource,pronunciation,overlay.pronunciationRequest);
         }
@@ -891,13 +903,13 @@ final class ContentLanguageLyricsHooks {
                 actualSource(vm,pointer,false),material.pronunciationFailure);
         }catch(Exception invalid){/* Pending/released JNI state is not evidence that playback changed. */}
     }
-    private static String requestedOfficial(Owner owner,boolean translation,ContentLanguageLyricsNative.Tracks official,String preferred){
+    private static String requestedOfficial(Owner owner,boolean translation,ContentLanguageLyricsNative.Tracks official,
+            ContentLanguageLyricsPolicy.Selection perSource){
         String policy=ContentLanguageExternalLyrics.selected(owner.identity,translation);
-        // A proven nonempty original Apple track wins AUTO unconditionally.
-        // An explicit manual external provider remains the user's override.
-        return ContentLanguageExternalLyrics.APPLE.equals(policy)
-            ||ContentLanguageExternalLyrics.AUTO.equals(policy)
-            ?official.preferred(translation,preferred):"";
+        // Apple always outranks external scores when it has a compatible
+        // original track. Same-language original and opposite-script tracks
+        // must not be auto-selected as translations.
+        return official.requestedForPolicy(translation,policy,perSource);
     }
     private static final class HostParserAttempt{
         final Owner owner;final String original,timeline;
@@ -991,9 +1003,13 @@ final class ContentLanguageLyricsHooks {
             HostParserAttempt found=null;
             for(Owner owner:snapshot){
                 if(!currentHostOwner(owner))continue;
+                ContentLanguageLyricsPolicy.Selection perSource=configuredForSource(source);
+                String tChoice=ContentLanguageExternalLyrics.selected(owner.identity,true);
+                String pChoice=ContentLanguageExternalLyrics.selected(owner.identity,false);
                 ContentLanguageExternalLyrics.Projection overlay=ContentLanguageExternalLyrics.project(
-                    owner.identity,original,selection.forSource(source).translation,source,
-                    official.available(true),official.available(false));
+                    owner.identity,original,perSource.translation,source,
+                    !official.requestedForPolicy(true,tChoice,perSource).isEmpty(),
+                    !official.requestedForPolicy(false,pChoice,perSource).isEmpty());
                 if(overlay.ttml==null)continue;
                 if(found!=null&&(!same(found.owner.identity,owner.identity)||found.owner.queue!=owner.queue))return;
                 found=new HostParserAttempt(owner,original,overlay,official,timeline);

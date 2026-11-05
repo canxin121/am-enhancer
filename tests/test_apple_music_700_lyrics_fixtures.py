@@ -277,6 +277,21 @@ public final class AppleMusic700SyntheticTests{
    "<p itunes:key=\"A2\" begin=\"00:00:03.000\" end=\"00:00:04.800\">世界です</p>"+
    "<p itunes:key=\"A3\" begin=\"00:00:05.000\" end=\"00:00:06.800\">さようなら</p></div></body></tt>";
  }
+ static String simplifiedOriginalWithTraditionalOnlyTranslation(){
+   String apple=original().replace("xml:lang=\"ja\"","xml:lang=\"zh-Hans\"")
+       .replace("こんにちは","你会懂").replace("世界です","这一刻")
+       .replace("さようなら","说声再见");
+   return apple.replace("<head></head>","<head><!-- original-script-hans -->"+
+       "<metadata><iTunesMetadata xmlns=\""+ContentLanguageExternalLyricsDocument.ITUNES+
+       "\"><translations><translation xml:lang=\"zh-Hant\">"+
+       "<text for=\"A1\">繁體測試</text></translation></translations></iTunesMetadata></metadata></head>");
+ }
+ static String traditionalOriginalWithOfficialHansGlyph(){
+   return original().replace("xml:lang=\"ja\"","xml:lang=\"zh-Hant\"")
+       .replace("<head></head>","<head><!-- original-script-hant --></head>")
+       .replace("こんにちは","你會懂").replace("世界です","這一刻")
+       .replace("さようなら","說聲再見");
+ }
    static void bind(PlayerLyricsViewFragment fragment,SongInfoPtr ptr)throws Exception{
    Song current=(Song)fragment.m1.fixtureCurrentPlaybackItem;
    ptr.get().setAdamId(Long.parseLong(current.id));ptr.get().setQueueId(current.queue);
@@ -333,6 +348,15 @@ public static void main(String[] args)throws Exception{
   Method fake=ContentLanguageExternalLyricsProviderTests.class.getDeclaredMethod("fake",String.class,JSONObject.class);
   fake.setAccessible(true);
   ContentLanguageExternalLyricsProvider.transport=(u,b)->(JSONObject)fake.invoke(null,u,b);
+  // The real injected host receives this from saved AM Enhancer settings
+  // before lyric parsing; an unset synthetic default must not be treated as
+  // permission to choose an unrelated Apple translation language.
+  android.os.Bundle languagePolicy=new android.os.Bundle(),configuration=new android.os.Bundle();
+  languagePolicy.putLong("revision",1L);
+  languagePolicy.putString("lyricSelectionMode","automatic");
+  languagePolicy.putString("lyricTranslationLanguage","zh-Hans");
+  configuration.putBundle("contentLanguages",languagePolicy);
+  ContentLanguageLyricsHooks.onConfig(configuration);
   ContentLanguageLyrics700Hooks.install(new android.content.Context(),AppleMusic700SyntheticTests.class.getClassLoader());
   check(XposedBridge.hooks.size()>=7,"native account, lyric load, parser, fragment and menu hooks registered");
   AccountStore accountStore=new AccountStore();
@@ -480,6 +504,48 @@ public static void main(String[] args)throws Exception{
        &&"FAILED".equals(ContentLanguageExternalLyrics.requestState(id,false).phase)
        &&"NATIVE_SELECTION_REJECTED".equals(ContentLanguageExternalLyrics.requestState(id,false).reasonCode),
      "7.0 pronunciation failure remains explicit without a fake fallback checkmark");
+   // In-song reproduction: the native source is genuinely simplified Chinese,
+   // yet Apple advertises only a traditional-Chinese auxiliary translation.
+   // AUTO must never select that wrong-script track minutes into playback.
+   String simplified=simplifiedOriginalWithTraditionalOnlyTranslation();
+   ContentLanguageExternalLyrics.select(id,true,ContentLanguageExternalLyrics.AUTO);
+   ContentLanguageExternalLyrics.select(id,false,ContentLanguageExternalLyrics.AUTO);
+   vm.loadLyrics(song);
+   SongInfoPtr preserved=parser.songInfoFromTTML(simplified);
+   check(preserved.get().getLanguage().equals("zh-Hans"),
+       "Chinese fixture truly has an original simplified language tag");
+   check(preserved.get().getTranslation().isEmpty(),
+       "7.0 AUTO does not substitute a traditional-only official translation for simplified original");
+   check(preserved.get().getScript().isEmpty()&&preserved.get().data.equals(simplified),
+       "the original simplified glyph words, timing and TTML remain untouched at parse");
+   // Simulate a host-side glyph overlay after parser creation, before R2
+   // binds this verified native root. The bind must restore the original.
+   preserved.get().script="zh-Hant";
+   bind(fragment,preserved);
+   check(preserved.get().getScript().isEmpty()&&preserved.get().getTranslation().isEmpty(),
+       "late traditional script overlay is removed and original simplified lyric remains");
+   check(preserved.get().data.equals(simplified),
+       "restoring original glyphs never rewrites timed TTML content");
+   ContentLanguageExternalLyrics.select(id,true,ContentLanguageExternalLyrics.APPLE);
+   vm.loadLyrics(song);
+   SongInfoPtr explicitHant=parser.songInfoFromTTML(simplified);
+   bind(fragment,explicitHant);
+   check("zh-Hant".equals(explicitHant.get().getTranslation()),
+       "a user manually choosing Apple can still explicitly view its traditional-only translation");
+   ContentLanguageExternalLyrics.select(id,true,ContentLanguageExternalLyrics.AUTO);
+   vm.loadLyrics(song);
+   SongInfoPtr recovered=parser.songInfoFromTTML(simplified);
+   bind(fragment,recovered);
+   check(recovered.get().getTranslation().isEmpty(),
+       "returning to AUTO restores simplified original instead of retaining manual traditional track");
+   String traditional=traditionalOriginalWithOfficialHansGlyph();
+   vm.loadLyrics(song);
+   SongInfoPtr converted=parser.songInfoFromTTML(traditional);
+   bind(fragment,converted);
+   check("zh-Hans".equals(converted.get().getScript())
+       &&converted.get().data.equals(traditional),
+       "originally traditional lyric uses only a genuinely offered native Hans glyph alternative");
+   preserved.deallocate();explicitHant.deallocate();recovered.deallocate();converted.deallocate();
    Song invalid=new Song();invalid.custom=true;
    vm.loadLyrics(invalid);
    check(!ContentLanguageExternalLyricsUi.lastGuard.getAsBoolean()

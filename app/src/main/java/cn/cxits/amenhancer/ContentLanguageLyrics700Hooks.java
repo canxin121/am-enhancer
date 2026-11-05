@@ -56,17 +56,19 @@ final class ContentLanguageLyrics700Hooks {
     private static final class Material {
         final WeakReference<Object> ptr;
         final Owner owner;
-        final String translation,pronunciation;
+        final String translation,pronunciation,sourceLanguage;
         final String translationSource,pronunciationSource;
         final ContentLanguageLyricsNative.Tracks official;
         final ContentLanguageExternalLyrics.RequestTicket translationRequest,pronunciationRequest;
         volatile boolean translationAccepted,pronunciationAccepted,bound;
         volatile String translationFailure="",pronunciationFailure="";
         volatile ContentLanguageLyricsNative.PronunciationProof pronunciationProof;
-        Material(Owner owner,Object ptr,String trans,String pron,ContentLanguageExternalLyrics.Projection overlay,
+        Material(Owner owner,Object ptr,String trans,String pron,String sourceLanguage,
+                 ContentLanguageExternalLyrics.Projection overlay,
                  ContentLanguageLyricsNative.Tracks official,ContentLanguageLyricsNative.TrackSelection translated,
                  ContentLanguageLyricsNative.TrackSelection pronounced){
             this.owner=owner;this.ptr=new WeakReference<>(ptr);translation=trans;pronunciation=pron;
+            this.sourceLanguage=sourceLanguage;
             translationSource=overlay.translationSource;pronunciationSource=overlay.pronunciationSource;this.official=official;
             translationRequest=ContentLanguageLyricsHooks.sourceRequest(owner.identity,true,translationSource,trans,overlay.translationRequest);
             pronunciationRequest=ContentLanguageLyricsHooks.sourceRequest(owner.identity,false,pronunciationSource,pron,overlay.pronunciationRequest);
@@ -79,13 +81,13 @@ final class ContentLanguageLyrics700Hooks {
     }
     private static final class Attempt {
         final Owner owner;
-        final String original,timeline;
+        final String original,timeline,sourceLanguage;
         final ContentLanguageLyricsNative.Tracks official;
         final ContentLanguageExternalLyrics.Projection overlay;
         Attempt(Owner owner,String original,ContentLanguageExternalLyrics.Projection overlay,
-                ContentLanguageLyricsNative.Tracks official,String timeline){
+                ContentLanguageLyricsNative.Tracks official,String timeline,String sourceLanguage){
             this.owner=owner;this.original=original;this.overlay=overlay;
-            this.official=official;this.timeline=timeline;
+            this.official=official;this.timeline=timeline;this.sourceLanguage=sourceLanguage;
         }
         boolean augmented(){return !original.equals(overlay.ttml);}
     }
@@ -256,14 +258,19 @@ final class ContentLanguageLyrics700Hooks {
             Attempt found=null;
             for(Owner owner:snapshot){
                 if(!current(owner))continue;
+                ContentLanguageLyricsPolicy.Selection preference=ContentLanguageLyricsHooks.configuredForSource(source);
+                String tChoice=ContentLanguageExternalLyrics.selected(owner.identity,true);
+                String pChoice=ContentLanguageExternalLyrics.selected(owner.identity,false);
                 ContentLanguageExternalLyrics.Projection projected=ContentLanguageExternalLyrics.project(
-                    owner.identity,apple,"zh-Hans",source,official.available(true),official.available(false));
+                    owner.identity,apple,preference.translation,source,
+                    !official.requestedForPolicy(true,tChoice,preference).isEmpty(),
+                    !official.requestedForPolicy(false,pChoice,preference).isEmpty());
                 if(projected.ttml==null||!body(apple).equals(body(projected.ttml))){
                     note("OVERLAY_ORIGINAL_BODY_REJECTED");continue;
                 }
                 if(found!=null&&(!found.owner.identity.catalogId.equals(owner.identity.catalogId)
                         ||found.owner.queue!=owner.queue))return;
-                found=new Attempt(owner,apple,projected,official,timeline);
+                found=new Attempt(owner,apple,projected,official,timeline,source);
             }
             if(found==null)return;
             activeParser.set(found);
@@ -273,25 +280,35 @@ final class ContentLanguageLyrics700Hooks {
             note("ORIGINAL_TRACK_EVIDENCE_UNAVAILABLE");
         }finally{ContentLanguageLyricsNative.release(baseline);}
     }
-    private static String requestedOfficial(Owner owner,boolean translation,ContentLanguageLyricsNative.Tracks official){
-        String policy=ContentLanguageExternalLyrics.selected(owner.identity,translation);
-        // Native, nonempty official material wins AUTO per axis, without
-        // competing against QQ/NetEase scores. Manual choices still override.
-        return ContentLanguageExternalLyrics.APPLE.equals(policy)
-            ||ContentLanguageExternalLyrics.AUTO.equals(policy)
-            ?official.preferred(translation,translation?"zh-Hans":""):"";
+    private static String requestedOfficial(Owner owner,boolean translation,
+            ContentLanguageLyricsNative.Tracks official,String sourceLanguage){
+        String sourceChoice=ContentLanguageExternalLyrics.selected(owner.identity,translation);
+        ContentLanguageLyricsPolicy.Selection preference=ContentLanguageLyricsHooks.configuredForSource(sourceLanguage);
+        // The actual original language decides which Apple axis is useful.
+        // zh-Hans songs need no zh-Hant translation. AUTO never borrows the
+        // first offered language when the requested script is unavailable.
+        return official.requestedForPolicy(translation,sourceChoice,preference);
     }
     private static Material prepareMaterial(Attempt attempted,Object result,Object song){
+        // Original text/timing has already been verified against the untouched
+        // baseline. Only native Script selection is now changed; no TTML body
+        // text, word ID, timestamp or metadata string is rewritten.
+        String glyph=ContentLanguageLyricsNative.enforcePreferredOriginalScript(song,
+            ContentLanguageLyricsHooks.configuredForSource(attempted.sourceLanguage));
+        if(!"NOT_REQUESTED".equals(glyph))note("ORIGINAL_GLYPH_PARSE_"+glyph);
         ContentLanguageExternalLyrics.Projection overlay=attempted.overlay;
-        String trans=overlay.translationSource.isEmpty()?requestedOfficial(attempted.owner,true,attempted.official):overlay.translationLanguage;
-        String pron=overlay.pronunciationSource.isEmpty()?requestedOfficial(attempted.owner,false,attempted.official):overlay.pronunciationLanguage;
+        String trans=overlay.translationSource.isEmpty()?requestedOfficial(
+            attempted.owner,true,attempted.official,attempted.sourceLanguage):overlay.translationLanguage;
+        String pron=overlay.pronunciationSource.isEmpty()?requestedOfficial(
+            attempted.owner,false,attempted.official,attempted.sourceLanguage):overlay.pronunciationLanguage;
         // A parse-time choice is only a content receipt. It is not an applied
         // request until the fragment binds this exact song and queue pointer.
         ContentLanguageLyricsNative.TrackSelection translated=overlay.translationSource.isEmpty()?null:
             ContentLanguageLyricsNative.selectTrackResult(song,true,trans);
         ContentLanguageLyricsNative.TrackSelection pronounced=overlay.pronunciationSource.isEmpty()?null:
             ContentLanguageLyricsNative.selectPronunciationResult(song,pron,null);
-        return new Material(attempted.owner,result,trans,pron,overlay,attempted.official,translated,pronounced);
+        return new Material(attempted.owner,result,trans,pron,attempted.sourceLanguage,
+            overlay,attempted.official,translated,pronounced);
     }
     private static void rememberMaterial(Material material){
         synchronized(lock){
@@ -343,7 +360,7 @@ final class ContentLanguageLyrics700Hooks {
                     if(result!=null&&result!=restored)ContentLanguageLyricsNative.release(result);
                     if(current(attempted.owner)){
                         ContentLanguageExternalLyrics.Projection plain=new ContentLanguageExternalLyrics.Projection(attempted.original,"","");
-                        rememberMaterial(prepareMaterial(new Attempt(attempted.owner,attempted.original,plain,attempted.official,attempted.timeline),
+                        rememberMaterial(prepareMaterial(new Attempt(attempted.owner,attempted.original,plain,attempted.official,attempted.timeline,attempted.sourceLanguage),
                             restored,call(restored,"get")));
                     }
                 }
@@ -473,6 +490,14 @@ final class ContentLanguageLyrics700Hooks {
             }
             if(selected!=null&&current(selected.owner)){
                 Object ptr=selected.ptr.get(),song=ptr==null?null:call(ptr,"get"),vm=vmField.get(p.thisObject);
+                if(song!=null){
+                    // Apple's R2 binding may choose a glyph variant after
+                    // parsing. Reassert only the actual user's preferred
+                    // native Chinese script on the exact current lyric pointer.
+                    String glyph=ContentLanguageLyricsNative.enforcePreferredOriginalScript(song,
+                        ContentLanguageLyricsHooks.configuredForSource(selected.sourceLanguage));
+                    if(!"NOT_REQUESTED".equals(glyph))note("ORIGINAL_GLYPH_BIND_"+glyph);
+                }
                 if(song!=null&&!selected.translation.isEmpty()){
                     ContentLanguageLyricsNative.TrackSelection result=ContentLanguageLyricsNative.selectTrackResult(
                         song,true,selected.translation);

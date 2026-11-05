@@ -366,8 +366,8 @@ public final class ContentLanguageHostNativeTranslationTests {
         ContentLanguageExternalLyrics.select(identity,true,ContentLanguageExternalLyrics.AUTO);
         vm.loadLyrics(item);
         SongInfoPtr autoOfficial=bindOfficialFixture(parser,official,item,vm,fragment);
-        check(ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageLyricsHooks.actualSource(vm,autoOfficial,true)),
-            "AUTO chooses a verified Apple translation regardless of external metadata ranking");
+        check(!ContentLanguageExternalLyrics.APPLE.equals(ContentLanguageLyricsHooks.actualSource(vm,autoOfficial,true)),
+            "AUTO must not substitute an Apple zh-Hans sidecar when this synthetic host requested en-US");
         check(ContentLanguageExternalLyricsUi.appleAvailable.apply(true),
             "AUTO Apple selection retains the original official source card");
         injected.deallocate();injected=autoOfficial;

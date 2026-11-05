@@ -358,6 +358,48 @@ final class ContentLanguageLyricsNative {
         traceChoice("pronunciation", pronunciations, selection.pronunciation, selection.pronunciationScript, pronunciation, sourceLanguage, choice.pronunciationStatus, pronounced, selection.pronunciationDisplay, choice.complete(), "");
         return choice;
     }
+    /** Respect a configured Chinese glyph script on the *current* native root.
+     * The original TTML body and clocks are never rewritten. An explicitly
+     * zh-Hans original is restored if Apple later selects a zh-Hant overlay;
+     * an original zh-Hant needs a genuinely offered zh-Hans alternative.
+     * Do not guess an alternative from locale, or modify non-Chinese songs.
+     */
+    static String enforcePreferredOriginalScript(Object song,ContentLanguageLyricsPolicy.Selection sourcePreference){
+        if(song==null||sourcePreference==null||sourcePreference.script.isEmpty())return "NOT_REQUESTED";
+        try{
+            String source=ContentLanguageLyricsPolicy.sourceLanguage(
+                Objects.toString(call(song,"getLanguage"),""));
+            if(source.isEmpty())return "UNKNOWN_SOURCE";
+            String base=Locale.forLanguageTag(source).getLanguage();
+            if(!base.equals("zh")&&!base.equals("cmn")&&!base.equals("yue"))
+                return "NOT_CHINESE";
+            String required=sourcePreference.script;
+            String current=Objects.toString(call(song,"getScript"),"");
+            String originalScript=Locale.forLanguageTag(source).getScript();
+            if(required.equalsIgnoreCase(originalScript)){
+                if(current.isEmpty())return "ORIGINAL";
+                if(required.equalsIgnoreCase(Locale.forLanguageTag(current).getScript()))
+                    return "ALREADY_TARGET";
+                // The native original is provably already in the requested
+                // glyph script. Clear only a later overlay, not the lyric body.
+                Object accepted=call(song,"setScript",new Class<?>[]{String.class},"");
+                return Boolean.TRUE.equals(accepted)
+                    &&Objects.toString(call(song,"getScript"),"").isEmpty()
+                    ?"ORIGINAL_RESTORED":"RESET_REJECTED";
+            }
+            String offered=ContentLanguageLyricsPolicy.matchScript(sourcePreference,source,
+                languages(song,"Script"));
+            if(offered.isEmpty())return "NO_MATCHING_VARIANT";
+            if(offered.equalsIgnoreCase(current))return "ALREADY_TARGET";
+            if(!Boolean.TRUE.equals(call(song,"hasScript",new Class<?>[]{String.class},offered)))
+                return "VARIANT_UNAVAILABLE";
+            if(!Boolean.TRUE.equals(call(song,"setScript",new Class<?>[]{String.class},offered)))
+                return "SETTER_REJECTED";
+            return offered.equalsIgnoreCase(Objects.toString(call(song,"getScript"),""))
+                ?"TARGET_APPLIED":"READBACK_REJECTED";
+        }catch(Exception unavailable){return "UNAVAILABLE";}
+    }
+
     /** The original script is separate from getScriptLanguages(), which lists alternatives.
      * Only an explicit script in the parser's source tag proves this branch. A bare
      * language/region is not a script promise and is never inferred from Locale.
@@ -460,11 +502,30 @@ final class ContentLanguageLyricsNative {
         private boolean matches(boolean translation,String language,String fingerprint){
             return !fingerprint.isEmpty()&&fingerprint.equals((translation?translationContent:pronunciationContent).get(language));
         }
+        /** AUTO cannot silently substitute a different language/script.
+         * A zh-Hant translation is not a zh-Hans lyric even when it is the
+         * only verified original Apple translation. */
         String preferred(boolean translation,String requested){
+            return requested==null||requested.isEmpty()?""
+                :ContentLanguageLyricsPolicy.matchLanguage(requested,languages(translation));
+        }
+        /** An explicit selection of the real Apple provider may choose the
+         * offered official track even if it differs from the automatic target. */
+        String preferredExplicit(boolean translation,String requested){
+            String exact=preferred(translation,requested);
             List<String> offered=languages(translation);
-            if(offered.isEmpty())return "";
-            String matched=ContentLanguageLyricsPolicy.matchLanguage(requested==null?"":requested,offered);
-            return matched.isEmpty()?offered.get(0):matched;
+            return exact.isEmpty()&&!offered.isEmpty()?offered.get(0):exact;
+        }
+        String requestedForPolicy(boolean translation,String sourceChoice,
+                ContentLanguageLyricsPolicy.Selection perSource){
+            if(perSource==null)return "";
+            String requested=translation?perSource.translation:
+                ContentLanguageLyricsPolicy.matchPronunciation(perSource,languages(false));
+            if(ContentLanguageExternalLyrics.AUTO.equals(sourceChoice))
+                return preferred(translation,requested);
+            if(ContentLanguageExternalLyrics.APPLE.equals(sourceChoice))
+                return preferredExplicit(translation,requested);
+            return "";
         }
     }
     /** Inspect only a registered disposable parse of the untouched document;

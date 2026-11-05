@@ -646,6 +646,11 @@ public final class ContentLanguageExternalLyricsProviderTests {
             "original lyric overlap outranks higher metadata scores and accepts a translated title/artist");
         check(byLyrics.ttml.contains("<translations>")&&byLyrics.ttml.contains("for=\"A3\""),
             "low metadata score with a similar original still produces aligned Apple-style translation");
+        ContentLanguageExternalLyrics.Projection sameLanguage=ContentLanguageExternalLyrics.project(
+            current,official,"","ja",false,false);
+        check(sameLanguage.translationSource.isEmpty()
+                &&!sameLanguage.ttml.contains("<translations>"),
+            "AUTO must preserve a same-language original instead of fetching an unrelated Chinese translation");
         ContentLanguageExternalLyrics.select(current,false,"netease:100002");
         ContentLanguageExternalLyrics.Projection unsafePronunciation=ContentLanguageExternalLyrics.project(
             current,wordTimedApple(),"zh-Hans","ja",false,false);
