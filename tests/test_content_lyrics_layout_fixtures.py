@@ -36,8 +36,19 @@ package android.content.res;
 public class Resources {
  public int getIdentifier(String name, String type, String pkg) {
   if (name.equals("lyrics_pronunciation_vertical_container")) return 11;
-  return name.equals("lyrics_no_break_container") ? 12 : 0;
+  if (name.equals("lyrics_no_break_container")) return 12;
+  if (name.equals("song_lyrics_word")) return 13;
+  return name.equals("song_lyrics_bg_word") ? 14 : 0;
  }
+}
+""",
+    "android/text/Layout.java": """
+package android.text;
+public class Layout {
+ private final int baseline;
+ public Layout(int baseline) { this.baseline = baseline; }
+ public int getLineCount() { return 1; }
+ public int getLineBaseline(int line) { return baseline; }
 }
 """,
     "android/util/ArrayMap.java": """
@@ -53,9 +64,15 @@ public class Gravity {
     "android/view/View.java": """
 package android.view;
 public class View {
+ public static final int VISIBLE = 0;
  public int id;
  public ViewGroup.LayoutParams params = new com.google.android.flexbox.FlexboxLayout.a();
+ public static class MeasureSpec {
+  public static final int UNSPECIFIED = 0;
+  public static int makeMeasureSpec(int size, int mode) { return size | mode; }
+ }
  public int getId() { return id; }
+ public int getVisibility() { return VISIBLE; }
  public ViewGroup.LayoutParams getLayoutParams() { return params; }
  public View findViewById(int search) { return id == search ? this : null; }
 }
@@ -90,7 +107,23 @@ public class LinearLayout extends android.view.ViewGroup {
 """,
     "android/widget/TextView.java": """
 package android.widget;
-public class TextView extends android.view.View {}
+public class TextView extends android.view.View {
+ public int above = 30, below = 8, top, bottom, start = 2, end = 4;
+ public void measure(int width, int height) {}
+ public android.text.Layout getLayout() { return new android.text.Layout(above); }
+ public int getCompoundPaddingTop() { return top; }
+ public int getMeasuredHeight() { return top + above + below + bottom; }
+ public int getPaddingStart() { return start; }
+ public int getPaddingTop() { return top; }
+ public int getPaddingEnd() { return end; }
+ public int getPaddingBottom() { return bottom; }
+ public void setPaddingRelative(int start, int top, int end, int bottom) {
+  this.start = start;
+  this.top = top;
+  this.end = end;
+  this.bottom = bottom;
+ }
+}
 """,
     "com/google/android/flexbox/FlexboxLayout.java": """
 package com.google.android.flexbox;
@@ -238,6 +271,34 @@ public final class KaraokeLayoutFixture {
   row.children.add(nextSong);
   XposedBridge.after(false, null, null, row, 0, 0, false, false);
   check(params(nextSong).d == -1 && row.requests == 1, "recycled row has no residual alignment override");
+
+  // Both words have readings, but the two original views have different
+  // natural metrics. Align the original layer before the host measures it.
+  row.children.clear();
+  TextView first = new TextView();
+  first.id = 13;
+  first.below = 11;
+  TextView second = new TextView();
+  second.id = 13;
+  second.above = 40;
+  TextView reading = new TextView();
+  reading.above = 80;
+  stack.children.clear();
+  stack.children.add(first);
+  stack.children.add(reading);
+  LinearLayout secondStack = new LinearLayout();
+  secondStack.id = 11;
+  secondStack.children.add(second);
+  row.children.add(stack);
+  row.children.add(secondStack);
+  XposedBridge.after(false, null, readings, row, 0, 0, false, false);
+  check(first.top + first.above == 40 && second.top + second.above == 40
+      && first.getMeasuredHeight() == 51 && second.getMeasuredHeight() == 51,
+      "fully annotated words share both the original baseline and the reading boundary");
+  check(first.start == 2 && first.end == 4 && reading.top == 0 && reading.bottom == 0,
+      "baseline adjustment leaves horizontal spacing and pronunciation metrics intact");
+  XposedBridge.after(false, null, readings, row, 0, 0, false, false);
+  check(first.top == 10 && second.bottom == 3, "repeated measurement never accumulates padding");
  }
 }
 """,

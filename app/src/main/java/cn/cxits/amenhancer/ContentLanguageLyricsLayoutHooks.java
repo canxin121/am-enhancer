@@ -3,6 +3,7 @@ package cn.cxits.amenhancer;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.res.Resources;
+import android.text.Layout;
 import android.util.ArrayMap;
 import android.view.Gravity;
 import android.view.View;
@@ -12,6 +13,8 @@ import android.widget.TextView;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
@@ -50,7 +53,11 @@ final class ContentLanguageLyricsLayoutHooks {
             Resources res = host.getResources();
             int stackId = res.getIdentifier("lyrics_pronunciation_vertical_container", "id", pkg);
             int noBreakId = res.getIdentifier("lyrics_no_break_container", "id", pkg);
-            if (stackId == 0 || noBreakId == 0) throw new IllegalStateException("Karaoke layout resources");
+            int wordId = res.getIdentifier("song_lyrics_word", "id", pkg);
+            int backgroundWordId = res.getIdentifier("song_lyrics_bg_word", "id", pkg);
+            if (stackId == 0 || noBreakId == 0 || wordId == 0 || backgroundWordId == 0) {
+                throw new IllegalStateException("Karaoke layout resources");
+            }
 
             XposedBridge.hookMethod(bind, new XC_MethodHook() {
                 private boolean failed;
@@ -62,7 +69,7 @@ final class ContentLanguageLyricsLayoutHooks {
                     try {
                         // The adapter measures the row and derives its highlight bounds next.
                         if ((int) containerAlignment.invoke(row) == ALIGN_STRETCH) {
-                            alignWords(row, itemAlignment, stackId, noBreakId);
+                            alignWords(row, itemAlignment, stackId, noBreakId, wordId, backgroundWordId);
                         }
                     } catch (ReflectiveOperationException | RuntimeException unavailable) {
                         failed = true;
@@ -78,8 +85,10 @@ final class ContentLanguageLyricsLayoutHooks {
         }
     }
 
-    private static void alignWords(ViewGroup row, Field alignment, int stackId, int noBreakId) throws IllegalAccessException {
+    private static void alignWords(ViewGroup row, Field alignment, int stackId, int noBreakId,
+            int wordId, int backgroundWordId) throws IllegalAccessException {
         if (row.findViewById(stackId) == null) return;
+        alignOriginalBaselines(row, wordId, backgroundWordId);
         boolean changed = false;
         for (int i = 0; i < row.getChildCount(); i++) {
             View child = row.getChildAt(i);
@@ -102,5 +111,46 @@ final class ContentLanguageLyricsLayoutHooks {
             }
         }
         if (changed) row.requestLayout();
+    }
+
+    private static void alignOriginalBaselines(ViewGroup row, int wordId, int backgroundWordId) {
+        List<TextView> words = new ArrayList<>();
+        collectOriginalWords(row, wordId, backgroundWordId, words);
+        if (words.size() < 2) return;
+
+        int unconstrained = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        int above = 0;
+        int below = 0;
+        // Each stack lays out its first child independently. Share the measured
+        // ascent and descent so fallback fonts cannot shift neighboring words.
+        for (TextView word : words) {
+            word.measure(unconstrained, unconstrained);
+            Layout text = word.getLayout();
+            if (text == null || text.getLineCount() != 1) return;
+            int baseline = word.getCompoundPaddingTop() + text.getLineBaseline(0);
+            above = Math.max(above, baseline);
+            below = Math.max(below, word.getMeasuredHeight() - baseline);
+        }
+        for (TextView word : words) {
+            int baseline = word.getCompoundPaddingTop() + word.getLayout().getLineBaseline(0);
+            int top = above - baseline;
+            int bottom = below - (word.getMeasuredHeight() - baseline);
+            if (top != 0 || bottom != 0) {
+                word.setPaddingRelative(word.getPaddingStart(), word.getPaddingTop() + top,
+                    word.getPaddingEnd(), word.getPaddingBottom() + bottom);
+            }
+        }
+    }
+
+    private static void collectOriginalWords(ViewGroup container, int wordId, int backgroundWordId, List<TextView> words) {
+        for (int i = 0; i < container.getChildCount(); i++) {
+            View child = container.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            if (child instanceof TextView && (child.getId() == wordId || child.getId() == backgroundWordId)) {
+                words.add((TextView) child);
+            } else if (child instanceof ViewGroup) {
+                collectOriginalWords((ViewGroup) child, wordId, backgroundWordId, words);
+            }
+        }
     }
 }
