@@ -44,9 +44,12 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                             catch(Exception mismatch){throw new IllegalStateException(mismatch);}});
                 // Lyrics 7.0.0 uses its own independently audited Fragment,
                 // native parser and popup. Never reuse the 6.5.x hooks here.
-                if(p.packageName.equals(p.processName))
+                if(p.packageName.equals(p.processName)){
                     initializeSafely("HOST_700_LYRICS_INIT_FAILED",
                         ()->ContentLanguageLyrics700Hooks.install(host,p.classLoader));
+                    initializeSafely("HOST_LYRIC_LAYOUT_INIT_FAILED",
+                        ()->ContentLanguageLyricsLayoutHooks.install(host,p.classLoader));
+                }
                 // This must start before any optional initializer. A failure in
                 // lifecycle/volume/UI setup cannot strand the initial config.
                 HostRuntime.startConfigPolling();

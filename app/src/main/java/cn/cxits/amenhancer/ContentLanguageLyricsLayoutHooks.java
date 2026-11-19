@@ -1,0 +1,106 @@
+package cn.cxits.amenhancer;
+
+import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.res.Resources;
+import android.util.ArrayMap;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+
+final class ContentLanguageLyricsLayoutHooks {
+    private static final int ALIGN_AUTO = -1;
+    private static final int ALIGN_FLEX_START = 0;
+    private static final int ALIGN_STRETCH = 4;
+    private static boolean installed;
+
+    private ContentLanguageLyricsLayoutHooks() {}
+
+    static synchronized void install(Context host, ClassLoader loader) {
+        if (installed) return;
+        try {
+            String pkg = host.getPackageName();
+            PackageInfo info = host.getPackageManager().getPackageInfo(pkg, 0);
+            boolean newer = AppleMusic700Abi.isExact700(info.versionName, info.getLongVersionCode());
+            if (!newer && !("6.5.3".equals(info.versionName) && info.getLongVersionCode() == 1599)) return;
+
+            Class<?> adapter = Class.forName("com.apple.android.music.player." + (newer ? "x" : "A"), false, loader);
+            Class<?> words = Class.forName("com.apple.android.music.ttml.javanative.model.LyricsWordVector", false, loader);
+            Class<?> flex = Class.forName("com.apple.android.music.common.views.FullWidthAlphaGradientFlexboxLayout", false, loader);
+            Class<?> params = Class.forName("com.google.android.flexbox.FlexboxLayout$a", false, loader);
+            Method bind = adapter.getDeclaredMethod(newer ? "c0" : "g0",
+                words, ArrayMap.class, flex, int.class, int.class, boolean.class, boolean.class);
+            Method containerAlignment = flex.getMethod("getAlignItems");
+            // Both APKs store Flexbox LayoutParams.alignSelf in this field.
+            Field itemAlignment = params.getDeclaredField("d");
+            if (bind.getReturnType() != ArrayMap.class || Modifier.isStatic(bind.getModifiers())
+                    || !ViewGroup.class.isAssignableFrom(flex) || containerAlignment.getReturnType() != int.class
+                    || !ViewGroup.MarginLayoutParams.class.isAssignableFrom(params)
+                    || itemAlignment.getType() != int.class || Modifier.isStatic(itemAlignment.getModifiers())) {
+                throw new NoSuchMethodException("Karaoke layout ABI");
+            }
+            itemAlignment.setAccessible(true);
+            Resources res = host.getResources();
+            int stackId = res.getIdentifier("lyrics_pronunciation_vertical_container", "id", pkg);
+            int noBreakId = res.getIdentifier("lyrics_no_break_container", "id", pkg);
+            if (stackId == 0 || noBreakId == 0) throw new IllegalStateException("Karaoke layout resources");
+
+            XposedBridge.hookMethod(bind, new XC_MethodHook() {
+                private boolean failed;
+
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (failed || p.hasThrowable() || p.args[1] == null || ((ArrayMap<?, ?>) p.args[1]).isEmpty()
+                            || Boolean.TRUE.equals(p.args[5]) || Boolean.TRUE.equals(p.args[6])) return;
+                    ViewGroup row = (ViewGroup) p.args[2];
+                    try {
+                        // The adapter measures the row and derives its highlight bounds next.
+                        if ((int) containerAlignment.invoke(row) == ALIGN_STRETCH) {
+                            alignWords(row, itemAlignment, stackId, noBreakId);
+                        }
+                    } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                        failed = true;
+                        HostRuntime.log("CONTENT_LYRIC_LAYOUT_UNAVAILABLE", unavailable.getClass().getSimpleName());
+                    }
+                }
+            });
+            installed = true;
+            HostRuntime.log("CONTENT_LYRIC_LAYOUT_HOOK_INSTALLED", "host=" + info.versionName);
+        } catch (ReflectiveOperationException | android.content.pm.PackageManager.NameNotFoundException
+                | RuntimeException | LinkageError unavailable) {
+            HostRuntime.log("CONTENT_LYRIC_LAYOUT_UNAVAILABLE", unavailable.getClass().getSimpleName());
+        }
+    }
+
+    private static void alignWords(ViewGroup row, Field alignment, int stackId, int noBreakId) throws IllegalAccessException {
+        if (row.findViewById(stackId) == null) return;
+        boolean changed = false;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (child instanceof LinearLayout && child.getId() == noBreakId) {
+                LinearLayout group = (LinearLayout) child;
+                if (group.findViewById(stackId) != null) {
+                    group.setGravity((group.getGravity() & ~Gravity.VERTICAL_GRAVITY_MASK) | Gravity.TOP);
+                    // The enclosed reading uses the full height of this flex item.
+                    continue;
+                }
+            } else if (!(child instanceof TextView)) {
+                continue;
+            }
+            ViewGroup.LayoutParams params = child.getLayoutParams();
+            // A plain word with bottom gravity must keep its natural height beside a
+            // word/reading stack. Give each newly built item its own alignment.
+            if (alignment.getDeclaringClass().isInstance(params) && alignment.getInt(params) == ALIGN_AUTO) {
+                alignment.setInt(params, ALIGN_FLEX_START);
+                changed = true;
+            }
+        }
+        if (changed) row.requestLayout();
+    }
+}
