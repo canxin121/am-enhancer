@@ -28,6 +28,7 @@ import org.json.JSONObject;
  * its client, authorization, TLS, and response lifetime.
  */
 final class ContentLanguage700CatalogSource {
+    static final int DESCRIPTION = 3;
     private static final int MAX_JSON = 2 * 1024 * 1024;
     private static final int BATCH = 8;
     private static final Pattern LIBRARY_ID = Pattern.compile("[A-Za-z]\\.[A-Za-z0-9][A-Za-z0-9._-]{0,189}");
@@ -74,10 +75,10 @@ final class ContentLanguage700CatalogSource {
                 ContentLanguageFieldResolver.Resource selected, ContentLanguageFieldResolver.Selection fields) {
             this.original = labels(original);
             this.device = labels(device);
-            this.selected = new String[] {selected.title, fields.artist, fields.album};
+            this.selected = new String[] {selected.title, fields.artist, fields.album, selected.editorial};
         }
         private static String[] labels(ContentLanguageFieldResolver.Resource resource) {
-            return resource == null ? new String[3] : new String[] {resource.title, resource.artist, resource.album};
+            return resource == null ? new String[4] : new String[] {resource.title, resource.artist, resource.album, resource.editorial};
         }
         String project(int field, String shown) {
             if (shown == null || shown.isEmpty() || selected[field].isEmpty()) return shown;
@@ -204,9 +205,8 @@ final class ContentLanguage700CatalogSource {
                 catch (Missing unavailable) { continue; }
                 String tag = ContentLanguageSourcePolicy.negotiate(language, target.supported);
                 if (tag.isEmpty()) continue;
-                Map<String, ContentLanguageFieldResolver.Resource> localized;
-                try { localized = resources(api, targetRegion, tag, type, remaining); }
-                catch (Missing unavailable) { continue; }
+                Map<String, ContentLanguageFieldResolver.Resource> localized =
+                    resources(api, targetRegion, tag, type, remaining);
                 Map<String, ContentLanguageFieldResolver.Resource> device = Collections.emptyMap();
                 if (!deviceTag.isEmpty() && !deviceTag.equals(original.defaultLanguage))
                     device = optionalResources(api, region, deviceTag, type, localized.keySet());
@@ -288,9 +288,15 @@ final class ContentLanguage700CatalogSource {
                 else result.put(id, entry);
             }
             ArrayList<String> requested = new ArrayList<>(missing);
-            for (int start = 0; start < requested.size(); start += BATCH) {
-                Set<String> batch = new LinkedHashSet<>(requested.subList(start, Math.min(start + BATCH, requested.size())));
-                Map<String, ContentLanguageFieldResolver.Resource> verified = readResources(api, region, tag, type, batch);
+            int pageSize = "stations".equals(type) ? 1 : BATCH;
+            for (int start = 0; start < requested.size(); start += pageSize) {
+                Set<String> page = new LinkedHashSet<>(requested.subList(start, Math.min(start + pageSize, requested.size())));
+                Map<String, ContentLanguageFieldResolver.Resource> verified;
+                try {
+                    verified = readResources(api, region, tag, type, page);
+                } catch (Missing absent) {
+                    continue;
+                }
                 for (ContentLanguageFieldResolver.Resource entry : verified.values()) {
                     if (documents.size() >= 256) documents.remove(documents.keySet().iterator().next());
                     documents.put(key(region, tag, type, entry.id), entry);
@@ -302,9 +308,13 @@ final class ContentLanguage700CatalogSource {
 
         private Map<String, ContentLanguageFieldResolver.Resource> readResources(Object api, String region, String tag,
                 String type, Set<String> missing) throws Exception {
-            String include = "artists".equals(type) ? "" : "songs".equals(type) ? "&include=artists,albums" : "&include=artists";
-            JSONArray rows = data(read(api, "/v1/catalog/" + region + "/" + type
-                + "?ids=" + String.join(",", missing) + "&l=" + tag + include), missing.size());
+            String include = "songs".equals(type) ? "&include=artists,albums"
+                : ContentLanguageFieldResolver.artistRelationship(type) ? "&include=artists" : "";
+            boolean station = "stations".equals(type), playlist = "playlists".equals(type);
+            String route = "/v1/catalog/" + region + "/" + type;
+            route += station ? "/" + missing.iterator().next() + "?l=" + tag
+                : "?ids=" + String.join(",", missing) + "&l=" + tag + include;
+            JSONArray rows = data(read(api, route), missing.size());
             Set<String> seen = new LinkedHashSet<>();
             Map<String, ContentLanguageFieldResolver.Resource> verified = new LinkedHashMap<>();
             for (int i = 0; i < rows.length(); ++i) {
@@ -316,9 +326,9 @@ final class ContentLanguage700CatalogSource {
                 String title = string(attrs, "name");
                 if (title.isEmpty()) continue;
                 verified.put(id, new ContentLanguageFieldResolver.Resource(type, id, title,
-                    "artists".equals(type) ? "" : string(attrs, "artistName"),
+                    string(attrs, playlist ? "curatorName" : station ? "stationProviderName" : "artistName"),
                     "songs".equals(type) ? string(attrs, "albumName") : "", "",
-                    relation(row, "artists"), relation(row, "albums")));
+                    relation(row, "artists"), relation(row, "albums"), description(attrs, playlist, station)));
             }
             current.check();
             return verified;
@@ -338,6 +348,15 @@ final class ContentLanguage700CatalogSource {
             if (json.startsWith("ERROR handling raw request code: ")) throw new IOException("Catalog HTTP error");
             return new JSONObject(json);
         }
+    }
+
+    private static String description(JSONObject attributes, boolean playlist, boolean station) {
+        if (attributes == null || !playlist && !station) return "";
+        JSONObject editorial = attributes.optJSONObject("editorialNotes");
+        if (station) return string(editorial, "short");
+        String text = string(attributes.optJSONObject("description"), "standard");
+        if (text.isEmpty()) text = string(editorial, "standard");
+        return text.isEmpty() ? string(editorial, "short") : text;
     }
 
     private Object await(Object target, Method method, ContentLanguageFieldResolver.Current current) throws Exception {

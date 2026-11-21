@@ -10,7 +10,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Apple Music 7.0 editorial region and artist Top Songs request policy. */
+/** Apple Music 7.0 editorial region and artist section request policy. */
 final class ContentLanguage700CatalogPolicy {
     private static final Pattern APPLE_ORIGIN = Pattern.compile("https://(?:amp-api|api)\\.music\\.apple\\.com/?");
     private static final Pattern APPLE_API_EDGE = Pattern.compile("https://amp-api-edge\\.music\\.apple\\.com/?");
@@ -19,8 +19,9 @@ final class ContentLanguage700CatalogPolicy {
     private static final Pattern SEARCH_LANDING = Pattern.compile("(/?v1/recommendations/)([a-z]{2})(/?)");
     private static final Pattern APPLE_CURATOR = Pattern.compile(
         "(/?v1/catalog/)([a-z]{2})(/apple-curators/[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*/?)");
-    private static final Pattern TOP_SONGS = Pattern.compile(
-        "/?v1/editorial/[a-z]{2}/canvas-shelves-collection/artists_[0-9]+_default\\.marker\\.TopSongs/?");
+    private static final Pattern ARTIST_SHELF = Pattern.compile(
+        "/?v1/editorial/[a-z]{2}/canvas-shelves-collection/"
+            + "artists_[0-9]+_default\\.marker\\.[A-Za-z][A-Za-z0-9]{0,63}(?:/contents)?/?");
 
     private ContentLanguage700CatalogPolicy() {}
 
@@ -73,12 +74,12 @@ final class ContentLanguage700CatalogPolicy {
 
     /** Canvas pages require a platform. The linked locale takes precedence over
      * the device locale that the HTTP adapter appends from its query map. */
-    static Map<?, ?> topSongsQuery(String origin, String path, Map<?, ?> query) {
+    static Map<?, ?> artistShelfQuery(String origin, String path, Map<?, ?> query) {
         if (path == null || !path.contains("/canvas-shelves-collection/") || !appleOrigin(origin)) return query;
         try {
             URI link = new URI(path);
             if (link.isAbsolute() || link.getRawAuthority() != null || link.getRawFragment() != null
-                    || !TOP_SONGS.matcher(link.getRawPath()).matches()) return query;
+                    || !ARTIST_SHELF.matcher(link.getRawPath()).matches()) return query;
             String rawQuery = link.getRawQuery();
             String locale = null, platform = null;
             if (rawQuery != null) for (String entry : rawQuery.split("&")) {

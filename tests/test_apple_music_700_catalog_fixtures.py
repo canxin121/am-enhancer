@@ -178,7 +178,7 @@ public final class AppleMusic700CatalogFixtures {
        "explicit links, resource lists and other catalog entities are outside the curator route");
   }
  }
- static void topSongs() throws Exception {
+ static void artistShelves() throws Exception {
   String path="/v1/editorial/tr/canvas-shelves-collection/artists_569972619_default.marker.TopSongs";
   String href=path+"?l=en-GB&include=contents&extend=seeAllDisplay&omit[resource]=autos";
   Map<String,String> hostQuery=new LinkedHashMap<>();
@@ -190,12 +190,22 @@ public final class AppleMusic700CatalogFixtures {
   check(sent.size()==2&&"25".equals(sent.get("limit[contents]"))&&"android".equals(sent.get("platform")),
       "fix the required platform and extra locale before any module language configuration");
   check("zh-CN".equals(hostQuery.get("l"))&&hostQuery.size()==2,"Top Songs leaves the host query map unchanged");
+  for(String section:Arrays.asList("Albums","ArtistSingles","MusicVideos","EssentialAlbums")) {
+   String sectionHref=href.replace("TopSongs",section);
+   List<?> opened=send(ORIGIN,sectionHref,"GET",false,hostQuery);
+   check(sectionHref.equals(opened.get(0))&&opened.get(1)==HEADERS&&sent.equals(opened.get(2)),
+       "artist section " + section + " preserves its link, account storefront and contents limit");
+  }
 
   String next=path+"?include=contents&%6C=en-GB&offset%5Bcontents%5D=25&term=alpha%20beta";
   hostQuery.put("offset","25");
   List<?> later=send(ORIGIN,next,"GET",false,hostQuery);
   check(next.equals(later.get(0))&&locale(later)==null&&"25".equals(((Map<?,?>)later.get(2)).get("offset")),
       "continuations retain encoded URL arguments and the separate paging parameters");
+  String contents=path+"/contents?l=en-GB&offset=10";
+  List<?> continued=send(ORIGIN,contents,"GET",false,Collections.singletonMap("l","zh-CN"));
+  check(contents.equals(continued.get(0))&&Collections.singletonMap("platform","android").equals(continued.get(2)),
+      "artist shelf contents pagination preserves the linked locale and cursor");
   check("zh-CN".equals(locale(send(ORIGIN,path,"GET",false,hostQuery))),"no linked locale keeps the device locale");
   Map<String,String> platform=Collections.singletonMap("platform","android");
   check(send(ORIGIN,href,"GET",false,platform).get(2)==platform,"platform already supplied by the host is preserved");
@@ -208,9 +218,10 @@ public final class AppleMusic700CatalogFixtures {
       "Top Songs correction leaves absolute raw requests alone");
   check(send("https://example.invalid",href,"GET",false,hostQuery).get(2)==hostQuery,
       "Top Songs correction requires an Apple Music origin");
-  for(String excluded:Arrays.asList(href.replace("TopSongs","EssentialAlbums"),href+"&l=tr",path+"?l=",href+"#fragment")) {
+  for(String excluded:Arrays.asList(href.replace("artists_569972619","playlists_569972619"),
+      href.replace("default.marker","other.marker"),href+"&l=tr",path+"?l=",href+"#fragment",path+"/other?l=en-GB")) {
    check(send(ORIGIN,excluded,"GET",false,hostQuery).get(2)==hostQuery,
-       "other collections and invalid or ambiguous Top Songs URLs retain their queries");
+       "unrelated collections and invalid or ambiguous artist URLs retain their queries");
   }
  }
  public static void main(String[] args)throws Exception {
@@ -228,7 +239,7 @@ public final class AppleMusic700CatalogFixtures {
   send=y9.k.class.getDeclaredMethod("a",String.class,String.class,boolean.class,LinkedHashMap.class,Map.class,
        newer?jk.C.class:kk.C.class,newer?gi.c.class:hi.c.class);
   HEADERS.put("fixture","host-owned");
-  topSongs();
+  artistShelves();
 
   ContentLanguage700RequestHooks.onConfig(state("zh-Hans","zh-Hans","cn",10));
   editorialFeeds();
@@ -283,7 +294,7 @@ public final class AppleMusic700CatalogFixtures {
       "follow-account also restores the native curator page request");
   ContentLanguage700RequestHooks.install(context,loader);
   check(XposedBridge.hooks.size()==2,"installation stays idempotent");
-  check(HostRuntime.events.contains("CONTENT_700_TOP_SONGS_REQUEST_REPAIRED"),"logs distinguish real request-hook execution");
+  check(HostRuntime.events.contains("CONTENT_700_ARTIST_SHELF_REQUEST_REPAIRED"),"logs distinguish real request-hook execution");
   System.out.println("Apple Music "+args[0]+" catalog request fixtures: "+checks+" checks passed");
  }
 }

@@ -13,12 +13,12 @@ import java.util.concurrent.atomic.AtomicLong;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
-/** Audited 7.0 request boundaries for editorial region and artist Top Songs links. */
+/** Audited 7.0 request boundaries for editorial region and artist section links. */
 final class ContentLanguage700RequestHooks {
     private static final String BUILDER = "com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd$Builder";
     private static final AtomicLong regionChanges = new AtomicLong();
     private static final AtomicLong editorialRequests = new AtomicLong();
-    private static final AtomicLong topSongsCorrected = new AtomicLong();
+    private static final AtomicLong artistShelvesCorrected = new AtomicLong();
     private static volatile String editorialStorefront = "";
     private static long revision = -1;
     private static boolean installed;
@@ -103,11 +103,11 @@ final class ContentLanguage700RequestHooks {
                                 "group=" + group + " storefront=" + storefront);
                         return;
                     }
-                    Map<?, ?> corrected = ContentLanguage700CatalogPolicy.topSongsQuery(host, target, original);
+                    Map<?, ?> corrected = ContentLanguage700CatalogPolicy.artistShelfQuery(host, target, original);
                     if (corrected == original) return;
                     hook.args[4] = corrected;
-                    if (topSongsCorrected.incrementAndGet() <= 8)
-                        HostRuntime.log("CONTENT_700_TOP_SONGS_REQUEST_REPAIRED", "source=apple_link");
+                    if (artistShelvesCorrected.incrementAndGet() <= 8)
+                        HostRuntime.log("CONTENT_700_ARTIST_SHELF_REQUEST_REPAIRED", "source=apple_link");
                 } catch (IllegalAccessException unavailable) { return; }
             }
         });

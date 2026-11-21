@@ -6,7 +6,9 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
@@ -14,9 +16,10 @@ import de.robv.android.xposed.XposedBridge;
 final class ContentLanguage700Entity {
     static final String MUSIC = "com.apple.android.music.";
     private static final String MODELS = MUSIC + "mediaapi.models.";
-    final Class<?> entity, song, album, playback, nativeSong, collectionItem;
+    final Class<?> entity, song, album, playlist, station, playback, nativeSong, collectionItem;
     private final Class<?> albumLibrary, nativeAlbum, nativeArtist, albumItem;
-    private final Method id, type, title, attrs, artist, albumName, params, catalog, cloud, albumCloud, artistCloud, songCloud;
+    private final Method id, type, title, attrs, artist, curator, provider, albumName, params, catalog, cloud, albumCloud, artistCloud, songCloud;
+    private final Method description, descriptionStandard, editorial, editorialStandard, editorialShort;
     private final Method relationships, related, next, library, localId, storeId, meta, catalogIds, fromLibrary;
     private final Method subscription, nativeType, nativeTitle, nativeCredit, nativeCollection, nativeId, nativeSubtitle, persistent;
     private final Map<Class<?>, String> kinds = new HashMap<>();
@@ -27,12 +30,19 @@ final class ContentLanguage700Entity {
         entity = Class.forName(MODELS + "MediaEntity", false, loader);
         song = Class.forName(MODELS + "Song", false, loader);
         album = Class.forName(MODELS + "Album", false, loader);
+        playlist = Class.forName(MODELS + "Playlist", false, loader);
+        station = Class.forName(MODELS + "RadioStation", false, loader);
         for (String kind : new String[] {"Song", "Album", "Artist"}) {
             String resource = kind.toLowerCase(java.util.Locale.ROOT) + "s";
             kinds.put(Class.forName(MODELS + kind, false, loader), resource);
             kinds.put(Class.forName(MODELS + "Library" + kind, false, loader), "library-" + resource);
         }
+        kinds.put(Class.forName(MODELS + "MusicVideo", false, loader), "music-videos");
+        kinds.put(playlist, "playlists");
+        kinds.put(station, "stations");
         Class<?> attributes = Class.forName(MODELS + "internals.Attributes", false, loader);
+        Class<?> descriptionType = Class.forName(MODELS + "internals.Description", false, loader);
+        Class<?> editorialType = Class.forName(MODELS + "internals.EditorialNotes", false, loader);
         Class<?> playParams = Class.forName(MODELS + "internals.PlayParams", false, loader);
         Class<?> relationship = Class.forName(MODELS + "internals.Relationship", false, loader);
         Class<?> relationshipRows = java.lang.reflect.Array.newInstance(entity, 0).getClass();
@@ -45,6 +55,13 @@ final class ContentLanguage700Entity {
         title = getter(entity, "getTitle", String.class);
         attrs = getter(entity, "getAttributes", attributes);
         artist = getter(attributes, "getArtistName", String.class);
+        curator = getter(attributes, "getCuratorName", String.class);
+        provider = getter(attributes, "getStationProviderName", String.class);
+        description = getter(attributes, "getDescription", descriptionType);
+        descriptionStandard = getter(descriptionType, "getStandard", String.class);
+        editorial = getter(attributes, "getEditorialNotes", editorialType);
+        editorialStandard = getter(editorialType, "getStandard", String.class);
+        editorialShort = getter(editorialType, "getShort", String.class);
         albumName = getter(attributes, "getAlbumName", String.class);
         params = getter(attributes, "getPlayParams", playParams);
         catalog = getter(playParams, "getCatalogId", String.class);
@@ -148,6 +165,7 @@ final class ContentLanguage700Entity {
         if (!libraryModel && captured == null && !persistentId && !Boolean.TRUE.equals(fromLibrary.invoke(owner))) {
             return ContentLanguage700Metadata.Key.of(resource, ownId);
         }
+        if ("playlists".equals(resource) || "stations".equals(resource)) return null;
         String associated = captured == null ? "" : captured;
         Object attributes = attrs.invoke(owner);
         Object play = attributes == null ? null : params.invoke(attributes);
@@ -174,14 +192,36 @@ final class ContentLanguage700Entity {
             associated = merge(associated, (String) storeId.invoke(local));
         if (associated == null) return null;
         if (!associated.isEmpty()) return ContentLanguage700Metadata.Key.of(resource, associated);
+        if ("music-videos".equals(resource)) return null;
         ContentLanguage700Metadata.Key cloudId = cloudKey(resource, (String) cloud.invoke(owner));
         return cloudId == null && libraryModel ? cloudKey(resource, ownId) : cloudId;
     }
 
     String[] labels(Object owner) throws Exception {
         Object attributes = attrs.invoke(owner);
-        return new String[] {(String) title.invoke(owner), attributes == null ? null : (String) artist.invoke(attributes),
-            attributes == null ? null : (String) albumName.invoke(attributes)};
+        Class<?> model = owner.getClass();
+        Method credit = model == playlist ? curator : model == station ? provider : artist;
+        return new String[] {(String) title.invoke(owner), attributes == null ? null : (String) credit.invoke(attributes),
+            attributes == null ? null : (String) albumName.invoke(attributes),
+            model == playlist && attributes != null ? playlistNotes(attributes) : null};
+    }
+
+    private String playlistNotes(Object attributes) throws Exception {
+        Object primary = description.invoke(attributes);
+        String standard = primary == null ? null : (String) descriptionStandard.invoke(primary);
+        if (nonempty(standard)) return standard;
+        Object fallback = editorial.invoke(attributes);
+        if (fallback == null) return null;
+        standard = (String) editorialStandard.invoke(fallback);
+        return nonempty(standard) ? standard : (String) editorialShort.invoke(fallback);
+    }
+
+    Method titleGetter() { return title; }
+
+    Set<Method> subtitleGetters() throws Exception {
+        Set<Method> getters = new HashSet<>();
+        for (Class<?> model : kinds.keySet()) getters.add(getter(model, "getSubtitle", String.class));
+        return getters;
     }
 
     Map<String, ContentLanguage700Metadata.Key> trackKeys(Object owner) throws Exception {

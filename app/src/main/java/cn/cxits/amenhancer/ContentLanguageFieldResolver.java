@@ -50,7 +50,8 @@ final class ContentLanguageFieldResolver {
             if(this.title.isEmpty())throw new IllegalArgumentException("Missing official resource name");
             this.artists=artists==null?Relation.MISSING:artists;this.albums=albums==null?Relation.MISSING:albums;
             if(!type.equals("artists")&&!this.biography.isEmpty())throw new IllegalArgumentException("Biography attached to wrong resource type");
-            if(!type.equals("albums")&&!this.editorial.isEmpty())throw new IllegalArgumentException("Editorial attached to wrong resource type");
+            if(!this.editorial.isEmpty()&&!type.equals("albums")&&!type.equals("playlists")&&!type.equals("stations"))
+                throw new IllegalArgumentException("Editorial attached to wrong resource type");
         }
         boolean names(String title,String artist,String album) {
             return Objects.equals(this.title,title)&&Objects.equals(this.artist,artist)&&Objects.equals(this.album,album);
@@ -81,7 +82,7 @@ final class ContentLanguageFieldResolver {
         if(!source.type.equals(target.type)||!source.id.equals(target.id))throw new IllegalArgumentException("Owner identity changed");
         List<ReadNeed> reads=new ArrayList<>();
         for(boolean selected:new boolean[]{false,true}) {
-            if(source.type.equals("songs")||source.type.equals("albums"))
+            if(artistRelationship(source.type))
                 relatedRead(reads,source.artists,target.artists,"artists",source.artist,target.artist,selected);
             if(source.type.equals("songs"))relatedRead(reads,source.albums,target.albums,"albums",source.album,target.album,selected);
         }
@@ -98,7 +99,13 @@ final class ContentLanguageFieldResolver {
     }
     private ContentLanguageFieldResolver(){}
     static boolean valid(String type,String id) {
-        return ("songs".equals(type)||"albums".equals(type)||"artists".equals(type))&&id!=null&&id.matches("[1-9][0-9]{0,19}");
+        if("playlists".equals(type))return id!=null&&id.matches("pl\\.[A-Za-z0-9_-]{1,125}");
+        if("stations".equals(type))return id!=null&&id.matches("ra\\.[1-9][0-9]{0,19}");
+        return ("songs".equals(type)||"albums".equals(type)||"artists".equals(type)||"music-videos".equals(type))
+            &&id!=null&&id.matches("[1-9][0-9]{0,19}");
+    }
+    static boolean artistRelationship(String type) {
+        return "songs".equals(type)||"albums".equals(type)||"music-videos".equals(type);
     }
     static String text(String value,int max) {
         if(value==null)return "";
@@ -121,8 +128,8 @@ final class ContentLanguageFieldResolver {
             boolean artistReady,boolean albumReady)throws Exception {
         if(!source.type.equals(target.type)||!source.id.equals(target.id))throw new IllegalArgumentException("Owner identity changed");
         current.check();Selection out=new Selection(target);
-        if((source.type.equals("songs")||source.type.equals("albums"))&&!artistReady){out.artistState="PENDING";out.retryable=true;}
-        if((source.type.equals("songs")||source.type.equals("albums"))&&artistReady) {
+        if(artistRelationship(source.type)&&!artistReady){out.artistState="PENDING";out.retryable=true;}
+        if(artistRelationship(source.type)&&artistReady) {
             try {out.artist=linkedName(source.artists,target.artists,"artists",source.artist,target.artist,related,current);
                 out.artistState=out.artist.equals(target.artist)?"PRESERVED_OFFICIAL_CREDIT":"LINKED_OFFICIAL_RESPONSE";}
             catch(Rejected unavailable){out.artistState=unavailable.reason;}

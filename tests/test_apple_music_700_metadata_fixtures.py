@@ -190,6 +190,23 @@ public final class AppleMusic700MetadataFixtures {
       .put("albums",new JSONObject().put("data",new JSONArray().put(row("albums","30",album)))));
   return row;
  }
+ private static JSONObject musicVideo(String title)throws Exception {
+  JSONObject video=row("music-videos","40",title);
+  video.getJSONObject("attributes").put("artistName","Artist Original");
+  return video.put("relationships",new JSONObject().put("artists",new JSONObject().put("data",
+      new JSONArray().put(row("artists","20","Artist Original")))));
+ }
+ private static JSONObject playlist(String id,String title,String curator,String notes)throws Exception {
+  JSONObject playlist=row("playlists",id,title);
+  playlist.getJSONObject("attributes").put("curatorName",curator)
+      .put("description",new JSONObject().put("standard",notes));
+  return playlist;
+ }
+ private static JSONObject station(String id,String notes)throws Exception {
+  JSONObject station=row("stations",id,"Guest");
+  station.getJSONObject("attributes").put("editorialNotes",new JSONObject().put("short",notes));
+  return station;
+ }
  private static JSONObject association(String id,String catalog,String play)throws Exception {
   JSONObject row=row("library-songs",id,"A custom library label");
   row.getJSONObject("attributes").put("playParams",new JSONObject().put("catalogId",play));
@@ -295,6 +312,52 @@ public final class AppleMusic700MetadataFixtures {
   check("歌手名".equals(reader.load("artists",Collections.singleton("20")).get("20").project(0,"Artist Original")),
       "artist rows use the artist resource's name");
   rows(song);
+  reply("/v1/catalog/us/music-videos?ids=40&l=en-US&include=artists",musicVideo("Video One"));
+  reply("/v1/catalog/cn/music-videos?ids=40&l=zh-Hans-CN&include=artists",musicVideo("短片一"));
+  ContentLanguage700CatalogSource.Names video=reader.load("music-videos",Collections.singleton("40")).get("40");
+  check("短片一".equals(video.project(0,"Video One")),"video title uses the video resource with the matching ID");
+  check("歌手名".equals(video.project(1,"Artist Original")),"video credit uses the verified linked artist");
+  check("Video One (live)".equals(video.project(0,"Video One (live)")),"unverified variant titles are preserved");
+  reply("/v1/catalog/us/playlists?ids=pl.artist&l=en-US",
+      playlist("pl.artist","Artist Essentials","Apple Music Pop","Official playlist notes."));
+  reply("/v1/catalog/cn/playlists?ids=pl.artist&l=zh-Hans-CN",
+      playlist("pl.artist","艺人代表作","Apple Music 流行乐","官方歌单介绍。"));
+  ContentLanguage700CatalogSource.Names playlist=reader.load("playlists",Collections.singleton("pl.artist")).get("pl.artist");
+  check("艺人代表作".equals(playlist.project(0,"Artist Essentials")),"public playlist cards and headers use the official title");
+  check("Apple Music 流行乐".equals(playlist.project(1,"Apple Music Pop")),"playlists use curatorName for their credit");
+  check("My Playlist".equals(playlist.project(0,"My Playlist")),"a custom playlist label is preserved");
+  ContentLanguage700ViewRows playlistViews=new ContentLanguage700ViewRows(Label.class.getField("logical"),
+      Label.class.getField("explicit"),AppleMusic700MetadataFixtures.class.getMethod("format",
+          Label.class,boolean.class,CharSequence.class));
+  ContentLanguage700Metadata.Key playlistKey=new ContentLanguage700Metadata.Key("pl.artist");
+  android.widget.TextView description=new android.widget.TextView();
+  description.setText("Official playlist notes.");
+  playlistViews.bindDescription(description,null,playlistKey,
+      new String[]{"Artist Essentials","Apple Music Pop",null,"Official playlist notes."},"playlist_header");
+  ContentLanguage700Metadata.entries.put("pl.artist",playlist);
+  playlistViews.refresh();
+  check("官方歌单介绍。".contentEquals(description.getText()),"a bound playlist description follows the catalog result");
+  description.setText("官方歌单… 更多");
+  playlistViews.descriptionLaidOut(description,"官方歌单介绍。");
+  playlistViews.unbind(description);
+  check("Official playlist notes.".contentEquals(description.getText()),"retiring an ellipsized header restores its source text");
+  for(String invalid:Arrays.asList("ids=20&l=en-US","ids=pl.artist,pl.artist&l=en-US","ids=pl.artist&l=en-US&include=artists")) {
+   try {
+    ContentLanguageSourcePolicy.rawReadUrl("/v1/catalog/us/playlists?"+invalid);
+    throw new AssertionError("Unverified public playlist query accepted");
+   } catch(IllegalArgumentException expected) { checks++; }
+  }
+  reply("/v1/catalog/us/stations/ra.41?l=en-US",station("ra.41","Original episode notes."));
+  reply("/v1/catalog/cn/stations/ra.41?l=zh-Hans-CN",station("ra.41","节目简介。"));
+  reply("/v1/catalog/us/stations/ra.43?l=en-US",station("ra.43","Original only."));
+  reply("/v1/catalog/cn/stations/ra.43?l=zh-Hans-CN",station("ra.43",""));
+  Map<String,ContentLanguage700CatalogSource.Names> episodes=reader.load("stations",
+      new LinkedHashSet<>(Arrays.asList("ra.41","ra.42","ra.43")));
+  check(episodes.size()==2,"an unavailable episode does not discard its neighbors");
+  check("节目简介。".equals(episodes.get("ra.41").project(3,"Original episode notes.")),
+      "radio cards can display their verified localized episode notes");
+  check("Original only.".equals(episodes.get("ra.43").project(3,"Original only.")),
+      "a missing episode description retains the source");
 
   reply("/v1/me/library/songs/i.linked?include=catalog",association("i.linked","10","10"));
   reply("/v1/me/library/songs/i.conflict?include=catalog",association("i.conflict","10","11"));

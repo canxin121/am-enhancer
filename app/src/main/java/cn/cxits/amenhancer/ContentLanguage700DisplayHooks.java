@@ -24,6 +24,7 @@ final class ContentLanguage700DisplayHooks {
     private final AppleMusic7Release release;
     private final boolean updated;
     private final ThreadLocal<Row> currentRow = new ThreadLocal<>();
+    private final ThreadLocal<ArtistCard> artistCard = new ThreadLocal<>();
     private final ThreadLocal<Boolean> albumRender = new ThreadLocal<>();
     private final ContentLanguage700Entity.WeakKeys<ContentLanguage700Metadata.Key> headerKeys =
         new ContentLanguage700Entity.WeakKeys<>();
@@ -34,7 +35,8 @@ final class ContentLanguage700DisplayHooks {
     private static final String[][] BINDING_LABELS = {
         {"list_title", "list_subtitle"}, {"title", "subtitle", "grid_a_c_subtitle"}, {"title_view", "subtitle_view"},
         {"titleView", "subtitleView"}, {"title_grid_d2", "subtitle_d2"}, {"title_grid_e", "subtitle_e"},
-        {"label"}
+        {"episode_item_title", "episode_item_subtitle"},
+        {"collection_header_title", "collection_header_artist"}, {"label"}
     };
     private int[][] bindingIds;
     private Field libraryTrackCredit, libraryArtistTitle;
@@ -60,6 +62,7 @@ final class ContentLanguage700DisplayHooks {
             installed += installSurface("library_compose", this::installLibrary);
             installed += installSurface("album_header", this::installAlbum);
             installed += installSurface("album_tracks_compose", this::installAlbumTracks);
+            installed += installSurface("artist_cards_compose", this::installArtistCards);
         } catch (Exception | LinkageError error) { failure("compose_state", error); }
         try {
             Class<?> custom = type(MUSIC + "common.views.CustomTextView");
@@ -279,18 +282,113 @@ final class ContentLanguage700DisplayHooks {
         });
     }
 
+    private void installArtistCards() throws Exception {
+        String function = updated ? "oi." : "pi.";
+        Method card = method(type(updated ? "la.y1" : "la.x1"), "a", void.class, false,
+            type("O0.i"), int.class, List.class, type("W8.d"), boolean.class, String.class,
+            type(function + "q"), type(function + "p"), boolean.class, type("z0.m"), int.class);
+        Iterable<Method> subtitles = entities.subtitleGetters();
+        Method songCredit = method(type(updated ? "ka.c$a" : "ka.e$a"), "k", String.class, true, entities.entity);
+        Method stationCard = method(type(updated ? "Vb.C0" : "Ub.H0"), "a", void.class, true,
+            type("O0.i"), String.class, String.class, String.class, String.class, type(updated ? "V0.y" : "V0.z"),
+            float.class, type("j7.a"), boolean.class, boolean.class, int.class, type(function + "a"),
+            type("z0.m"), int.class);
+        XposedBridge.hookMethod(card, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                hook.setObjectExtra(FRAME, artistCard.get());
+                artistCard.remove();
+                if (!onMain()) return;
+                try {
+                    List<?> items = (List<?>) hook.args[2];
+                    int index = (Integer) hook.args[1];
+                    if (items == null || index < 0 || index >= items.size()) return;
+                    Object entity = items.get(index);
+                    ContentLanguage700Metadata.Key key = entities.key(entity);
+                    if (key != null) artistCard.set(new ArtistCard(entity, key, entities.labels(entity)));
+                } catch (Exception | LinkageError error) { failure("artist_card_identity", error); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                ArtistCard previous = (ArtistCard) hook.getObjectExtra(FRAME);
+                if (previous == null) artistCard.remove();
+                else artistCard.set(previous);
+            }
+        });
+        hookArtistCardLabel(entities.titleGetter(), true, false);
+        for (Method subtitle : subtitles) hookArtistCardLabel(subtitle, false, false);
+        hookArtistCardLabel(songCredit, false, true);
+        XposedBridge.hookMethod(stationCard, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                ArtistCard row = artistCard.get();
+                if (row == null || !"stations".equals(row.key.type)) return;
+                try {
+                    renderState.get();
+                    hook.args[3] = ContentLanguage700Metadata.project(row.key, ContentLanguage700CatalogSource.DESCRIPTION,
+                        (String) hook.args[3], "artist_radio");
+                    hook.args[13] = ((Integer) hook.args[13]) & ~(14 << 9);
+                } catch (Exception | LinkageError error) { failure("artist_radio_text", error); }
+            }
+        });
+    }
+
+    private void hookArtistCardLabel(Method getter, boolean title, boolean argumentOwner) {
+        XposedBridge.hookMethod(getter, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                ArtistCard row = artistCard.get();
+                if (row == null || row.entity != (argumentOwner ? hook.args[0] : hook.thisObject)
+                        || hook.hasThrowable() || !(hook.getResult() instanceof String)) return;
+                String original = (String) hook.getResult();
+                try {
+                    // The card is inside its Compose group and still owns this entity.
+                    renderState.get();
+                    String label = title ? ContentLanguage700Metadata.project(row.key, 0, original, "artist_card")
+                        : ContentLanguage700ViewRows.projectCredit(original, row.key, row.labels, "artist_card").toString();
+                    hook.setResult(label);
+                } catch (Exception | LinkageError error) { failure("artist_card_text", error); }
+            }
+        });
+    }
+
+    private static final class ArtistCard {
+        final Object entity;
+        final ContentLanguage700Metadata.Key key;
+        final String[] labels;
+
+        ArtistCard(Object entity, ContentLanguage700Metadata.Key key, String[] labels) {
+            this.entity = entity;
+            this.key = key;
+            this.labels = labels;
+        }
+    }
+
     private void installDataBoundRows() throws Exception {
         Class<?> binding = type("androidx.databinding.ViewDataBinding");
         Field root = field(binding, "d", View.class);
         Method execute = method(binding, "m", void.class, false);
+        Class<?> holder = type("com.airbnb.epoxy.l$a");
+        Field holderBinding = field(holder, "a", binding);
+        Method unbind = method(type("com.airbnb.epoxy.l"), "M", void.class, false, holder);
         XposedBridge.hookMethod(execute, new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam hook) {
                 if (onMain() && !hook.hasThrowable()) applyViewBinding(hook.thisObject);
             }
         });
+        XposedBridge.hookMethod(unbind, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                if (!onMain()) return;
+                try { clearViewBinding(holderBinding.get(hook.args[0])); }
+                catch (Exception | LinkageError error) { failure("row_unbind", error); }
+            }
+        });
         installSurface("library_details", () -> installLibraryDetails(binding, root));
         installSurface("library_recents", () -> installLibraryRecents(binding, root));
         installSurface("chart_tracks", () -> installChartTracks(binding, root));
+        installSurface("artist_songs", () -> installArtistSongRows(binding, root));
+        installSurface("artist_videos", () -> installArtistVideoRows(binding, root));
+        installSurface("artist_album_cards", () -> installArtistAlbumRows(binding, root));
+        installSurface("room_grid", () -> installRoomGrid(binding, root));
+        installSurface("room_artists", () -> installRoomRows("R0", updated ? "ya.d" : "xa.e", binding, root));
+        installSurface("room_playlists", () -> installRoomRows("S0", updated ? "ya.p" : "xa.r", binding, root));
+        installSurface("playlist_headers", () -> installPlaylistHeaders(binding, root));
     }
 
     private void installLibraryDetails(Class<?> binding, Field root) throws Exception {
@@ -331,21 +429,75 @@ final class ContentLanguage700DisplayHooks {
 
     private void installLibraryRecents(Class<?> binding, Field root) throws Exception {
         Class<?> model = type(MUSIC + "w1");
-        Field callback = field(model, "k", type(updated ? "com.airbnb.epoxy.b0" : "com.airbnb.epoxy.c0"));
+        Field callback = field(model, "k", epoxyCallback());
         Class<?> fromLibrary = type(MUSIC + "library2." + (updated ? "k" : "m"));
-        Field ownerField = field(fromLibrary, updated ? "a" : "b", updated ? entities.entity : Object.class);
-        hookEpoxyBinding(model, binding, root, callback, fromLibrary, ownerField, "library");
+        Field libraryOwner = field(fromLibrary, updated ? "a" : "b", updated ? entities.entity : Object.class);
+        Field roomOwner = field(type(updated ? "ya.k" : "xa.l"), "b", entities.entity);
+        hookEpoxyBinding(model, binding, root, "catalog_list", callback, libraryOwner, roomOwner);
     }
 
     private void installChartTracks(Class<?> binding, Field root) throws Exception {
         Class<?> model = type(MUSIC + "T0");
         Class<?> callback = type(updated ? "ya.t" : "xa.w");
-        hookEpoxyBinding(model, binding, root, field(model, "k", callback), callback,
-            field(callback, "b", entities.entity), "chart_track");
+        hookEpoxyBinding(model, binding, root, "chart_track", field(model, "k", callback),
+            field(callback, "b", entities.entity));
     }
 
-    private void hookEpoxyBinding(Class<?> model, Class<?> binding, Field root, Field callback,
-            Class<?> callbackType, Field ownerField, String surface) throws Exception {
+    private void installArtistSongRows(Class<?> binding, Field root) throws Exception {
+        Class<?> model = type(MUSIC + "s1"), callback = type(MUSIC + "profiles." + (updated ? "f" : "e"));
+        hookEpoxyBinding(model, binding, root, "artist_song", field(model, "k", epoxyCallback()),
+            field(callback, "c", entities.entity));
+    }
+
+    private void installArtistVideoRows(Class<?> binding, Field root) throws Exception {
+        Class<?> model = type(MUSIC + "m1"), callback = type(MUSIC + "profiles." + (updated ? "t" : "s"));
+        hookEpoxyBinding(model, binding, root, "artist_video", field(model, "k", callback),
+            field(callback, "c", entities.entity));
+    }
+
+    private void installArtistAlbumRows(Class<?> binding, Field root) throws Exception {
+        Class<?> model = type(MUSIC + "y1"), callback = type(MUSIC + "profiles." + (updated ? "p" : "o"));
+        hookEpoxyBinding(model, binding, root, "artist_album_card", field(model, "k", epoxyCallback()),
+            field(callback, "c", entities.entity));
+    }
+
+    private void installRoomGrid(Class<?> binding, Field root) throws Exception {
+        Class<?> model = type(MUSIC + "v1"), callback = type(updated ? "ya.g" : "xa.h");
+        Class<?> profile = type(MUSIC + "profiles." + (updated ? "n" : "m"));
+        hookEpoxyBinding(model, binding, root, "catalog_grid", field(model, "k", epoxyCallback()),
+            field(callback, "c", entities.entity), field(profile, "c", entities.entity));
+    }
+
+    private void installRoomRows(String modelName, String callbackName, Class<?> binding, Field root) throws Exception {
+        Class<?> model = type(MUSIC + modelName), callback = type(callbackName);
+        hookEpoxyBinding(model, binding, root, "room_list", field(model, "k", callback),
+            field(callback, "c", entities.entity));
+    }
+
+    private void installPlaylistHeaders(Class<?> binding, Field root) throws Exception {
+        String controller = MUSIC + "collection.mediaapi.controller.PlaylistPageController";
+        Class<?> header = type(controller + "$f"), motion = type(controller + "$g");
+        Class<?> paragraph = type(MUSIC + "common.views.EditorsTextParagraph");
+        Method ellipsize = method(paragraph, "h", void.class, false, String.class, CharSequence.class, int.class);
+        hookEpoxyBinding(header.getSuperclass(), binding, root, "playlist_header", null,
+            field(header, updated ? "g0" : "f0", entities.playlist));
+        hookEpoxyBinding(motion.getSuperclass(), binding, root, "playlist_header", null,
+            field(motion, updated ? "j0" : "i0", entities.playlist));
+        // Apple's paragraph adds its own More text during layout.
+        XposedBridge.hookMethod(ellipsize, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (onMain() && !hook.hasThrowable())
+                    views.descriptionLaidOut((TextView) hook.thisObject, (CharSequence) hook.args[1]);
+            }
+        });
+    }
+
+    private Class<?> epoxyCallback() throws ClassNotFoundException {
+        return type(updated ? "com.airbnb.epoxy.b0" : "com.airbnb.epoxy.c0");
+    }
+
+    private void hookEpoxyBinding(Class<?> model, Class<?> binding, Field root, String surface,
+            Field callback, Field... owners) throws Exception {
         Class<?> epoxy = type("com.airbnb.epoxy.w");
         Method full = method(model, "K", void.class, false, binding);
         Method partial = method(model, "L", void.class, false, epoxy, binding);
@@ -355,11 +507,15 @@ final class ContentLanguage700DisplayHooks {
                 try {
                     Object target = hook.args[hook.args.length - 1];
                     clearViewBinding(target);
-                    Object source = callback.get(hook.thisObject);
-                    if (!callbackType.isInstance(source)) return;
-                    Object owner = ownerField.get(source);
-                    ContentLanguage700Metadata.Key key = entities.key(owner);
-                    if (key != null) registerViewBinding(target, (View) root.get(target), key, entities.labels(owner), surface);
+                    Object source = callback == null ? hook.thisObject : callback.get(hook.thisObject);
+                    for (Field ownerField : owners) {
+                        if (!ownerField.getDeclaringClass().isInstance(source)) continue;
+                        Object owner = ownerField.get(source);
+                        ContentLanguage700Metadata.Key key = entities.key(owner);
+                        if (key != null)
+                            registerViewBinding(target, (View) root.get(target), key, entities.labels(owner), surface);
+                        break;
+                    }
                 } catch (Exception | LinkageError error) { failure(surface + "_epoxy_bind", error); }
             }
             @Override protected void afterHookedMethod(MethodHookParam hook) {
@@ -377,7 +533,10 @@ final class ContentLanguage700DisplayHooks {
 
     private void clearViewBinding(Object target) throws Exception {
         ViewBinding previous = viewBindings.remove(target);
-        if (previous != null) views.unbind(previous.title.get());
+        if (previous != null) {
+            views.unbind(previous.title.get());
+            views.unbind(previous.description.get());
+        }
     }
 
     private void registerViewBinding(Object binding, View root, ContentLanguage700Metadata.Key key,
@@ -385,7 +544,7 @@ final class ContentLanguage700DisplayHooks {
         if (root == null) return;
         TextView artistTitle = libraryText(binding, libraryArtistTitle);
         if (artistTitle != null) {
-            viewBindings.put(binding, new ViewBinding(artistTitle, null, key, labels, surface));
+            viewBindings.put(binding, new ViewBinding(artistTitle, null, null, key, labels, surface));
             return;
         }
         if (bindingIds == null) {
@@ -406,7 +565,13 @@ final class ContentLanguage700DisplayHooks {
                 View subtitle = labelsInLayout[i] == 0 ? null : root.findViewById(labelsInLayout[i]);
                 if (subtitle instanceof TextView) credit = (TextView) subtitle;
             }
-            viewBindings.put(binding, new ViewBinding((TextView) title, credit, key, labels, surface));
+            View notes = null;
+            if ("playlist_header".equals(surface)) {
+                int id = root.getResources().getIdentifier("collection_header_desc", "id", HostApp.PACKAGE);
+                if (id != 0) notes = root.findViewById(id);
+            }
+            viewBindings.put(binding, new ViewBinding((TextView) title, credit,
+                notes instanceof TextView ? (TextView) notes : null, key, labels, surface));
             break;
         }
     }
@@ -420,19 +585,22 @@ final class ContentLanguage700DisplayHooks {
         if (row == null) return;
         try {
             views.bind(row.title.get(), row.credit.get(), binding, null, null, row.key, row.labels, row.surface);
+            views.bindDescription(row.description.get(), binding, row.key, row.labels, row.surface);
         } catch (Exception | LinkageError error) { failure(row.surface + "_labels", error); }
     }
 
     private static final class ViewBinding {
-        final WeakReference<TextView> title, credit;
+        final WeakReference<TextView> title, credit, description;
         final ContentLanguage700Metadata.Key key;
         final String[] labels;
 
         final String surface;
 
-        ViewBinding(TextView title, TextView credit, ContentLanguage700Metadata.Key key, String[] labels, String surface) {
+        ViewBinding(TextView title, TextView credit, TextView description, ContentLanguage700Metadata.Key key,
+                String[] labels, String surface) {
             this.title = new WeakReference<>(title);
             this.credit = new WeakReference<>(credit);
+            this.description = new WeakReference<>(description);
             this.key = key;
             this.labels = labels;
             this.surface = surface;

@@ -170,7 +170,7 @@ final class ContentLanguage700Metadata {
             String value = entry.names.project(field, original);
             if (!original.equals(value) && ++changes <= 16)
                 HostRuntime.log("CONTENT_700_METADATA_PROJECTED", "surface=" + surface + " type=" + key.type
-                    + " field=" + (field == 0 ? "title" : field == 1 ? "artist" : "album")
+                    + " field=" + (field == 0 ? "title" : field == 1 ? "artist" : field == 2 ? "album" : "description")
                     + " selected_language=" + scope.selectedLanguage);
             return value;
         }
