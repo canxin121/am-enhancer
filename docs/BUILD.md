@@ -18,6 +18,8 @@ Run `AMHIFI_UNSIGNED_ONLY=1 bash build.sh` to compile without accessing a signin
 
 `deps/xposed-api-82.jar` is compile-only and fetched with a checksum; not bundled in the release DEX. `bridge/stubs` is compile-only API shape, not host implementation. The generated `legacy-sink.dex` contains only our bridge and is regenerated at build.
 
+The MIT-licensed USB backend is built from `native/`. It opens the broker's authorized device descriptor and uses the Android NDK USB filesystem interface for UAC1/UAC2 clock controls and isochronous packets. Host tests exercise PCM and USB protocol handling. Physical DAC validation requires an Android device with USB host support and a DAC.
+
 Test APKs and native probes stay underbuild and are not part of the module. Host settings tests load separately acquired real Apple APK resources/classes in a clearly marked synthetic activity; they do not run a music account, bypass DRM or prove physical DAC playback. Private test samples remain outside Git.
 
 Set `git config core.hooksPath .githooks` to enforce the pinned version and staged-file scan locally. Android emulator profiles/toolchains are optional test infrastructure and are intentionally absent from source archives.

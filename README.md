@@ -82,4 +82,4 @@ Sound Check保留，实际增益是Apple增益乘USB用户增益。数字衰减�
 
 ## 构建
 
-参见[BUILD.md](docs/BUILD.md)。GPL-3.0与第三方LGPL等许可保留。仓库不含Apple APK/反编译实现、签名私钥、账号令牌、工具链/模拟器磁盘或字体文件。
+参见 [BUILD.md](docs/BUILD.md)。AM Enhancer 自有代码采用 [MIT 许可](LICENSE)。第三方依赖的许可和来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。仓库不含Apple APK/反编译实现、签名私钥、账号令牌、工具链/模拟器磁盘或字体文件。

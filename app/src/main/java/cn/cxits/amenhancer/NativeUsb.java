@@ -1,6 +1,6 @@
 package cn.cxits.amenhancer;
 import java.nio.ByteBuffer;
-/** Native functions belong to the vendored GPL USB engine plus our strict guards. */
+/** Bindings for the USB Audio session using the broker's authorized device descriptor. */
 final class NativeUsb {
     private NativeUsb(){}
     static native long nativeOpen(int fd,int rate,int channels,int bits,int subslot);

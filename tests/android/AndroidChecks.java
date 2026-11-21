@@ -136,11 +136,11 @@ public final class AndroidChecks extends Instrumentation {
             check(!((Boolean)invoke(nativeClass,"nativeHealthy",new Class<?>[]{long.class},0L)),"native invalid-handle health false");
             check(invoke(nativeClass,"nativeFormat",new Class<?>[]{long.class},0L)==null,"native invalid-handle format null");
             check(!((Boolean)invoke(nativeClass,"nativeExactFormat",new Class<?>[]{long.class,int.class,int.class,int.class},0L,44100,2,2)),"native exact-format rejects missing device");
-            check(((Integer)invoke(nativeClass,"nativeWritePlayerPcm",new Class<?>[]{long.class,ByteBuffer.class,int.class,int.class,float.class},0L,ByteBuffer.allocateDirect(16),0,16,1f))==0,"native PCM rejects missing device");
+            check(((Integer)invoke(nativeClass,"nativeWritePlayerPcm",new Class<?>[]{long.class,ByteBuffer.class,int.class,int.class,float.class},0L,ByteBuffer.allocateDirect(16),0,16,1f))==-1,"native PCM rejects missing device");
             invoke(nativeClass,"nativeClose",new Class<?>[]{long.class},0L);check(true,"native invalid close safe");
             check(!((Boolean)invoke(nativeClass,"nativeSetPlayerVolume",new Class<?>[]{long.class,float.class},0L,.5f)),"missing device never accepts a volume command");
             check(invoke(nativeClass,"nativeOutputStats",new Class<?>[]{long.class},0L)==null,"missing device never fabricates completion counters");
-            check(String.valueOf(invoke(nativeClass,"nativeReadHardwareState",new Class<?>[]{long.class},0L)).contains("invalid_handle"),"hardware state does not fabricate a live DAC");
+            check(invoke(nativeClass,"nativeReadHardwareState",new Class<?>[]{long.class},0L)==null,"hardware state is absent without a live DAC");
             String versions=args==null?null:args.getString("versions");if(versions!=null)for(String v:versions.split(","))classload(v);
             java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(c.getApplicationInfo().sourceDir)){byte[] chunk=new byte[65536];int n;while((n=in.read(chunk))!=-1)digest.update(chunk,0,n);}StringBuilder sha=new StringBuilder();for(byte x:digest.digest())sha.append(String.format(java.util.Locale.ROOT,"%02x",x&255));
             result.putString("stream",report.toString()+"\nANDROID_CHECKS_PASSED="+count+"\nTESTED_APK_SHA256="+sha+"\nActual USB playback NOT tested.\n");finish(Activity.RESULT_OK,result);

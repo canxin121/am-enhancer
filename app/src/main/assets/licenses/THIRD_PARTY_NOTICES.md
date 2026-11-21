@@ -1,26 +1,23 @@
 # Third-party notices and modifications
 
-The combined APK and this corresponding-source distribution are GPL-3.0-only. New integration code is also offered under GPL-3.0-only. The copyright and license notices in third-party files continue to apply. This is an independent project, not affiliated with Apple.
+AM Enhancer's code is licensed under MIT. Third-party components retain the copyright and license notices below.
 
-## NeriPlayer
+## QQ Music QRC compatibility codec
 
-Upstream: https://github.com/cwuom/NeriPlayer
-Revision: `4b2ad7bf4b724aa43e78895deba99b8e9a9a7d3c`
-Vendored: `third_party/NeriPlayer/modules/native/src/main/cpp/`, selected upstream build/test tools, upstream README and LICENSE.
-License: GNU GPL version 3; see `third_party/NeriPlayer/LICENSE` and file headers.
+The optional QQ Music encrypted-lyrics reader includes a Java implementation
+of a nonstandard QRC data decoder, derived in part from
+`qrc-decoder` version 1.0.2 by apoint123 (2025).
+Upstream npm package: https://www.npmjs.com/package/qrc-decoder
+License: MIT; the corresponding full notice is retained in
+`third_party/QQMusicQrc/LICENSE`. QQ Music does not endorse this module.
+The code is for lyric-data interoperability only, not security encryption;
+its implementation is not used to decrypt playback media.
 
-Changes made October 26, 2026:
-
-1. Rename the USB JNI binding prefix to `cn.cxits.amenhancer.NativeUsb`.
-2. Permit the exact-integer repacking path for little-endian integer PCM as well as big-endian PCM; add sample-by-sample tests for widening/container changes.
-3. Do not invoke upstream automatic Feature Unit unmute/unity-gain initialization. Preserve the user's existing hardware volume and mute.
-4. Reject input/output sample-rate or channel mismatches, float input and precision reduction in native player preparation.
-5. Add independent strict-format and sample-rate verification JNI guards in `native/strict_bridge.cpp`.
-6. Build only the USB component and libusb into `libamhifi_usb.so`; do not include NeriPlayer's UI, account integrations or DSP component in the APK.
-
-## libusb
-
-Source is included under `third_party/NeriPlayer/modules/native/src/main/cpp/third_party/libusb/` with existing copyright notices. libusb is LGPL-2.1-or-later; a full license text is included as `COPYING` in that directory. It is statically linked into this GPL-distributed module; corresponding source and complete build configuration are supplied. No license is replaced by the module's notice.
+The NetEase Cloud Music and QQ Music lyric search endpoints used by this
+module are unofficial, anonymous community-observed interfaces. Their
+technical accessibility is not a grant of lyrics rights or a service
+availability guarantee. Apple Music is not involved in either external
+request, and Apple account credentials are never supplied to them.
 
 ## Xposed API 82
 
@@ -32,7 +29,7 @@ Android SDK/NDK, Java and Python retain their own licenses and are not included 
 
 ## Version 0.3 interface bridge and UI
 
-The responsive UI, vector glyphs, permission-result receiver, and concrete in-memory AudioSink bridge are new GPL-3.0-only code. `bridge/stubs` contains compile-only API-shape declarations, not Apple implementation code. The stub classes are not included in either runtime DEX. `assets/legacy-sink.dex` contains only our concrete bridge class, built from corresponding source. No runtime executable code is downloaded.
+The responsive UI, vector glyphs, permission-result receiver, and concrete in-memory AudioSink bridge are part of AM Enhancer's MIT-licensed code. `bridge/stubs` contains compile-only API-shape declarations, not Apple implementation code. The stub classes are not included in either runtime DEX. `assets/legacy-sink.dex` contains only our concrete bridge class, built from corresponding source. No runtime executable code is downloaded.
 
 Three Apple Music packages (4.9.7/1464, 5.1.1/1514, 6.5.2/1586) were used privately for signature, DEX-shape and ART interoperability tests. They and their decompiled code are not redistributed in the module or source archive.
 
@@ -50,7 +47,7 @@ Corrected host AudioSink volume semantics: positive attenuation no longer become
 
 ## 0.3.4 Sound Check and local diagnostics
 
-The existing host normalization gain is accepted rather than rejecting the Sound Check flag. Gain remains capped at unity for safety, with normalized/capped state explicitly reported. Added new GPL-3.0-only bounded asynchronous diagnostics, private rotating JSONL files, redaction, first-error correlation and user-selected SAF ZIP export. No global logcat capture, raw PCM, subscription data or account tokens are collected. Four 256 KiB segments and a bounded 256-entry writer queue limit retention; optional detailed counters expire after fifteen minutes.
+The existing host normalization gain is accepted rather than rejecting the Sound Check flag. Gain remains capped at unity for safety, with normalized/capped state explicitly reported. Added bounded asynchronous diagnostics, private rotating JSONL files, redaction, first-error correlation and user-selected SAF ZIP export. No global logcat capture, raw PCM, subscription data or account tokens are collected. Four 256 KiB segments and a bounded 256-entry writer queue limit retention; optional detailed counters expire after fifteen minutes.
 
 ## 0.3.5 minimal interface
 
@@ -82,6 +79,6 @@ Allow the original Apple AudioSink to prebuffer and report readiness while pause
 
 The application now separates the user's persistent automatic-USB preference from transient device presence and a renderer lease. A serial, bounded PCM arbitration layer prevents overlapping host renderers from acquiring the same physical DAC concurrently; compatible source transitions can reuse the verified physical handle. No source mixing, fabricated completed frames or freezer-specific policy is introduced.
 
-The vendored NeriPlayer native PCM guard now has an explicit per-handle opt-in for the existing Kaiser-windowed sinc resampler when the user selects a fixed output rate. Native-rate integer PCM remains the default; channel downmix and source-bit truncation remain rejected. Requested device rates are accepted only after existing clock/readback verification; failed targets fall back to native-source negotiation. Existing resampler source/license stays in the private corresponding source archive. Native signatures/API declarations and tests are updated; no Apple implementation, raw diagnostic upload or signing secret is included.
+The USB Audio backend validates the DAC clock before reporting the selected format. Integer PCM uses the source rate by default. The optional fixed-rate setting enables PCM resampling, with native-rate fallback when the requested hardware rate cannot be verified.
 
 The volume HUD speaker silhouette and curved wave paths are original vector geometry, not a bundled Apple font/SF Symbol asset.

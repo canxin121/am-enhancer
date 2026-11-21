@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 package cn.cxits.amenhancer.bridge;
 import java.nio.ByteBuffer; import com.google.android.exoplayer2.PlaybackParameters; import com.google.android.exoplayer2.audio.*; import java.lang.reflect.*;
 /** Concrete interface bridge: does not wrap checked errors even when the host strips Throws metadata. */
