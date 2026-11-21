@@ -6,15 +6,13 @@ overridden with a 7.0 fragment, VM, account and menu. It neither contains nor
 executes Apple code and it is NOT evidence of a real LSPosed injection.
 """
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
 base=Path("build/content-lyrics-fixtures/classes")
 root=Path("build/apple700-lyrics-fixtures")
-src=root/"src"
-classes=root/"classes"
-src.mkdir(parents=True,exist_ok=True)
-classes.mkdir(parents=True,exist_ok=True)
+root.mkdir(parents=True,exist_ok=True)
 stubs={
  "android/content/pm/PackageInfo.java":r"""
 package android.content.pm;
@@ -210,8 +208,7 @@ final class AppleMusic700Abi{
  static class Facts{
   boolean lyricsCore=true,lyricsFragment=true,oldMenu=false;
  }
- static Facts probe(boolean version,ClassLoader loader){return new Facts();}
- static boolean isExact700(String version,long code){return "7.0.0".equals(version)&&code==1614;}
+ static Facts probe(AppleMusic7Release release,ClassLoader loader){return new Facts();}
 }
 """,
  "cn/cxits/amenhancer/ContentLanguageExternalLyricsUi.java":r"""
@@ -249,11 +246,7 @@ needle="public static Object hookMethod("
 assert needle in old_xposed
 stubs["de/robv/android/xposed/XposedBridge.java"]=old_xposed.replace(
     needle,"public static void hookAllConstructors(Class<?> owner,XC_MethodHook hook){}\n"+needle,1)
-for name,content in stubs.items():
- p=src/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(content)
-test=src/"cn/cxits/amenhancer/AppleMusic700SyntheticTests.java"
-test.parent.mkdir(parents=True,exist_ok=True)
-test.write_text(r"""
+stubs["cn/cxits/amenhancer/AppleMusic700SyntheticTests.java"]=r"""
 package cn.cxits.amenhancer;
 import java.io.File;
 import java.lang.reflect.*;
@@ -399,6 +392,11 @@ public static void main(String[] args)throws Exception{
     "the source picker reports native-accepted NetEase translation, not the AUTO strategy or Apple");
   check(!ContentLanguageExternalLyricsUi.lastOfficial.apply(true),
     "the source picker never offers an Apple translation when unmodified Apple lyrics have no nonempty translation");
+  song.title="Updated song title";song.artist="Updated credit";song.album="Updated album";
+  fragment.f1=null;
+  check(ContentLanguageExternalLyricsUi.lastGuard.getAsBoolean(),
+    "the source picker survives new labels and a temporary empty pointer for the same playback");
+  fragment.f1=ptr;
   toggleFeedback(fragment);
   SongInfoPtr secondary=parser.songInfoFromTTML(apple);
   check("netease:100002".equals(ContentLanguageExternalLyricsUi.lastActualSource.apply(true)),
@@ -572,27 +570,43 @@ public static void main(String[] args)throws Exception{
     "account withdrawal revokes temporary lyric language override");
   SongInfoPtr stranger=parser.songInfoFromTTML(unrelated);
   check(!stranger.get().data.contains("<translations>"),"account cancellation blocks stale source sidecars");
-  System.out.println("Apple Music 7 synthetic lyric popup/translation: "+checks+
+  System.out.println("Apple Music "+args[0]+" synthetic lyric popup/translation: "+checks+
     " assertions (no device JNI or LSPosed acceptance)");
  }
 }
-""")
-sources=[str(p) for p in src.rglob("*.java")]
-sources.extend(["app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyrics700Hooks.java",
+"""
+production=["app/src/main/java/cn/cxits/amenhancer/AppleMusic7Release.java",
+                "app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyrics700Hooks.java",
                 "app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsNative.java",
                 "app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsHooks.java",
                 "app/src/main/java/cn/cxits/amenhancer/ContentLanguageExternalLyricsWords.java",
                 "tests/ContentLanguageExternalLyricsWordsTests.java",
                 "tests/ContentLanguageLyricsNativeSourceTests.java",
-                "tests/ContentLanguagePronunciationLifetimeTests.java"])
-subprocess.run(["javac","-parameters","--release","8","-encoding","UTF-8","-cp",
-                str(base),"-d",str(classes),*sources],check=True)
-subprocess.run(["java","-cp",f"{classes}:{base}",
-                "cn.cxits.amenhancer.ContentLanguageExternalLyricsWordsTests"],check=True)
-subprocess.run(["java","-cp",f"{classes}:{base}",
-                "cn.cxits.amenhancer.ContentLanguageLyricsNativeSourceTests"],check=True)
-subprocess.run(["java","-cp",f"{classes}:{base}",
-                "cn.cxits.amenhancer.ContentLanguagePronunciationLifetimeTests"],check=True)
-with tempfile.TemporaryDirectory(prefix="lyrics700-",dir=root) as disk:
- subprocess.run(["java","-Damenhancer.fixture700.disk="+disk,"-cp",f"{classes}:{base}",
-                 "cn.cxits.amenhancer.AppleMusic700SyntheticTests"],check=True)
+                "tests/ContentLanguagePronunciationLifetimeTests.java"]
+
+# Generate the same synthetic behavior under each release's observed symbols.
+# Replacements are simultaneous because m1 changes from the VM to the popup.
+moved={"a0":"Z","c0":"b0","H":"F","f1":"g1","m1":"n1","l1":"m1","l0":"m0","o0":"p0"}
+symbols=re.compile(r"\b("+"|".join(moved)+r")\b")
+for version in ("7.0.0","7.0.1"):
+ with tempfile.TemporaryDirectory(prefix="lyrics7-",dir=root) as disk:
+  src=Path(disk)/"src"
+  classes=Path(disk)/"classes"
+  classes.mkdir()
+  for name,content in stubs.items():
+   if version=="7.0.1":
+    name=symbols.sub(lambda match:moved[match.group()],name)
+    content=symbols.sub(lambda match:moved[match.group()],content)
+    if name.endswith("/PackageInfo.java"):
+     content=content.replace('"7.0.0"','"7.0.1"').replace("1614","1622")
+   path=src/name
+   path.parent.mkdir(parents=True,exist_ok=True)
+   path.write_text(content,encoding="utf-8")
+  subprocess.run(["javac","-parameters","--release","8","-encoding","UTF-8","-cp",
+                  str(base),"-d",str(classes),*map(str,src.rglob("*.java")),*production],check=True)
+  if version=="7.0.0":
+   for test in ("ContentLanguageExternalLyricsWordsTests","ContentLanguageLyricsNativeSourceTests",
+                "ContentLanguagePronunciationLifetimeTests"):
+    subprocess.run(["java","-cp",f"{classes}:{base}","cn.cxits.amenhancer."+test],check=True)
+  subprocess.run(["java","-Damenhancer.fixture700.disk="+disk,"-cp",f"{classes}:{base}",
+                  "cn.cxits.amenhancer.AppleMusic700SyntheticTests",version],check=True)

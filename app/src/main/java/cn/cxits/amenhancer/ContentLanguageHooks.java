@@ -6,17 +6,21 @@ import java.util.Locale;
 /** Installs independent request, persisted projection and official lyric boundaries. */
 final class ContentLanguageHooks {
     private static long languageRevision=-1;
+    private static volatile boolean migrated;
     private ContentLanguageHooks(){}
     static synchronized void onConfig(Bundle state){
         Bundle selected=state==null?null:state.getBundle("contentLanguages");if(selected==null)return;
         long incoming=selected.getLong("revision",0);if(incoming<languageRevision)return;languageRevision=incoming;
         Bundle effective=effectiveConfiguration(state,hostLocale());
-        ContentLanguageRequestHooks.onConfig(effective);
-        ContentLanguage700RequestHooks.onConfig(state);
+        ContentLanguage700RequestHooks.onConfig(effective);
+        ContentLanguage700Metadata.onConfig(effective);
         ContentLanguageLyricsHooks.onConfig(effective);
-        ContentLanguageRuntime.onConfig(effective);
+        if(!migrated){
+            ContentLanguageRequestHooks.onConfig(effective);
+            ContentLanguageRuntime.onConfig(effective);
+        }
     }
-    /** Resolve the one reading preference in the host process, once for all three consumers.
+    /** Resolve the one reading preference in the host process for all consumers.
      * The broker's persisted automatic choice and its other settings are never rewritten. */
     static Bundle effectiveConfiguration(Bundle state,Locale hostLocale){
         Bundle selected=state==null?null:state.getBundle("contentLanguages");
@@ -60,13 +64,14 @@ final class ContentLanguageHooks {
     }
     static void install(ClassLoader loader){
         ContentLanguageTrace.bindInjectedBuild(BuildStamp.ID,BuildStamp.COMMIT);
-        // Apple Music 7.0.0 moves the lyric fragment/menu, authorized MediaApi
+        // Apple Music 7.0 moves the lyric fragment/menu, authorized MediaApi
         // and native settings screen. Never attach any partial 6.5.x content
         // hooks to that classloader. AudioSink remains separately governed by
         // its strict structural probe and must not be disabled here.
         if(migrated700Lyrics(loader)){
+            migrated=true;
             HostRuntime.log("CONTENT_700_LEGACY_HOOKS_SKIPPED",
-                "7.0 fragment signature; content request, cache and menu adapters require a new ABI profile");
+                "profile=apple_7");
             return;
         }
         try{ContentLanguageRequestHooks.install(loader);}catch(Throwable error){report("CONTENT_REQUEST_HOOK_UNAVAILABLE",error);}
@@ -78,8 +83,16 @@ final class ContentLanguageHooks {
         try{
             Class<?> fragment=Class.forName("com.apple.android.music.player.fragment.PlayerLyricsViewFragment",false,loader);
             Class<?> ptr=Class.forName("com.apple.android.music.ttml.javanative.model.SongInfo$SongInfoPtr",false,loader);
-            if(!"android.widget.PopupWindow".equals(fragment.getDeclaredField("l1").getType().getName())
-                    ||fragment.getDeclaredMethod("F2",ptr).getReturnType()!=void.class)return false;
+            if(fragment.getDeclaredMethod("F2",ptr).getReturnType()!=void.class)return false;
+            boolean popup=false;
+            for(java.lang.reflect.Field member:fragment.getDeclaredFields()){
+                if(!java.lang.reflect.Modifier.isStatic(member.getModifiers())
+                        &&"android.widget.PopupWindow".equals(member.getType().getName())){
+                    popup=true;
+                    break;
+                }
+            }
+            if(!popup)return false;
             try{fragment.getDeclaredMethod("R2",ptr);return false;}
             catch(NoSuchMethodException migrated){return true;}
         }catch(Exception|LinkageError unsupported){return false;}

@@ -253,6 +253,9 @@ final class ContentLanguageSourcePicker {
                     dialog.dismiss();
                     return;
                 }
+                ContentLanguageCache.Item labels=ContentLanguageExternalLyrics.searchLabels(song);
+                String heading=labels.originalTitle+" · "+labels.originalArtist;
+                if(!heading.contentEquals(summary.getText()))summary.setText(heading);
                 String actual="";
                 boolean official=false;
                 try{actual=nativeSource.apply(translation);}

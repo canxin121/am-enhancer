@@ -20,8 +20,7 @@ import java.util.Objects;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
-/** Actual Compose SettingsPreference model adapter, audited solely for
- * Apple Music 7.0.0 (1614). The older androidx.preference screen is absent.
+/** Native Compose SettingsPreference model adapter for audited Apple Music 7.0 releases.
  *
  * Hook only the live PageContent -> getPreferenceItems call: copy Apple's
  * immutable list, insert one real Compose category, and leave every original
@@ -159,7 +158,8 @@ final class AppleSettings700 {
         if(installed!=null||context==null||loader==null
                 ||!HostApp.PACKAGE.equals(context.getPackageName()))return;
         PackageInfo version=context.getPackageManager().getPackageInfo(HostApp.PACKAGE,0);
-        if(!AppleMusic700Abi.isExact700(version.versionName,version.getLongVersionCode()))return;
+        AppleMusic7Release release=AppleMusic7Release.match(version.versionName,version.getLongVersionCode());
+        if(release==null)return;
         Class<?> fragment=Class.forName(FRAGMENT,false,loader);
         Class<?> model=Class.forName(VIEW_MODEL,false,loader);
         Method page=null,preferences=null;
@@ -204,7 +204,7 @@ final class AppleSettings700 {
             }
         });
         installed=contract;
-        HostRuntime.log("HOST_SETTINGS_700_HOOK_INSTALLED","exact=7.0.0/1614 compose_native_model=true");
+        HostRuntime.log("HOST_SETTINGS_700_HOOK_INSTALLED","exact="+release+" compose_native_model=true");
     }
 
     private static Activity owner(WeakReference<Object> reference){

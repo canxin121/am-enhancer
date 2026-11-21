@@ -17,7 +17,6 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class ContentLanguageRequestTests {
     private static int checks;
     private static final String HOST = "https://amp-api.music.apple.com";
-    private static final String SONG = "com.apple.android.music.mediaapi.models.Song";
     private static void check(boolean value, String label) {
         checks++;
         if (!value) throw new AssertionError(label);
@@ -35,9 +34,6 @@ public final class ContentLanguageRequestTests {
     }
     private static void rejected(String url, Map<?,?> params) {
         check(rewrite(url, params) == null, "reject " + url);
-    }
-    private static boolean namespace(String kind, String id, String type, String href, String path, String url, Map<?,?> params) {
-        return ContentLanguageRequestPolicy.namespaceTarget(kind, id, type, href, path, url, params);
     }
     private static int queryCount(String raw, String wanted) throws Exception {
         if (raw == null) return 0;
@@ -80,7 +76,7 @@ public final class ContentLanguageRequestTests {
                 "/v1/editorial/us/rooms/room.example", "/v1/editorial/us/multirooms/mr.example",
                 "/v1/editorial/us/multiplex/mx.example", "/v1/editorial/us/editorial-items")) {
             check(rewrite(HOST + path, map("platform", "android")) != null, "audited read-only editorial route " + path);
-            check(namespace(null, null, null, null, path, null, Collections.emptyMap()), "editorial path participates in command cache namespace");
+            check(ContentLanguageRequestPolicy.editorialTarget(path, Collections.emptyMap()), "editorial path participates in command cache namespace");
         }
         result = rewrite(HOST + "/v1/editorial/tr/groupings?name=radio&l=tr-TR&offset=25", map("platform", "android"));
         equal("/v1/editorial/tr/groupings", new URI(result.url).getRawPath(), "language localization never changes editorial storefront");
@@ -90,20 +86,11 @@ public final class ContentLanguageRequestTests {
                 "/v1/editorial/us/groupings/radio/play", "/v1/editorial/us/editorial-items/item.example",
                 "/v1/editorial/us/recommendations", "/v1/editorial/us/groupings/../radio", "/v1/editorial/us/groupings/%72adio"))
             rejected(HOST + path, Collections.emptyMap());
-        check(!namespace("com.apple.android.music.mediaapi.models.Grouping", "radio", "groupings", null, null, null, Collections.emptyMap()),
-            "unverified ID-only editorial entity does not infer a request path");
-
-        for(String path:Arrays.asList("/v1/me/recommendations","/v1/me/recommendations/fixture-module","/v1/me/recommendations/modules")) {
-            result=rewrite(HOST+path+"?l=en-GB",map("platform","android"));
-            check(result!=null,"allow audited personal recommendation GET "+path);
-            equal(path,new URI(result.url).getRawPath(),"personal language rewrite never changes request identity");
-            equal("zh-Hans",result.query.get("l"),"personal recommendation selected language");
-        }
-        for(String path:Arrays.asList("/v1/me/recommendations/suggested","/v1/me/recommendations/fixture/play",
-                "/v1/me/recommendations/%73uggested","/v1/me/recommendations/../account","/v1/me/stations"))
+        check(!ContentLanguageRequestPolicy.editorialTarget(null, Collections.emptyMap()),
+            "an editorial cache scope requires an explicit route");
+        for(String path:Arrays.asList("/v1/me/recommendations","/v1/me/recommendations/fixture-module",
+                "/v1/me/recommendations/suggested","/v1/me/stations"))
             rejected(HOST+path,Collections.emptyMap());
-        check(ContentLanguageRequestPolicy.rewrite(HOST+"/v1/me/recommendations","POST",Collections.emptyMap(),"zh-Hans")==null,
-            "personal scope never authorizes writes");
 
         for (String method : Arrays.asList("POST", "PUT", "PATCH", "DELETE", "HEAD", "get", ""))
             check(ContentLanguageRequestPolicy.rewrite(HOST + "/v1/catalog/us/songs/101", method, Collections.emptyMap(), "ja-JP") == null, "method gate " + method);
@@ -137,21 +124,11 @@ public final class ContentLanguageRequestTests {
         equal("ja-JP", localized.get("l"), "language namespace is canonical");
         check(!source.containsKey("l"), "namespace does not mutate original command fields");
         check(localized.hashCode() != ContentLanguageRequestPolicy.namespace(source, "zh-Hans").hashCode(), "example cache hashes differ for languages");
-        check(namespace(SONG, "101", "songs", null, null, null, source), "ID-only Song participates in namespace");
-        check(namespace("com.apple.android.music.mediaapi.models.Album", "101", "albums", null, null, null, source), "ID-only Album");
-        check(namespace("com.apple.android.music.mediaapi.models.Artist", "101", "artists", null, null, null, source), "ID-only Artist");
-        check(namespace("com.apple.android.music.mediaapi.models.Playlist", "pl.abc", "playlists", null, null, null, source), "ID-only Playlist");
-        check(namespace(null, null, null, null, "/v1/catalog/us/search", null, map("types", "songs")), "path-only search namespace");
-        check(namespace(null, null, null, null, "/v1/catalog/us/albums/101/tracks", null, source), "relationship namespace");
-        check(namespace(null, null, null, null, "/v1/catalog/us/playlists/pl.abc/tracks", null, source), "playlist embedded tracks namespace");
-        check(namespace(null, null, null, null, "/v1/catalog/us", null, map("ids[songs]", "101,202")), "batch namespace");
-        check(namespace(SONG, "101", "songs", null, null, "https://music.apple.com/us/song/101", source), "public share URL with stable entity identity");
-        check(!namespace(SONG, "101", "songs", null, "/v1/me/library/songs", null, source), "explicit non-target path takes precedence");
-        check(!namespace(null, null, null, null, "/v1/catalog/us/search", null, map("types", "music-videos")), "non-music search namespace rejected");
-        check(!namespace("unexpected.Type", "101", "songs", null, null, null, source), "unrecognized ID-only model rejected");
-        check(!namespace(SONG, "101", "artists", null, null, null, source), "ID-only class/type mismatch rejected");
-        check(!namespace(SONG, "../me", "songs", null, null, null, source), "malformed ID-only identity rejected");
-        check(!namespace(SONG, "101", "songs", "/v1/me/library/songs/101", null, null, source), "personal-library href not treated as catalog");
+        for(String path:Arrays.asList("/v1/catalog/us/search", "/v1/catalog/us/songs/101",
+                "/v1/me/library/songs", "/v1/me/recommendations",
+                "https://example.invalid/v1/editorial/us/groupings",
+                "/v1/editorial/us/groupings?__am_content_language_scope=bad"))
+            check(!ContentLanguageRequestPolicy.editorialTarget(path, source), "not eligible for regional routing: "+path);
         Map<Object,Object> broken = new LinkedHashMap<>(); broken.put("l", 12);
         check(rewrite(HOST + "/v1/catalog/us/songs/101", broken) == null, "malformed map rejected");
         check(ContentLanguageRequestPolicy.namespace(broken, "ja-JP") == null, "malformed cache parameter map unchanged");

@@ -177,12 +177,17 @@ public final class ContentLanguageExternalLyricsProviderTests {
             "the retried request can complete from its own current native receipt");
         check(ContentLanguageExternalLyrics.selected(item,true).equals(source),
             "independent pronunciation retries preserve the translation preference");
+        ContentLanguageCache.Item renamed=new ContentLanguageCache.Item("library:91",item.catalogId,"jp",true,false,
+            "Updated title","Updated artist","Updated album");
+        check(ContentLanguageExternalLyrics.selected(renamed,true).equals(source)
+                &&ContentLanguageExternalLyrics.requestState(renamed,false).phase.equals("APPLIED"),
+            "labels, storefront and library aliases do not change the source selection for the same catalog song");
 
         ContentLanguageExternalLyrics.select(item,true,"qq:001QQQTEST00000");
         ContentLanguageExternalLyrics.Projection mismatch=ContentLanguageExternalLyrics.project(item,lineApple(),"zh-Hans","ja",false,false);
         check(mismatch.translationSource.isEmpty()
-                &&ContentLanguageExternalLyrics.requestState(item,true).reasonCode.equals("SOURCE_IDENTITY_MISMATCH"),
-            "a mismatched manual source reports failure instead of borrowing the matching alternate candidate");
+                &&ContentLanguageExternalLyrics.requestState(item,true).reasonCode.equals("ALIGNMENT_REJECTED"),
+            "unrelated manual lyrics fail line alignment without borrowing another provider or claiming the song changed");
         check(ContentLanguageExternalLyrics.selected(item,true).equals("qq:001QQQTEST00000"),
             "application failure never rewrites the saved provider preference");
 
@@ -452,7 +457,7 @@ public final class ContentLanguageExternalLyricsProviderTests {
             ContentLanguageExternalLyricsProvider.transport=(url,body)->{
                 queries.add(java.net.URLDecoder.decode(url,"UTF-8"));return fake(url,body);
             };
-            ContentLanguageExternalLyricsProvider.search("netease",raw,display,256,page->{});
+            ContentLanguageExternalLyricsProvider.search("netease",display,256,page->{});
             check(queries.size()==2&&queries.get(0).contains("中文歌名 中文歌手")
                     &&queries.get(1).endsWith("中文歌名")&&queries.stream().noneMatch(q->q.contains("Account Region")),
                 "both first and alternate source queries use the translated title, not the account-region spelling");
@@ -488,6 +493,53 @@ public final class ContentLanguageExternalLyricsProviderTests {
                     &&ContentLanguageExternalLyricsProvider.failureCode(new java.net.UnknownHostException()).equals("NETWORK_UNAVAILABLE"),
                 "transport failures remain distinct from missing or unsupported song material");
         }finally{ContentLanguageExternalLyricsProvider.transport=previous;ContentLanguageRuntime.displayOverride=displayBefore;}
+    }
+
+    private static void preferredSearchAndManualAlignment(File root)throws Exception{
+        ContentLanguageExternalLyricsProvider.Transport previous=ContentLanguageExternalLyricsProvider.transport;
+        List<String> queries=Collections.synchronizedList(new ArrayList<>());
+        StringBuilder unkeyed=new StringBuilder(),extra=new StringBuilder();
+        for(int i=10;i<24;i++){
+            unkeyed.append("<p>yyyyyyyy").append(i).append("</p>");
+            extra.append("\n[00:").append(i).append(".00]xxxxxxxx").append(i);
+        }
+        String apple=lineApple().replace("</div>",unkeyed+"</div>"), providerLyrics=ORIGINAL+extra;
+        check(ContentLanguageExternalLyricsDocument.originalSimilarity(apple,providerLyrics)<30,
+            "setup creates low whole-document similarity despite fully aligned timed keys");
+        try{
+            ContentLanguageExternalLyrics.ready(new File(root,"preferred-search"),ContentLanguageCache.digest("preferred-search"));
+            ContentLanguage700Metadata.available=true;
+            ContentLanguageExternalLyricsProvider.transport=(url,body)->{
+                if(url.contains("/api/search/")||url.contains("/soso/"))queries.add(java.net.URLDecoder.decode(url,"UTF-8"));
+                if(url.contains("/api/song/lyric?")&&url.contains("id=100002"))
+                    return new JSONObject().put("code",200).put("lrc",lyric(providerLyrics))
+                        .put("tlyric",lyric(TRANSLATED)).put("romalrc",lyric(PRONOUNCED));
+                return fake(url,body);
+            };
+            ContentLanguageCache.Item item=new ContentLanguageCache.Item("catalog:songs:913","913","us",false,false,
+                "Old Song Name","Old Artist Name","Old Album Name");
+            ContentLanguageExternalLyrics.observe(item,256,()->{});
+            until(()->ContentLanguage700Metadata.onReady!=null);
+            check(ContentLanguageExternalLyrics.searching(item)&&queries.isEmpty(),
+                "7.0 provider searches wait for the preferred names to resolve");
+            ContentLanguage700Metadata.names=new String[]{"本地化歌曲","本地化歌手","本地化专辑"};
+            ContentLanguage700Metadata.onReady.run();
+            until(()->!ContentLanguageExternalLyrics.searching(item)&&ContentLanguageExternalLyrics.options(item,true).stream()
+                .anyMatch(o->o.key.equals("netease:100002")&&o.ready));
+            check(queries.size()==4&&queries.stream().allMatch(q->q.contains("本地化歌曲")&&!q.contains("Old Song"))
+                    &&queries.stream().filter(q->q.contains("本地化歌曲 本地化歌手")).count()==2,
+                "both providers use the resolved title and credit for both query variants");
+            ContentLanguageExternalLyrics.select(item,true,"netease:100002");
+            ContentLanguageExternalLyrics.select(item,false,"netease:100002");
+            ContentLanguageExternalLyrics.Projection projected=ContentLanguageExternalLyrics.project(item,apple,"zh-Hans","ja",false,false);
+            check("netease:100002".equals(projected.translationSource)&&"netease:100002".equals(projected.pronunciationSource)
+                    &&projected.translationRequest!=null&&projected.pronunciationRequest!=null,
+                "explicit sources use the matching timed lyric lines for both axes despite different names and low aggregate overlap");
+        }finally{
+            ContentLanguageExternalLyrics.invalidateAccount();
+            ContentLanguage700Metadata.available=false;ContentLanguage700Metadata.names=null;ContentLanguage700Metadata.onReady=null;
+            ContentLanguageExternalLyricsProvider.transport=previous;
+        }
     }
     private static void retryMissingAxisAndRefreshMetadata(File root)throws Exception {
         ContentLanguageExternalLyricsProvider.Transport saved=ContentLanguageExternalLyricsProvider.transport;
@@ -752,6 +804,7 @@ public final class ContentLanguageExternalLyricsProviderTests {
         interactiveFetchPriority(root);
         partialFetchPublication();
         retryMissingAxisAndRefreshMetadata(root);
+        preferredSearchAndManualAlignment(root);
         System.out.println("External lyric provider/cache: "+checks+" assertions passed; synthetic hosts only");
     }
 }

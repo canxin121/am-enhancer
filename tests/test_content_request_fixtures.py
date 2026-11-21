@@ -87,7 +87,6 @@ public final class XposedBridge {
     }
 }
 ''',
-"cn/cxits/amenhancer/ContentLanguageRecommendationHooks.java": r'''package cn.cxits.amenhancer; final class ContentLanguageRecommendationHooks {static void installVerified653(ClassLoader loader){}static void selectionChanged(){}}''',
 "cn/cxits/amenhancer/ContentLanguageEditorialRecovery.java": r'''package cn.cxits.amenhancer; final class ContentLanguageEditorialRecovery {static void install(ClassLoader loader,java.util.function.BooleanSupplier enabled){}}''',
 "cn/cxits/amenhancer/HostRuntime.java": r'''
 package cn.cxits.amenhancer;
@@ -267,33 +266,19 @@ public final class ContentLanguageRequestHookFixtureTests {
         String base="https://amp-api.music.apple.com";
         String[] paths={"/v1/editorial/us/groupings", "/v1/editorial/us/groupings/pg.example", "/v1/editorial/us/rooms/room.example",
             "/v1/editorial/us/multirooms/mr.example", "/v1/editorial/us/multiplex/mx.example", "/v1/editorial/us/editorial-items"};
+        selected("zh-Hans","");
         for(String path:paths){
-            MediaApiQueryCmd command=new MediaApiQueryCmd();command.path=path;command.params.put("platform","android");
-            Map<String,String> parameters=(Map<String,String>)XposedBridge.read(command,"getUrlQueryParams");
-            equal("zh-Hans",parameters.get("l"),"editorial command captures supported language before cache lookup");
-            check(parameters.containsKey(MARKER),"editorial cache and final request share frozen correlation");
-            Map<String,String> lower=new LinkedHashMap<>(parameters);lower.put("l","en-US");
-            call(base+path+"?l=de-DE","GET",lower,null);
-            equal("zh-Hans",language(),"editorial final boundary defeats lower default language");
-            equal(path,new URI(zi.y.last.a.toString()).getRawPath(),"editorial path and storefront preserved");
-            equal(map("platform","android"),command.params,"editorial command backing map untouched");
-            selected("ja-JP");equal(parameters,XposedBridge.read(command,"getUrlQueryParams"),"editorial in-flight cache selection stays frozen");
-            selected("zh-Hans");
-            blocked(base+path.replace("/us/","/tr/"),"GET",parameters,null);
+            for(String target:Arrays.asList(path,base+path)){
+                MediaApiQueryCmd command=new MediaApiQueryCmd();command.path=target;
+                command.params.putAll(map("platform","android","l","en-US"));
+                Map<String,String> wire=(Map<String,String>)XposedBridge.read(command,"getUrlQueryParams");
+                check(wire==command.params,"follow-account editorial command retains its own language and cache key");
+                call(base+path+"?offset=25","GET",wire,null);
+                equal(path,new URI(zi.y.last.a.toString()).getRawPath(),"follow-account editorial route stays intact");
+                equal("en-US",language(),"selected display language does not enter the host's editorial request");
+            }
         }
-        MediaApiQueryCmd absolute=new MediaApiQueryCmd();absolute.url=base+"/v1/editorial/us/groupings?name=browse";
-        check(((Map<?,?>)XposedBridge.read(absolute,"getUrlQueryParams")).containsKey(MARKER),"absolute audited editorial URL participates in namespace");
-        ContentLanguageRequestHooks.invalidateCapabilities();capability("tr","tr-TR","en-GB");
-        editorialCapability("tr","tr","tr-TR","tr-TR","en-GB");
-        MediaApiQueryCmd turkey=new MediaApiQueryCmd();turkey.path="/v1/editorial/tr/groupings";turkey.params.put("l","tr-TR");
-        Map<String,String> original=(Map<String,String>)XposedBridge.read(turkey,"getUrlQueryParams");
-        check(!original.containsKey(MARKER),"unsupported editorial target language falls back within original storefront");
-        editorialCapability("tr","cn","zh-Hans-CN","zh-Hans-CN");
-        equal(original,XposedBridge.read(turkey,"getUrlQueryParams"),"publishing another storefront cannot change frozen Turkish cache namespace");
-        MediaApiQueryCmd stillTurkey=new MediaApiQueryCmd();stillTurkey.path=turkey.path;
-        check(!((Map<?,?>)XposedBridge.read(stillTurkey,"getUrlQueryParams")).containsKey(MARKER),"Turkish explicit path cannot borrow Chinese storefront capability");
-        call(base+turkey.path,"GET",original,null);equal("tr-TR",language(),"fallback request keeps original host language");
-        equal(turkey.path,new URI(zi.y.last.a.toString()).getRawPath(),"fallback never replaces regional curation");
+        MediaApiQueryCmd turkey=new MediaApiQueryCmd();turkey.path="/v1/editorial/tr/groupings";
         equal("/v1/editorial/{storefront}/groupings",ContentLanguageTrace.path(base+turkey.path+"?name=private"),"editorial trace removes query");
         equal("/v1/editorial/{storefront}/rooms/{resource}",ContentLanguageTrace.path(base+"/v1/editorial/us/rooms/private-id"),"editorial trace removes resource identity");
         equal("unknown",ContentLanguageTrace.path(base+"/v1/editorial/us/groupings/radio/play"),"unverified editorial suffix stays unknown");
@@ -307,7 +292,7 @@ public final class ContentLanguageRequestHookFixtureTests {
     static void editorialRegions()throws Exception{
         ContentLanguageRequestHooks.invalidateCapabilities();capability("tr","tr-TR","en-GB");
         editorialCapability("tr","tr","tr-TR","tr-TR","en-GB");
-        selected("zh-Hans","cn");
+        selected("en-GB","cn");
         String base="https://amp-api.music.apple.com",path="/v1/editorial/tr/groupings";
         MediaApiQueryCmd beforeReady=new MediaApiQueryCmd();beforeReady.path=path;beforeReady.params.put("name","browse");
         Map<String,String> noCapability=(Map<String,String>)XposedBridge.read(beforeReady,"getUrlQueryParams");
@@ -316,7 +301,10 @@ public final class ContentLanguageRequestHookFixtureTests {
         equal(noCapability,XposedBridge.read(beforeReady,"getUrlQueryParams"),"late target capability cannot change a previous cache key");
         MediaApiQueryCmd command=new MediaApiQueryCmd();command.path=path;command.params.put("name","browse");command.params.put("tabs","subscriber");
         Map<String,String> captured=(Map<String,String>)XposedBridge.read(command,"getUrlQueryParams");
-        equal("zh-Hans-CN",captured.get("l"),"selected display region negotiates only its official target language");
+        equal("zh-Hans-CN",captured.get("l"),"selected region uses its official default independently of content preference");
+        selected("ja-JP","cn");
+        MediaApiQueryCmd sameRegion=new MediaApiQueryCmd();sameRegion.path=path;sameRegion.params.putAll(command.params);
+        equal(captured,XposedBridge.read(sameRegion,"getUrlQueryParams"),"changing display language does not change the regional cache key");
         check(captured.get(MARKER).contains(":tr:cn:zh-Hans-CN"),"frozen feed cache key separates original region display region and language");
         check(captured.get(MARKER).contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),"frozen cache key includes verified salted account and library namespace");
         Map<String,String> lower=new LinkedHashMap<>(captured);lower.put("l","tr-TR");
@@ -345,7 +333,7 @@ public final class ContentLanguageRequestHookFixtureTests {
         check(!((Map<?,?>)XposedBridge.read(ordinary,"getUrlQueryParams")).containsKey(MARKER),"display region alone never alters catalog requests");
         selected("en-GB","cn");MediaApiQueryCmd catalog=new MediaApiQueryCmd();catalog.path=ordinary.path;
         Map<String,String> catalogParams=(Map<String,String>)XposedBridge.read(catalog,"getUrlQueryParams");
-        call(base+catalog.path,"GET",catalogParams,null);equal(catalog.path,new URI(zi.y.last.a.toString()).getRawPath(),"ordinary catalog language localization retains account storefront under region choice");
+        call(base+catalog.path,"GET",catalogParams,null);equal(catalog.path,new URI(zi.y.last.a.toString()).getRawPath(),"ordinary catalog path retains account storefront under region choice");
         selected("zh-Hans","");MediaApiQueryCmd follow=new MediaApiQueryCmd();follow.path=path;
         check(!((Map<?,?>)XposedBridge.read(follow,"getUrlQueryParams")).containsKey(MARKER),"follow-account default does not infer China from Chinese language");
         ContentLanguageRequestHooks.invalidateCapabilities();blocked(base+path,"GET",captured,null);
@@ -417,107 +405,38 @@ public final class ContentLanguageRequestHookFixtureTests {
         capability("us","zh-Hans","ja","en-US");editorialCapability("us","us","en-US","zh-Hans","ja","en-US");selected("zh-Hans","");
     }
     @SuppressWarnings("unchecked")
-    static void recommendations()throws Exception{
+    static void hostLists()throws Exception {
         ContentLanguageRequestHooks.invalidateCapabilities();capability("tr","tr-TR","en-GB");
-        editorialCapability("tr","cn","zh-Hans-CN","zh-Hans-CN");selected("zh-Hans","cn");
-        String base="https://amp-api.music.apple.com",path="/v1/me/recommendations";
-        MediaApiQueryCmd home=new MediaApiQueryCmd();home.entity=new com.apple.android.music.mediaapi.models.Recommendation(null);
-        home.params.putAll(map("name","listen-now","l","en-GB","platform","android","with","library,friendsMix"));
-        Map<String,String> original=new LinkedHashMap<>(home.params),captured=(Map<String,String>)XposedBridge.read(home,"getUrlQueryParams");
-        equal("zh-Hans-CN",captured.get("l"),"Home root captures selected official language before normal cache lookup");
-        check(captured.containsKey(MARKER),"personal recommendation cache has account/language correlation");
-        Method selectedKey=ContentLanguageRequestHooks.class.getDeclaredMethod("recommendationSelectionKey");selectedKey.setAccessible(true);
-        check(((String)selectedKey.invoke(null)).startsWith("recommendation:"),"visible Home refresh sees a ready personalized namespace");
-        check(captured.get(MARKER).contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),"personal namespace includes verified account and library scope");
-        Map<String,String> lower=new LinkedHashMap<>(captured);lower.put("l","en-GB");
-        call(base+path+"?l=en-GB&offset=25","GET",lower,null);
-        equal(path,new URI(zi.y.last.a.toString()).getRawPath(),"personal URL never changes to editorial or another account/storefront");
-        equal("zh-Hans-CN",language(),"final Home request defeats default storefront-language overwrite");
-        check(zi.y.last.a.toString().contains("offset=25")&&zi.y.last.a.toString().contains("platform=android"),"Home query identity and pagination preserved");
-        equal(original,home.params,"Home original parameters untouched");
-        for(String leaf:Arrays.asList("fixture-module","modules")){
-            MediaApiQueryCmd child=new MediaApiQueryCmd();child.entity=new com.apple.android.music.mediaapi.models.Recommendation(leaf);
-            Map<String,String> childParams=(Map<String,String>)XposedBridge.read(child,"getUrlQueryParams");
-            call(base+path+"/"+leaf,"GET",childParams,null);
-            equal(path+"/"+leaf,new URI(zi.y.last.a.toString()).getRawPath(),"audited recommendation item GET stays exact");
-            equal("zh-Hans-CN",language(),"recommendation item language inherited through its own cache namespace");
+        editorialCapability("tr","cn","zh-Hans-CN","zh-Hans-CN");
+        for(String language:Arrays.asList("zh-Hans","ja-JP","")){
+            selected(language,"cn");
+            for(String path:Arrays.asList("/v1/catalog/tr/search","/v1/catalog/tr/songs/101",
+                "/v1/catalog/tr/albums/101/tracks","/v1/catalog/tr/playlists/pl.abc/tracks",
+                "/v1/me/library/songs","/v1/me/recommendations","/v1/me/recommendations/modules")){
+                MediaApiQueryCmd command=new MediaApiQueryCmd();command.path=path;
+                command.params.putAll(map("l","en-GB","offset","25","platform","android"));
+                Map<String,String> params=(Map<String,String>)XposedBridge.read(command,"getUrlQueryParams");
+                check(params==command.params,"host list retains the original cache parameters: "+path);
+                call("https://amp-api.music.apple.com"+path,"GET",params,null);
+                equal(path,new URI(zi.y.last.a.toString()).getRawPath(),"host list keeps original path");
+                equal("en-GB",language(),"host list keeps original language");
+                check(zi.y.last.a.toString().contains("offset=25"),"host list keeps its pagination");
+            }
+            MediaApiQueryCmd song=new MediaApiQueryCmd();song.entity=new Song("101");
+            MediaApiQueryCmd home=new MediaApiQueryCmd();
+            home.entity=new com.apple.android.music.mediaapi.models.Recommendation(null);
+            home.params.putAll(map("name","listen-now","l","en-GB","with","library,friendsMix"));
+            check(XposedBridge.read(song,"getUrlQueryParams")==song.params,"ID-only songs retain original parameters");
+            check(XposedBridge.read(home,"getUrlQueryParams")==home.params,"ID-only Home recommendations retain original parameters");
         }
-        blocked(base+path+"/suggested","GET",captured,null);
-        blocked(base+path,"POST",captured,null);blocked(base+path,"GET",captured,new zi.C());
-        blocked(base+"/v1/me/account","GET",captured,null);blocked(base+"/v1/catalog/tr/stations/ra.fixture","GET",captured,null);
-        selected("ja-JP","cn");editorialCapability("tr","jp","ja","ja");
-        MediaApiQueryCmd next=new MediaApiQueryCmd();next.entity=new com.apple.android.music.mediaapi.models.Recommendation(null);next.params.putAll(original);
-        Map<String,String> japanese=(Map<String,String>)XposedBridge.read(next,"getUrlQueryParams");
-        equal("ja",japanese.get("l"),"Home language may use verified language capability without changing selected editorial region");
-        check(!captured.get(MARKER).equals(japanese.get(MARKER)),"Home cache namespace changes with selected language");
-        equal(captured,XposedBridge.read(home,"getUrlQueryParams"),"existing Home command keeps frozen language during preference change");
-        call(base+path,"GET",captured,null);equal("zh-Hans-CN",language(),"in-flight Home request keeps its original language scope");
-        selected("","cn");MediaApiQueryCmd follow=new MediaApiQueryCmd();follow.entity=new com.apple.android.music.mediaapi.models.Recommendation(null);follow.params.putAll(original);
-        equal(original,XposedBridge.read(follow,"getUrlQueryParams"),"Follow Official does not localize Home even with explicit editorial region");
-        check(((String)selectedKey.invoke(null)).startsWith("original:"),"Follow Official has an explicit refresh key distinct from unavailable capability");
-        ContentLanguageRequestHooks.invalidateCapabilities();blocked(base+path,"GET",captured,null);
-        capability("us","zh-Hans","ja","en-US");editorialCapability("us","us","en-US","zh-Hans","ja","en-US");selected("zh-Hans","");
     }
+    @SuppressWarnings("unchecked")
     public static void main(String[]args)throws Exception{
         ContentLanguageRequestHooks.install(ContentLanguageRequestHookFixtureTests.class.getClassLoader());
-        selected("zh-Hans");
-        MediaApiQueryCmd beforeCapability=new MediaApiQueryCmd();beforeCapability.entity=new Song("101");beforeCapability.params.put("l","en-US");
-        Map<String,String> noCapability=(Map<String,String>)XposedBridge.read(beforeCapability,"getUrlQueryParams");
-        check(!noCapability.containsKey(MARKER),"unknown storefront capability leaves first ordinary command unchanged");
-        capability("us","zh-Hans","ja","en-US");
-        equal(noCapability,XposedBridge.read(beforeCapability,"getUrlQueryParams"),"late capabilities cannot change an existing original cache key");
-        MediaApiQueryCmd missingId=new MediaApiQueryCmd();missingId.entity=new Song("");
-        Map<String,String> missingIdRead=(Map<String,String>)XposedBridge.read(missingId,"getUrlQueryParams");
-        missingId.entity.id="101";
-        equal(missingIdRead,XposedBridge.read(missingId,"getUrlQueryParams"),"ID populated after first read stays original");
-        check(!missingIdRead.containsKey(MARKER),"missing identity never captures a future localized scope");
-        MediaApiQueryCmd failedClassification=new MediaApiQueryCmd();failedClassification.entity=new Song("101");failedClassification.failPath=true;
-        Map<String,String> failedRead=(Map<String,String>)XposedBridge.read(failedClassification,"getUrlQueryParams");
-        failedClassification.failPath=false;
-        equal(failedRead,XposedBridge.read(failedClassification,"getUrlQueryParams"),"classification exception freezes AUTO before later recovery");
-        MediaApiQueryCmd first=new MediaApiQueryCmd();first.entity=new Song("101");
-        Map<String,String> captured=(Map<String,String>)XposedBridge.read(first,"getUrlQueryParams");
-        equal("zh-Hans",captured.get("l"),"first cache lookup captures language");
-        check(captured.containsKey(MARKER),"cache command carries stable final-boundary correlation");
-        selected("ja-JP");
-        Map<String,String> reread=(Map<String,String>)XposedBridge.read(first,"getUrlQueryParams");
-        equal(captured,reread,"old command namespace remains frozen after preference switch");
-        equal(0,first.params.size(),"host command backing map unmodified");
-        Map<String,String> lower=new LinkedHashMap<>(captured);lower.put("l","en-US");
-        call(URL+"?l=de-DE&%6c=es-ES","GET",lower,null);
-        equal("zh-Hans",language(),"final chosen language comes from same command as cache namespace");
-        MediaApiQueryCmd second=new MediaApiQueryCmd();second.entity=new Song("101");
-        Map<String,String> newer=(Map<String,String>)XposedBridge.read(second,"getUrlQueryParams");
-        equal("ja",newer.get("l"),"new command uses the supported negotiated language");
-        check(!captured.get(MARKER).equals(newer.get(MARKER)),"distinct language policies have distinct correlation");
-        equal("policy:"+ContentLanguageRequestHooks.capabilityEpoch()+":"+revision+":us:ja",newer.get(MARKER),"cache token binds capability epoch policy revision storefront and negotiated tag");
-        Map<String,String> normalLower=new LinkedHashMap<>(newer);normalLower.put("l","en-US");
-        call(URL,"GET",normalLower,null);equal("ja",language(),"ordinary final request agrees with negotiated cache namespace");
-        blocked("https://amp-api.music.apple.com/v1/catalog/jp/songs/101","GET",newer,null);
-        MediaApiQueryCmd unknownRegion=new MediaApiQueryCmd();unknownRegion.path="/v1/catalog/jp/songs/101";
-        Map<String,String> unknownRegionRead=(Map<String,String>)XposedBridge.read(unknownRegion,"getUrlQueryParams");
-        check(!unknownRegionRead.containsKey(MARKER),"explicit storefront cannot borrow another storefront capability");
-        capability("jp","ja","en-US");
-        equal(unknownRegionRead,XposedBridge.read(unknownRegion,"getUrlQueryParams"),"first unknown explicit storefront remains AUTO after publication");
-        MediaApiQueryCmd japan=new MediaApiQueryCmd();japan.path="/v1/catalog/jp/songs/101";
-        Map<String,String> japanRead=(Map<String,String>)XposedBridge.read(japan,"getUrlQueryParams");
-        equal("ja",japanRead.get("l"),"Japan ja-JP preference negotiates to officially supported ja");
-        check(!newer.get(MARKER).equals(japanRead.get(MARKER)),"same negotiated language is separated by storefront");
-        selected("zh-Hans");MediaApiQueryCmd unsupportedLanguage=new MediaApiQueryCmd();unsupportedLanguage.entity=new Song("101");
-        check(!((Map)XposedBridge.read(unsupportedLanguage,"getUrlQueryParams")).containsKey(MARKER),"unsupported language on current storefront leaves ordinary command unchanged");
-        capability("us","zh-Hans","ja","en-US");
-        call(URL,"GET",map("l","en-US"),null);
-        equal("en-US",language(),"unmarked direct request is not localized without cache isolation");
+        hostLists();
         editorialPaths();
         editorialRegions();
         editorialGroups();
-        recommendations();
-
-        selected("");MediaApiQueryCmd automatic=new MediaApiQueryCmd();automatic.entity=new Song("101");automatic.params.put("l","en-US");
-        Map<String,String> auto=(Map<String,String>)XposedBridge.read(automatic,"getUrlQueryParams");
-        selected("zh-Hans");
-        equal(auto,XposedBridge.read(automatic,"getUrlQueryParams"),"auto command stays frozen when preference enabled later");
-        call(URL,"GET",auto,null);equal("en-US",language(),"auto sentinel preserves original language");
 
         ContentLanguageRequestHooks.Scope scope=ContentLanguageRequestHooks.begin("ja-JP",PATH);
         Map<String,String> scoped=scope.parameters(map("l","de-DE"));scoped.put("l","en-US");
@@ -559,38 +478,42 @@ public final class ContentLanguageRequestHookFixtureTests {
         blocked(URL,"GET",changed.parameters(null),null);
         equal(false,changed.finalObserved(),"unexpected post-policy language cannot reach frozen cache namespace");
         changed.close();
-        Field ready=ContentLanguageRequestHooks.class.getDeclaredField("finalReady");ready.setAccessible(true);ready.setBoolean(null,false);
-        MediaApiQueryCmd unsupported=new MediaApiQueryCmd();unsupported.entity=new Song("101");
+        MediaApiQueryCmd feed=new MediaApiQueryCmd();feed.path="/v1/editorial/us/groupings";
+        String feedUrl="https://amp-api.music.apple.com"+feed.path;
+        selected("zh-Hans","cn");editorialCapability("us","cn","zh-Hans-CN","zh-Hans-CN");
+        Field ready=ContentLanguageRequestHooks.class.getDeclaredField("finalReady");ready.setAccessible(true);
+        ready.setBoolean(null,false);
+        MediaApiQueryCmd unsupported=new MediaApiQueryCmd();unsupported.path=feed.path;
         Map<String,String> unsupportedRead=(Map<String,String>)XposedBridge.read(unsupported,"getUrlQueryParams");
-        check(!unsupportedRead.containsKey(MARKER),"namespace must not expose a marker without installed final boundary");
+        check(!unsupportedRead.containsKey(MARKER),"regional namespace requires the verified final boundary");
         ready.setBoolean(null,true);
-        equal(unsupportedRead,XposedBridge.read(unsupported,"getUrlQueryParams"),"a command first read before final installation keeps the same cache key after readiness");
+        equal(unsupportedRead,XposedBridge.read(unsupported,"getUrlQueryParams"),"a regional read before final installation keeps its cache key");
         ContentLanguageRuntime.audited=false;
-        MediaApiQueryCmd initializing=new MediaApiQueryCmd();initializing.entity=new Song("101");initializing.params.put("l","en-US");
+        MediaApiQueryCmd initializing=new MediaApiQueryCmd();initializing.path=feed.path;initializing.params.put("l","en-US");
         Map<String,String> beforeAudit=(Map<String,String>)XposedBridge.read(initializing,"getUrlQueryParams");
         ContentLanguageRuntime.audited=true;
-        equal(beforeAudit,XposedBridge.read(initializing,"getUrlQueryParams"),"host audit becoming ready cannot change an in-flight command cache key");
-        call(URL,"GET",beforeAudit,null);equal("en-US",language(),"startup command retains original final language");
-        MediaApiQueryCmd afterAudit=new MediaApiQueryCmd();afterAudit.entity=new Song("101");
-        check(((Map)XposedBridge.read(afterAudit,"getUrlQueryParams")).containsKey(MARKER),"new commands use the ready language namespace");
+        equal(beforeAudit,XposedBridge.read(initializing,"getUrlQueryParams"),"audit readiness preserves in-flight regional cache key");
+        call(feedUrl,"GET",beforeAudit,null);equal("en-US",language(),"startup command retains the original final language");
+        Map<String,String> captured=(Map<String,String>)XposedBridge.read(feed,"getUrlQueryParams");
+        check(captured.containsKey(MARKER),"new regional commands use the ready namespace");
         long oldEpoch=ContentLanguageRequestHooks.capabilityEpoch();
         ContentLanguageRequestHooks.invalidateCapabilities();
         check(ContentLanguageRequestHooks.capabilityEpoch()>oldEpoch,"account boundary advances capability generation");
         check(!ContentLanguageRequestHooks.publishCapabilities(oldEpoch,"us",Arrays.asList("zh-Hans"),System.currentTimeMillis()),"late capability result cannot republish old account scope");
-        blocked(URL,"GET",captured,null);
-        boolean staleCommand=false;try{XposedBridge.read(first,"getUrlQueryParams");}catch(Exception expected){staleCommand=true;}
-        check(staleCommand,"old localized command is rejected instead of moving into original cache namespace");
-        MediaApiQueryCmd afterAccount=new MediaApiQueryCmd();afterAccount.entity=new Song("101");
+        blocked(feedUrl,"GET",captured,null);
+        boolean staleCommand=false;try{XposedBridge.read(feed,"getUrlQueryParams");}catch(Exception expected){staleCommand=true;}
+        check(staleCommand,"old regional command is rejected instead of moving into original cache namespace");
+        MediaApiQueryCmd afterAccount=new MediaApiQueryCmd();afterAccount.path=feed.path;
         Map<String,String> accountOriginal=(Map<String,String>)XposedBridge.read(afterAccount,"getUrlQueryParams");
         check(!accountOriginal.containsKey(MARKER),"new account has no inherited capability");
-        check(!ContentLanguageRequestHooks.publishCapabilities(ContentLanguageRequestHooks.capabilityEpoch(),"us",Arrays.asList("zh-Hans"),System.currentTimeMillis()-600001L),"expired capability cannot enable ordinary request");
-        capability("us","zh-Hans","ja","en-US");
+        check(!ContentLanguageRequestHooks.publishCapabilities(ContentLanguageRequestHooks.capabilityEpoch(),"us",Arrays.asList("zh-Hans"),System.currentTimeMillis()-600001L),"expired capability cannot confirm the source storefront");
+        capability("us","zh-Hans","ja","en-US");editorialCapability("us","cn","zh-Hans-CN","zh-Hans-CN");
         equal(accountOriginal,XposedBridge.read(afterAccount,"getUrlQueryParams"),"new account pre-capability command remains original");
-        MediaApiQueryCmd accountReady=new MediaApiQueryCmd();accountReady.entity=new Song("101");
-        Map<String,String> accountLocalized=(Map<String,String>)XposedBridge.read(accountReady,"getUrlQueryParams");
-        check(accountLocalized.containsKey(MARKER),"new account uses fresh capability only for new commands");
+        MediaApiQueryCmd accountReady=new MediaApiQueryCmd();accountReady.path=feed.path;
+        Map<String,String> accountRegional=(Map<String,String>)XposedBridge.read(accountReady,"getUrlQueryParams");
+        check(accountRegional.containsKey(MARKER),"new account uses fresh capability only for new regional commands");
         u8.k.beforeNewCall=ContentLanguageRequestHooks::invalidateCapabilities;
-        blocked(URL,"GET",accountLocalized,null);
+        blocked(feedUrl,"GET",accountRegional,null);
         String lyricUrl="https://amp-api.music.apple.com/v1/catalog/us/songs/101/syllable-lyrics?extend=ttmlLocalizations&l%5Blyrics%5D=zh-Hans&l%5Bscript%5D=ja-Latn";
         ContentLanguageRequestHooks.Scope lyric=ContentLanguageRequestHooks.beginReadOnly(lyricUrl);
         AtomicReference<Object> rawResult=new AtomicReference<>();

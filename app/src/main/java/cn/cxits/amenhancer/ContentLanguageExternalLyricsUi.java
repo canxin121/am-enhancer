@@ -60,8 +60,7 @@ final class ContentLanguageExternalLyricsUi {
             case "FETCH_QUEUE_FULL":return "歌词请求较多，请稍后重试";
             case "APPLY_TIMEOUT":return "应用歌词超时";
             case "SOURCE_UNAVAILABLE":return "此来源没有对应歌词内容";
-            case "SOURCE_IDENTITY_MISMATCH":
-            case "IDENTITY_CHANGED":return "歌曲信息已变化，无法应用";
+            case "IDENTITY_CHANGED":return "播放项已切换，请在当前歌曲重新选择";
             case "POINTER_UNAVAILABLE":return "原生歌词已重新载入，请重试";
             case "IDENTITY_PENDING":return "正在等待当前歌词绑定，请稍后重试";
             case "ALIGNMENT_REJECTED":return "歌词无法与原文可靠对齐";

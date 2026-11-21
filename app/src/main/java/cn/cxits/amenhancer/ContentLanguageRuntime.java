@@ -1516,13 +1516,13 @@ final class ContentLanguageRuntime {
     }
     /** Optional capability work has its own failure boundary and never clears names. */
     private static void warmEditorialCapabilities(){
-        final long epoch;final String expectedAccount,selectedRegion,selectedLanguage;
+        final long epoch;final String expectedAccount,selectedRegion;
         synchronized(ContentLanguageRuntime.class){
-            epoch=policyEpoch;expectedAccount=account;selectedRegion=editorialStorefront;selectedLanguage=language;
+            epoch=policyEpoch;expectedAccount=account;selectedRegion=editorialStorefront;
         }
         long started=android.os.SystemClock.elapsedRealtime();
         try{
-            if(!auditedHost||source==null||expectedAccount.isEmpty()||(selectedRegion.isEmpty()&&selectedLanguage.isEmpty())
+            if(!auditedHost||source==null||expectedAccount.isEmpty()||selectedRegion.isEmpty()
                     ||!networkAllowed(false))return;
             final long capabilityEpoch=ContentLanguageRequestHooks.capabilityEpoch();
             if(editorialAttemptEpoch==epoch&&editorialAttemptCapabilityEpoch==capabilityEpoch
@@ -1532,12 +1532,12 @@ final class ContentLanguageRuntime {
             editorialAttemptAccount=expectedAccount;editorialAttemptRegion=selectedRegion;
             editorialRunningEpoch=epoch;
             java.util.function.BooleanSupplier current=()->epoch==policyEpoch&&editorialRunningEpoch==epoch&&auditedHost
-                &&expectedAccount.equals(account)&&selectedRegion.equals(editorialStorefront)&&selectedLanguage.equals(language)
+                &&expectedAccount.equals(account)&&selectedRegion.equals(editorialStorefront)
                 &&capabilityEpoch==ContentLanguageRequestHooks.capabilityEpoch()&&networkAllowed(false);
             if(!current.getAsBoolean())return;
-            boolean published=source.warmEditorialCapabilities(selectedRegion,selectedLanguage,current);
+            boolean published=source.warmEditorialCapabilities(selectedRegion,current);
             ContentLanguageTrace.event("CONTENT_EDITORIAL_WARM","stage",published?"published":"deferred",
-                "selection",selectedRegion.isEmpty()?"account":selectedRegion,"epoch",Long.toString(epoch),
+                "selection",selectedRegion,"epoch",Long.toString(epoch),
                 "duration_ms",Long.toString(android.os.SystemClock.elapsedRealtime()-started));
         }catch(Exception failure){
             ContentLanguageTrace.failure("EDITORIAL_CAPABILITY_WARM",failure,"epoch",Long.toString(epoch),

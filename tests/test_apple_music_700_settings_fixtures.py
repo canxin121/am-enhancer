@@ -39,7 +39,8 @@ public interface DialogInterface {
 package android.content.pm;
 public class PackageInfo {
  public String versionName="7.0.0";
- public long getLongVersionCode(){return 1614;}
+ public long versionCode=1614;
+ public long getLongVersionCode(){return versionCode;}
 }''',
  'android/content/pm/PackageManager.java': '''
 package android.content.pm;
@@ -209,10 +210,6 @@ public class SettingsFragment {
 }''',
  'cn/cxits/amenhancer/HostApp.java': '''
 package cn.cxits.amenhancer;final class HostApp {static final String PACKAGE="com.apple.android.music";}''',
- 'cn/cxits/amenhancer/AppleMusic700Abi.java': '''
-package cn.cxits.amenhancer;final class AppleMusic700Abi {
- static boolean isExact700(String name,long code){return "7.0.0".equals(name)&&code==1614;}
-}''',
  'cn/cxits/amenhancer/HostRuntime.java': '''
 package cn.cxits.amenhancer;
 import android.os.Bundle;import java.util.*;
@@ -300,8 +297,9 @@ public final class Apple700SettingsFixtures {
   Activity app=new Activity();
   app.manager.info.versionName="7.0.1";
   AppleSettings700.install(app,Apple700SettingsFixtures.class.getClassLoader());
-  check(XposedBridge.hooks.isEmpty(),"7.0.1 may not receive 7.0.0 Compose injection");
-  app.manager.info.versionName="7.0.0";
+  check(XposedBridge.hooks.isEmpty(),"a mismatched version label and code do not receive Compose injection");
+  app.manager.info.versionName=args[0];
+  app.manager.info.versionCode=Long.parseLong(args[1]);
   AppleSettings700.install(app,Apple700SettingsFixtures.class.getClassLoader());
   check(XposedBridge.hooks.size()==2,"hook only PageContent and getPreferenceItems");
   SettingsFragment page=new SettingsFragment(app);
@@ -355,7 +353,7 @@ public final class Apple700SettingsFixtures {
   check(LogPanel.opened==1,"detached callback cannot act on a closed settings Activity");
   check(HostRuntime.events.contains("HOST_SETTINGS_700_ATTACHED"),
        "one auditable native settings attachment receipt is emitted");
-  System.out.println("Apple Music 7.0 native Compose settings: "+checks+" assertions passed (synthetic model and lifecycle)");
+  System.out.println("Apple Music "+args[0]+" native Compose settings: "+checks+" assertions passed (synthetic model and lifecycle)");
  }
 }'''
 }
@@ -363,7 +361,9 @@ for path,source in fake.items():
  dest=src/path
  dest.parent.mkdir(parents=True,exist_ok=True)
  dest.write_text(source)
-production=Path('app/src/main/java/cn/cxits/amenhancer/AppleSettings700.java')
-subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),str(production),
-                *map(str,src.rglob('*.java'))],check=True)
-subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.Apple700SettingsFixtures'],check=True)
+production=Path('app/src/main/java/cn/cxits/amenhancer')
+subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),
+                str(production/'AppleSettings700.java'),str(production/'AppleMusic7Release.java'),
+                *(str(src/name) for name in fake)],check=True)
+for version, code in (('7.0.0','1614'), ('7.0.1','1622')):
+ subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.Apple700SettingsFixtures',version,code],check=True)

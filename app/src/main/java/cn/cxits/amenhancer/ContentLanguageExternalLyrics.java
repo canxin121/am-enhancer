@@ -21,7 +21,7 @@ final class ContentLanguageExternalLyrics {
     private static final long MAX_DISK_BYTES=12L*1024*1024;
     private static final int MAX_RECORDS=64,MAX_ENTRIES=16;
     private static final AtomicInteger diagnostics=new AtomicInteger(),requestDiagnostics=new AtomicInteger(),alignmentDiagnostics=new AtomicInteger();
-    private static final String MATCH_REVISION="lyric-overlap-search-v2";
+    private static final String LEGACY_CACHE_REVISION="lyric-overlap-search-v2";
     static final String APPLE="apple";
     private static final AtomicLong requestIds=new AtomicLong();
     private static final long FETCH_TIMEOUT=TimeUnit.SECONDS.toNanos(45),APPLY_TIMEOUT=TimeUnit.SECONDS.toNanos(30);
@@ -210,15 +210,21 @@ final class ContentLanguageExternalLyrics {
             this.ready=ready;this.available=available;this.applied=applied;this.apple=apple;
         }
     }
-    /** Search labels are display-only, verified against the existing metadata
-     * baseline. They never replace catalog/account identity or Apple lyric text. */
+    /** Search uses the preferred catalog labels for the verified playback song. */
     static ContentLanguageCache.Item searchLabels(ContentLanguageCache.Item item){
+        ContentLanguageCache.Item resolved=searchLabels(item,null);
+        return resolved==null?item:resolved;
+    }
+    private static ContentLanguageCache.Item searchLabels(ContentLanguageCache.Item item,Runnable ready){
         if(item==null)return null;
         try{
-            String[] display=ContentLanguageRuntime.lookupDisplayFields(item.resourceType,item.catalogId,
-                item.sourceId,item.originalTitle,item.originalArtist,item.originalAlbum);
-            if(display==null||display.length!=3||display[0]==null||display[1]==null||display[2]==null
-                    ||display[0].trim().isEmpty()||display[1].trim().isEmpty())return item;
+            String[] display=ContentLanguage700Metadata.installed()
+                ?ContentLanguage700Metadata.lyricSearchLabels(item.catalogId,
+                    new String[]{item.originalTitle,item.originalArtist,item.originalAlbum},ready)
+                :ContentLanguageRuntime.lookupDisplayFields(item.resourceType,item.catalogId,
+                    item.sourceId,item.originalTitle,item.originalArtist,item.originalAlbum);
+            if(display==null&&ready!=null)return null;
+            if(display==null||display.length!=3||display[0]==null||display[0].trim().isEmpty())return item;
             return new ContentLanguageCache.Item(item.sourceId,item.catalogId,"",item.downloaded,item.preserveOriginal,
                 display[0],display[1],display[2],item.resourceType);
         }catch(RuntimeException unavailable){return item;}
@@ -259,7 +265,10 @@ final class ContentLanguageExternalLyrics {
         }
     }
     private static final class Entry {
-        final ContentLanguageCache.Item item;final String hash,namespace;final File root;
+        volatile ContentLanguageCache.Item item;
+        final String hash,legacyHash,namespace;
+        final File root;
+        final Runnable namesReady=()->searchIfNeeded(this,false);
         final Map<String,ContentLanguageExternalLyricsProvider.Candidate> candidates=new LinkedHashMap<>();
         long searchedAt,retryAt,revision,durationSeconds,selectionRevision,attemptT,attemptP;
         RequestState requestT=IDLE,requestP=IDLE;
@@ -268,11 +277,13 @@ final class ContentLanguageExternalLyrics {
         int outstanding;
         volatile Runnable onUpdate=()->{};
         String choiceT=AUTO,choiceP=AUTO;
-        boolean loaded,loading,searching,saveQueued;
+        boolean loaded,loading,searching,waitingForNames,saveQueued;
         final Map<String,FetchWork> fetches=new HashMap<>();
-        Entry(ContentLanguageCache.Item item,String namespace,File root){
+        Entry(ContentLanguageCache.Item item,String namespace,File root,String hash){
             this.item=item;this.namespace=namespace;this.root=root;
-            hash=ContentLanguageCache.digest(MATCH_REVISION+"\n"+namespace+"\n"+item.sourceId+"\n"+item.catalogId+"\n"+item.originalTitle+"\n"+item.originalArtist+"\n"+item.originalAlbum);
+            this.hash=hash;
+            legacyHash=ContentLanguageCache.digest(LEGACY_CACHE_REVISION+"\n"+namespace+"\n"+item.sourceId+"\n"
+                +item.catalogId+"\n"+item.originalTitle+"\n"+item.originalArtist+"\n"+item.originalAlbum);
         }
         String selected(boolean translation){return translation?choiceT:choiceP;}
     }
@@ -292,12 +303,12 @@ final class ContentLanguageExternalLyrics {
         if(records!=null)for(File file:records)file.delete();
     }
     private static synchronized Entry find(ContentLanguageCache.Item item,boolean create){
-        if(item==null||item.preserveOriginal||!"songs".equals(item.resourceType)||item.originalTitle.isEmpty()
-                ||item.originalArtist.isEmpty()||account.isEmpty()||directory==null)return null;
-        String hash=ContentLanguageCache.digest(MATCH_REVISION+"\n"+account+"\n"+item.sourceId+"\n"+item.catalogId+"\n"+item.originalTitle+"\n"+item.originalArtist+"\n"+item.originalAlbum);
+        if(item==null||item.preserveOriginal||!"songs".equals(item.resourceType)
+                ||!ContentLanguageLyricsNative.supportsCatalog(item.catalogId)||account.isEmpty()||directory==null)return null;
+        String hash=ContentLanguageCache.digest("lyric-source-catalog-v3\n"+account+"\n"+item.catalogId);
         Entry entry=memory.get(hash);
         if(entry==null&&create){
-            entry=new Entry(item,account,directory);memory.put(hash,entry);
+            entry=new Entry(item,account,directory,hash);memory.put(hash,entry);
             while(memory.size()>MAX_ENTRIES){Iterator<String> iter=memory.keySet().iterator();iter.next();iter.remove();}
         }
         return entry;
@@ -311,7 +322,7 @@ final class ContentLanguageExternalLyrics {
         Entry e=find(item,true);if(e==null)return;
         if(onUpdate!=null)e.onUpdate=onUpdate;
         synchronized(e){
-            if(seconds>=20&&seconds<=1800)e.durationSeconds=seconds;
+            if(seconds>=20&&seconds<=1800){e.durationSeconds=seconds;e.item=item;}
             if(!e.loaded){
                 if(e.loading)return;
                 e.loading=true;
@@ -330,7 +341,7 @@ final class ContentLanguageExternalLyrics {
     static boolean searching(ContentLanguageCache.Item item){
         Entry e=find(item,false);
         if(e==null)return false;
-        synchronized(e){return e.loading||e.searching;}
+        synchronized(e){return e.loading||e.waitingForNames||e.searching;}
     }
     private static void trace(String provider,String result,int candidates){
         if(diagnostics.incrementAndGet()<=48)HostRuntime.log("CONTENT_EXTERNAL_LYRICS_SEARCH",
@@ -338,31 +349,51 @@ final class ContentLanguageExternalLyrics {
     }
     private static void searchIfNeeded(Entry e,boolean force){
         if(Boolean.getBoolean("amenhancer.externalLyrics.disableNetwork"))return;
-        ContentLanguageCache.Item queryTarget=searchLabels(e.item);
-        String labels=ContentLanguageCache.digest(queryTarget.originalTitle+"\n"+queryTarget.originalArtist+"\n"+queryTarget.originalAlbum);
+        ContentLanguageCache.Item original,queryTarget;
+        String labels;
         synchronized(e){
-            if(!labels.equals(e.queryLabelKey)){e.queryLabelKey=labels;e.searchedAt=0;e.retryAt=0;}
+            if(!current(e)||!e.loaded)return;
+            if(force){e.searchedAt=0;e.retryAt=0;}
+            original=e.item;
+            queryTarget=searchLabels(original,e.namesReady);
+            e.waitingForNames=queryTarget==null;
+            if(e.waitingForNames||queryTarget.originalTitle.isEmpty())return;
+            labels=ContentLanguageCache.digest(queryTarget.originalTitle+"\n"+queryTarget.originalArtist+"\n"+queryTarget.originalAlbum);
+            if(!labels.equals(e.queryLabelKey)){
+                e.queryLabelKey=labels;e.searchedAt=0;e.retryAt=0;
+                for(ContentLanguageExternalLyricsProvider.Candidate old:e.candidates.values())
+                    old.score=ContentLanguageExternalLyricsProvider.score(queryTarget,old.title,old.artist,old.album,
+                        old.durationSeconds,e.durationSeconds);
+                e.revision++;
+            }
             long now=System.currentTimeMillis();
-            if(!current(e)||e.searching||(!force&&(now<e.retryAt||now-e.searchedAt<(e.candidates.isEmpty()?NEGATIVE_TTL:SEARCH_TTL))))return;
+            if(e.searching||now<e.retryAt||now-e.searchedAt<(e.candidates.isEmpty()?NEGATIVE_TTL:SEARCH_TTL))return;
             e.searching=true;e.outstanding=2;e.searchedAt=now;
         }
+        if(diagnostics.incrementAndGet()<=48)
+            HostRuntime.log("CONTENT_EXTERNAL_LYRICS_QUERY","title_localized="
+                +!original.originalTitle.equals(queryTarget.originalTitle)+" artist_localized="
+                +!original.originalArtist.equals(queryTarget.originalArtist));
         for(String provider:new String[]{ContentLanguageExternalLyricsProvider.NETEASE,ContentLanguageExternalLyricsProvider.QQ}){
             if(!submit(readers,()->{
                 try{
                     if(!current(e))return;
                     Set<String> speculated=new HashSet<>();
                     List<ContentLanguageExternalLyricsProvider.Candidate> found=
-                        ContentLanguageExternalLyricsProvider.search(provider,e.item,queryTarget,e.durationSeconds,page->{
+                        ContentLanguageExternalLyricsProvider.search(provider,queryTarget,e.durationSeconds,page->{
                             if(!current(e))return;
                             List<ContentLanguageExternalLyricsProvider.Candidate> warm=new ArrayList<>();
                             synchronized(e){
-                                if(!labels.equals(e.queryLabelKey))return;
+                                if(e.waitingForNames||!labels.equals(e.queryLabelKey))return;
                                 for(ContentLanguageExternalLyricsProvider.Candidate candidate:page){
                                     // A refresh must retain fetched material and an active
                                     // download for the same account/song/provider ID.
                                     ContentLanguageExternalLyricsProvider.Candidate prior=e.candidates.get(candidate.key());
                                     if(prior==null)e.candidates.put(candidate.key(),candidate);
-                                    else if(prior.songId==0&&candidate.songId>0)prior.songId=candidate.songId;
+                                    else{
+                                        prior.score=candidate.score;
+                                        if(prior.songId==0&&candidate.songId>0)prior.songId=candidate.songId;
+                                    }
                                 }
                                 for(ContentLanguageExternalLyricsProvider.Candidate candidate:page){
                                     if(speculated.size()>=4)break;
@@ -379,14 +410,17 @@ final class ContentLanguageExternalLyrics {
                     trace(provider,"COMPLETE",found.size());
                 }catch(Exception failure){
                     trace(provider,"FAILED_"+failure.getClass().getSimpleName(),0);
-                    synchronized(e){e.retryAt=Math.max(e.retryAt,System.currentTimeMillis()+NEGATIVE_TTL);}
+                    synchronized(e){
+                        if(!e.waitingForNames&&labels.equals(e.queryLabelKey))
+                            e.retryAt=Math.max(e.retryAt,System.currentTimeMillis()+NEGATIVE_TTL);
+                    }
                 }finally{
                     synchronized(e){
                         e.revision++;
                         if(--e.outstanding<=0){e.outstanding=0;e.searching=false;}
                     }
                     save(e);
-                    boolean changed;synchronized(e){changed=!e.searching&&!labels.equals(e.queryLabelKey);}
+                    boolean changed;synchronized(e){changed=!e.searching&&(!labels.equals(e.queryLabelKey)||e.waitingForNames);}
                     if(changed)searchIfNeeded(e,false);
                 }
             }))synchronized(e){
@@ -555,9 +589,7 @@ final class ContentLanguageExternalLyrics {
             // or version spelling differences. Apply-time alignment still
             // guards the actual Apple lyric document.
             if(!requestStateLocked(e,translation).phase.equals("FAILED")
-                    &&c!=null&&!skipped.contains(c.key())&&c.available(translation)
-                    &&(apple==null||apple.isEmpty()
-                        ||ContentLanguageExternalLyricsDocument.originalSimilarity(apple,c.original)>=30))
+                    &&c!=null&&!skipped.contains(c.key())&&c.available(translation))
                 return c;
             // Intent is independent from actual application. Preserve the
             // previous native track while this explicit source loads or fails;
@@ -649,7 +681,7 @@ final class ContentLanguageExternalLyrics {
             ContentLanguageExternalLyricsProvider.Candidate base=t!=null?t:p;
             if(base==null||!manuallyChosen&&!fallbackIdentity(e,base))
                 return projected(e,selectionRevision,apple,apple,t,p,"","",0,0,
-                    nativeTranslation,nativePronunciation,"SOURCE_IDENTITY_MISMATCH","SOURCE_IDENTITY_MISMATCH");
+                    nativeTranslation,nativePronunciation,"ALIGNMENT_REJECTED","ALIGNMENT_REJECTED");
         }
         String from=ContentLanguageLyricsPolicy.sourceLanguage(nativeSourceLanguage);
         if(from.isEmpty())from=ContentLanguageExternalLyricsDocument.detectLanguage(ContentLanguageExternalLyricsDocument.lines(original));
@@ -697,15 +729,15 @@ final class ContentLanguageExternalLyrics {
             if(!current(e)||e.selectionRevision!=selectionRevision)return new Projection(apple,"","");
             boolean changed=adapted!=null&&!adapted.isEmpty()&&!adapted.equals(apple);
             boolean wroteT=changed&&t!=null&&tRows>0,wroteP=changed&&p!=null&&pRows>0;
-            RequestTicket tRequest=projectionRequest(e,true,t,wroteT,nativeTranslation,apple,rejectedT);
-            RequestTicket pRequest=projectionRequest(e,false,p,wroteP,nativePronunciation,apple,rejectedP);
+            RequestTicket tRequest=projectionRequest(e,true,t,wroteT,nativeTranslation,rejectedT);
+            RequestTicket pRequest=projectionRequest(e,false,p,wroteP,nativePronunciation,rejectedP);
             return new Projection(changed?adapted:apple,wroteT?t.key():"",wroteP?p.key():"",
                 wroteT?tLanguage:"",wroteP?pLanguage:"",tRequest,pRequest);
         }
     }
     private static RequestTicket projectionRequest(Entry e,boolean translation,
             ContentLanguageExternalLyricsProvider.Candidate candidate,boolean wrote,boolean official,
-            String apple,String rejected){
+            String rejected){
         RequestState state=requestStateLocked(e,translation);
         if(state.requestId==0||state.phase.equals("FAILED"))return null;
         String choice=e.selected(translation);
@@ -715,7 +747,7 @@ final class ContentLanguageExternalLyrics {
         if(official&&(automatic||APPLE.equals(choice)))
             return applicationTicket(e.item,translation,APPLE);
         if(wrote)return applicationTicket(e.item,translation,candidate.key());
-        if(automatic&&(e.loading||e.searching||!e.fetches.isEmpty()))return null;
+        if(automatic&&(e.loading||e.waitingForNames||e.searching||!e.fetches.isEmpty()))return null;
         ContentLanguageExternalLyricsProvider.Candidate requested=e.candidates.get(choice);
         if(!automatic&&!APPLE.equals(choice)&&(requested==null||!requested.fetched)
                 &&state.phase.equals("FETCHING"))return null;
@@ -723,9 +755,6 @@ final class ContentLanguageExternalLyrics {
         if(reason.isEmpty()){
             if(APPLE.equals(choice))reason="SOURCE_UNAVAILABLE";
             else if(requested!=null&&!requested.available(translation))reason=requested.unavailableReason(translation);
-            else if(requested!=null&&apple!=null&&!apple.isEmpty()
-                    &&ContentLanguageExternalLyricsDocument.originalSimilarity(apple,requested.original)<30)
-                reason="SOURCE_IDENTITY_MISMATCH";
             else reason=candidate!=null||requested!=null?"ALIGNMENT_REJECTED":"SOURCE_UNAVAILABLE";
         }
         RequestTicket ticket=automatic?null:applicationTicket(e.item,translation,choice);
@@ -780,11 +809,20 @@ final class ContentLanguageExternalLyrics {
     private static File file(Entry e){
         return e==null?null:new File(e.root,e.hash+".json");
     }
-    private static void load(Entry e){
-        File file=file(e);if(file==null||!file.isFile()||file.length()>650_000)return;
+    private static JSONObject readRecord(File root,String key){
+        File file=new File(root,key+".json");
+        if(!file.isFile()||file.length()>650_000)return null;
         try{
             JSONObject json=new JSONObject(new String(Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8));
-            if(!e.hash.equals(json.optString("key","")))return;
+            return key.equals(json.optString("key",""))?json:null;
+        }catch(Exception corrupt){return null;}
+    }
+    private static void load(Entry e){
+        JSONObject json=readRecord(e.root,e.hash);
+        boolean migrated=json==null;
+        if(migrated)json=readRecord(e.root,e.legacyHash);
+        if(json==null)return;
+        try{
             JSONArray items=json.optJSONArray("items");
             synchronized(e){
                 e.searchedAt=json.optLong("searched",0);e.retryAt=json.optLong("retry",0);
@@ -809,7 +847,7 @@ final class ContentLanguageExternalLyrics {
                     String title=item.optString("title",""),artist=item.optString("artist",""),
                         album=item.optString("album","");
                     long duration=item.optLong("duration",0);
-                    int score=ContentLanguageExternalLyricsProvider.score(e.item,title,artist,album,duration,e.durationSeconds);
+                    int score=Math.max(0,Math.min(120,item.optInt("score",0)));
                     ContentLanguageExternalLyricsProvider.Candidate c=new ContentLanguageExternalLyricsProvider.Candidate(
                         provider,id,title,artist,album,duration,score);
                     c.songId=Math.max(0,item.optLong("songId",0));
@@ -824,6 +862,7 @@ final class ContentLanguageExternalLyrics {
                 }
                 restoreRequest(e,true);restoreRequest(e,false);
             }
+            if(migrated)save(e);
         }catch(Exception corrupt){/* Cache is opportunistic, never authority. */}
     }
     private static void restoreRequest(Entry e,boolean translation){

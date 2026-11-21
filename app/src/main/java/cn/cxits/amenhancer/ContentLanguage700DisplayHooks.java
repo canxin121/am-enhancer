@@ -1,0 +1,631 @@
+package cn.cxits.amenhancer;
+
+import android.content.res.Resources;
+import android.os.Looper;
+import android.view.View;
+import android.widget.TextView;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+
+/** Audited 7.0 Compose and DataBinding consumers of catalog names. */
+final class ContentLanguage700DisplayHooks {
+    private static final String MUSIC = ContentLanguage700Entity.MUSIC;
+    private static final String FRAME = "amh.catalog.render";
+    private final ClassLoader loader;
+    private final AppleMusic7Release release;
+    private final boolean updated;
+    private final ThreadLocal<Row> currentRow = new ThreadLocal<>();
+    private final ThreadLocal<Boolean> albumRender = new ThreadLocal<>();
+    private final ContentLanguage700Entity.WeakKeys<ContentLanguage700Metadata.Key> headerKeys =
+        new ContentLanguage700Entity.WeakKeys<>();
+    private final ContentLanguage700Entity.WeakKeys<Row> trackRows = new ContentLanguage700Entity.WeakKeys<>();
+    private final ContentLanguage700Entity.WeakKeys<ContentLanguage700Metadata.Key> queueKeys =
+        new ContentLanguage700Entity.WeakKeys<>();
+    private final Map<Object, ViewBinding> viewBindings = new WeakHashMap<>();
+    private static final String[][] BINDING_LABELS = {
+        {"list_title", "list_subtitle"}, {"title", "subtitle", "grid_a_c_subtitle"}, {"title_view", "subtitle_view"},
+        {"titleView", "subtitleView"}, {"title_grid_d2", "subtitle_d2"}, {"title_grid_e", "subtitle_e"},
+        {"label"}
+    };
+    private int[][] bindingIds;
+    private Field libraryTrackCredit, libraryArtistTitle;
+    private ContentLanguage700Entity entities;
+    private ContentLanguage700ViewRows views;
+    private Method stateRead, stateWrite;
+    private Object renderState;
+    private long renderRevision;
+    private int failures;
+
+    ContentLanguage700DisplayHooks(AppleMusic7Release release, ClassLoader loader) {
+        this.release = release;
+        this.loader = loader;
+        updated = release == AppleMusic7Release.V701;
+    }
+
+    boolean install() throws Exception {
+        entities = new ContentLanguage700Entity(loader);
+        try { entities.observeNativeRows(loader); }
+        catch (Exception | LinkageError error) { failure("native_identity", error); }
+        int installed = 0;
+        try {
+            installComposeState();
+            installed += installSurface("library_compose", this::installLibrary);
+            installed += installSurface("album_header", this::installAlbum);
+            installed += installSurface("album_tracks_compose", this::installAlbumTracks);
+        } catch (Exception | LinkageError error) { failure("compose_state", error); }
+        try {
+            Class<?> custom = type(MUSIC + "common.views.CustomTextView");
+            if (!TextView.class.isAssignableFrom(custom)) throw new IllegalStateException("Catalog label type");
+            views = new ContentLanguage700ViewRows(field(custom, "g", CharSequence.class), field(custom, "j", boolean.class),
+                method(type("q8.T1"), "b", void.class, true, custom, boolean.class, CharSequence.class));
+            installed += installSurface("player", () -> installPlayer(custom));
+            installed += installSurface("search", () -> installSearch(custom));
+            installed += installSurface("view_bindings", this::installDataBoundRows);
+            installed += installSurface("collection_tracks", () -> installCollectionRows(custom));
+            installed += installSurface("queue", () -> installQueue(custom));
+        } catch (Exception | LinkageError error) { failure("view_formatter", error); }
+        HostRuntime.log("CONTENT_700_METADATA_BINDINGS", "profile=" + release + " count=" + installed);
+        return installed != 0;
+    }
+
+    private interface Installer { void install() throws Exception; }
+
+    private int installSurface(String stage, Installer installer) {
+        try {
+            installer.install();
+            return 1;
+        } catch (Exception | LinkageError error) {
+            failure(stage, error);
+            return 0;
+        }
+    }
+
+    private Class<?> type(String name) throws ClassNotFoundException {
+        return Class.forName(name, false, loader);
+    }
+
+    private void installComposeState() throws Exception {
+        Class<?> state = type(updated ? "z0.D0" : "z0.z0");
+        Method factory = method(type(updated ? "Bh.b" : "Fi.N"), updated ? "j" : "n",
+            state, true, Object.class);
+        stateRead = state.getMethod("getValue");
+        stateWrite = state.getMethod("setValue", Object.class);
+        if (stateRead.getReturnType() != Object.class || stateWrite.getReturnType() != void.class)
+            throw new NoSuchMethodException("Compose state access");
+        renderState = factory.invoke(null, Long.valueOf(0));
+        if (renderState == null || renderState.getClass() != state) throw new IllegalStateException("Compose metadata state");
+    }
+
+    private void installLibrary() throws Exception {
+        Class<?> composer = type("z0.m");
+        Method render = method(type(MUSIC + "library3." + (updated ? "v0" : "n0")), "k", void.class, true,
+            entities.entity, int.class, type(MUSIC + "library2.LibraryViewModel"),
+            type(updated ? MUSIC + "library3.i" : "S.t"), type(updated ? "Sb.o" : "Ba.c"), composer, int.class);
+        Class<?> modifier = type("O0.i"), style = type(updated ? "z1.U" : "z1.X");
+        Method title = method(type(updated ? "Xb.f" : "Wb.f"), "a", void.class, true,
+            modifier, String.class, style, int.class, int.class, long.class, long.class, long.class,
+            boolean.class, boolean.class, type("K1.h"), composer, int.class, int.class);
+        Method subtitle = method(type(updated ? "w0.V5" : "w0.O5"), "b", void.class, true,
+            String.class, modifier, long.class, long.class, type(updated ? "D1.n" : "D1.j"),
+            type(updated ? "D1.p" : "D1.l"), type(updated ? "D1.f" : "D1.d"), long.class,
+            type("K1.i"), type("K1.h"), long.class, int.class, boolean.class, int.class, int.class,
+            type(updated ? "oi.l" : "pi.l"), style, composer, int.class, int.class, int.class);
+        XposedBridge.hookMethod(render, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                hook.setObjectExtra(FRAME, currentRow.get());
+                currentRow.remove();
+                if (!onMain()) return;
+                try {
+                    Object entity = hook.args[0];
+                    ContentLanguage700Metadata.Key key = entities.key(entity);
+                    if (key != null) currentRow.set(new Row(key, entities.labels(entity)));
+                } catch (Exception | LinkageError error) { failure("library_identity", error); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                Row previous = (Row) hook.getObjectExtra(FRAME);
+                if (previous == null) currentRow.remove();
+                else currentRow.set(previous);
+            }
+        });
+        hookComposeText(title, 1, 0);
+        hookComposeText(subtitle, 0, 1);
+    }
+
+    private void hookComposeText(Method render, int argument, int label) {
+        XposedBridge.hookMethod(render, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                Row row = currentRow.get();
+                if (row == null || row.albumTrack || row.renderingTitle) return;
+                if (label == 0) {
+                    row.renderingTitle = true;
+                    hook.setObjectExtra(FRAME, row);
+                }
+                String original = (String) hook.args[argument];
+                if (original == null || !original.equals(row.labels[label])) return;
+                try {
+                    // The parent row has already entered its restart group.
+                    stateRead.invoke(renderState);
+                    hook.args[argument] = ContentLanguage700Metadata.project(row.key, label, original, "library");
+                    int changed = hook.args.length - (label == 0 ? 2 : 3);
+                    hook.args[changed] = ((Integer) hook.args[changed]) & ~(14 << (3 * argument));
+                } catch (Exception | LinkageError error) { failure("library_text", error); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                Object owner = hook.getObjectExtra(FRAME);
+                if (owner instanceof Row) ((Row) owner).renderingTitle = false;
+            }
+        });
+    }
+
+    private void installAlbum() throws Exception {
+        Class<?> header = type("B7.d"), concrete = type("B7.d$a");
+        if (!header.isAssignableFrom(concrete)) throw new IllegalStateException("Album header ancestry");
+        Method transform = method(type(MUSIC + "collection2.viewmodel.AlbumViewModel"), "transformToHeaderMetadata",
+            header, false, entities.album);
+        Method render = method(type(MUSIC + "collection2.fragment.AlbumPageFragment"), "w1", void.class, false,
+            type("B7.e"), type("A7.a$a"), java.util.List.class, type(updated ? "t7.f" : "t7.e"),
+            type(updated ? "U.L" : "U.P"), float.class, type(updated ? "mh.w" : "nh.w"), type("z0.m"), int.class);
+        Method title = method(concrete, "getTitle", String.class, false);
+        Method artist = method(concrete, "getSubtitle", String.class, false);
+        XposedBridge.hookMethod(transform, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                Object result = hook.getResult();
+                if (hook.hasThrowable() || result == null || result.getClass() != concrete) return;
+                try {
+                    ContentLanguage700Metadata.Key key = entities.key(hook.args[0]);
+                    if (key != null) headerKeys.put(result, key);
+                } catch (Exception | LinkageError error) { failure("album_identity", error); }
+            }
+        });
+        XposedBridge.hookMethod(render, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                if (!onMain()) return;
+                hook.setObjectExtra(FRAME, albumRender.get());
+                albumRender.set(Boolean.TRUE);
+            }
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (hook.getObjectExtra(FRAME) == Boolean.TRUE) albumRender.set(Boolean.TRUE);
+                else albumRender.remove();
+            }
+        });
+        hookAlbumLabel(title, 0);
+        hookAlbumLabel(artist, 1);
+    }
+
+    private void hookAlbumLabel(Method getter, int label) {
+        XposedBridge.hookMethod(getter, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (hook.hasThrowable() || albumRender.get() != Boolean.TRUE) return;
+                ContentLanguage700Metadata.Key key = headerKeys.get(hook.thisObject);
+                if (key == null) return;
+                try {
+                    stateRead.invoke(renderState);
+                    hook.setResult(ContentLanguage700Metadata.project(key, label, (String) hook.getResult(), "album"));
+                } catch (Exception | LinkageError error) { failure("album_text", error); }
+            }
+        });
+    }
+
+    private void installAlbumTracks() throws Exception {
+        Class<?> data = type("D7.n"), item = type("D7.h");
+        Field track = field(item, "c", data), id = field(data, "a", String.class);
+        Field title = field(data, "c", String.class), credit = field(data, "d", String.class);
+        Method transform = method(type(MUSIC + "collection2.viewmodel.AlbumViewModel"), "transformToTrackList",
+            List.class, false, entities.album);
+        Class<?> label = type(updated ? "Sb.Y5" : "Rb.a6"), style = type(updated ? "z1.U" : "z1.X");
+        Constructor<?> labelConstructor = label.getDeclaredConstructor(String.class, long.class, style, int.class);
+        Field text = field(label, "a", String.class), color = field(label, "b", long.class),
+            font = field(label, "c", style), lines = field(label, "d", int.class);
+        Method render = method(type(updated ? "Sb.X5" : "Rb.Z5"), "e", void.class, true,
+            type("O0.i"), type("O0.i"), type(updated ? "Sb.C5" : "Rb.E5"), label, label, label, long.class,
+            boolean.class, type("z0.m"), int.class, int.class);
+        Class<?> first = type("y7.f"), alternate = type(updated ? "y7.C" : "y7.B");
+        Field firstTrack = field(first, "a", data), alternateTrack = field(alternate, "a", data);
+        Method firstRender = method(first, "invoke", Object.class, false, Object.class, Object.class);
+        Method alternateRender = method(alternate, "invoke", Object.class, false, Object.class, Object.class);
+
+        XposedBridge.hookMethod(transform, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (hook.hasThrowable() || !(hook.getResult() instanceof List<?>)) return;
+                try {
+                    Map<String, ContentLanguage700Metadata.Key> keys = entities.trackKeys(hook.args[0]);
+                    for (Object row : (List<?>) hook.getResult()) {
+                        if (!item.isInstance(row)) continue;
+                        Object model = track.get(row);
+                        if (model == null) continue;
+                        ContentLanguage700Metadata.Key key = keys.get(id.get(model));
+                        if (key != null && ("songs".equals(key.type) || "library-songs".equals(key.type)))
+                            trackRows.put(model, new Row(key,
+                                new String[] {(String) title.get(model), (String) credit.get(model)}, true));
+                    }
+                } catch (Exception | LinkageError error) { failure("album_tracks_identity", error); }
+            }
+        });
+        hookTrackRender(firstRender, firstTrack);
+        hookTrackRender(alternateRender, alternateTrack);
+        XposedBridge.hookMethod(render, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                Row row = currentRow.get();
+                if (row == null || !row.albumTrack) return;
+                try {
+                    stateRead.invoke(renderState);
+                    for (int index = 0; index < row.labels.length; index++) {
+                        Object value = hook.args[3 + index];
+                        String original = row.labels[index];
+                        if (value == null || original == null || !original.equals(text.get(value))) continue;
+                        String translated = ContentLanguage700Metadata.project(row.key, index, original, "album_track");
+                        if (!original.equals(translated)) {
+                            hook.args[3 + index] = labelConstructor.newInstance(translated, color.get(value),
+                                font.get(value), lines.get(value));
+                        }
+                        // Both a new translation and a restored original need a change check.
+                        hook.args[9] = ((Integer) hook.args[9]) & ~(14 << (3 * (3 + index)));
+                    }
+                } catch (Exception | LinkageError error) { failure("album_tracks_text", error); }
+            }
+        });
+    }
+
+    private void hookTrackRender(Method render, Field track) {
+        XposedBridge.hookMethod(render, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                hook.setObjectExtra(FRAME, currentRow.get());
+                currentRow.remove();
+                if (!onMain()) return;
+                try { currentRow.set(trackRows.get(track.get(hook.thisObject))); }
+                catch (Exception | LinkageError error) { failure("album_tracks_render", error); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                Row previous = (Row) hook.getObjectExtra(FRAME);
+                if (previous == null) currentRow.remove();
+                else currentRow.set(previous);
+            }
+        });
+    }
+
+    private void installDataBoundRows() throws Exception {
+        Class<?> binding = type("androidx.databinding.ViewDataBinding");
+        Field root = field(binding, "d", View.class);
+        Method execute = method(binding, "m", void.class, false);
+        XposedBridge.hookMethod(execute, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (onMain() && !hook.hasThrowable()) applyViewBinding(hook.thisObject);
+            }
+        });
+        installSurface("library_details", () -> installLibraryDetails(binding, root));
+        installSurface("library_recents", () -> installLibraryRecents(binding, root));
+        installSurface("chart_tracks", () -> installChartTracks(binding, root));
+    }
+
+    private void installLibraryDetails(Class<?> binding, Field root) throws Exception {
+        Class<?> holder = type("Z6.d$b");
+        if (holder.getSuperclass() != type("androidx.recyclerview.widget.RecyclerView$D"))
+            throw new IllegalStateException("Library holder ancestry");
+        Field holderBinding = field(holder, "u", binding);
+        // The song subtitle and artist title have binding fields without Android view IDs.
+        Class<?> custom = type(MUSIC + "common.views.CustomTextView");
+        Class<?> trackBinding = type(updated ? "q8.gd" : "q8.hd");
+        Class<?> artistBinding = type(updated ? "q8.J7" : "q8.K7");
+        if (!binding.isAssignableFrom(trackBinding) || !binding.isAssignableFrom(artistBinding))
+            throw new IllegalStateException("Library row binding ancestry");
+        libraryTrackCredit = field(trackBinding, updated ? "x0" : "w0", custom);
+        libraryArtistTitle = field(artistBinding, updated ? "g0" : "f0", custom);
+        Method bind = method(holder, "s", void.class, false, entities.collectionItem,
+            type(MUSIC + "common." + (updated ? "R0" : "U0")), type("q8.w0"), type("f8.g"));
+        XposedBridge.hookMethod(bind, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                if (!onMain()) return;
+                try {
+                    Object target = holderBinding.get(hook.thisObject), owner = hook.args[0];
+                    clearViewBinding(target);
+                    ContentLanguage700Metadata.Key key = entities.collectionKey(owner);
+                    if (key != null) registerViewBinding(target, (View) root.get(target), key, entities.collectionLabels(owner), "library");
+                } catch (Exception | LinkageError error) { failure("library_details_bind", error); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (!onMain()) return;
+                try {
+                    Object target = holderBinding.get(hook.thisObject);
+                    if (hook.hasThrowable()) clearViewBinding(target);
+                    else applyViewBinding(target);
+                } catch (Exception | LinkageError error) { failure("library_details_render", error); }
+            }
+        });
+    }
+
+    private void installLibraryRecents(Class<?> binding, Field root) throws Exception {
+        Class<?> model = type(MUSIC + "w1");
+        Field callback = field(model, "k", type(updated ? "com.airbnb.epoxy.b0" : "com.airbnb.epoxy.c0"));
+        Class<?> fromLibrary = type(MUSIC + "library2." + (updated ? "k" : "m"));
+        Field ownerField = field(fromLibrary, updated ? "a" : "b", updated ? entities.entity : Object.class);
+        hookEpoxyBinding(model, binding, root, callback, fromLibrary, ownerField, "library");
+    }
+
+    private void installChartTracks(Class<?> binding, Field root) throws Exception {
+        Class<?> model = type(MUSIC + "T0");
+        Class<?> callback = type(updated ? "ya.t" : "xa.w");
+        hookEpoxyBinding(model, binding, root, field(model, "k", callback), callback,
+            field(callback, "b", entities.entity), "chart_track");
+    }
+
+    private void hookEpoxyBinding(Class<?> model, Class<?> binding, Field root, Field callback,
+            Class<?> callbackType, Field ownerField, String surface) throws Exception {
+        Class<?> epoxy = type("com.airbnb.epoxy.w");
+        Method full = method(model, "K", void.class, false, binding);
+        Method partial = method(model, "L", void.class, false, epoxy, binding);
+        XC_MethodHook bind = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                if (!onMain()) return;
+                try {
+                    Object target = hook.args[hook.args.length - 1];
+                    clearViewBinding(target);
+                    Object source = callback.get(hook.thisObject);
+                    if (!callbackType.isInstance(source)) return;
+                    Object owner = ownerField.get(source);
+                    ContentLanguage700Metadata.Key key = entities.key(owner);
+                    if (key != null) registerViewBinding(target, (View) root.get(target), key, entities.labels(owner), surface);
+                } catch (Exception | LinkageError error) { failure(surface + "_epoxy_bind", error); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (!onMain()) return;
+                Object target = hook.args[hook.args.length - 1];
+                try {
+                    if (hook.hasThrowable()) clearViewBinding(target);
+                    else applyViewBinding(target);
+                } catch (Exception | LinkageError error) { failure(surface + "_epoxy_render", error); }
+            }
+        };
+        XposedBridge.hookMethod(full, bind);
+        XposedBridge.hookMethod(partial, bind);
+    }
+
+    private void clearViewBinding(Object target) throws Exception {
+        ViewBinding previous = viewBindings.remove(target);
+        if (previous != null) views.unbind(previous.title.get());
+    }
+
+    private void registerViewBinding(Object binding, View root, ContentLanguage700Metadata.Key key,
+            String[] labels, String surface) throws IllegalAccessException {
+        if (root == null) return;
+        TextView artistTitle = libraryText(binding, libraryArtistTitle);
+        if (artistTitle != null) {
+            viewBindings.put(binding, new ViewBinding(artistTitle, null, key, labels, surface));
+            return;
+        }
+        if (bindingIds == null) {
+            Resources resources = root.getResources();
+            bindingIds = new int[BINDING_LABELS.length][];
+            for (int i = 0; i < BINDING_LABELS.length; i++) {
+                String[] names = BINDING_LABELS[i];
+                bindingIds[i] = new int[names.length];
+                for (int j = 0; j < names.length; j++)
+                    bindingIds[i][j] = resources.getIdentifier(names[j], "id", HostApp.PACKAGE);
+            }
+        }
+        for (int[] labelsInLayout : bindingIds) {
+            View title = labelsInLayout[0] == 0 ? null : root.findViewById(labelsInLayout[0]);
+            if (!(title instanceof TextView)) continue;
+            TextView credit = libraryText(binding, libraryTrackCredit);
+            for (int i = 1; credit == null && i < labelsInLayout.length; i++) {
+                View subtitle = labelsInLayout[i] == 0 ? null : root.findViewById(labelsInLayout[i]);
+                if (subtitle instanceof TextView) credit = (TextView) subtitle;
+            }
+            viewBindings.put(binding, new ViewBinding((TextView) title, credit, key, labels, surface));
+            break;
+        }
+    }
+
+    private static TextView libraryText(Object binding, Field member) throws IllegalAccessException {
+        return member != null && binding.getClass() == member.getDeclaringClass() ? (TextView) member.get(binding) : null;
+    }
+
+    private void applyViewBinding(Object binding) {
+        ViewBinding row = viewBindings.get(binding);
+        if (row == null) return;
+        try {
+            views.bind(row.title.get(), row.credit.get(), binding, null, null, row.key, row.labels, row.surface);
+        } catch (Exception | LinkageError error) { failure(row.surface + "_labels", error); }
+    }
+
+    private static final class ViewBinding {
+        final WeakReference<TextView> title, credit;
+        final ContentLanguage700Metadata.Key key;
+        final String[] labels;
+
+        final String surface;
+
+        ViewBinding(TextView title, TextView credit, ContentLanguage700Metadata.Key key, String[] labels, String surface) {
+            this.title = new WeakReference<>(title);
+            this.credit = new WeakReference<>(credit);
+            this.key = key;
+            this.labels = labels;
+            this.surface = surface;
+        }
+    }
+
+    private void installPlayer(Class<?> custom) throws Exception {
+        String[][] layouts = updated
+            ? new String[][] {{"X4", "v0", "h0", "g0", "Y4"},
+                {"V9", "o0", "g0", "b0", "W9", "X9", "Y9", "Z9"}, {"b5", "j0", "d0", "c0", "c5"},
+                {"d8", "h0", "b0", "a0", "e8"}, {"la", "s0", "p0", "o0", "ma", "na"}}
+            : new String[][] {{"X4", "u0", "g0", "f0", "Y4"},
+                {"W9", "n0", "f0", "a0", "X9", "Y9", "Z9", "aa"}, {"b5", "i0", "c0", "b0", "c5"},
+                {"e8", "g0", "a0", "Z", "f8"}, {"ma", "r0", "o0", "n0", "na", "oa"}};
+        ArrayList<Method> execute = new ArrayList<>();
+        ArrayList<XC_MethodHook> callbacks = new ArrayList<>();
+        for (String[] layout : layouts) {
+            Class<?> base = type("q8." + layout[0]);
+            Field item = field(base, layout[1], entities.playback), title = field(base, layout[2], custom),
+                artist = field(base, layout[3], custom);
+            for (int index = 4; index < layout.length; index++) {
+                Class<?> binding = type("q8." + layout[index]);
+                if (binding.getSuperclass() != base) throw new IllegalStateException("Player binding ancestry");
+                execute.add(method(binding, "l", void.class, false));
+                callbacks.add(new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam hook) {
+                        if (!onMain() || hook.hasThrowable()) return;
+                        try {
+                            Object owner = item.get(hook.thisObject);
+                            ContentLanguage700Metadata.Key key = entities.playerKey(owner);
+                            views.bind((TextView) title.get(hook.thisObject), (TextView) artist.get(hook.thisObject),
+                                hook.thisObject, item, owner, key, key == null ? null : entities.playerLabels(owner), "player");
+                        } catch (Exception | LinkageError error) { failure("player_text", error); }
+                    }
+                });
+            }
+        }
+        for (int i = 0; i < execute.size(); i++) XposedBridge.hookMethod(execute.get(i), callbacks.get(i));
+    }
+
+    private void installSearch(Class<?> custom) throws Exception {
+        String prefix = updated ? "Fa." : "Ea.";
+        Class<?> holder = type(prefix + "c");
+        Method title = method(holder, "m", custom, false), credit = method(holder, "l", TextView.class, false);
+        for (String name : new String[] {"f", "m", "k"}) {
+            hookViewRow(type(prefix + name), holder, "x", title, credit, null, "search");
+        }
+    }
+
+    private void installQueue(Class<?> custom) throws Exception {
+        Class<?> media = type("z3.w"), metadata = type("z3.y");
+        Field details = field(media, "d", metadata);
+        Field name = field(metadata, "a", CharSequence.class), artist = field(metadata, "b", CharSequence.class),
+            album = field(metadata, "c", CharSequence.class);
+        Class<?> converter = type(MUSIC + "player." + (updated ? "P" : "M"));
+        Class<?> queued = type(MUSIC + "playback.model.PlayerQueueItem"), song = type(MUSIC + "playback.model.PlayerMediaItem");
+        Method item = method(queued, "getItem", song, false), kind = method(song, "getType", int.class, false),
+            catalog = method(song, "getSubscriptionStoreId", String.class, false),
+            persistent = method(song, "getPersistentId", long.class, false);
+        Method fromQueue = method(converter, "e", media, true, type(MUSIC + "playback.controller.MediaPlayerController"), queued);
+        Method fromCatalog = method(converter, "d", media, true, entities.entity);
+        XposedBridge.hookMethod(fromQueue, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (hook.hasThrowable() || hook.getResult() == null || hook.args[1] == null) return;
+                try {
+                    Object owner = item.invoke(hook.args[1]);
+                    if (owner == null || (Integer) kind.invoke(owner) != 1) return;
+                    String id = (String) catalog.invoke(owner);
+                    if (!Long.toString((Long) persistent.invoke(owner)).equals(id))
+                        queueKeys.put(hook.getResult(), ContentLanguage700Metadata.Key.of("songs", id));
+                } catch (Exception | LinkageError error) { failure("queue_identity", error); }
+            }
+        });
+        XposedBridge.hookMethod(fromCatalog, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (hook.hasThrowable() || hook.getResult() == null) return;
+                try { queueKeys.put(hook.getResult(), entities.key(hook.args[0])); }
+                catch (Exception | LinkageError error) { failure("queue_catalog_identity", error); }
+            }
+        });
+        String[][] layouts = updated ? new String[][] {{"Bd", "Cd", "d0"}, {"Dd", "Ed", "f0"}}
+            : new String[][] {{"Cd", "Dd", "c0"}, {"Ed", "Fd", "e0"}};
+        for (String[] layout : layouts) {
+            Class<?> base = type("q8." + layout[0]), binding = type("q8." + layout[1]);
+            if (binding.getSuperclass() != base) throw new IllegalStateException("Queue binding ancestry");
+            Field mediaItem = field(base, layout[2], media), title = field(base, updated ? "b0" : "a0", custom),
+                credit = field(base, updated ? "a0" : "Z", custom);
+            XposedBridge.hookMethod(method(binding, "l", void.class, false), new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam hook) {
+                    if (!onMain() || hook.hasThrowable()) return;
+                    try {
+                        Object owner = mediaItem.get(hook.thisObject);
+                        ContentLanguage700Metadata.Key key = queueKeys.get(owner);
+                        String[] labels = null;
+                        if (key != null) {
+                            Object source = details.get(owner);
+                            labels = new String[] {java.util.Objects.toString(name.get(source), null),
+                                java.util.Objects.toString(artist.get(source), null), java.util.Objects.toString(album.get(source), null)};
+                        }
+                        views.bind((TextView) title.get(hook.thisObject), (TextView) credit.get(hook.thisObject),
+                            hook.thisObject, mediaItem, owner, key, labels, "queue");
+                    } catch (Exception | LinkageError error) { failure("queue_text", error); }
+                }
+            });
+        }
+    }
+
+    private void installCollectionRows(Class<?> custom) throws Exception {
+        Class<?> albumRow = type("q7.a"), playlistRow = type("q7.d$a");
+        hookViewRow(type("q7.b"), albumRow, "k", method(albumRow, "g", custom, false),
+            method(albumRow, "f", custom, false), null, "album_track");
+        hookViewRow(type("q7.d"), playlistRow, "x", method(playlistRow, "h", custom, false),
+            null, field(playlistRow, "g", TextView.class), "playlist_track");
+    }
+
+    private void hookViewRow(Class<?> model, Class<?> holder, String ownerField, Method title,
+            Method credit, Field creditField, String surface) throws Exception {
+        Field item = field(model, ownerField, entities.entity);
+        Method bind = method(model, "J", void.class, false, holder);
+        XposedBridge.hookMethod(bind, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                if (!onMain()) return;
+                try {
+                    views.unbind((TextView) title.invoke(hook.args[0]));
+                } catch (Exception | LinkageError error) { failure(surface + "_unbind", error); }
+            }
+
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (!onMain() || hook.hasThrowable()) return;
+                try {
+                    Object row = hook.args[0], owner = item.get(hook.thisObject);
+                    TextView subtitle = (TextView) (credit == null ? creditField.get(row) : credit.invoke(row));
+                    ContentLanguage700Metadata.Key key = entities.key(owner);
+                    views.bind((TextView) title.invoke(row), subtitle, hook.thisObject, item, owner,
+                        key, key == null ? null : entities.labels(owner), surface);
+                } catch (Exception | LinkageError error) { failure(surface + "_bind", error); }
+            }
+        });
+    }
+
+    final Runnable refresh = () -> {
+        if (renderState != null) try { stateWrite.invoke(renderState, ++renderRevision); }
+        catch (Exception | LinkageError error) { failure("compose_refresh", error); }
+        if (views != null) views.refresh();
+    };
+
+    private static final class Row {
+        final ContentLanguage700Metadata.Key key;
+        final String[] labels;
+        final boolean albumTrack;
+        boolean renderingTitle;
+        Row(ContentLanguage700Metadata.Key key, String[] labels) { this(key, labels, false); }
+        Row(ContentLanguage700Metadata.Key key, String[] labels, boolean albumTrack) {
+            this.key = key;
+            this.labels = labels;
+            this.albumTrack = albumTrack;
+        }
+    }
+
+    private static boolean onMain() { return Looper.myLooper() == Looper.getMainLooper(); }
+
+    private static Method method(Class<?> owner, String name, Class<?> result, boolean statik, Class<?>... args)
+            throws Exception {
+        Method method = owner.getDeclaredMethod(name, args);
+        if (method.getReturnType() != result || Modifier.isStatic(method.getModifiers()) != statik)
+            throw new NoSuchMethodException(owner.getName() + "." + name);
+        method.setAccessible(true);
+        return method;
+    }
+
+    private static Field field(Class<?> owner, String name, Class<?> type) throws Exception {
+        Field field = owner.getDeclaredField(name);
+        if (field.getType() != type || Modifier.isStatic(field.getModifiers()))
+            throw new NoSuchFieldException(owner.getName() + "." + name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private synchronized void failure(String stage, Throwable error) {
+        if (++failures <= 10)
+            HostRuntime.log("CONTENT_700_METADATA_BIND_FAILED", "stage=" + stage + " cause_class=" + error.getClass().getName());
+    }
+}

@@ -10,13 +10,14 @@ import java.io.File;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
 /**
- * Experimental, strictly 7.0.0/1614, native-lyrics-only adapter.
+ * Native lyrics adapter for audited Apple Music 7.0 releases.
  * No Apple HTTP, Room, account mutation, Apple preference or audio hook.
  * Fail-closed on unexpected ABI, missing account evidence or mismatched lyrics.
  *
@@ -97,13 +98,12 @@ final class ContentLanguageLyrics700Hooks {
     }
     private static Field field(Class<?> klass,String name,Class<?> type)throws Exception {
         Field result=klass.getDeclaredField(name);
-        if(result.getType()!=type)throw new NoSuchFieldException(name+" type");
+        if(result.getType()!=type||Modifier.isStatic(result.getModifiers()))
+            throw new NoSuchFieldException(name+" type");
         result.setAccessible(true);return result;
     }
     private static Field field(Class<?> klass,String name)throws Exception{
-        // Runtime view binding is q8.Y4, but translations_button (o0) is
-        // declared on its generated base q8.X4. getDeclaredField(Y4, "o0")
-        // always fails even though the view exists, leaving the picker gone.
+        // The runtime binding subclass inherits the picker from its generated base.
         for(Class<?> current=klass;current!=null;current=current.getSuperclass()){
             try{
                 Field result=current.getDeclaredField(name);
@@ -216,7 +216,7 @@ final class ContentLanguageLyrics700Hooks {
             // a new load owner so old parser completions cannot win a new load.
             ContentLanguageLyricsNative.Tracks official=retained==null
                 ?ContentLanguageLyricsNative.Tracks.NONE:retained.verifiedOfficial;
-            Owner owner=new Owner(p.thisObject,item,retained==null?song:retained.identity,queue);
+            Owner owner=new Owner(p.thisObject,item,song,queue);
             owner.verifiedOfficial=official;
             synchronized(lock){
                 owners.removeIf(o->o.vm.get()==null||o.vm.get()==p.thisObject);
@@ -478,7 +478,7 @@ final class ContentLanguageLyrics700Hooks {
             }
         }catch(Exception ignored){}
     }
-    private static void afterBind(XC_MethodHook.MethodHookParam p,Field vmField,Field widgetField){
+    private static void afterBind(XC_MethodHook.MethodHookParam p,Field vmField,Field widgetField,Field pickerField){
         try{
             Material selected=binding.get();
             if(p.hasThrowable()){
@@ -520,8 +520,8 @@ final class ContentLanguageLyrics700Hooks {
                 reportMaterialBound(selected,vm,ptr);
             }
             Object root=widgetField.get(p.thisObject);
-            Object picker=field(root.getClass(),"o0").get(root);
-            if(picker instanceof View&&canChooseCurrent(p.thisObject)){
+            Object picker=pickerField.get(root);
+            if(picker instanceof View&&canChooseCurrent(vmField.get(p.thisObject))){
                 ((View)picker).setVisibility(View.VISIBLE);
                 note("TRANSLATIONS_BUTTON_VISIBLE");
             }else note("TRANSLATIONS_BUTTON_NO_OWNER");
@@ -541,13 +541,10 @@ final class ContentLanguageLyrics700Hooks {
             &&a.epoch==b.epoch&&a.account.equals(b.account)&&a.queue==b.queue
             &&a.identity.sourceId.equals(b.identity.sourceId)&&a.identity.catalogId.equals(b.identity.catalogId);
     }
-    private static boolean canChooseCurrent(Object fragment){
-        try{
-            Object vm=field(fragment.getClass(),"m1").get(fragment);
-            synchronized(lock){
-                for(Owner owner:owners)if(owner.vm.get()==vm&&current(owner))return true;
-            }
-        }catch(Exception ignored){}
+    private static boolean canChooseCurrent(Object vm){
+        synchronized(lock){
+            for(Owner owner:owners)if(owner.vm.get()==vm&&current(owner))return true;
+        }
         return false;
     }
     private static void beforeMenu(XC_MethodHook.MethodHookParam p,Field menuOwner,Field vm,Field ptr){
@@ -571,8 +568,7 @@ final class ContentLanguageLyrics700Hooks {
             }
             if(matched==null)return;
             Owner own=matched;
-            java.util.function.BooleanSupplier fresh=()->latest(own)!=null
-                &&player==safeField(vm,fragment)&&safeField(ptr,fragment)!=null;
+            java.util.function.BooleanSupplier fresh=()->latest(own)!=null&&player==safeField(vm,fragment);
             // Selecting a card reloads the same Apple song and replaces its
             // native SongInfoPtr. A picker locked to the previous pointer
             // would stop updating precisely when the new provider succeeds.
@@ -606,11 +602,13 @@ final class ContentLanguageLyrics700Hooks {
     /** Optional callbacks observed only around an actual user request to show an
      * axis. Native setters are also used by automatic bindings and cannot prove
      * user intent. Failure here must not disable the audited lyric adapter. */
-    private static void installToggleFeedback(ClassLoader loader,Class<?> fragment,Field vmField,Field ptrField){
+    private static void installToggleFeedback(AppleMusic7Release release,ClassLoader loader,
+            Class<?> fragment,Field vmField,Field ptrField){
         for(boolean translation:new boolean[]{false,true})try{
             Class<?> callback=Class.forName(translation
-                ?"com.apple.android.music.navigation.deeplink.H"
-                :"com.apple.android.music.player.fragment.c0",false,loader);
+                ?"com.apple.android.music.navigation.deeplink."+release.translationClick
+                :"com.apple.android.music.player.fragment."+release.pronunciationClick,false,loader);
+            callback.getDeclaredConstructor(fragment,PopupWindow.class);
             Method invoke=callback.getDeclaredMethod("invoke",Object.class);
             if(invoke.getReturnType()!=Object.class)throw new NoSuchMethodException("Lyric toggle callback ABI");
             Field owner=field(callback,translation?"c":"b");
@@ -622,7 +620,7 @@ final class ContentLanguageLyrics700Hooks {
                     Object captured=Boolean.FALSE;
                     try{
                         if(p.args.length==1&&p.args[0] instanceof View
-                                &&(selector==null||selector.getInt(p.thisObject)!=0)){
+                                &&(selector==null||selector.getInt(p.thisObject)==1)){
                             Object target=owner.get(p.thisObject),window=popup.get(p.thisObject);
                             if(fragment.isInstance(target)&&window instanceof PopupWindow){
                                 Object vm=vmField.get(target),ptr=ptrField.get(target);
@@ -670,15 +668,16 @@ final class ContentLanguageLyrics700Hooks {
         if(ready||context==null||loader==null)return;
         try{
             PackageInfo info=context.getPackageManager().getPackageInfo("com.apple.android.music",0);
-            if(!AppleMusic700Abi.isExact700(info.versionName,info.getLongVersionCode()))return;
-            AppleMusic700Abi.Facts facts=AppleMusic700Abi.probe(true,loader);
+            AppleMusic7Release release=AppleMusic7Release.match(info.versionName,info.getLongVersionCode());
+            if(release==null)return;
+            AppleMusic700Abi.Facts facts=AppleMusic700Abi.probe(release,loader);
             if(!facts.lyricsCore||!facts.lyricsFragment||facts.oldMenu)return;
             Class<?> vm=Class.forName("com.apple.android.music.player.viewmodel.PlayerLyricsViewModel",false,loader);
             Class<?> item=Class.forName("com.apple.android.music.model.PlaybackItem",false,loader);
             Class<?> nativePtr=Class.forName(ContentLanguageLyricsNative.POINTER,false,loader);
             ContentLanguageLyricsNative timeline=new ContentLanguageLyricsNative(loader);
             Class<?> frag=Class.forName("com.apple.android.music.player.fragment.PlayerLyricsViewFragment",false,loader);
-            Class<?> click=Class.forName("com.apple.android.music.player.fragment.a0",false,loader);
+            Class<?> click=Class.forName("com.apple.android.music.player.fragment."+release.menuClick,false,loader);
             Class<?> parser=Class.forName(ContentLanguageLyricsNative.PARSER,false,loader);
             Class<?> store=Class.forName("com.apple.android.music.storeapi.stores.AccountStore",false,loader);
             Class<?> appleAccount=Class.forName("com.apple.android.music.storeapi.model.Account",false,loader);
@@ -695,10 +694,14 @@ final class ContentLanguageLyrics700Hooks {
             Method mark=store.getDeclaredMethod("markActive",appleAccount);
             Method remove=store.getDeclaredMethod("removeAccount",appleAccount);
             Method clear=store.getDeclaredMethod("clearActive");
-            Field vmField=field(frag,"m1",vm),ptrField=field(frag,"f1",nativePtr),
-                popup=field(frag,"l1",PopupWindow.class),
-                bindingField=field(frag,"l0"),
+            Field vmField=field(frag,release.lyricViewModel,vm),ptrField=field(frag,release.songPointer,nativePtr),
+                popup=field(frag,release.lyricPopup,PopupWindow.class),
+                bindingField=field(frag,release.viewBinding),
+                pickerField=field(bindingField.getType(),release.pickerView),
                 clickOwner=field(click,"a",frag);
+            if(Modifier.isStatic(bindingField.getModifiers())||Modifier.isStatic(pickerField.getModifiers())
+                    ||!View.class.isAssignableFrom(pickerField.getType()))
+                throw new NoSuchFieldException("7.0 lyric picker ABI");
             if(load.getReturnType()!=void.class||bind.getReturnType()!=void.class
                     ||clicked.getReturnType()!=void.class||getter.getReturnType()!=String.class)
                 throw new IllegalStateException("7.0 lyric binding ABI mismatch");
@@ -734,7 +737,7 @@ final class ContentLanguageLyrics700Hooks {
             });
             XposedBridge.hookMethod(bind,new XC_MethodHook(){
                 protected void beforeHookedMethod(MethodHookParam p){beforeBind(p,vmField,ptrField);}
-                protected void afterHookedMethod(MethodHookParam p){afterBind(p,vmField,bindingField);}
+                protected void afterHookedMethod(MethodHookParam p){afterBind(p,vmField,bindingField,pickerField);}
             });
             XposedBridge.hookMethod(getter,new XC_MethodHook(){
                 protected void afterHookedMethod(MethodHookParam p){
@@ -782,7 +785,7 @@ final class ContentLanguageLyrics700Hooks {
             // A failed hook registration never leaves an active half-installed
             // adapter. Every callback except account observation requires ready.
             ready=true;
-            installToggleFeedback(loader,frag,vmField,ptrField);
+            installToggleFeedback(release,loader,frag,vmField,ptrField);
             refreshObservedAccount();
             note("HOOKS_INSTALLED_NOT_YET_DEVICE_VALIDATED");
         }catch(Throwable unavailable){

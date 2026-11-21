@@ -60,7 +60,11 @@ public final class ContentLanguageEditorialRecoveryTests {
  static int checks,nextNetwork=1;
  static void check(boolean ok,String message){checks++;if(!ok)throw new AssertionError(message);}
  static void equal(Object expected,Object actual,String message){check(Objects.equals(expected,actual),message+" expected="+expected+" actual="+actual);}
- static void selected(String language,String region)throws Exception {for(String[] pair:new String[][]{{"language",language},{"editorialStorefront",region}}){java.lang.reflect.Field field=ContentLanguageRequestHooks.class.getDeclaredField(pair[0]);field.setAccessible(true);field.set(null,pair[1]);}}
+ static void selected(String language,String region){
+  android.os.Bundle state=new android.os.Bundle(),selection=new android.os.Bundle();
+  selection.putString("catalogLanguage",language);selection.putString("editorialStorefront",region);
+  state.putBundle("contentLanguages",selection);ContentLanguageRequestHooks.onConfig(state);
+ }
  static void call(Object owner,String name)throws Exception {XposedBridge.invoke(owner.getClass().getMethod(name),owner);}
  static void render(RadioFragment fragment)throws Exception {XposedBridge.invoke(RadioFragment.class.getMethod("w1",z0.m.class),fragment,new z0.m());}
  static c.a error(Integer status){return new c.a(new ArrayList<>(Arrays.asList(new com.apple.android.music.mediaapi.models.Error(status))));}

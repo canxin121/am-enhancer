@@ -328,7 +328,6 @@ final class ContentLanguageHostSource implements Source {
     static volatile boolean warmFailure;static volatile String warmRegion="",warmThread="",publishedRegion="";
     static volatile java.util.function.BooleanSupplier warmGuard;
     static volatile CountDownLatch warmEntered,warmRelease;
-    boolean warmEditorialCapabilities(String region,String language,java.util.function.BooleanSupplier allowed)throws Exception {return warmEditorialCapabilities(region,allowed);}
     boolean warmEditorialCapabilities(String region,java.util.function.BooleanSupplier allowed)throws Exception {
         warmCalls.incrementAndGet();warmRegion=region;warmThread=Thread.currentThread().getName();warmGuard=allowed;
         if(!ContentLanguageRuntime.sourceGenerationCurrent(ContentLanguageRuntime.sourceGeneration()))
@@ -569,7 +568,7 @@ public final class ContentLanguageRuntimeFixtureTests {
         int forks=ContentLanguageHostSource.readerForks.get();
         CountDownLatch warmEntered=new CountDownLatch(1),warmRelease=new CountDownLatch(1),displayed=new CountDownLatch(1);
         ContentLanguageHostSource.warmEntered=warmEntered;ContentLanguageHostSource.warmRelease=warmRelease;
-        android.os.SystemClock.advance(301000);repeatSelection("zh-Hans");
+        editorialConfig("zh-Hans","cn",true);
         check(warmEntered.await(3,TimeUnit.SECONDS),"background capability warm occupies its existing owner worker");
         ContentLanguageDisplayHooks.onRefresh=()->{
             if("target-893001-us".equals(ContentLanguageRuntime.lookupResource("songs","893001","title",ORIGINAL)))displayed.countDown();
@@ -580,7 +579,7 @@ public final class ContentLanguageRuntimeFixtureTests {
                 "rendered first-page result commits while background warm is still blocked");
             check(warmRelease.getCount()==1,"visible completion did not release or replay background work");
             check(displayed.await(2,TimeUnit.SECONDS),"trailing display refresh is independent of the blocked background worker");
-        }finally{warmRelease.countDown();ContentLanguageDisplayHooks.onRefresh=null;}
+        }finally{warmRelease.countDown();ContentLanguageDisplayHooks.onRefresh=null;selected("zh-Hans");}
         barrier();
         ContentLanguageHostSource.FetchGate slow=new ContentLanguageHostSource.FetchGate(),fast=new ContentLanguageHostSource.FetchGate();
         ContentLanguageHostSource.heldFetches.put("893002",slow);ContentLanguageHostSource.heldFetches.put("893003",fast);
@@ -1084,6 +1083,8 @@ public final class ContentLanguageRuntimeFixtureTests {
         editorialConfig("","",false);barrier();
         equal(0,ContentLanguageHostSource.warmCalls.get(),"original content with account region needs no capability warm");
         equal(accountReads,ContentLanguageHostSource.accountReads.get(),"unchanged original selection still avoids account I/O");
+        editorialConfig("zh-Hans","",true);barrier();
+        equal(0,ContentLanguageHostSource.warmCalls.get(),"display language alone does not warm editorial request capabilities");
         editorialConfig("","cn",true);barrier();
         equal(1,ContentLanguageHostSource.warmCalls.get(),"region-only selection warms official capabilities without a catalog rebuild");
         equal("cn",ContentLanguageHostSource.publishedRegion,"selected region reaches the capability adapter");
@@ -1729,7 +1730,7 @@ public final class ContentLanguageRuntimeFixtureTests {
 
         CountDownLatch warmEntered=new CountDownLatch(1),warmRelease=new CountDownLatch(1);
         ContentLanguageHostSource.warmEntered=warmEntered;ContentLanguageHostSource.warmRelease=warmRelease;
-        android.os.SystemClock.advance(301000);repeatSelection("zh-Hans");
+        editorialConfig("zh-Hans","cn",true);
         check(warmEntered.await(3,TimeUnit.SECONDS),"optional network warm is held before cache recovery");
         int before=ContentLanguageHostSource.fetches.get();
         try{

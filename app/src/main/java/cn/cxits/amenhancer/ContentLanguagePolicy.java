@@ -1,12 +1,9 @@
 package cn.cxits.amenhancer;
 
-import java.net.URI;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 
 /** Content-only preferred locales. Never changes the Android/UI locale or account storefront. */
@@ -47,7 +44,6 @@ final class ContentLanguagePolicy {
         for(String known:TAGS)if(known.equalsIgnoreCase(value))return known;
         throw new IllegalArgumentException("不支持的语言标签："+value);
     }
-    static boolean isAuto(String tag){return tag==null||tag.isEmpty();}
     static String label(String tag){
         String normalized=normalize(tag);
         if(normalized.isEmpty())return "自动（跟随 Apple Music 语言）";
@@ -61,34 +57,5 @@ final class ContentLanguagePolicy {
         String[] result=new String[TAGS.size()+1];result[0]=AUTO;
         int n=1;for(String tag:TAGS)result[n++]=tag;
         return result;
-    }
-    static boolean isCatalogMetadataUrl(String url){
-        if(url==null||url.length()>2048)return false;
-        try{
-            URI parsed=new URI(url);
-            String scheme=parsed.getScheme(),host=parsed.getHost();
-            if(scheme!=null){
-                if(!"https".equalsIgnoreCase(scheme)||!("amp-api.music.apple.com".equalsIgnoreCase(host)||"api.music.apple.com".equalsIgnoreCase(host)))return false;
-            }else if(host!=null||url.startsWith("//"))return false;
-            String path=parsed.getPath();
-            if(path==null)return false;
-            return path.matches("/v1/catalog/[a-zA-Z]{2}/(songs|albums|artists)(?:/[^/?#]+)?/?");
-        }catch(IllegalArgumentException|java.net.URISyntaxException ignored){return false;}
-    }
-    static boolean isMusicMetadataEntity(String className){
-        return "com.apple.android.music.mediaapi.models.Song".equals(className)
-            ||"com.apple.android.music.mediaapi.models.Artist".equals(className)
-            ||"com.apple.android.music.mediaapi.models.Album".equals(className);
-    }
-    static Map<String,String> localizedQuery(String url,String entityType,Map<String,String> original,String tag){
-        if(isAuto(tag)||!isMusicMetadataEntity(entityType)||!isCatalogMetadataUrl(url))return original;
-        String normalized=normalize(tag);
-        if(original!=null&&normalized.equals(original.get("l")))return original;
-        Map<String,String> changed=new LinkedHashMap<>();
-        if(original!=null){for(Map.Entry<String,String> entry:original.entrySet()){
-            if(entry.getKey()==null||entry.getValue()==null)return original;
-            changed.put(entry.getKey(),entry.getValue());
-        }}
-        changed.put("l",normalized);return changed;
     }
 }

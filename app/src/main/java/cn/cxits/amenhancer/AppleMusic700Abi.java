@@ -9,7 +9,7 @@ import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 
 /**
- * Observational, fail-closed Apple Music 7.0.0/1614 ABI probe.
+ * Observational, fail-closed ABI probe for audited Apple Music 7.0 releases.
  *
  * These are ABI facts, NOT a runtime compatibility grant. In particular, the
  * 7.0 lyrics menu and settings are structurally different from 6.5.3, and
@@ -17,8 +17,6 @@ import java.nio.ByteBuffer;
  * No hook, user preference, network request or audio output is changed here.
  */
 final class AppleMusic700Abi {
-    static final String VERSION="7.0.0";
-    static final long CODE=1614L;
     private static boolean examined;
     private AppleMusic700Abi(){}
 
@@ -32,30 +30,13 @@ final class AppleMusic700Abi {
         }
         /** Structure is insufficient for enabling account, menu, or JNI hooks. */
         boolean fullyCompatible(){return false;}
-        String diagnostics(){
-            return "release=7.0.0/1614 audioSinkContract="+audioSink
+        String diagnostics(AppleMusic7Release release){
+            return "release="+release+" audioSinkContract="+audioSink
                 +" lyricsNativeContract="+lyricsCore+" lyricsFragment700="+lyricsFragment
                 +" settings2Compose="+settings2+" legacyLyricsMenu="+oldMenu
                 +" legacyPreferences="+oldPreferences+" legacyMediaApi="+legacyMediaApi
                 +" staticMethodProbeOnly=true runtimeFeaturesValidated=false verifiedAllFeatures=false";
         }
-    }
-    static boolean isExact700(String version,long code){
-        return VERSION.equals(version)&&CODE==code;
-    }
-    /** Classloader-only observation for the early pre-attach hook bootstrap.
-     * Fail open only on an unmistakable 7.0 fragment signature, not a version
-     * string, user locale or guessed obfuscated class name. */
-    static boolean hasMigratedLyricsFragment(ClassLoader loader){
-        if(loader==null)return false;
-        try{
-            Class<?> cls=Class.forName("com.apple.android.music.player.fragment.PlayerLyricsViewFragment",false,loader);
-            Class<?> ptr=Class.forName(ContentLanguageLyricsNative.POINTER,false,loader);
-            if(!validField(cls,"l1",PopupWindow.class)
-                    ||method(cls,"F2",ptr).getReturnType()!=void.class)return false;
-            try{cls.getDeclaredMethod("R2",ptr);return false;}
-            catch(NoSuchMethodException exact700Shape){return true;}
-        }catch(Exception|LinkageError unsupported){return false;}
     }
     private static boolean exists(ClassLoader loader,String name){
         try{Class.forName(name,false,loader);return true;}
@@ -69,8 +50,8 @@ final class AppleMusic700Abi {
     private static Method method(Class<?> cls,String name,Class<?>... params)throws Exception{
         return cls.getDeclaredMethod(name,params);
     }
-    static Facts probe(boolean exactRelease,ClassLoader loader){
-        if(!exactRelease||loader==null)return new Facts(false,false,false,false,false,false,false,false);
+    static Facts probe(AppleMusic7Release release,ClassLoader loader){
+        if(release==null||loader==null)return new Facts(false,false,false,false,false,false,false,false);
         boolean audio=false,lyrics=false,fragment=false,settings=false,oldMenu=false,oldPreferences=false,oldApi=false;
         try{
             Class<?> sink=Class.forName("com.google.android.exoplayer2.audio.AudioSink",false,loader);
@@ -93,8 +74,8 @@ final class AppleMusic700Abi {
                 &&method(nativeSong,"setTranslation",String.class).getReturnType()==boolean.class
                 &&method(nativeSong,"hasTranslation",String.class).getReturnType()==boolean.class;
             Class<?> view=Class.forName("com.apple.android.music.player.fragment.PlayerLyricsViewFragment",false,loader);
-            fragment=lyrics&&validField(view,"f1",ptr)&&validField(view,"m1",vm)
-                &&validField(view,"l1",PopupWindow.class)
+            fragment=lyrics&&validField(view,release.songPointer,ptr)&&validField(view,release.lyricViewModel,vm)
+                &&validField(view,release.lyricPopup,PopupWindow.class)
                 &&method(view,"F2",ptr).getReturnType()==void.class
                 &&method(view,"u2",ptr).getReturnType()==boolean.class
                 &&method(view,"t2",ptr).getReturnType()==boolean.class;
@@ -117,15 +98,14 @@ final class AppleMusic700Abi {
         examined=true;
         try{
             PackageInfo host=context.getPackageManager().getPackageInfo("com.apple.android.music",0);
-            if(!isExact700(host.versionName,host.getLongVersionCode()))return;
-            Facts facts=probe(true,loader);
-            HostRuntime.log("HOST_700_ABI_FACTS",facts.diagnostics());
+            AppleMusic7Release release=AppleMusic7Release.match(host.versionName,host.getLongVersionCode());
+            if(release==null)return;
+            Facts facts=probe(release,loader);
+            HostRuntime.log("HOST_700_ABI_FACTS",facts.diagnostics(release));
             if(!facts.audioSink)
                 HostRuntime.log("HOST_700_AUDIO_FAIL_CLOSED","audio sink structure not verified");
             // The existing independent renderer discovery still owns any
             // actual audio-route permission. These facts never enable it.
-            if(facts.lyricsCore&&facts.lyricsFragment)
-                HostRuntime.log("HOST_700_LYRICS_PORT_NEEDED","native core verified; 6.5.3 menu/settings hooks are incompatible");
         }catch(Throwable unavailable){
             if(unavailable instanceof VirtualMachineError||unavailable instanceof ThreadDeath)throw (Error)unavailable;
             HostRuntime.log("HOST_700_ABI_UNAVAILABLE",unavailable.getClass().getSimpleName());

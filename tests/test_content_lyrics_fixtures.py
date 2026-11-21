@@ -154,6 +154,21 @@ static void observeVisibleLyrics(ContentLanguageCache.Item item){visibleRequests
 "cn/cxits/amenhancer/ContentLanguageDisplayHooks.java": r'''
 package cn.cxits.amenhancer;import java.util.concurrent.Callable;final class ContentLanguageDisplayHooks{static <T>T withOriginalValues(Callable<T> read)throws Exception{return read.call();}}
 ''',
+"cn/cxits/amenhancer/ContentLanguage700Metadata.java": r'''
+package cn.cxits.amenhancer;
+final class ContentLanguage700Metadata {
+ static volatile boolean available;
+ static volatile String[] names;
+ static volatile Runnable onReady;
+ static boolean installed(){return available;}
+ static String[] lyricSearchLabels(String catalog,String[] original,Runnable ready){
+  String[] known=names;
+  if(known!=null)return known.clone();
+  if(ready!=null)onReady=ready;
+  return null;
+ }
+}
+''',
 "cn/cxits/amenhancer/ContentLanguageHostSource.java": r'''
 package cn.cxits.amenhancer;final class ContentLanguageHostSource{
 String response="good",storefront="us";int calls;Runnable afterRead;boolean missing,auth;String path;final java.util.List<String> paths=new java.util.ArrayList<>();

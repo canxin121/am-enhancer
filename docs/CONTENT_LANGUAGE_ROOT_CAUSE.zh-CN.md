@@ -202,7 +202,9 @@ JADX 使用 `--show-bad-code` 后，部分大型 Kotlin 协程依然有反编译
 
 ```bash
 python3 tools/audit_content_language_apk.py /home/canxin/Git/android_research/apks/apple-music-xiaomi.apk /home/canxin/Git/android_research/apks/apple-versions/apple-music-6.5.3.apk --output build/content-language-research/host-overwrite-audit.json
-javac --release 8 -d build/content-language-research app/src/main/java/cn/cxits/amenhancer/ContentLanguagePolicy.java tests/research/ContentLanguageFailureCases.java
+mkdir -p build/content-language-research
+git show d442eb1:app/src/main/java/cn/cxits/amenhancer/ContentLanguagePolicy.java > build/content-language-research/ContentLanguagePolicy.java
+javac --release 8 -d build/content-language-research build/content-language-research/ContentLanguagePolicy.java tests/research/ContentLanguageFailureCases.java
 java -cp build/content-language-research cn.cxits.amenhancer.ContentLanguageFailureCases
 ```
 

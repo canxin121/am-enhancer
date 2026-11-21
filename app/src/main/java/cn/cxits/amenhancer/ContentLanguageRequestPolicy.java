@@ -44,7 +44,6 @@ final class ContentLanguageRequestPolicy {
     static boolean metadataPath(String path, Map<String,String> query) {
         if (path == null || path.contains("%") || path.contains("..") || path.contains("//")) return false;
         if (editorialPath(path)) return true;
-        if (recommendationPath(path)) return true;
         if (path.matches("/v1/catalog/[a-zA-Z]{2}/(songs|albums|artists|playlists)(?:/[A-Za-z0-9,_-]+(?:\\.[A-Za-z0-9,_-]+)*)?(?:/(tracks|songs|albums|artists|relationships)(?:/(tracks|songs|albums|artists))?)?/?")) return true;
         if (path.matches("/v1/catalog/[a-zA-Z]{2}/(search|charts)/?")) {
             String types = query == null ? null : query.get("types");
@@ -61,33 +60,6 @@ final class ContentLanguageRequestPolicy {
             return any;
         }
         return false;
-    }
-    /** 6.5.3 Listen Now recommendation reads. This never admits the POST-only
-     * suggested endpoint, stations, playback, history or other account APIs. */
-    static boolean recommendationPath(String path) {
-        if (path == null || path.contains("%") || path.contains("..") || path.contains("//")) return false;
-        if (path.matches("/v1/me/recommendations/?")) return true;
-        if (!path.matches("/v1/me/recommendations/[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*/?")) return false;
-        String leaf=path.substring("/v1/me/recommendations/".length()).replaceFirst("/$", "");
-        return leaf.length()<=256&&!"suggested".equals(leaf);
-    }
-    /** The ordinary query cache sees this decision before its language key is
-     * formed. A null ID is the audited root request with name=listen-now. */
-    static boolean recommendationTarget(String className,String id,String type,String href,String path,String url,Map<?,?> input) {
-        Map<String,String> params=copy(input);if(params==null)return false;
-        if(path!=null&&!path.isEmpty())return recommendationUrl(path,params);
-        if(href!=null&&!href.isEmpty())return recommendationUrl(href,params);
-        if(className==null)return url!=null&&recommendationUrl(url,params);
-        if(!"com.apple.android.music.mediaapi.models.Recommendation".equals(className)
-                ||!"personal-recommendation".equals(type))return false;
-        if(id==null||id.isEmpty()) {
-            if(!"listen-now".equals(params.get("name")))return false;
-        }else if(id.length()>256||!id.matches("[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*")||"suggested".equals(id))return false;
-        return url==null||url.isEmpty()||recommendationUrl(url,params);
-    }
-    private static boolean recommendationUrl(String value,Map<String,String> params) {
-        try{return recommendationPath(new URI(value).getRawPath())&&safePathOrUrl(value,params);}
-        catch(Exception rejected){return false;}
     }
     /** Exact read-only editorial routes audited in the supported host; no station/play endpoints. */
     static boolean editorialPath(String path) {
@@ -109,34 +81,19 @@ final class ContentLanguageRequestPolicy {
             return uri.getScheme()+"://"+uri.getRawAuthority()+changed+(uri.getRawQuery()==null?"":"?"+uri.getRawQuery());
         }catch(Exception rejected){return null;}
     }
-    static boolean namespaceTarget(String className, String id, String type, String href, String path, String url, Map<?,?> input) {
-        Map<String,String> params = copy(input); if (params == null) return false;
-        if (path != null && !path.isEmpty()) return safePathOrUrl(path, params);
-        if (href != null && !href.isEmpty() && safePathOrUrl(href, params)) return true;
-        if (className == null && url != null && safePathOrUrl(url, params)) return true;
-        if (!("com.apple.android.music.mediaapi.models.Song".equals(className)
-            || "com.apple.android.music.mediaapi.models.Album".equals(className)
-            || "com.apple.android.music.mediaapi.models.Artist".equals(className)
-            || "com.apple.android.music.mediaapi.models.Playlist".equals(className))) return false;
-        String expected = className.endsWith(".Song") ? "songs" : className.endsWith(".Album") ? "albums"
-            : className.endsWith(".Artist") ? "artists" : "playlists";
-        if (!expected.equals(type) || id == null || (type.equals("playlists") ? !id.matches("pl\\.[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*")
-            : !id.matches("[1-9][0-9]{0,19}"))) return false;
-        if (href != null && !href.isEmpty()) return false;
-        if (url == null || url.isEmpty()) return true; // Actual ID-only command.
-        if (safePathOrUrl(url, params)) return true;
-        try { URI share = new URI(url); return "https".equals(share.getScheme()) && "music.apple.com".equals(share.getHost())
-            && share.getUserInfo() == null && share.getPort() == -1; }
-        catch (Exception e) { return false; }
-    }
-    private static boolean safePathOrUrl(String value, Map<String,String> params) {
+    static boolean editorialTarget(String value, Map<?,?> input) {
+        if(value==null || value.length()>8192)return false;
+        Map<String,String> params=copy(input);
+        if(params==null || params.containsKey("__am_content_language_scope"))return false;
         try {
-            URI u = new URI(value); Map<String,String> raw = parse(u.getRawQuery());
-            if (raw.containsKey("types") && params.containsKey("types")) return false;
-            Map<String,String> merged = new LinkedHashMap<>(raw); merged.putAll(params);
-            if (u.getScheme() == null) return u.getHost() == null && u.getFragment() == null && value.startsWith("/v1/") && metadataPath(u.getRawPath(), merged);
-            return rewrite(value, "GET", params, "en-US") != null;
-        } catch (Exception bad) { return false; }
+            URI uri=new URI(value);
+            if(!editorialPath(uri.getRawPath()) || uri.getRawFragment()!=null)return false;
+            Map<String,String> linked=parse(uri.getRawQuery());
+            if(linked.containsKey("__am_content_language_scope") || linked.containsKey("types")&&params.containsKey("types"))
+                return false;
+            if(uri.getScheme()==null)return uri.getRawAuthority()==null && value.startsWith("/v1/editorial/");
+            return rewrite(value,"GET",params,"en-US")!=null;
+        }catch(Exception bad){return false;}
     }
     static Map<String,String> namespace(Map<?,?> input, String language) {
         Map<String,String> out = copy(input); if (out == null) return null;

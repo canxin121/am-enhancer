@@ -644,8 +644,9 @@ final class ContentLanguageLyricsHooks {
                 Objects.toString(ContentLanguageLyricsNative.call(item,"getCollectionName"),""));
         });
     }
-    private static boolean same(ContentLanguageCache.Item a,ContentLanguageCache.Item b){return a.sourceId.equals(b.sourceId)&&a.catalogId.equals(b.catalogId)
-        &&a.originalTitle.equals(b.originalTitle)&&a.originalArtist.equals(b.originalArtist)&&a.originalAlbum.equals(b.originalAlbum);}
+    private static boolean same(ContentLanguageCache.Item a,ContentLanguageCache.Item b){
+        return a.sourceId.equals(b.sourceId)&&a.catalogId.equals(b.catalogId);
+    }
     private static synchronized Owner observe(Object vm,Object item,ContentLanguageCache.Item identity,long queue)throws Exception{
         Object live=ContentLanguageLyricsNative.call(vm,"getLyricsResult");
         Owner next=new Owner(vm,item,live,identity,queue,epoch.get(),account);

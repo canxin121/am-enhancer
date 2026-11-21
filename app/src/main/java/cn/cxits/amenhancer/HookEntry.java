@@ -27,7 +27,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                 // first cold config load, even when Android package visibility
                 // was revoked by an in-place module update. No settings UI.
                 ModuleAccess.requestColdAccess(host);
-                // 7.0.0 moved its lyrics popup, settings and obfuscated
+                // 7.0 moved its lyrics popup, settings and obfuscated
                 // MediaApi. Audit the exact runtime ABI without enabling
                 // unrelated old hooks or altering audio output.
                 initializeSafely("HOST_700_ABI_PROBE_FAILED",()->AppleMusic700Abi.inspect(host,p.classLoader));
@@ -42,7 +42,11 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
                     initializeSafely("CONTENT_700_REQUEST_INIT_FAILED",
                         ()->{try{ContentLanguage700RequestHooks.install(host,p.classLoader);}
                             catch(Exception mismatch){throw new IllegalStateException(mismatch);}});
-                // Lyrics 7.0.0 uses its own independently audited Fragment,
+                if(p.packageName.equals(p.processName))
+                    initializeSafely("CONTENT_700_METADATA_INIT_FAILED",
+                        ()->{try{ContentLanguage700Metadata.install(host,p.classLoader);}
+                            catch(Exception mismatch){throw new IllegalStateException(mismatch);}});
+                // Lyrics 7.0 uses its own independently audited Fragment,
                 // native parser and popup. Never reuse the 6.5.x hooks here.
                 if(p.packageName.equals(p.processName)){
                     initializeSafely("HOST_700_LYRICS_INIT_FAILED",

@@ -1,163 +1,117 @@
 package cn.cxits.amenhancer;
 
+import java.io.UnsupportedEncodingException;
 import java.net.URI;
-import java.util.Collections;
+import java.net.URISyntaxException;
+import java.net.URLDecoder;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/** No account/storefront masquerading. Language is scoped to verified 7.0
- * catalog-only commands, and editorial country only to public catalog reads.
- * Source 2 (library), /v1/me, DRM, mutations and unrelated URLs are never
- * retargeted. This is a pure policy, separately exercised from Xposed/Android. */
+/** Apple Music 7.0 editorial region and artist Top Songs request policy. */
 final class ContentLanguage700CatalogPolicy {
-    private ContentLanguage700CatalogPolicy(){}
+    private static final Pattern APPLE_ORIGIN = Pattern.compile("https://(?:amp-api|api)\\.music\\.apple\\.com/?");
+    private static final Pattern APPLE_API_EDGE = Pattern.compile("https://amp-api-edge\\.music\\.apple\\.com/?");
+    private static final Pattern REGION = Pattern.compile("^/?v1/catalog/([a-z]{2})(?:/|$)");
+    private static final Pattern EDITORIAL_GROUPING = Pattern.compile("(/?v1/editorial/)([a-z]{2})(/groupings/?)");
+    private static final Pattern SEARCH_LANDING = Pattern.compile("(/?v1/recommendations/)([a-z]{2})(/?)");
+    private static final Pattern APPLE_CURATOR = Pattern.compile(
+        "(/?v1/catalog/)([a-z]{2})(/apple-curators/[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*/?)");
+    private static final Pattern TOP_SONGS = Pattern.compile(
+        "/?v1/editorial/[a-z]{2}/canvas-shelves-collection/artists_[0-9]+_default\\.marker\\.TopSongs/?");
 
-    static final class Selection {
-        final String language,editorialStorefront;
-        final long revision;
-        Selection(String language,String editorialStorefront,long revision){
-            this.language=language==null?"":language;
-            this.editorialStorefront=editorialStorefront==null?"":editorialStorefront;
-            this.revision=revision;
-        }
-    }
-    static final class Decision {
-        final Map<String,String> query;
-        final String path;
-        final boolean appliedLanguage,appliedEditorialRegion;
-        Decision(Map<String,String> query,String path,boolean appliedLanguage,boolean appliedEditorialRegion){
-            this.query=query;this.path=path;
-            this.appliedLanguage=appliedLanguage;this.appliedEditorialRegion=appliedEditorialRegion;
-        }
-        boolean changed(){return appliedLanguage||appliedEditorialRegion;}
+    private ContentLanguage700CatalogPolicy() {}
+
+    static boolean catalogOnly(Set<?> sources, boolean offline) {
+        return !offline && sources != null && sources.size() == 1 && sources.contains(Integer.valueOf(1));
     }
 
-    /** Only the single catalog source. Mixed catalog+personal library, cloud
-     * and download/DRM call origins retain the original Apple query. */
-    static boolean catalogOnly(Set<?> sources,Boolean offline){
-        return !Boolean.TRUE.equals(offline) && sources!=null && sources.size()==1
-            && sources.contains(Integer.valueOf(1));
+    static String storefront(String path) {
+        if (path == null) return "";
+        Matcher match = REGION.matcher(path);
+        return match.find() ? match.group(1) : "";
     }
-    private static boolean knownCatalogEntity(String type){
-        return "com.apple.android.music.mediaapi.models.Song".equals(type)
-            ||"com.apple.android.music.mediaapi.models.Album".equals(type)
-            ||"com.apple.android.music.mediaapi.models.Artist".equals(type)
-            ||"com.apple.android.music.mediaapi.models.Playlist".equals(type);
+
+    static String editorialPath(String path, String selection) {
+        String region = storefront(path);
+        if (region.isEmpty() || region.equals(selection) || !selection.matches("[a-z]{2}")
+                || path.indexOf('?') >= 0 || path.contains("..") || path.contains("//")) return null;
+        if (!path.matches("/?v1/catalog/[a-z]{2}/(?:charts|playlists|curators|activities|stations)(?:/[A-Za-z0-9._/-]*)?"))
+            return null;
+        int start = path.indexOf(region, "v1/catalog/".length());
+        return path.substring(0, start) + selection + path.substring(start + 2);
     }
-    private static String normalizedPath(String input){
-        if(input==null||input.isEmpty())return "";
-        try{
-            URI uri=new URI(input);
-            if(uri.isAbsolute()){
-                String host=uri.getHost();
-                if(host==null||!host.equalsIgnoreCase("amp-api.music.apple.com")
-                        &&!host.equalsIgnoreCase("api.music.apple.com"))return "";
-                if(!"https".equalsIgnoreCase(uri.getScheme()))return "";
-            }else if(input.startsWith("//")||input.contains("#"))return "";
-            return uri.getRawPath()==null?"":uri.getRawPath();
-        }catch(Exception invalid){return "";}
+
+    static String editorialFeedPath(String origin, String path, Map<?, ?> query, String selection) {
+        if (origin == null || path == null || query == null || !selection.matches("[a-z]{2}")) return null;
+        Object name = query.get("name");
+        boolean searchLanding = "search-landing".equals(name);
+        if (!appleOrigin(origin) && !(searchLanding && APPLE_API_EDGE.matcher(origin).matches())) return null;
+        Pattern route;
+        if (searchLanding) route = SEARCH_LANDING;
+        else if ("music".equals(name) || "radio".equals(name) || "browse".equals(name)) route = EDITORIAL_GROUPING;
+        else return null;
+        return withStorefront(route, path, selection);
     }
-    private static boolean publicCatalogPath(String path){
-        return path.matches("^/?v1/catalog/[a-z]{2}/(?:songs|albums|artists|playlists|stations|curators|activities|charts|search)(?:/.*)?$")
-            ||path.matches("^/?v1/catalog/[a-z]{2}/(?:songs|albums|artists|playlists|stations|curators|activities|charts|search)$");
+
+    /** Native category cards pass a curator ID. Apple builds this request using
+     * the account storefront even when the ID came from a different feed. */
+    static String editorialCuratorPath(String origin, String path, String selection) {
+        if (origin == null || path == null || path.length() > 256 || !path.contains("/apple-curators/")
+                || !selection.matches("[a-z]{2}") || !appleOrigin(origin) && !APPLE_API_EDGE.matcher(origin).matches())
+            return null;
+        return withStorefront(APPLE_CURATOR, path, selection);
     }
-    private static boolean publicEditorialPath(String path){
-        return path.matches("^/?v1/catalog/[a-z]{2}/(?:charts|search|playlists|curators|activities|stations)(?:/.*)?$")
-            ||path.matches("^/?v1/catalog/[a-z]{2}/(?:charts|search|playlists|curators|activities|stations)$");
+
+    private static String withStorefront(Pattern route, String path, String selection) {
+        Matcher target = route.matcher(path);
+        if (!target.matches() || selection.equals(target.group(2))) return null;
+        return target.group(1) + selection + target.group(3);
     }
-    private static boolean publicEntityUrl(String url){
-        if(url==null||url.isEmpty())return true;
-        try{
-            URI uri=new URI(url);
-            String host=uri.getHost();
-            return "https".equalsIgnoreCase(uri.getScheme())
-                &&host!=null&&(host.equalsIgnoreCase("music.apple.com")
-                ||host.equalsIgnoreCase("amp-api.music.apple.com")
-                ||host.equalsIgnoreCase("api.music.apple.com"));
-        }catch(Exception invalid){return false;}
-    }
-    static Decision choose(Selection selected,Set<?> sources,Boolean offline,
-            String entityClass,String path,String url,Map<?,?> original){
-        if(selected==null || !catalogOnly(sources,offline))return null;
-        boolean verifiedEntity=knownCatalogEntity(entityClass)&&publicEntityUrl(url);
-        String rawPath=normalizedPath(path);
-        boolean verifiedPath=publicCatalogPath(rawPath)&&url==null;
-        if(!verifiedEntity&&!verifiedPath)return null;
-        boolean language=!selected.language.isEmpty();
-        String editorial=selected.editorialStorefront;
-        String rewrittenPath=path;
-        boolean region=false;
-        // Rewriting a full URL or a path with embedded query parameters
-        // would discard its host/terms. In these cases retain Apple's exact
-        // target and apply only the explicitly selected reading language.
-        if(!editorial.isEmpty() && editorial.matches("[a-z]{2}") && verifiedPath
-                && publicEditorialPath(rawPath) && path.indexOf('?')<0
-                && path.indexOf(':')<0){
-            String normalized=rawPath.startsWith("/")?rawPath.substring(1):rawPath;
-            int start="v1/catalog/".length();
-            if(normalized.length()>start+2){
-                String candidate=normalized.substring(0,start)+editorial+normalized.substring(start+2);
-                rewrittenPath=rawPath.startsWith("/")?"/"+candidate:candidate;
-                region=!rewrittenPath.equals(path);
+
+    /** Canvas pages require a platform. The linked locale takes precedence over
+     * the device locale that the HTTP adapter appends from its query map. */
+    static Map<?, ?> topSongsQuery(String origin, String path, Map<?, ?> query) {
+        if (path == null || !path.contains("/canvas-shelves-collection/") || !appleOrigin(origin)) return query;
+        try {
+            URI link = new URI(path);
+            if (link.isAbsolute() || link.getRawAuthority() != null || link.getRawFragment() != null
+                    || !TOP_SONGS.matcher(link.getRawPath()).matches()) return query;
+            String rawQuery = link.getRawQuery();
+            String locale = null, platform = null;
+            if (rawQuery != null) for (String entry : rawQuery.split("&")) {
+                int separator = entry.indexOf('=');
+                String key = URLDecoder.decode(separator < 0 ? entry : entry.substring(0, separator), "UTF-8");
+                if (!"l".equals(key) && !"platform".equals(key)) continue;
+                if (separator < 0) return query;
+                String value = URLDecoder.decode(entry.substring(separator + 1), "UTF-8");
+                if ("l".equals(key)) {
+                    if (locale != null) return query;
+                    locale = ContentLanguageRequestPolicy.supportedTag(value);
+                } else {
+                    if (platform != null || !value.matches("[a-zA-Z][a-zA-Z0-9_-]{0,31}")) return query;
+                    platform = value;
+                }
             }
+            boolean mapPlatform = query != null && query.containsKey("platform");
+            boolean duplicateLocale = locale != null && query != null && query.containsKey("l");
+            boolean duplicatePlatform = platform != null && mapPlatform;
+            boolean missingPlatform = platform == null && !mapPlatform;
+            if (!duplicateLocale && !duplicatePlatform && !missingPlatform) return query;
+            Map<Object, Object> result = new LinkedHashMap<>();
+            if (query != null) result.putAll(query);
+            if (duplicateLocale) result.remove("l");
+            if (duplicatePlatform) result.remove("platform");
+            if (missingPlatform) result.put("platform", "android");
+            return result;
+        } catch (IllegalArgumentException | URISyntaxException | UnsupportedEncodingException invalid) {
+            return query;
         }
-        if(!language&&!region)return null;
-        LinkedHashMap<String,String> result=new LinkedHashMap<>();
-        if(original!=null){
-            if(original.size()>96)return null;
-            for(Map.Entry<?,?> e:original.entrySet()){
-                if(!(e.getKey() instanceof String)||!(e.getValue() instanceof String))return null;
-                String key=(String)e.getKey(),value=(String)e.getValue();
-                if(key.length()>120||value.length()>2048)return null;
-                result.put(key,value);
-            }
-        }
-        if(language)result.put("l",selected.language);
-        return new Decision(Collections.unmodifiableMap(result),rewrittenPath,language,region);
-    }
-    /** The 7.0.0 DEX confirms that these three coroutine classes call q0
-     * immediately before making a public, read-only search HTTP request:
-     * hints, search recommendations and full search results. No arbitrary
-     * network call or user/account/library coroutine is admitted. */
-    static boolean auditedPublicSearchCaller(String callsite){
-        return "w9.a1.invokeSuspend".equals(callsite)
-            ||"w9.c1.invokeSuspend".equals(callsite)
-            ||"w9.e1.invokeSuspend".equals(callsite);
-    }
-    static LinkedHashMap<String,String> preservePublicSearch(Map<?,?> input,
-            Map<?,?> backend,Selection selected,String callsite){
-        if(!auditedPublicSearchCaller(callsite) || input==null||backend==null
-                ||selected==null||selected.language.isEmpty()
-                ||!(input.get("l") instanceof String))return null;
-        if(input.size()>96||backend.size()>96)return null;
-        String original=(String)input.get("l");
-        if(original.length()>64||!original.matches("[A-Za-z0-9-]{2,64}"))return null;
-        LinkedHashMap<String,String> output=new LinkedHashMap<>();
-        for(Map.Entry<?,?> entry:backend.entrySet()){
-            if(!(entry.getKey() instanceof String)||!(entry.getValue() instanceof String))
-                return null;
-            String key=(String)entry.getKey(),value=(String)entry.getValue();
-            if(key.length()>120||value.length()>2048)return null;
-            output.put(key,value);
-        }
-        output.put("l",selected.language);
-        return output;
     }
 
-    /** The audited backend q0(Map) always overwrites l with device Locale.
-     * Preserve only an explicit supported module-selected l in its *returned*
-     * cloned Map, never mutate request input or other account/auth fields. */
-    static LinkedHashMap<String,String> preserveExplicit(Map<?,?> input,Map<?,?> backend,
-            Selection selected){
-        if(input==null||backend==null||selected==null||selected.language.isEmpty()
-                ||!selected.language.equals(input.get("l")))return null;
-        LinkedHashMap<String,String> output=new LinkedHashMap<>();
-        for(Map.Entry<?,?> entry:backend.entrySet()){
-            if(!(entry.getKey() instanceof String)||!(entry.getValue() instanceof String))return null;
-            output.put((String)entry.getKey(),(String)entry.getValue());
-        }
-        output.put("l",selected.language);
-        return output;
+    private static boolean appleOrigin(String origin) {
+        return origin != null && APPLE_ORIGIN.matcher(origin).matches();
     }
 }

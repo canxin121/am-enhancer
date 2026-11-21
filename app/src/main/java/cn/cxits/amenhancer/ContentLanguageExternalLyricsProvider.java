@@ -44,7 +44,7 @@ final class ContentLanguageExternalLyricsProvider {
         final long durationSeconds;
         long songId;
         String translationFailure="",pronunciationFailure="";
-        final int score;
+        volatile int score;
         String original="",translation="",pronunciation="";
         // Content is published once, atomically via the final volatile flag.
         // Failed/partial replies never become selectable material.
@@ -122,11 +122,7 @@ final class ContentLanguageExternalLyricsProvider {
         return search(provider,target,seconds,page->{});
     }
     /** Publish a usable first page before waiting for the alternate query. */
-    static List<Candidate> search(String provider,ContentLanguageCache.Item target,long seconds,
-                                  java.util.function.Consumer<List<Candidate>> onPage)throws Exception{
-        return search(provider,target,target,seconds,onPage);
-    }
-    static List<Candidate> search(String provider,ContentLanguageCache.Item target,ContentLanguageCache.Item queryTarget,
+    static List<Candidate> search(String provider,ContentLanguageCache.Item queryTarget,
                                   long seconds,java.util.function.Consumer<List<Candidate>> onPage)throws Exception{
         if(queryTarget==null||queryTarget.originalTitle.isEmpty())return Collections.emptyList();
         // The second title-only query is essential for mixed Chinese/Japanese
@@ -161,8 +157,7 @@ final class ContentLanguageExternalLyricsProvider {
             }
             if(!id.matches(NETEASE.equals(provider)?"[1-9][0-9]{0,17}":"[a-zA-Z0-9]{8,24}"))continue;
             if(title.isEmpty()||title.length()>230||artist.length()>230||album.length()>230)continue;
-            int score=Math.max(score(target,title,artist,album,duration,seconds),
-                score(queryTarget,title,artist,album,duration,seconds));
+            int score=score(queryTarget,title,artist,album,duration,seconds);
             // All plausible search-returned IDs remain in the manual list,
             // including zero-score alternate languages and versions.
             Candidate candidate=new Candidate(provider,id,title,artist,album,duration,score);
