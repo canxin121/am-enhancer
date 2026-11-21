@@ -65,15 +65,30 @@ public final class HostSettingsChecks extends Instrumentation {
    ok(!((List<?>)children.get(root)).contains(firstSection)&&Collections.frequency((List<?>)children.get(root),section)==1,"native root retains exactly one module section");
    ui(()->call(firstPage.getClass(),firstPage,"close",new Class<?>[0]));
    ok(find.invoke(root,"cn.cxits.amenhancer.settings")==section,"stale page cleanup cannot remove newer section");
-   ok(((List<?>)children.get(section)).size()==12,"twelve direct native settings rows including signed updates, private project, public APK, author and blog");
-  for(String suffix:new String[]{"usb","device","quality","formats","contentLanguages","logs","checkUpdate","installUpdate","projectGithub","releaseGithub","authorGithub","blog"}){Object row=find.invoke(root,"cn.cxits.amenhancer.settings."+suffix);ok(row!=null&&pref.isInstance(row),"native preference row "+suffix);Field context=pref.getDeclaredField("a");context.setAccessible(true);ok(context.get(row)==activity,"row retains host theme/context "+suffix);Field click=pref.getDeclaredField(suffix.equals("usb")?"e":"f");click.setAccessible(true);ok(click.get(row)!=null,"native preference click callback installed "+suffix);}
-  Class<?> channel=Class.forName("cn.cxits.amenhancer.EnhancerUpdateChannel",true,moduleLoader);
-  for(String[] row:new String[][]{{"projectGithub","https://github.com/canxin121/am-enhancer"},{"releaseGithub","https://github.com/canxin121/am-enhancer-releases"},{"authorGithub","https://github.com/canxin121"},{"blog","https://blog.cxits.cn"}}){
-   String key=row[0];String expected=row[1];
-   Field constant=channel.getDeclaredField(key.equals("projectGithub")?"PROJECT_REPO":key.equals("releaseGithub")?"PUBLIC_REPO":key.equals("authorGithub")?"AUTHOR":"BLOG");constant.setAccessible(true);
-   ok(expected.equals(constant.get(null)),"direct native link "+key+" points to exact owner-approved HTTPS destination");
-  }
-  ok(find.invoke(root,"cn.cxits.amenhancer.settings.checkUpdate")!=null&&find.invoke(root,"cn.cxits.amenhancer.settings.installUpdate")!=null,"update check and installation are separate native settings rows");
+   ok(((List<?>)children.get(section)).size()==10,"ten direct native settings rows including the update check and public links");
+  for(String suffix:new String[]{"usb","device","quality","formats","contentLanguages","logs","checkUpdate","projectGithub","authorGithub","blog"}){Object row=find.invoke(root,"cn.cxits.amenhancer.settings."+suffix);ok(row!=null&&pref.isInstance(row),"native preference row "+suffix);Field context=pref.getDeclaredField("a");context.setAccessible(true);ok(context.get(row)==activity,"row retains host theme/context "+suffix);Field click=pref.getDeclaredField(suffix.equals("usb")?"e":"f");click.setAccessible(true);ok(click.get(row)!=null,"native preference click callback installed "+suffix);}
+  ok(find.invoke(root,"cn.cxits.amenhancer.settings.releaseGithub")==null,"only one project repository row");
+  java.util.concurrent.atomic.AtomicReference<Intent> launched=new java.util.concurrent.atomic.AtomicReference<>();
+  ActivityMonitor links=new ActivityMonitor(){
+   @Override public ActivityResult onStartActivity(Intent intent){
+    if(!Intent.ACTION_VIEW.equals(intent.getAction()))return null;
+    launched.set(intent);
+    return new ActivityResult(Activity.RESULT_OK,null);
+   }
+  };
+  addMonitor(links);
+  try{
+   Method clickRow=pref.getMethod("E",View.class);
+   for(String[] link:new String[][]{{"projectGithub","https://github.com/canxin121/am-enhancer-releases"},{"authorGithub","https://github.com/canxin121"},{"blog","https://blog.cxits.cn"}}){
+    Object row=find.invoke(root,"cn.cxits.amenhancer.settings."+link[0]);
+    launched.set(null);
+    ui(()->clickRow.invoke(row,new View(activity)));
+    Intent intent=launched.get();
+    ok(intent!=null&&intent.hasCategory(Intent.CATEGORY_BROWSABLE)&&link[1].equals(intent.getDataString()),
+       "direct native link "+link[0]+" opens the approved HTTPS destination");
+   }
+  }finally{removeMonitor(links);}
+  ok(find.invoke(root,"cn.cxits.amenhancer.settings.installUpdate")==null,"update check is the only update row");
   ui(()->{
    call(page.getClass(),page,"render",new Class<?>[0]);LinearLayout body=new LinearLayout(activity);body.setOrientation(LinearLayout.VERTICAL);body.setBackgroundColor(Color.WHITE);body.setPadding(0,60,0,30);TextView banner=new TextView(activity);banner.setText("真实 Apple 偏好控件 / 测试容器\n不是用户实机截图");banner.setTextSize(12);banner.setPadding(30,20,30,20);body.addView(banner);
    ArrayList<Object> rows=new ArrayList<>();rows.add(section);rows.addAll((List<?>)children.get(section));Field layout=pref.getDeclaredField("b0");layout.setAccessible(true);Class<?> holder=Class.forName("P3.h",true,apple);

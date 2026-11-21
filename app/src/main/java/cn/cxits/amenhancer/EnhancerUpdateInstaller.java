@@ -6,15 +6,12 @@ import android.content.pm.*;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
+import android.text.format.Formatter;
 import android.view.*;
 import android.widget.*;
-import org.json.JSONObject;
 import java.io.*;
-import java.security.MessageDigest;
-import java.util.Arrays;
 import java.util.Locale;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
+import java.util.function.Consumer;
 
 /** Explicit user-controlled installer; no silent install or exported file provider. */
 public final class EnhancerUpdateInstaller extends Activity {
@@ -22,35 +19,89 @@ public final class EnhancerUpdateInstaller extends Activity {
  private static final String ACTION_STATUS="cn.cxits.amenhancer.UPDATE_INSTALL_STATUS";
  private static final long MAX_SIZE=EnhancerUpdateChannel.MAX_APK_BYTES;
  private TextView status,install,choose,close;
+ private ProgressBar progress;
  private volatile boolean working;
+ private boolean remote;
+ private String requestedBuild="";
+ private UpdateDownload downloadTask;
+ private final Consumer<UpdateDownload.State> downloadUpdates=this::showDownload;
  private File candidate;
  private String candidateBuild="";
- static PendingIntent issue(Context c,String mode){
+ static PendingIntent issue(Context c,String mode,String buildId){
   String action="remote".equals(mode)?"remote":"local";
-  Intent i=new Intent(c,EnhancerUpdateInstaller.class).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+  Intent i=new Intent(c,EnhancerUpdateInstaller.class).setAction(action).putExtra("buildId",buildId)
+   .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);
   return PendingIntent.getActivity(c,"remote".equals(action)?6232:6231,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
  }
  @Override public void onCreate(Bundle state){super.onCreate(state);
+  String action=getIntent().getAction();
+  remote=state==null?"remote".equals(action):state.getBoolean("remote");
+  String build=state==null?getIntent().getStringExtra("buildId"):state.getString("requestedBuild");
+  requestedBuild=build==null?"":build;
   UiStyle style=new UiStyle(this);LinearLayout root=style.column();root.setBackgroundColor(style.background);
   root.setPadding(style.dp(23),style.dp(38),style.dp(23),style.dp(20));
   TextView heading=style.text("AM Enhancer",23,true);root.addView(heading);
   TextView caption=style.text("模块更新 · 版本 0.1.0",14,false);caption.setTextColor(style.secondary);LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(-1,-2);a.topMargin=style.dp(8);root.addView(caption,a);
-  status=style.text("请选取已下载的 APK。签名不匹配的安装包将被拒绝。",14,false);status.setTextColor(style.secondary);status.setLineSpacing(style.dp(4),1f);
+  status=style.text(remote?"准备从 GitHub 下载 APK。":"请选取已下载的 APK。签名不匹配的安装包将被拒绝。",14,false);status.setTextColor(style.secondary);status.setLineSpacing(style.dp(4),1f);
   LinearLayout.LayoutParams b=new LinearLayout.LayoutParams(-1,-2);b.topMargin=style.dp(27);root.addView(status,b);
-  choose=style.action("选择本地 APK",this::chooseDocument);LinearLayout.LayoutParams c=new LinearLayout.LayoutParams(-1,style.dp(50));c.topMargin=style.dp(24);root.addView(choose,c);
+  progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+  progress.setMax(1000);progress.setVisibility(View.GONE);
+  LinearLayout.LayoutParams meter=new LinearLayout.LayoutParams(-1,-2);meter.topMargin=style.dp(12);root.addView(progress,meter);
+  choose=style.action(remote?"重新下载":"选择本地 APK",remote?this::download:this::chooseDocument);
+  LinearLayout.LayoutParams c=new LinearLayout.LayoutParams(-1,style.dp(50));c.topMargin=style.dp(24);root.addView(choose,c);
   install=style.action("安装已验证的更新",this::install);install.setEnabled(false);root.addView(install,new LinearLayout.LayoutParams(-1,style.dp(50)));
   close=style.action("关闭",this::finish);close.setTextColor(style.secondary);LinearLayout.LayoutParams d=new LinearLayout.LayoutParams(-1,style.dp(50));d.topMargin=style.dp(10);root.addView(close,d);
   setContentView(root);
-  if(state!=null){String path=state.getString("candidate","");if(!path.isEmpty()&&new File(path).isFile())checkFile(new File(path),null);return;}
+  busy(false);
   // Android may recreate this Activity for the PackageInstaller status callback.
   // Do not accidentally open the APK picker instead of handling the system install result.
-  if(ACTION_STATUS.equals(getIntent().getAction())){handleInstallResult(getIntent());return;}
-  if("remote".equals(getIntent().getAction()))download();else chooseDocument();
+  if(state==null&&ACTION_STATUS.equals(action)){choose.setVisibility(View.GONE);handleInstallResult(getIntent());return;}
+  if(remote&&getLastNonConfigurationInstance() instanceof UpdateDownload){
+   downloadTask=(UpdateDownload)getLastNonConfigurationInstance();
+   downloadTask.attach(downloadUpdates);
+   return;
+  }
+  if(state!=null){
+   String path=state.getString("candidate","");
+   if(!path.isEmpty()&&new File(path).isFile())checkFile(new File(path));
+   return;
+  }
+  if(remote)download();else chooseDocument();
  }
- @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(ACTION_STATUS.equals(intent.getAction()))handleInstallResult(intent);}
- @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(candidate!=null)out.putString("candidate",candidate.getAbsolutePath());}
+ @Override protected void onNewIntent(Intent intent){
+  super.onNewIntent(intent);setIntent(intent);
+  if(ACTION_STATUS.equals(intent.getAction()))handleInstallResult(intent);
+  else if(remote&&"remote".equals(intent.getAction())&&!working){
+   String build=intent.getStringExtra("buildId");
+   String wanted=build==null?"":build;
+   if(candidate!=null&&requestedBuild.equals(wanted))return;
+   requestedBuild=wanted;
+   download();
+  }
+ }
+ @Override protected void onSaveInstanceState(Bundle out){
+  super.onSaveInstanceState(out);
+  out.putBoolean("remote",remote);out.putString("requestedBuild",requestedBuild);
+  if(candidate!=null)out.putString("candidate",candidate.getAbsolutePath());
+ }
+ @Override public Object onRetainNonConfigurationInstance(){return working&&candidate!=null?null:downloadTask;}
+ @Override protected void onDestroy(){
+  if(downloadTask!=null)downloadTask.detach(downloadUpdates,isChangingConfigurations()||(working&&candidate!=null));
+  else if(remote&&candidate!=null&&!working&&!isChangingConfigurations())candidate.delete();
+  super.onDestroy();
+ }
  private void message(String text){if(!isDestroyed()&&!isFinishing()){status.setText(text);}}
- private void busy(boolean value){working=value;if(install!=null)install.setEnabled(!value&&candidate!=null);if(choose!=null)choose.setEnabled(!value);}
+ private void busy(boolean value){
+  working=value;
+  install.setEnabled(!value&&candidate!=null);
+  choose.setEnabled(!value);
+  if(remote){
+   choose.setVisibility(!value&&candidate==null?View.VISIBLE:View.GONE);
+   install.setVisibility(candidate!=null?View.VISIBLE:View.GONE);
+  }
+  if(value)progress.setIndeterminate(true);
+  progress.setVisibility(value?View.VISIBLE:View.GONE);
+ }
  private void onUi(Runnable r){runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())r.run();});}
  private void chooseDocument(){if(working)return;Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
   intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("*/*");
@@ -68,28 +119,51 @@ public final class EnhancerUpdateInstaller extends Activity {
    if(input==null)throw new IOException("无法读取选择的文件");byte[] chunk=new byte[65536];int n;
    while((n=input.read(chunk))!=-1){count+=n;if(count>MAX_SIZE)throw new SecurityException("APK 超过大小限制");out.write(chunk,0,n);}out.getFD().sync();
    if(count<102400)throw new SecurityException("选择的文件不是有效的 APK");
-   checkFileVerified(file,null);
+   checkFileVerified(file);
   }catch(Throwable ex){file.delete();onUi(()->{candidate=null;busy(false);message("验证未通过："+UiStyle.clean(ex.getMessage(),190));});}
  },"AME-verify-selected-apk").start();}
- private void download(){if(working)return;busy(true);message("正在验证签名更新通道…");new Thread(()->{
-  File file=null;try{
-   Bundle channel=EnhancerUpdateChannel.check(getApplicationContext(),true);
-   if(!"new".equals(channel.getString("status")))throw new IllegalStateException("公开通道没有可下载的新构建，可手动选择已下载的 APK。");
-   file=target();String expected=channel.getString("sha256","");
-   onUi(()->message("正在下载公开签名更新并验证 SHA-256…"));
-   EnhancerUpdateChannel.downloadTo(channel.getString("apkUrl"),channel.getLong("sizeBytes"),expected,file);
-   checkFileVerified(file,channel);
-  }catch(Throwable error){if(file!=null)file.delete();onUi(()->{candidate=null;busy(false);message("在线更新未完成："+UiStyle.clean(error.getMessage(),200));});}
- },"AME-download-verified-apk").start();}
- private void checkFile(File file,Bundle signed){busy(true);new Thread(()->{
-  try{checkFileVerified(file,signed);}catch(Throwable error){file.delete();onUi(()->{candidate=null;busy(false);message("APK 验证失败："+UiStyle.clean(error.getMessage(),170));});}
+ private void download(){
+  if(working)return;
+  if(downloadTask!=null)downloadTask.detach(downloadUpdates,false);
+  downloadTask=null;
+  candidate=null;
+  try{
+   downloadTask=UpdateDownload.start(getApplicationContext(),requestedBuild);
+   downloadTask.attach(downloadUpdates);
+  }catch(RuntimeException failure){
+   busy(false);
+   message(UiStyle.clean(failure.getMessage(),200));
+  }
+ }
+ private void showDownload(UpdateDownload.State state){
+  if(isFinishing()||isDestroyed())return;
+  if(state.file!=null){showVerified(state.file,state.apk);return;}
+  if(working!=state.working)busy(state.working);
+  if(state.total>0){
+   int transferred=(int)(1000L*state.received/state.total);
+   progress.setIndeterminate(false);
+   progress.setProgress(transferred);
+   message(String.format(Locale.getDefault(),"%s\n%.1f%% · %s / %s",state.message,
+    transferred/10.0,Formatter.formatShortFileSize(this,state.received),
+    Formatter.formatShortFileSize(this,state.total)));
+  }else{
+   if(state.working)progress.setIndeterminate(true);
+   message(state.message);
+  }
+ }
+ private void checkFile(File file){busy(true);message("正在校验 APK…");new Thread(()->{
+  try{checkFileVerified(file);}catch(Throwable error){file.delete();onUi(()->{candidate=null;busy(false);message("APK 验证失败："+UiStyle.clean(error.getMessage(),170));});}
  },"AME-verify-install-apk").start();}
- private void checkFileVerified(File file,Bundle signed)throws Exception {
+ private void checkFileVerified(File file)throws Exception {
   UpdatePackageVerification.Apk info=UpdatePackageVerification.inspect(getApplicationContext(),file);
   if(!info.newer)throw new IllegalStateException("此 APK 已安装或比当前构建旧，不能作为更新。");
-  if(signed!=null){if(!signed.getString("buildId","").equals(info.buildId)||signed.getInt("versionCode")!=info.versionCode)
-   throw new SecurityException("下载的 APK 构建标识与签名更新清单不一致");}
-  onUi(()->{candidate=file;candidateBuild=info.buildId;busy(false);message("已验证："+info.versionName+" · 构建 "+info.buildId.substring(0,8)+"\n签名与现有 AM Enhancer 一致。点击安装后 Android 将请求您的确认。");});
+  if(remote&&!requestedBuild.isEmpty()&&!requestedBuild.equals(info.buildId))
+   throw new SecurityException("下载的 APK 构建标识与请求不一致。");
+  onUi(()->showVerified(file,info));
+ }
+ private void showVerified(File file,UpdatePackageVerification.Apk info){
+  candidate=file;candidateBuild=info.buildId;busy(false);
+  message("APK 已验证 · "+info.versionName+" · 构建 "+info.buildId.substring(0,8)+"\n点击安装后，请在 Android 安装器中确认。");
  }
  private void install(){if(working||candidate==null)return;
   if(!getPackageManager().canRequestPackageInstalls()){
@@ -123,6 +197,7 @@ public final class EnhancerUpdateInstaller extends Activity {
  private void handleInstallResult(Intent intent){int state=intent.getIntExtra(PackageInstaller.EXTRA_STATUS,Integer.MIN_VALUE);
   if(state==PackageInstaller.STATUS_PENDING_USER_ACTION){Intent approve=intent.getParcelableExtra(Intent.EXTRA_INTENT);
    if(approve==null){busy(false);message("系统安装确认请求缺失。");return;}
+   busy(true);
    try{startActivity(approve);message("请在 Android 安装器中确认。安装后重启手机，使 LSPosed 加载新模块。");}
    catch(Exception error){busy(false);message("系统安装器无法启动："+UiStyle.clean(error.getMessage(),160));}
   }else if(state==PackageInstaller.STATUS_SUCCESS){message("安装完成。请重启手机，让 LSPosed 加载新的 AM Enhancer 模块。");busy(false);}

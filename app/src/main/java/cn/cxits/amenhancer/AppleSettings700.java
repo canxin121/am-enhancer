@@ -2,7 +2,6 @@ package cn.cxits.amenhancer;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -141,7 +140,7 @@ final class AppleSettings700 {
                 if(CATEGORY.equals(titleField.get(item)))return original;
             }
             WeakReference<Object> owner=new WeakReference<>(fragment);
-            ArrayList<Object> rows=new ArrayList<>(12);
+            ArrayList<Object> rows=new ArrayList<>(10);
             rows.add(nativeSwitch(owner));
             rows.add(basic(owner,"devices","输出设备","查看已连接的 DAC"));
             rows.add(basic(owner,"audio","音频信息","查看音源与实际输出"));
@@ -149,9 +148,7 @@ final class AppleSettings700 {
             rows.add(basic(owner,"language","语言与地区",ContentLanguagePanel.summary(HostRuntime.config)));
             rows.add(basic(owner,"logs","日志","查看、筛选和导出模块日志"));
             rows.add(basic(owner,"check","检查更新","检查官方签名发布通道"));
-            rows.add(basic(owner,"install","安装更新","选择并验证 APK 后安装"));
-            rows.add(basic(owner,"project","项目 GitHub","AM Enhancer 私有源码"));
-            rows.add(basic(owner,"releases","APK 发布仓库","公开签名安装包"));
+            rows.add(basic(owner,"project","项目 GitHub","查看 APK 发布记录"));
             rows.add(basic(owner,"author","作者 GitHub","查看作者主页"));
             rows.add(basic(owner,"blog","作者博客","查看项目资讯"));
             Object entry=categoryConstructor.newInstance(CATEGORY,rows,null,58);
@@ -194,7 +191,7 @@ final class AppleSettings700 {
                         p.setResult(value);
                         if(!attachedReported){
                             attachedReported=true;
-                            HostRuntime.log("HOST_SETTINGS_700_ATTACHED","category=AM_Enhancer rows=12 compose=true");
+                            HostRuntime.log("HOST_SETTINGS_700_ATTACHED","category=AM_Enhancer rows=10 compose=true");
                         }
                     }
                 }catch(Throwable unexpected){
@@ -260,10 +257,8 @@ final class AppleSettings700 {
                     ContentLanguagePanel.show(a,state,HostRuntime::applyConfiguration),err->error(a,err));
                 break;
             case "logs":LogPanel.show(a);break;
-            case "check":checkUpdates(a);break;
-            case "install":openUpdater(a,"local");break;
-            case "project":openLink(a,EnhancerUpdateChannel.PROJECT_REPO);break;
-            case "releases":openLink(a,EnhancerUpdateChannel.PUBLIC_REPO);break;
+            case "check":UpdateCheckUi.show(a,dialog->{});break;
+            case "project":openLink(a,EnhancerUpdateChannel.PUBLIC_REPO);break;
             case "author":openLink(a,EnhancerUpdateChannel.AUTHOR);break;
             case "blog":openLink(a,EnhancerUpdateChannel.BLOG);break;
             default:break;
@@ -284,8 +279,7 @@ final class AppleSettings700 {
             }).show();
     }
     private static void openLink(Activity a,String link){
-        if(!Objects.equals(link,EnhancerUpdateChannel.PROJECT_REPO)
-                &&!Objects.equals(link,EnhancerUpdateChannel.PUBLIC_REPO)
+        if(!Objects.equals(link,EnhancerUpdateChannel.PUBLIC_REPO)
                 &&!Objects.equals(link,EnhancerUpdateChannel.AUTHOR)
                 &&!Objects.equals(link,EnhancerUpdateChannel.BLOG))return;
         try{
@@ -293,43 +287,5 @@ final class AppleSettings700 {
             intent.addCategory(Intent.CATEGORY_BROWSABLE);
             a.startActivity(intent);
         }catch(RuntimeException cannotOpen){error(a,cannotOpen);}
-    }
-    private static void openUpdater(Activity a,String mode){
-        Bundle input=new Bundle();input.putString("mode",mode);
-        UiCalls.run(a,"openUpdater",input,reply->{
-            PendingIntent intent=reply.getParcelable("action");
-            if(intent==null){error(a,new IllegalStateException("No verified update request"));return;}
-            try{HostUiLaunch.send(a,intent);}
-            catch(Throwable failure){error(a,failure);}
-        },failure->error(a,failure));
-    }
-    private static void checkUpdates(Activity a){
-        Bundle input=new Bundle();input.putBoolean("force",true);
-        UiCalls.run(a,"checkUpdates",input,reply->{
-            boolean newer=reply.getBoolean("newer",false);
-            String status=reply.getString("status","held");
-            String title,message,positive;
-            if("new".equals(status)&&newer){
-                title="发现新构建";
-                String build=reply.getString("buildId","");
-                message="AM Enhancer "+UiStyle.clean(reply.getString("version",""),32)
-                    +"\n构建 "+(build.length()>8?build.substring(0,8):build)
-                    +"\n\n"+UiStyle.clean(reply.getString("notes",""),400);
-                positive="下载并安装";
-            }else if("held".equals(status)){
-                title="公开更新暂不可用";
-                message="当前版本：0.1.0。\n公开发布通道尚未开放自动下载，可选择本地 APK 校验后安装。";
-                positive="安装本地 APK";
-            }else{
-                title="没有可用更新";
-                message="当前版本：0.1.0\n构建："+BuildStamp.ID.substring(0,8);
-                positive="安装本地 APK";
-            }
-            if(!UiStyle.alive(a))return;
-            new AlertDialog.Builder(a).setTitle(title).setMessage(message)
-                .setNegativeButton("关闭",null)
-                .setPositiveButton(positive,(d,w)->openUpdater(a,newer?"remote":"local"))
-                .show();
-        },failure->error(a,failure));
     }
 }

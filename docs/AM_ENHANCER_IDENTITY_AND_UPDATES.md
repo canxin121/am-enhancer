@@ -17,7 +17,7 @@
 
 ## Apple Music 原生设置中的一级选项
 
-分类名 `AM Enhancer`，十个直接可见的原生 Apple Preferences：`USB 独占`、`输出设备`、`音频信息`、`输出规格`、`日志`、**`检查更新`**、**`安装更新`**、**`项目 GitHub`**、**`作者 GitHub`**、**`作者博客`**。没有二级“关于”、隐藏作者列表或模块独立设置页。三个外部地址仅指向固定可信的 HTTPS URL：
+`AM Enhancer` 分类包含十项原生设置，依次是「USB 独占」「输出设备」「音频信息」「输出规格」「语言与地区」「日志」「检查更新」「项目 GitHub」「作者 GitHub」和「作者博客」。三个外部入口使用固定的 HTTPS 地址。
 
 - 项目发布仓库：<https://github.com/canxin121/am-enhancer-releases>
 - 作者：<https://github.com/canxin121>
@@ -29,15 +29,19 @@
 
 公开仓库的 `update.json` 是以 X.509/RSA-SHA256 签名的封装，包内附带经过 SHA-256 固定的 `update-certificate.der`。控制服务通过 HTTPS 读取有限长度清单，不接受任意镜像、私有仓库凭据或可跳转到其它主机的下载链接。验证签名成功后**才**使用可用性、版本号、独立 build epoch、构建ID、APK SHA-256、字节长度等字段。等版本号时仅比当前实际运行构建新的 build epoch 才提示更新，且 buildId 必须不同。
 
-**当前公共发布清单的签名状态为 `available=false / distribution_pending`。** 这时“检查更新”明确提示公开通道尚未开放，不会把私有 draft 当作已发布，也不会悄悄把 `0.1.0` 升成 `0.1.1`。未来发布一个新的、正确签名且 `available=true` 的清单后，无需修改应用代码即可识别新构建。要提供真正公网自动下载安装，发布维护者仍需先正式放出对应 APK（不是 Draft）并同步重新签名的公开清单。
+**当前公共发布清单的签名状态为 `available=false / distribution_pending`。** 此时「检查更新」显示「公开更新暂不可用」。正式发布 APK 并更新签名清单为 `available=true` 后，版本相同且构建更新的发布也能被识别。
 
-## 安装更新
+「检查更新」打开进度窗口。检查完成前再次点按会回到同一次检查。读取并验证签名清单期间显示正在检查，完成后显示可用性或失败原因。
 
-顶层“安装更新”按钮可从 Android 系统文件选择器选取 APK。也可以在检查签名清单发现公开可用的新版本后直接选择下载。下载必须位于 `https://github.com/canxin121/am-enhancer-releases/releases/download/...apk`，仅允许 GitHub 已知发布资产 HTTPS 重定向主机。内置更新器要求 APK 的包名为 `cn.cxits.amenhancer`，签名证书与已安装模块一致，构建元数据和 Android `versionCode`、构建 epoch 满足升级规则。更新清单由包内的 `update-certificate.der` 验证。
+## 从 GitHub 下载安装
 
-仅在用户明确点按后使用 Android `PackageInstaller` 提交经过重校验的 APK；当系统需要时，使用 **“允许从此来源安装应用”** 系统授权界面，最终仍必须由用户点确认。安装完成提示重启设备，使 LSPosed 重新加载模块。更新器 Activity 不导出，不公开接收其它包的任意安装 Intent，不收集 GitHub token，不修改 Apple Music 自身 APK。
+签名清单确认有更新时，可从检查结果选择「下载 GitHub APK」。进度条按收到的字节数和签名清单中的文件大小更新。下载后校验文件摘要、包名、证书和构建信息，再由 Android 请求安装确认。
 
-本版新加的权限：`android.permission.INTERNET`（检查公开签名更新）与 `android.permission.REQUEST_INSTALL_PACKAGES`（经用户明确操作安装）。没有使用 root 直接替换 APK 或后台无提示更新。
+也可以从检查结果选择「查看 GitHub 发布」，在 Releases 下载已公开发布的 APK，打开文件后按 Android 的提示安装。[GitHub Releases](https://github.com/canxin121/am-enhancer-releases/releases)
+
+覆盖安装要求 APK 的包名为 `cn.cxits.amenhancer`，且签名满足 Android 的更新校验。安装后重新打开 Apple Music，加载新版模块。
+
+内部安装组件通过 `PackageInstaller` 提交候选 APK。提交前校验包名、证书、构建元数据与更新规则，由 Android 提供安装确认。
 
 ## 测试限制
 

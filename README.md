@@ -1,6 +1,6 @@
 > **Project:** AM Enhancer · Android package: `cn.cxits.amenhancer` · Version pinned to `0.1.0 / 4008`.
 >
-> Apple Music 原生设置页直接提供检查更新、安装更新、项目 GitHub、作者 GitHub、博客三个独立链接。参考 [项目身份与更新机制](docs/AM_ENHANCER_IDENTITY_AND_UPDATES.md)。
+> 在 Apple Music 原生设置中选择「检查更新」。发现已签名的新构建后，可以从 GitHub 下载 APK，再由 Android 确认安装。结果页也提供 GitHub Releases 链接。[项目身份与更新机制](docs/AM_ENHANCER_IDENTITY_AND_UPDATES.md)
 >
 <p align="center"><img src="docs/assets/am-enhancer-icon.png" alt="AM Enhancer selected music icon" width="132"></p>
 

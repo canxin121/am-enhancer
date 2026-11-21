@@ -10,11 +10,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.security.cert.*;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 
 /** Signed public update feed. An unpublished draft is NEVER advertised as an available update. */
 final class EnhancerUpdateChannel {
- static final String PROJECT_REPO="https://github.com/canxin121/am-enhancer";
  static final String PUBLIC_REPO="https://github.com/canxin121/am-enhancer-releases";
+ static final String RELEASES_PAGE=PUBLIC_REPO+"/releases";
  static final String AUTHOR="https://github.com/canxin121";
  static final String BLOG="https://blog.cxits.cn";
  static final String FEED="https://raw.githubusercontent.com/canxin121/am-enhancer-releases/main/update.json";
@@ -23,8 +25,32 @@ final class EnhancerUpdateChannel {
  static final long MAX_APK_BYTES=160L*1024L*1024L;
  private static final Object lock=new Object();
  private static Bundle last;private static long checkedAt;
+ private static FutureTask<Bundle> inFlight;
  static Bundle check(Context context,boolean force)throws Exception {
-  synchronized(lock){if(!force&&last!=null&&android.os.SystemClock.elapsedRealtime()-checkedAt<30*60*1000L)return new Bundle(last);}
+  FutureTask<Bundle> task;
+  boolean start=false;
+  synchronized(lock){
+   if(inFlight==null){
+    if(!force&&last!=null&&android.os.SystemClock.elapsedRealtime()-checkedAt<30*60*1000L)return new Bundle(last);
+    inFlight=new FutureTask<>(()->readVerifiedUpdate(context));
+    start=true;
+   }
+   task=inFlight;
+  }
+  if(start){
+   try{task.run();}
+   finally{synchronized(lock){inFlight=null;}}
+  }
+  try{return new Bundle(task.get());}
+  catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw interrupted;}
+  catch(ExecutionException failed){
+   Throwable cause=failed.getCause();
+   if(cause instanceof Exception)throw (Exception)cause;
+   if(cause instanceof Error)throw (Error)cause;
+   throw new IllegalStateException(cause);
+  }
+ }
+ private static Bundle readVerifiedUpdate(Context context)throws Exception {
   byte[] downloaded=fetch(FEED,MAX_FEED_BYTES);
   Bundle verified=verifyEnvelope(context,downloaded);
   verified.putString("installedVersion",Compatibility.VERSION);
@@ -100,9 +126,10 @@ final class EnhancerUpdateChannel {
   if(!"https".equals(uri.getScheme())||uri.getUserInfo()!=null||uri.getPort()!=-1||uri.getHost()==null||uri.getFragment()!=null)throw new SecurityException("Unsafe update redirect");
   String host=uri.getHost();if(!("release-assets.githubusercontent.com".equals(host)||"objects.githubusercontent.com".equals(host)))throw new SecurityException("Untrusted update download redirect");
  }
- static byte[] downloadTo(String url,long expectedSize,String expectedSha,File file)throws Exception {
+ interface DownloadProgress {void transferred(long received,long total);}
+ static void downloadTo(String url,long expectedSize,String expectedSha,File file,DownloadProgress progress)throws Exception {
   validateApkUrl(url);if(expectedSize<102400||expectedSize>MAX_APK_BYTES||!expectedSha.matches("[0-9a-f]{64}"))throw new SecurityException("Invalid signed update description");
-  String next=url;HttpURLConnection conn=null;long received=0;MessageDigest dig=MessageDigest.getInstance("SHA-256");
+  String next=url;HttpURLConnection conn=null;long received=0;boolean verified=false;MessageDigest dig=MessageDigest.getInstance("SHA-256");
   try {
    for(int hop=0;hop<5;hop++){
     if(hop>0)validateRedirect(next);
@@ -112,13 +139,28 @@ final class EnhancerUpdateChannel {
     if(status!=200)throw new IOException("Update download returned HTTP "+status);
     if(conn.getContentLengthLong()>expectedSize)throw new SecurityException("APK exceeds signed size");
     try(InputStream in=conn.getInputStream();FileOutputStream out=new FileOutputStream(file)){
-     byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1){received+=n;if(received>expectedSize)throw new IOException("Download exceeds signed APK size");dig.update(buffer,0,n);out.write(buffer,0,n);}out.getFD().sync();
+     long lastReport=android.os.SystemClock.elapsedRealtime();
+     progress.transferred(0,expectedSize);
+     byte[] buffer=new byte[65536];int n;
+     while((n=in.read(buffer))!=-1){
+      received+=n;
+      if(received>expectedSize)throw new IOException("Download exceeds signed APK size");
+      out.write(buffer,0,n);
+      dig.update(buffer,0,n);
+      long now=android.os.SystemClock.elapsedRealtime();
+      if(received==expectedSize||now-lastReport>=125){
+       progress.transferred(received,expectedSize);
+       lastReport=now;
+      }
+     }
+     out.getFD().sync();
     }
     if(received!=expectedSize||!expectedSha.equals(hex(dig.digest())))throw new SecurityException("Downloaded APK size or SHA-256 differs from signed update");
-    return expectedSha.getBytes(StandardCharsets.US_ASCII);
+    verified=true;
+    return;
    }
    throw new IOException("Too many redirects");
-  }finally{if(conn!=null)conn.disconnect();if(file.exists()&&received!=expectedSize)file.delete();}
+  }finally{if(conn!=null)conn.disconnect();if(!verified)file.delete();}
  }
  private EnhancerUpdateChannel(){}
 }

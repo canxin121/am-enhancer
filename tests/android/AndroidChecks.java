@@ -222,8 +222,8 @@ public final class AndroidChecks extends Instrumentation {
                 break;
             }
         }
-        check(rows!=null&&rows.size()==12&&((Class<?>)field(adapter,"toggle").get(instance)).isInstance(rows.get(0)),
-              "Compose builds native USB switch and 11 settings rows "+version);
+        check(rows!=null&&rows.size()==10&&((Class<?>)field(adapter,"toggle").get(instance)).isInstance(rows.get(0)),
+              "Compose builds native USB switch and nine settings rows "+version);
         check(decorate.invoke(instance,updated,owner)==updated,"Compose settings insertion remains idempotent "+version);
     }
     private Resources archiveResources(File file)throws Exception{
@@ -287,8 +287,10 @@ public final class AndroidChecks extends Instrumentation {
                       "USB switch uses broker state and leaves host preference persistence intact "+version);
                 method(adapter,"checked",Object.class,boolean.class).invoke(api,usb,true);
                 for(String suffix:new String[]{"device","quality","formats","contentLanguages","logs","checkUpdate",
-                          "installUpdate","projectGithub","releaseGithub","authorGithub","blog"})
+                          "projectGithub","authorGithub","blog"})
                     check(find.invoke(root,category+"."+suffix)!=null,"native settings row "+suffix+" "+version);
+                check(find.invoke(root,category+".releaseGithub")==null,"only one project repository row "+version);
+                check(find.invoke(root,category+".installUpdate")==null,"one update entry opens the check dialog "+version);
                 method(pageType,"close").invoke(page);
                 check(find.invoke(root,category)==null,"native settings page removes its own category "+version);
             }catch(Exception failure){error.set(failure);}

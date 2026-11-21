@@ -85,7 +85,7 @@ final class AppleSettings {
   ScreenNotReady(String reason){super(reason);}
  }
  static final class Page {
-  final WeakReference<Activity> activity;final ApplePreferences api;final Object root,section,device,output,quality,logs,formats,contentLanguages,checkUpdate,installUpdate,projectGithub,releaseGithub,authorGithub,blog;final AtomicBoolean loading=new AtomicBoolean();
+  final WeakReference<Activity> activity;final ApplePreferences api;final Object root,section,device,output,quality,logs,formats,contentLanguages,checkUpdate,projectGithub,authorGithub,blog;final AtomicBoolean loading=new AtomicBoolean();
   WeakReference<Object> fragment=new WeakReference<>(null);Bundle state=Bundle.EMPTY;Dialog visibleDialog;boolean resumed,closed,needsAccess,busy;
   final Runnable poll=new Runnable(){public void run(){if(!resumed||closed)return;Object owner=fragment.get();if(owner!=null&&!attached(owner)){AppleSettings.closed(owner);AppleSettings.opened(owner);return;}refresh();UiCalls.main.postDelayed(this,1400);}};
   Page(Activity a,ApplePreferences api,Object root)throws Exception{
@@ -93,11 +93,9 @@ final class AppleSettings {
    section=api.category(c,CATEGORY,"AM Enhancer",api.insertionOrder(root,c));device=api.switchItem(c,root,CATEGORY+".usb","USB 独占",0,this::toggle);
     output=api.item(c,CATEGORY+".device","输出设备",1,this::devices);quality=api.item(c,CATEGORY+".quality","音频信息",2,this::quality);logs=api.item(c,CATEGORY+".logs","日志",5,this::logs);contentLanguages=api.item(c,CATEGORY+".contentLanguages","语言与地区",4,this::contentLanguages);formats=api.item(c,CATEGORY+".formats","输出规格",3,()->{Activity owner=alive();if(owner!=null)OutputSettingsPanel.show(owner);});
    checkUpdate=api.item(c,CATEGORY+".checkUpdate","检查更新",6,this::checkForUpdates);
-   installUpdate=api.item(c,CATEGORY+".installUpdate","安装更新",7,()->openUpdater("local"));
-   projectGithub=api.item(c,CATEGORY+".projectGithub","项目 GitHub",8,()->openLink(EnhancerUpdateChannel.PROJECT_REPO));
-   releaseGithub=api.item(c,CATEGORY+".releaseGithub","APK 发布仓库",9,()->openLink(EnhancerUpdateChannel.PUBLIC_REPO));
-   authorGithub=api.item(c,CATEGORY+".authorGithub","作者 GitHub",10,()->openLink(EnhancerUpdateChannel.AUTHOR));
-   blog=api.item(c,CATEGORY+".blog","作者博客",11,()->openLink(EnhancerUpdateChannel.BLOG));
+   projectGithub=api.item(c,CATEGORY+".projectGithub","项目 GitHub",7,()->openLink(EnhancerUpdateChannel.PUBLIC_REPO));
+   authorGithub=api.item(c,CATEGORY+".authorGithub","作者 GitHub",8,()->openLink(EnhancerUpdateChannel.AUTHOR));
+   blog=api.item(c,CATEGORY+".blog","作者博客",9,()->openLink(EnhancerUpdateChannel.BLOG));
    // Commit only after constructing every row; roll back partial insertion.
     try{
      Object previous=api.find.invoke(root,CATEGORY);
@@ -109,12 +107,12 @@ final class AppleSettings {
      Object added=api.add.invoke(root,section);
      if(Boolean.FALSE.equals(added)||api.find.invoke(root,CATEGORY)!=section)
       throw new ScreenNotReady("native_screen_refused_section");
-     for(Object row:new Object[]{device,output,quality,formats,contentLanguages,logs,checkUpdate,installUpdate,projectGithub,releaseGithub,authorGithub,blog})
+     for(Object row:new Object[]{device,output,quality,formats,contentLanguages,logs,checkUpdate,projectGithub,authorGithub,blog})
       if(Boolean.FALSE.equals(api.add.invoke(section,row)))
        throw new ScreenNotReady("native_screen_refused_row");
     api.summary(device,"自动接管 DAC · 默认启动由 Android USB 弹窗决定");api.summary(output,"查看已连接的 DAC");api.summary(quality,"点击查看音源与输出");api.summary(logs,"查看与导出");api.summary(contentLanguages,ContentLanguagePanel.summary(state));
-   api.summary(checkUpdate,"当前 0.1.0 · 检查签名发布通道");api.summary(installUpdate,"选择 APK 并验证签名后安装");
-   api.summary(projectGithub,"github.com/canxin121/am-enhancer · 私有源码");api.summary(releaseGithub,"github.com/canxin121/am-enhancer-releases · 公开 APK");api.summary(authorGithub,"github.com/canxin121");api.summary(blog,"blog.cxits.cn");
+   api.summary(checkUpdate,"当前 0.1.0 · 检查签名发布通道");
+   api.summary(projectGithub,"查看 APK 发布记录");api.summary(authorGithub,"github.com/canxin121");api.summary(blog,"blog.cxits.cn");
    Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
    }catch(Exception failure){
     try{api.remove.invoke(root,section);}
@@ -148,48 +146,14 @@ final class AppleSettings {
   }
   void connectService(){Activity a=alive();if(a==null)return;try{ModuleAccess.connect(a);}catch(Exception e){message("无法连接模块",e.getMessage());}}
   void openLink(String link){Activity a=alive();if(a==null)return;
-   if(!EnhancerUpdateChannel.PUBLIC_REPO.equals(link)&&!EnhancerUpdateChannel.PROJECT_REPO.equals(link)&&!EnhancerUpdateChannel.AUTHOR.equals(link)&&!EnhancerUpdateChannel.BLOG.equals(link))throw new SecurityException("Unknown external destination");
+   if(!EnhancerUpdateChannel.PUBLIC_REPO.equals(link)
+       &&!EnhancerUpdateChannel.AUTHOR.equals(link)&&!EnhancerUpdateChannel.BLOG.equals(link))throw new SecurityException("Unknown external destination");
    Intent visit=new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(link));visit.addCategory(Intent.CATEGORY_BROWSABLE);
    try{a.startActivity(visit);}catch(Throwable error){message("无法打开链接",UiStyle.clean(error.getMessage(),170));}
   }
-  void openUpdater(String mode){Activity a=alive();if(a==null)return;
-   Bundle input=new Bundle();input.putString("mode",mode);
-   UiCalls.run(a,"openUpdater",input,b->{try{
-    PendingIntent pending=b.getParcelable("action");if(pending==null)throw new IllegalStateException("缺少更新安装入口");
-    HostUiLaunch.send(a,pending);
-   }catch(Throwable failure){message("无法打开更新安装器",UiStyle.clean(failure.getMessage(),180));}},error->message("模块服务不可用",UiStyle.clean(error.getMessage(),180)));
-  }
   void checkForUpdates(){
-   Activity a=alive();if(a==null)return;
-   api.summary(checkUpdate,"正在检查官方签名通道…");
-   Bundle input=new Bundle();input.putBoolean("force",true);
-   UiCalls.run(a,"checkUpdates",input,b->{
-    if(closed)return;
-    String status=b.getString("status","held");boolean newer=b.getBoolean("newer",false);
-    String title,message,positive;
-    if("new".equals(status)&&newer){
-     String id=b.getString("buildId","");
-     title="发现新构建";
-     message="AM Enhancer "+b.getString("version","")+"\n构建 "+(id.length()>=8?id.substring(0,8):id)+"\n\n"+b.getString("notes","");
-     positive="下载并安装";
-     api.summary(checkUpdate,"发现已签名的新构建，点击查看");
-    }else if("held".equals(status)){
-     title="公开更新暂不可用";
-     message="当前为 0.1.0。公开发布通道尚未开放自动下载。\n\n您可以从项目 GitHub 获取 APK，在“安装更新”中选择并验证。";
-     positive="安装本地 APK";
-     api.summary(checkUpdate,"公开发布通道尚未开放");
-    }else{
-     title="没有可用更新";
-     message="当前版本：0.1.0\n当前构建："+BuildStamp.ID.substring(0,8)+"\n\n签名通道没有更新的公开构建。";
-     positive="安装本地 APK";
-     api.summary(checkUpdate,"已检查 · 当前为最新公开构建");
-    }
-    Activity host=alive();if(host==null)return;
-    visibleDialog=new AlertDialog.Builder(host).setTitle(title).setMessage(message)
-     .setNegativeButton("关闭",null)
-     .setNeutralButton("项目 GitHub",(dialog,which)->openLink(EnhancerUpdateChannel.PUBLIC_REPO))
-     .setPositiveButton(positive,(dialog,which)->openUpdater(newer?"remote":"local")).show();
-   },error->{api.summary(checkUpdate,"检查失败，点击重试");message("检查更新失败",UiStyle.clean(error.getMessage(),250));});
+   Activity a=alive();
+   if(a!=null&&!closed)UpdateCheckUi.show(a,dialog->visibleDialog=dialog);
   }
   void contentLanguages(){if(needsAccess){connectService();return;}Activity a=alive();if(a!=null)visibleDialog=ContentLanguagePanel.show(a,state,b->{state=b;render();});}
   void quality(){Activity a=alive();if(a!=null)visibleDialog=AudioInfoPanel.show(a,state);}

@@ -178,12 +178,17 @@ public final class ConfigProvider extends ContentProvider {
             catch(java.io.IOException failure){result.putString("state","DIAGNOSTIC_READ_FAILED");}
             return result;
         }
+        authorize();
+        if("hostSettings".equals(method)&&extras!=null&&"checkUpdates".equals(extras.getString("op"))){
+            long identity=Binder.clearCallingIdentity();
+            try{return HostSettingsService.checkUpdates(getContext(),extras.getBoolean("force",true));}
+            finally{Binder.restoreCallingIdentity(identity);}
+        }
         return authenticatedCall(method,arg,extras);
     }
-    // Preserve the existing control-plane lock and authentication. Diagnostic I/O
-    // above never holds the USB lease/output control monitor.
+    // The caller has been authenticated. Diagnostic I/O and update checks run outside this monitor.
     private synchronized Bundle authenticatedCall(String method,String arg,Bundle extras){
-        authorize();Context c=getContext();int caller=Binder.getCallingUid();
+        Context c=getContext();int caller=Binder.getCallingUid();
         if("read".equals(method))return settings();
         if("resumeLease".equals(method))return restoreLease(caller,extras);
         if("transportMissing".equals(method)){if(caller==ownerUid&&extras!=null&&lease.equals(extras.getString("lease"))&&!usb.getDeviceList().containsKey(prefs(c).getString("device","")))detachedAutomatically(prefs(c).getString("device",""));return settings();}
@@ -196,7 +201,7 @@ public final class ConfigProvider extends ContentProvider {
         if("runtimeHello".equals(method)){scanAutomatic(false);runtimeIdentity.hello(caller,Binder.getCallingPid(),extras);Bundle result=settings();result.putBoolean("runtimeMatches",runtimeIdentity.current(Binder.getCallingPid()));return result;}
 
         if("hostSettings".equals(method)){
-            // authorize() above already scopes this to module/installed Apple UID. Never use a caller-supplied package.
+            // The caller is scoped to the module or installed Apple Music UID.
             if(extras!=null&&("prepareUsb".equals(extras.getString("op"))||("automaticUsb".equals(extras.getString("op"))&&extras.getBoolean("enabled")))&&caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,Binder.getCallingPid());
             long identity=Binder.clearCallingIdentity();try{return HostSettingsService.dispatch(this,c,extras);}finally{Binder.restoreCallingIdentity(identity);}
         }

@@ -20,6 +20,7 @@ public class Context {
  public PackageManager manager=new PackageManager();
  public String getPackageName(){return packageName;}
  public PackageManager getPackageManager(){return manager;}
+ public Context getApplicationContext(){return this;}
 }''',
  'android/content/Intent.java': '''
 package android.content;
@@ -27,13 +28,16 @@ import android.net.Uri;
 public class Intent {
  public static final String ACTION_VIEW="android.intent.action.VIEW";
  public static final String CATEGORY_BROWSABLE="android.intent.category.BROWSABLE";
- public Intent(String action,Uri u){}
+ private final Uri data;
+ public Intent(String action,Uri u){data=u;}
+ public String getDataString(){return data.toString();}
  public Intent addCategory(String category){return this;}
 }''',
  'android/content/DialogInterface.java': '''
 package android.content;
 public interface DialogInterface {
  interface OnClickListener {void onClick(DialogInterface d,int which);}
+ interface OnDismissListener {void onDismiss(DialogInterface d);}
 }''',
  'android/content/pm/PackageInfo.java': '''
 package android.content.pm;
@@ -54,28 +58,78 @@ import android.content.Context;import android.content.Intent;
 public class Activity extends Context {
  public boolean destroyed;
  public int links;
- public void startActivity(Intent i){links++;}
+ public String lastLink;
+ public void startActivity(Intent i){links++;lastLink=i.getDataString();}
+}''',
+ 'android/app/Dialog.java': '''
+package android.app;
+import android.content.DialogInterface;
+public class Dialog implements DialogInterface {
+ boolean showing;
+ private OnDismissListener listener;
+ public boolean isShowing(){return showing;}
+ public void setOnDismissListener(OnDismissListener listener){this.listener=listener;}
+ public void dismiss(){if(!showing)return;showing=false;if(listener!=null)listener.onDismiss(this);}
 }''',
  'android/app/PendingIntent.java': '''
 package android.app;
-public class PendingIntent {}''',
+public final class PendingIntent {}''',
  'android/app/AlertDialog.java': '''
 package android.app;
 import android.content.DialogInterface;
-public class AlertDialog {
+public class AlertDialog extends Dialog {
+ public static AlertDialog shown;
+ public String title,message,positiveLabel,neutralLabel;
+ public Object view;
+ private DialogInterface.OnClickListener positive;
+ public void pressPositive(){positive.onClick(this,-1);dismiss();}
  public static final class Builder {
+  private final AlertDialog dialog=new AlertDialog();
   public Builder(Activity owner){}
-  public Builder setTitle(String title){return this;}
-  public Builder setMessage(String text){return this;}
-  public Builder setPositiveButton(String title,DialogInterface.OnClickListener cb){return this;}
+  public Builder setTitle(String title){dialog.title=title;return this;}
+  public Builder setMessage(String text){dialog.message=text;return this;}
+  public Builder setView(Object view){dialog.view=view;return this;}
+  public Builder setPositiveButton(String title,DialogInterface.OnClickListener cb){dialog.positiveLabel=title;dialog.positive=cb;return this;}
   public Builder setNegativeButton(String title,DialogInterface.OnClickListener cb){return this;}
-  public AlertDialog show(){return new AlertDialog();}
+  public Builder setNeutralButton(String title,DialogInterface.OnClickListener cb){dialog.neutralLabel=title;return this;}
+  public AlertDialog show(){dialog.showing=true;shown=dialog;return dialog;}
  }
 }''',
+ 'android/view/Gravity.java': '''
+package android.view;
+public final class Gravity {public static final int CENTER_VERTICAL=16;}''',
+ 'android/widget/ProgressBar.java': '''
+package android.widget;
+import android.app.Activity;
+public final class ProgressBar {
+ public boolean indeterminate;
+ public ProgressBar(Activity owner){}
+ public void setIndeterminate(boolean value){indeterminate=value;}
+}''',
+ 'android/widget/LinearLayout.java': '''
+package android.widget;
+import android.app.Activity;import java.util.ArrayList;
+public final class LinearLayout {
+ public final ArrayList<Object> children=new ArrayList<>();
+ public LinearLayout(Activity owner){}
+ public void setGravity(int gravity){}
+ public void setPadding(int a,int b,int c,int d){}
+ public void addView(Object view,LayoutParams params){children.add(view);}
+ public static final class LayoutParams {
+  public LayoutParams(int width,int height){}
+  public LayoutParams(int width,int height,float weight){}
+ }
+}''',
+ 'android/widget/TextView.java': '''
+package android.widget;
+public final class TextView {public void setPadding(int a,int b,int c,int d){}}''',
  'android/net/Uri.java': '''
 package android.net;
 public class Uri {
- public static Uri parse(String source){return new Uri();}
+ private final String value;
+ private Uri(String value){this.value=value;}
+ public static Uri parse(String source){return new Uri(source);}
+ @Override public String toString(){return value;}
 }''',
  'android/os/Handler.java': '''
 package android.os;
@@ -97,6 +151,7 @@ public class Bundle {
  public void putLong(String key,long value){map.put(key,value);}
  public Bundle getBundle(String key){Object value=map.get(key);return value instanceof Bundle?(Bundle)value:null;}
  public void putBundle(String key,Bundle value){map.put(key,value);}
+ public void putParcelable(String key,Object value){map.put(key,value);}
  @SuppressWarnings("unchecked") public <T> T getParcelable(String key){return (T)map.get(key);}
 }''',
  'de/robv/android/xposed/XC_MethodHook.java': '''
@@ -268,19 +323,46 @@ final class HostRuntime {
  }
 }''',
  'cn/cxits/amenhancer/UiStyle.java': '''
-package cn.cxits.amenhancer;import android.app.Activity;
-final class UiStyle {static boolean alive(Activity a){return a!=null&&!a.destroyed;}
-static String clean(String s,int n){return s==null?"":s.substring(0,Math.min(s.length(),n));}}''',
+package cn.cxits.amenhancer;import android.app.Activity;import android.widget.TextView;
+final class UiStyle {
+ UiStyle(Activity a){}
+ int dp(int pixels){return pixels;}
+ TextView text(String value,int size,boolean bold){return new TextView();}
+ static boolean alive(Activity a){return a!=null&&!a.destroyed;}
+ static String clean(String s,int n){return s==null?"":s.substring(0,Math.min(s.length(),n));}
+}''',
  'cn/cxits/amenhancer/UiCalls.java': '''
 package cn.cxits.amenhancer;
-import android.os.Bundle;import android.os.Handler;import android.app.Activity;import java.util.function.Consumer;
+import android.os.Bundle;import android.os.Handler;import android.app.Activity;import android.app.PendingIntent;
+import android.content.Context;import java.util.function.Consumer;
 final class UiCalls {
  static final Handler main=new Handler();
  static String lastOp="";
+ static Bundle updateReply=Bundle.EMPTY;
+ static RuntimeException updateFailure;
+ static int checkRequests;
+ static String requestedBuild;
+ static Runnable completeCheck;
+ static void checkUpdates(Context context,Consumer<Bundle> done,Consumer<Throwable> failed){
+  lastOp="checkUpdates";
+  checkRequests++;
+  completeCheck=()->{
+   if(updateFailure!=null)failed.accept(updateFailure);else done.accept(updateReply);
+  };
+ }
  static void run(Activity a,String op,Bundle extra,Consumer<Bundle> done,Consumer<Throwable> failed) {
-  lastOp=op;done.accept(HostRuntime.config);
+  lastOp=op;
+  if("openUpdater".equals(op)){
+   if(!"remote".equals(extra.getString("mode","")))throw new AssertionError("Only GitHub download is visible");
+   requestedBuild=extra.getString("buildId","");
+   Bundle reply=new Bundle();reply.putParcelable("action",new PendingIntent());done.accept(reply);
+  }else done.accept(HostRuntime.config);
  }
 }''',
+ 'cn/cxits/amenhancer/HostUiLaunch.java': '''
+package cn.cxits.amenhancer;
+import android.app.Activity;import android.app.PendingIntent;
+final class HostUiLaunch {static int sends;static void send(Activity a,PendingIntent action){sends++;}}''',
  'cn/cxits/amenhancer/ContentLanguagePanel.java': '''
 package cn.cxits.amenhancer;
 import android.app.Activity;import android.os.Bundle;import java.util.function.Consumer;
@@ -326,18 +408,19 @@ final class ModuleAccess {static int connected;static void connect(Activity a){c
  'cn/cxits/amenhancer/EnhancerUpdateChannel.java': '''
 package cn.cxits.amenhancer;
 final class EnhancerUpdateChannel {
- static final String PROJECT_REPO="https://github.com/project",PUBLIC_REPO="https://github.com/releases",
+ static final String PUBLIC_REPO="https://github.com/canxin121/am-enhancer-releases",
+ RELEASES_PAGE=PUBLIC_REPO+"/releases",
  AUTHOR="https://github.com/author",BLOG="https://blog.invalid";
 }''',
- 'cn/cxits/amenhancer/HostUiLaunch.java': '''
-package cn.cxits.amenhancer;
-import android.app.*;final class HostUiLaunch {static void send(Activity a,PendingIntent p){}}
-''',
  'cn/cxits/amenhancer/BuildStamp.java': '''
 package cn.cxits.amenhancer;final class BuildStamp {static final String ID="0123456789abcdef";}''',
  'cn/cxits/amenhancer/Apple700SettingsFixtures.java': r'''
 package cn.cxits.amenhancer;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.os.Bundle;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import de.robv.android.xposed.XposedBridge;
 import com.apple.android.music.settings2.fragment.SettingsFragment;
 import com.apple.android.music.settings2.model.*;
@@ -368,10 +451,10 @@ public final class Apple700SettingsFixtures {
   check(category instanceof b$a && ((b$a)category).a.equals("AM Enhancer"),
       "the 7.0 native category has expected title");
   List<?> rows=((b$a)category).f49978c;
-  check(rows.size()==12 && rows.get(0) instanceof b$b$e,
-      "all 12 direct native settings entries are present with real Compose switch");
   String[] expected={"USB 独占","输出设备","音频信息","输出规格","语言与地区",
-      "日志","检查更新","安装更新","项目 GitHub","APK 发布仓库","作者 GitHub","作者博客"};
+      "日志","检查更新","项目 GitHub","作者 GitHub","作者博客"};
+  check(rows.size()==expected.length&&rows.get(0) instanceof b$b$e,
+      "all direct native settings entries are present with one project link and a real Compose switch");
   for(int i=0;i<rows.size();i++){
    String value=i==0?((b$b$e)rows.get(i)).f50015c:((b$b$b)rows.get(i)).f49991b;
    check(expected[i].equals(value),"row "+i+" has exact supported label");
@@ -391,6 +474,56 @@ public final class Apple700SettingsFixtures {
   check(UsbSettingsPanel.opened==1,"device row uses existing device panel");
   ((b$b$b)rows.get(3)).f49999j.invoke();
   check(OutputSettingsPanel.opened==1,"output format row uses existing settings panel");
+  ((b$b$b)rows.get(7)).f49999j.invoke();
+  check(app.links==1&&"https://github.com/canxin121/am-enhancer-releases".equals(app.lastLink),
+      "project GitHub opens the public APK repository directly");
+  b$b$b update=(b$b$b)rows.get(6);
+  String build="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  for(String[] status:new String[][]{{"new","发现新构建"},{"current","没有可用更新"},
+      {"held","公开更新暂不可用"},{"error","检查更新失败"}}){
+   UiCalls.updateReply=new Bundle();
+   UiCalls.updateReply.putString("status",status[0]);
+   UiCalls.updateReply.putBoolean("newer","new".equals(status[0]));
+   UiCalls.updateReply.putString("buildId",build);
+   UiCalls.updateFailure="error".equals(status[0])?new IllegalStateException("offline"):null;
+   AlertDialog.shown=null;
+   int previousLinks=app.links;
+   int previousChecks=UiCalls.checkRequests;
+   update.f49999j.invoke();
+   AlertDialog progress=AlertDialog.shown;
+   check("正在检查更新".equals(progress.title)&&((ProgressBar)((LinearLayout)progress.view).children.get(0)).indeterminate,
+       "check displays progress before any provider result");
+   for(int repeat=0;repeat<5;repeat++)update.f49999j.invoke();
+   check(UiCalls.checkRequests==previousChecks+1&&AlertDialog.shown==progress,
+       "repeated taps share one check and one progress dialog");
+   if("held".equals(status[0])){
+    progress.dismiss();
+    update.f49999j.invoke();
+    check(UiCalls.checkRequests==previousChecks+1&&AlertDialog.shown!=progress,
+        "closing and reopening the dialog rejoins the active check");
+   }
+   UiCalls.completeCheck.run();
+   AlertDialog result=AlertDialog.shown;
+   check(result!=null&&status[1].equals(result.title)&&app.links==previousLinks,"check shows a single result before navigation");
+   if("held".equals(status[0]))check(result.message.contains("暂未提供可用构建"),"held feed reports unavailable APK");
+   if("new".equals(status[0])){
+    check("下载 GitHub APK".equals(result.positiveLabel)&&"查看 GitHub 发布".equals(result.neutralLabel),
+        "a verified new build offers GitHub download and the public release page");
+    result.pressPositive();
+    check(HostUiLaunch.sends==1&&build.equals(UiCalls.requestedBuild)&&UiCalls.checkRequests==previousChecks+1,
+        "download opens the verified build without starting another visible check");
+   }else{
+    check("查看 GitHub 发布".equals(result.positiveLabel),"other results offer the GitHub release page");
+    result.pressPositive();
+    check(app.links==previousLinks+1&&"https://github.com/canxin121/am-enhancer-releases/releases".equals(app.lastLink),
+        "result opens the public releases page for "+status[0]);
+   }
+  }
+  update.f49999j.invoke();
+  AlertDialog dismissed=AlertDialog.shown;
+  dismissed.dismiss();
+  UiCalls.completeCheck.run();
+  check(AlertDialog.shown==dismissed&&!dismissed.isShowing(),"a completed check does not reopen a dismissed dialog");
   int beforeChange=page.renderCount;
   usb(page).f50018f.invoke(Boolean.TRUE);
   check(AutomaticUsbUi.calls==1&&AutomaticUsbUi.lastValue,
@@ -408,7 +541,7 @@ public final class Apple700SettingsFixtures {
   AutomaticUsbUi.confirm.run();
   check(page.renderCount==beforeChange+2&&!usb(page).f50014b&&usb(page).f50016d.contains("已关闭"),
       "off confirmation restores the same row without reopening settings");
-  check(page.rendered.size()==4&&((b$a)page.rendered.get(2)).f49978c.size()==12,
+  check(page.rendered.size()==4&&((b$a)page.rendered.get(2)).f49978c.size()==expected.length,
       "Compose recompose never duplicates the injected section");
   Method getter=SettingsViewModel.class.getDeclaredMethods()[0];
   Object[] params=new Object[getter.getParameterCount()];params[0]=Boolean.TRUE;
@@ -429,7 +562,7 @@ for path,source in fake.items():
  dest.write_text(source)
 production=Path('app/src/main/java/cn/cxits/amenhancer')
 subprocess.run(['javac','--release','8','-encoding','UTF-8','-d',str(classes),
-                str(production/'AppleSettings700.java'),str(production/'AppleMusic7Release.java'),
+                str(production/'AppleSettings700.java'),str(production/'AppleMusic7Release.java'),str(production/'UpdateCheckUi.java'),
                 *(str(src/name) for name in fake)],check=True)
 for version, code in (('7.0.0','1614'), ('7.0.1','1622')):
  subprocess.run(['java','-cp',str(classes),'cn.cxits.amenhancer.Apple700SettingsFixtures',version,code],check=True)

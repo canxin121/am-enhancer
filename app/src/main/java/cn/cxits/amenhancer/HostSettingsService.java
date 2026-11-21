@@ -31,14 +31,14 @@ final class HostSettingsService {
             result.putString("moduleVersion", Compatibility.VERSION);
             return result;
         }
-        if("checkUpdates".equals(op)){
-            try{return EnhancerUpdateChannel.check(context,input.getBoolean("force",true));}
-            catch(Exception error){throw new IllegalStateException("更新检查失败："+UiStyle.clean(error.getMessage(),160),error);}
-        }
+        if("checkUpdates".equals(op))return checkUpdates(context,input.getBoolean("force",true));
         if("openUpdater".equals(op)){
             String mode=input.getString("mode","local");
             if(!"local".equals(mode)&&!"remote".equals(mode))throw new IllegalArgumentException("Invalid update mode");
-            Bundle out=new Bundle();out.putParcelable("action",EnhancerUpdateInstaller.issue(context,mode));return out;
+            String buildId=input.getString("buildId","");
+            if(!buildId.isEmpty()&&(!"remote".equals(mode)||!buildId.matches("[0-9a-f]{64}")))
+                throw new IllegalArgumentException("Invalid requested update build");
+            Bundle out=new Bundle();out.putParcelable("action",EnhancerUpdateInstaller.issue(context,mode,buildId));return out;
         }
         if("outputPreferences".equals(op))return provider.configureOutput(input);
         if("contentLanguages".equals(op)){
@@ -60,6 +60,10 @@ final class HostSettingsService {
         if("logTail".equals(op))return provider.call("diagnosticTail",null,null);
         if("summary".equals(op)){Bundle result=new Bundle();result.putString("text",DiagnosticExport.summary(provider.call("read",null,null)));return result;}
         throw new IllegalArgumentException("Unknown settings operation");
+    }
+    static Bundle checkUpdates(Context context,boolean force){
+        try{return EnhancerUpdateChannel.check(context,force);}
+        catch(Exception error){throw new IllegalStateException("更新检查失败："+UiStyle.clean(error.getMessage(),160),error);}
     }
     private static Bundle flow(Context c,String action,String device){Bundle b=new Bundle();b.putParcelable("action",SettingsBridgeActivity.issue(c,action,device));return b;}
 }
