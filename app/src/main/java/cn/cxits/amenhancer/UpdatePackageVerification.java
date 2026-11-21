@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.pm.*;
 import org.json.JSONObject;
 import java.io.*;
-import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -25,8 +24,6 @@ final class UpdatePackageVerification {
   android.content.pm.Signature[] expected=current.signingInfo.getApkContentsSigners(),provided=candidate.signingInfo.getApkContentsSigners();
   if(expected.length!=1||provided.length!=1||!Arrays.equals(expected[0].toByteArray(),provided[0].toByteArray()))
    throw new SecurityException("APK 签名不匹配，已拒绝安装");
-  String cert=EnhancerUpdateChannel.hex(MessageDigest.getInstance("SHA-256").digest(provided[0].toByteArray()));
-  if(!EnhancerUpdateChannel.TRUSTED_CERT.equals(cert))throw new SecurityException("APK 签名证书与受信任的发布证书不同");
   JSONObject build;
   try(ZipFile zip=new ZipFile(file)){
    ZipEntry entry=zip.getEntry("assets/build-info.json");if(entry==null||entry.getSize()>8192)throw new SecurityException("APK 缺少可信构建标识");

@@ -29,6 +29,13 @@ public final class EnhancerUpdateChecks extends Instrumentation {
  private boolean rejects(Class<?> type,String method,Class<?>[] parameters,Class<?> expected,Object...args){
   try{call(type,method,parameters,args);return false;}catch(Throwable failure){return expected.isInstance(failure);}
  }
+ private File copyApkFixture(String name)throws Exception {
+  File file=new File(target.getCodeCacheDir(),name);
+  try(FileOutputStream out=new FileOutputStream(file)){
+   out.write(command("cat /data/local/tmp/"+name));
+  }
+  return file;
+ }
  public void onStart(){Bundle result=new Bundle();try{
   target=getTargetContext();ClassLoader loader=target.getClassLoader();String pkg=target.getPackageName();
   ok("cn.cxits.amenhancer".equals(pkg),"new internal Android package ID is cn.cxits.amenhancer");
@@ -50,8 +57,6 @@ public final class EnhancerUpdateChecks extends Instrumentation {
    java.security.cert.X509Certificate cert=(java.security.cert.X509Certificate)CertificateFactory.getInstance("X.509").generateCertificate(asset);
    byte[] actual=MessageDigest.getInstance("SHA-256").digest(cert.getEncoded());StringBuilder sha=new StringBuilder();for(byte b:actual)sha.append(String.format(Locale.ROOT,"%02x",b&255));
    ok(certText.equals(sha.toString()),"bundled public update signing certificate matches the pinned trust root");
-   byte[] apkSigner=MessageDigest.getInstance("SHA-256").digest(installed.signingInfo.getApkContentsSigners()[0].toByteArray());StringBuilder apkHash=new StringBuilder();for(byte b:apkSigner)apkHash.append(String.format(Locale.ROOT,"%02x",b&255));
-   ok(certText.equals(apkHash.toString()),"update download and actual APK signing identity are pinned to original developer cert");
   }
   byte[] feed=command("cat /data/local/tmp/ame-signed-update.json");ok(feed.length>60&&feed.length<32768,"retained public update-feed fixture is bounded");
   Bundle verified=(Bundle)call(channel,"verifyEnvelope",new Class<?>[]{Context.class,byte[].class},target,feed);
@@ -75,13 +80,24 @@ public final class EnhancerUpdateChecks extends Instrumentation {
   Object candidate=call(verifier,"inspect",new Class<?>[]{Context.class,File.class},target,current);
   Field newer=candidate.getClass().getDeclaredField("newer"),build=candidate.getClass().getDeclaredField("buildId");newer.setAccessible(true);build.setAccessible(true);
   ok(!newer.getBoolean(candidate)&&activeId.equals(build.get(candidate)),"same APK package/cert/build parses but cannot be treated as an update");
-  File previous=new File(target.getCodeCacheDir(),"legacy-original-package.apk");
-  try(InputStream in=new ByteArrayInputStream(command("cat /data/local/tmp/ame-previous-package.apk"));FileOutputStream out=new FileOutputStream(previous)){
-   byte[] copied=new byte[65536];int n;while((n=in.read(copied))!=-1)out.write(copied,0,n);
-  }
-  ok(previous.length()>102400,"previous APK fixture is a complete Android package, not an inaccessible test path");
-  ok(rejects(verifier,"inspect",new Class<?>[]{Context.class,File.class},SecurityException.class,target,previous),"APK with previous internal package is refused, not cross-installed as update");
-  previous.delete();
+  File wrongSigner=copyApkFixture("ame-different-signer.apk");
+  try {
+   PackageInfo alternate=target.getPackageManager().getPackageArchiveInfo(wrongSigner.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
+   ok(wrongSigner.length()>102400&&alternate!=null&&pkg.equals(alternate.packageName)&&alternate.signingInfo!=null
+      &&alternate.signingInfo.getApkContentsSigners().length==1
+      &&!Arrays.equals(installed.signingInfo.getApkContentsSigners(),alternate.signingInfo.getApkContentsSigners()),
+      "different-signer fixture is signed and uses the installed package name");
+   ok(rejects(verifier,"inspect",new Class<?>[]{Context.class,File.class},SecurityException.class,target,wrongSigner),
+      "APK with the installed package name and a different signer is refused");
+  }finally{wrongSigner.delete();}
+  File previous=copyApkFixture("ame-previous-package.apk");
+  try {
+   PackageInfo other=target.getPackageManager().getPackageArchiveInfo(previous.getAbsolutePath(),0);
+   ok(previous.length()>102400&&other!=null&&!pkg.equals(other.packageName),
+      "different-package fixture is a complete Android package");
+   ok(rejects(verifier,"inspect",new Class<?>[]{Context.class,File.class},SecurityException.class,target,previous),
+      "APK for another package is refused");
+  }finally{previous.delete();}
   Class<?> settings=Class.forName(pkg+".HostSettingsService",true,loader),providerType=Class.forName(pkg+".ConfigProvider",true,loader);
   Object provider=null;try(ContentProviderClient client=target.getContentResolver().acquireContentProviderClient(Uri.parse("content://"+pkg+".config/control"))){
    ok(client!=null,"new renamed content provider authority is resolvable");

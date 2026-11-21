@@ -12,7 +12,7 @@ unzip /path/to/artifacts/*runRUN_ID*-unsigned.zip -d /path/to/extracted
 bash tools/sign_ci_artifact.sh /path/to/extracted
 ```
 
-The signing command verifies the exact source commit, binary hashes and original signing identity. It does not recompile or alter the ZIP payload. The existing local key is required. Do not install unsigned output or create a new signing key.
+The signing command verifies the source commit and binary hashes, then uses the same local AM Enhancer certificate as `build.sh`. It verifies v2 and v3 signatures, 16 KiB alignment and that every APK payload entry matches the unsigned build. The key and password file stay on the signing machine. See [Build and version lock](BUILD.md).
 
 No source archive or build cache is uploaded. Workflow execution and artifacts belong to the private caller, so build details do not become public merely because the reusable YAML is public. This uses the caller’s GitHub Actions quota; no spending limit or paid product is enabled automatically.
 

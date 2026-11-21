@@ -4,6 +4,9 @@ cd "$(dirname "$0")"
 python3 tools/check_version.py
 python3 tools/bootstrap-platform-audio.py
 source tools/android-build-env.sh
+if [[ "${AMHIFI_UNSIGNED_ONLY:-0}" != 1 ]]; then
+ source tools/module-signing.sh
+fi
 API=deps/xposed-api-82.jar
 # Remove only this project's generated Java intermediates, so deleted classes cannot leak into an update.
 python3 - <<'CLEAN'
@@ -145,11 +148,6 @@ if [[ "${AMHIFI_UNSIGNED_ONLY:-0}" == 1 ]]; then
  printf '\nCompilation complete: unsigned APK only; no signing key accessed.\n'
  exit 0
 fi
-mkdir -p signing
-chmod 700 signing
-# The existing developer key was checked before building; never create a new signer implicitly.
-"$BT/apksigner" sign --ks signing/lab-development.jks --ks-key-alias hifi-lab --ks-pass pass:android --key-pass pass:android --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out dist/am-enhancer-0.1.0.apk build/aligned.apk
-"$BT/apksigner" verify --verbose --print-certs dist/am-enhancer-0.1.0.apk
-"$BT/zipalign" -c 16384 dist/am-enhancer-0.1.0.apk
+sign_module_apk build/aligned.apk dist/am-enhancer-0.1.0.apk
 python3 tools/verify_sha256.py dist/am-enhancer-0.1.0.apk
 printf '\nBuilt the actual USB-backend module. USB hardware output still requires physical validation.\n'

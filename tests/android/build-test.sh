@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tools/android-build-env.sh
+if [[ "${AMHIFI_UNSIGNED_ONLY:-0}" != 1 && ! -s signing/lab-development.jks ]]; then
+ printf 'Missing historical instrumentation signer. Use AMHIFI_UNSIGNED_ONLY=1 to build an unsigned test APK.\n' >&2
+ exit 1
+fi
 # Removed fixture classes must not survive an incremental instrumentation build.
 python3 - <<'CLEAN'
 from pathlib import Path

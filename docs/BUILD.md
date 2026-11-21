@@ -12,7 +12,9 @@ bash build.sh
 
 The output is `dist/am-enhancer-0.1.0.apk`. `build.sh` runs the version lock check before compilation. VersionName0.1.0 and versionCode4008 are fixed until an explicit user request; no date-based, commit-based or patch auto-increment is allowed. Git SHA and SHA-256 distinguish builds.
 
-`signing/` is local-only. Rebuilding without the original private development key creates a different signing identity and will not update an installed module signed with the original key. Do not uninstall/clear Apple Music to work around module signatures. Never commit private keys.
+`signing/` stays local. Signed module builds use the existing AM Enhancer Local 2026 certificate with SHA-256 `eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999`. The default inputs are `signing/local-20261030/module-signing.p12`, alias `am-enhancer-local-20261030` and `signing/local-20261030/keystore-password.txt`. Use `AMHIFI_KEYSTORE`, `AMHIFI_KEY_ALIAS` and `AMHIFI_SIGNING_PASSWORD_FILE` to select a local copy of the same identity.
+
+Run `AMHIFI_UNSIGNED_ONLY=1 bash build.sh` to compile without accessing a signing key. Android requires the same signer for an in-place update. The module verifies candidate APKs against its installed signer and authenticates the signed update feed with the bundled feed certificate.
 
 `deps/xposed-api-82.jar` is compile-only and fetched with a checksum; not bundled in the release DEX. `bridge/stubs` is compile-only API shape, not host implementation. The generated `legacy-sink.dex` contains only our bridge and is regenerated at build.
 

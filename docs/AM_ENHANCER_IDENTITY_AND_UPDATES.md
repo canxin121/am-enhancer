@@ -33,7 +33,7 @@
 
 ## 安装更新
 
-顶层“安装更新”按钮可从 Android 系统文件选择器选取 APK。也可以在检查签名清单发现公开可用的新版本后直接选择下载。下载必须位于 `https://github.com/canxin121/am-enhancer-releases/releases/download/...apk`，仅允许 GitHub 已知发布资产 HTTPS 重定向主机。**内置更新器仍要求** APK 为 `cn.cxits.amenhancer`、与其信任策略和当前安装签名兼容、构建元数据正确，且 Android `versionCode`/构建 epoch 符合升级规则。错误签名、旧包、旧构建或被修改的数据均拒绝，不会静默执行安装。这是更新器自身的安全边界，不禁止研发人员通过 Android 正常授权的安装流程使用新的开发证书。
+顶层“安装更新”按钮可从 Android 系统文件选择器选取 APK。也可以在检查签名清单发现公开可用的新版本后直接选择下载。下载必须位于 `https://github.com/canxin121/am-enhancer-releases/releases/download/...apk`，仅允许 GitHub 已知发布资产 HTTPS 重定向主机。内置更新器要求 APK 的包名为 `cn.cxits.amenhancer`，签名证书与已安装模块一致，构建元数据和 Android `versionCode`、构建 epoch 满足升级规则。更新清单由包内的 `update-certificate.der` 验证。
 
 仅在用户明确点按后使用 Android `PackageInstaller` 提交经过重校验的 APK；当系统需要时，使用 **“允许从此来源安装应用”** 系统授权界面，最终仍必须由用户点确认。安装完成提示重启设备，使 LSPosed 重新加载模块。更新器 Activity 不导出，不公开接收其它包的任意安装 Intent，不收集 GitHub token，不修改 Apple Music 自身 APK。
 
