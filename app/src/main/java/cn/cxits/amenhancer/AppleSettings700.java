@@ -44,7 +44,8 @@ final class AppleSettings700 {
         final Constructor<?> categoryConstructor,regularConstructor,switchConstructor;
         final Class<?> clickType,toggleType;
         final Object unitInstance;
-        Adapter(ClassLoader loader)throws Exception{
+        final AppleMusic7Release.ComposeState<Boolean> usbAutoEnabled;
+        Adapter(AppleMusic7Release release,ClassLoader loader)throws Exception{
             category=Class.forName(CATEGORY_MODEL,false,loader);
             regular=Class.forName(BASIC_MODEL,false,loader);
             toggle=Class.forName(SWITCH_MODEL,false,loader);
@@ -75,6 +76,13 @@ final class AppleSettings700 {
                 }
             if(found==null)throw new NoSuchFieldException("Kotlin Unit singleton");
             unitInstance=found;
+            AppleMusic7Release.ComposeState<Boolean> state=null;
+            try{
+                state=release.composeState(loader,HostRuntime.config.getBoolean("usbAutoEnabled",false));
+            }catch(ReflectiveOperationException|RuntimeException|LinkageError unavailable){
+                HostRuntime.log("HOST_SETTINGS_700_USB_STATE_UNAVAILABLE",unavailable.getClass().getSimpleName());
+            }
+            usbAutoEnabled=state;
         }
         private boolean hasInvocation(Class<?> c,int args){
             for(Method m:c.getMethods())
@@ -105,7 +113,8 @@ final class AppleSettings700 {
                 callback(clickType,owner,action),378);
         }
         Object nativeSwitch(WeakReference<Object> owner)throws Exception{
-            boolean enabled=HostRuntime.config.getBoolean("usbAutoEnabled",false);
+            // This read is inside PageContent's composition, while it builds the row.
+            boolean enabled=usbAutoEnabled==null?HostRuntime.config.getBoolean("usbAutoEnabled",false):usbAutoEnabled.get();
             String summary=enabled?"已开启 · 连接 DAC 后自动切换":"已关闭 · 当前使用系统输出";
             return switchConstructor.newInstance(enabled,"USB 独占",summary,true,
                 callback(toggleType,owner,"usb"));
@@ -171,7 +180,7 @@ final class AppleSettings700 {
                     &&m.getParameterTypes().length>=20&&m.getParameterTypes()[0]==boolean.class)
                 preferences=m;
         if(page==null||preferences==null)throw new NoSuchMethodException("7.0 settings Compose ABI");
-        Adapter contract=new Adapter(loader);
+        Adapter contract=new Adapter(release,loader);
         // Register under a single synchronized lock, fail closed if any ABI
         // shifts. Nothing adds rows to any other screen/process.
         XposedBridge.hookMethod(preferences,new XC_MethodHook(){
@@ -205,6 +214,18 @@ final class AppleSettings700 {
         });
         installed=contract;
         HostRuntime.log("HOST_SETTINGS_700_HOOK_INSTALLED","exact="+release+" compose_native_model=true");
+    }
+
+    static void onUsbPolicyChanged(boolean enabled){
+        Adapter adapter=installed;
+        if(adapter==null||adapter.usbAutoEnabled==null)return;
+        UiCalls.main.post(()->{
+            try{
+                adapter.usbAutoEnabled.set(enabled);
+            }catch(ReflectiveOperationException|RuntimeException|LinkageError unavailable){
+                HostRuntime.log("HOST_SETTINGS_700_USB_STATE_FAILED",unavailable.getClass().getSimpleName());
+            }
+        });
     }
 
     private static Activity owner(WeakReference<Object> reference){

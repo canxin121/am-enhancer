@@ -115,7 +115,7 @@ public final class AndroidChecks extends Instrumentation {
             DexClassLoader cl=new DexClassLoader(file.getAbsolutePath(),dir.getAbsolutePath(),null,c.getClassLoader());
             section(sample,"audio_sink",()->audioSink(cl,version));
             section(sample,"playback_lifecycle",()->playbackLifecycle(cl,version));
-            section(sample,"settings",()->settings(cl,version));
+            section(sample,"settings",()->settings(cl,version,code));
             if(!composeRelease(version))section(sample,"settings_widget",()->settingsWidget(cl,file,version));
             section(sample,"catalog_model",()->catalogModel(cl,version));
             section(sample,"lyrics",()->lyrics(cl,version,code));
@@ -179,7 +179,7 @@ public final class AndroidChecks extends Instrumentation {
         Class<?> focusController=Class.forName("com.apple.android.music.playback.controller.LocalMediaPlayerController",false,cl);
         check(focusController.getMethod("onAudioFocusChange",int.class).getReturnType()==void.class,"actual focus callback can be traced without suppressing it "+version);
     }
-    private void settings(ClassLoader cl,String version)throws Exception{
+    private void settings(ClassLoader cl,String version,long code)throws Exception{
         Class<?> compose;
         try{
             compose=Class.forName("com.apple.android.music.settings2.fragment.SettingsFragment",false,cl);
@@ -206,7 +206,8 @@ public final class AndroidChecks extends Instrumentation {
               &&List.class.isAssignableFrom(m.getReturnType())&&m.getParameterCount()>=20
               &&m.getParameterTypes()[0]==boolean.class),"Compose preference model hook "+version);
         Class<?> adapter=moduleClass("AppleSettings700$Adapter");
-        Object instance=constructor(adapter,ClassLoader.class).newInstance(cl);
+        Object instance=constructor(adapter,moduleClass("AppleMusic7Release"),ClassLoader.class).newInstance(release(version,code),cl);
+        check(field(adapter,"usbAutoEnabled").get(instance)!=null,"real Compose state ABI for the USB switch "+version);
         Method decorate=adapter.getDeclaredMethod("decorate",Object.class,Object.class);
         decorate.setAccessible(true);
         Object owner=new Object(),existing=new Object();

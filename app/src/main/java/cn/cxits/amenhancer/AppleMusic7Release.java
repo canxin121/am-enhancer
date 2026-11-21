@@ -1,5 +1,8 @@
 package cn.cxits.amenhancer;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+
 /** Host releases whose Compose, lyric binding and catalog entry points were audited. */
 enum AppleMusic7Release {
     V700("7.0.0", 1614, "f1", "m1", "l1", "l0", "o0", "a0", "H", "c0", "x"),
@@ -31,6 +34,38 @@ enum AppleMusic7Release {
             if (release.code == code && release.version.equals(version)) return release;
         }
         return null;
+    }
+
+    <T> ComposeState<T> composeState(ClassLoader loader, T initial) throws ReflectiveOperationException {
+        boolean updated = this == V701;
+        Class<?> state = Class.forName(updated ? "z0.D0" : "z0.z0", false, loader);
+        Class<?> factoryOwner = Class.forName(updated ? "Bh.b" : "Fi.N", false, loader);
+        Method factory = factoryOwner.getDeclaredMethod(updated ? "j" : "n", Object.class);
+        Method read = state.getMethod("getValue"), write = state.getMethod("setValue", Object.class);
+        if (!Modifier.isStatic(factory.getModifiers()) || factory.getReturnType() != state
+                || read.getReturnType() != Object.class || write.getReturnType() != void.class) {
+            throw new NoSuchMethodException("Apple Music Compose state ABI");
+        }
+        factory.setAccessible(true);
+        Object value = factory.invoke(null, initial);
+        if (value == null || value.getClass() != state) throw new IllegalStateException("Apple Music Compose state");
+        return new ComposeState<>(value, read, write);
+    }
+
+    static final class ComposeState<T> {
+        private final Object state;
+        private final Method read, write;
+
+        private ComposeState(Object state, Method read, Method write) {
+            this.state = state;
+            this.read = read;
+            this.write = write;
+        }
+
+        @SuppressWarnings("unchecked")
+        T get() throws ReflectiveOperationException { return (T) read.invoke(state); }
+
+        void set(T value) throws ReflectiveOperationException { write.invoke(state, value); }
     }
 
     @Override public String toString() { return version + "/" + code; }

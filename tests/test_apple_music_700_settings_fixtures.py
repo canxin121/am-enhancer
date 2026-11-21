@@ -86,6 +86,8 @@ import java.util.*;
 public class Bundle {
  private final Map<String,Object> map=new HashMap<>();
  public static final Bundle EMPTY=new Bundle();
+ public Bundle(){}
+ public Bundle(Bundle source){map.putAll(source.map);}
  public boolean getBoolean(String key,boolean defaultValue){Object v=map.get(key);return v instanceof Boolean?(Boolean)v:defaultValue;}
  public String getString(String key,String defaultValue){Object v=map.get(key);return v instanceof String?(String)v:defaultValue;}
  public void putBoolean(String key,boolean val){map.put(key,val);}
@@ -140,6 +142,38 @@ public interface a<T> {T invoke();}
 package pi;
 public interface l<T,R> {R invoke(T value);}
 ''',
+ 'z0/TestMutableState.java': '''
+package z0;
+import java.util.Objects;
+public class TestMutableState {
+ public static Runnable observer;
+ private Runnable invalidate;
+ private Object value;
+ protected TestMutableState(Object initial){value=initial;}
+ public Object getValue(){
+  if(observer!=null)invalidate=observer;
+  return value;
+ }
+ public void setValue(Object next){
+  if(Objects.equals(value,next))return;
+  value=next;
+  if(invalidate!=null)invalidate.run();
+ }
+}''',
+ 'z0/z0.java': '''
+package z0;
+public final class z0 extends TestMutableState {public z0(Object initial){super(initial);}}''',
+ 'Fi/N.java': '''
+package Fi;
+import z0.z0;
+public final class N {public static z0 n(Object initial){return new z0(initial);}}''',
+ 'z0/D0.java': '''
+package z0;
+public final class D0 extends TestMutableState {public D0(Object initial){super(initial);}}''',
+ 'Bh/b.java': '''
+package Bh;
+import z0.D0;
+public final class b {public static D0 j(Object initial){return new D0(initial);}}''',
  'com/apple/android/music/settings2/model/b$a.java': '''
 package com.apple.android.music.settings2.model;
 import java.util.List;
@@ -191,13 +225,21 @@ package com.apple.android.music.settings2.fragment;
 import android.app.Activity;import java.util.*;import java.lang.reflect.*;
 import de.robv.android.xposed.XposedBridge;
 import com.apple.android.music.settings2.model.SettingsViewModel;
+import z0.TestMutableState;
 public class SettingsFragment {
  public final Activity activity;
  public final SettingsViewModel vm=new SettingsViewModel();
  public List<?> rendered;
+ public int renderCount;
  public SettingsFragment(Activity a){activity=a;}
  public Activity getActivity(){return activity.destroyed?null:activity;}
  public void PageContent(Object composer,int flags){
+  Runnable previous=TestMutableState.observer;
+  TestMutableState.observer=()->{
+   try{
+    XposedBridge.invoke(this,SettingsFragment.class.getDeclaredMethod("PageContent",Object.class,int.class),composer,flags);
+   }catch(Exception ex){throw new RuntimeException(ex);}
+  };
   try{
    Method target=null;
    for(Method m:vm.getClass().getDeclaredMethods())
@@ -205,7 +247,9 @@ public class SettingsFragment {
    Object[] args=new Object[target.getParameterTypes().length];
    args[0]=Boolean.TRUE;
    rendered=(List<?>)XposedBridge.invoke(vm,target,args);
+   renderCount++;
   }catch(Exception ex){throw new RuntimeException(ex);}
+  finally{TestMutableState.observer=previous;}
  }
 }''',
  'cn/cxits/amenhancer/HostApp.java': '''
@@ -217,7 +261,11 @@ final class HostRuntime {
  static Bundle config=new Bundle();
  static List<String> events=new ArrayList<>();
  static void log(String key,String value){events.add(key);}
- static void applyConfiguration(Bundle b){config=b;}
+ static void applyConfiguration(Bundle b){
+  boolean changed=config.getBoolean("usbAutoEnabled",false)!=b.getBoolean("usbAutoEnabled",false);
+  config=b;
+  if(changed)AppleSettings700.onUsbPolicyChanged(b.getBoolean("usbAutoEnabled",false));
+ }
 }''',
  'cn/cxits/amenhancer/UiStyle.java': '''
 package cn.cxits.amenhancer;import android.app.Activity;
@@ -262,9 +310,14 @@ package cn.cxits.amenhancer;
 import android.app.Activity;import android.os.Bundle;import java.util.function.Consumer;
 final class AutomaticUsbUi {
  static int calls;static boolean lastValue;
+ static Runnable confirm;
  static void set(Activity a,boolean enabled,Bundle state,Consumer<Bundle> done,Runnable cancelled,Consumer<Throwable> failed){
   calls++;lastValue=enabled;
-  state.putBoolean("usbAutoEnabled",enabled);done.accept(state);
+  confirm=()->{
+   Bundle reply=new Bundle(state);
+   reply.putBoolean("usbAutoEnabled",enabled);
+   done.accept(reply);
+  };
  }
 }''',
  'cn/cxits/amenhancer/ModuleAccess.java': '''
@@ -293,6 +346,7 @@ import java.util.*;
 public final class Apple700SettingsFixtures {
  static int checks;
  static void check(boolean good,String reason){checks++;if(!good)throw new AssertionError(reason);}
+ static b$b$e usb(SettingsFragment page){return (b$b$e)((b$a)page.rendered.get(2)).f49978c.get(0);}
  public static void main(String[] args)throws Exception{
   Activity app=new Activity();
   app.manager.info.versionName="7.0.1";
@@ -337,11 +391,23 @@ public final class Apple700SettingsFixtures {
   check(UsbSettingsPanel.opened==1,"device row uses existing device panel");
   ((b$b$b)rows.get(3)).f49999j.invoke();
   check(OutputSettingsPanel.opened==1,"output format row uses existing settings panel");
-  ((b$b$e)rows.get(0)).f50018f.invoke(Boolean.TRUE);
-  check(AutomaticUsbUi.calls==1&&AutomaticUsbUi.lastValue
-      &&HostRuntime.config.getBoolean("usbAutoEnabled",false),
-      "user toggle alone requests one verified USB change");
-  XposedBridge.invoke(page,compositor,new Object(),Integer.valueOf(0));
+  int beforeChange=page.renderCount;
+  usb(page).f50018f.invoke(Boolean.TRUE);
+  check(AutomaticUsbUi.calls==1&&AutomaticUsbUi.lastValue,
+      "user toggle requests one verified USB change");
+  check(page.renderCount==beforeChange&&!usb(page).f50014b,
+      "switch waits for the broker to confirm the change");
+  AutomaticUsbUi.confirm.run();
+  check(page.renderCount==beforeChange+1&&usb(page).f50014b&&usb(page).f50016d.contains("已开启"),
+      "broker confirmation recomposes the visible row in place");
+  HostRuntime.applyConfiguration(new android.os.Bundle(HostRuntime.config));
+  check(page.renderCount==beforeChange+1,"identical broker states do not refresh the page");
+  usb(page).f50018f.invoke(Boolean.FALSE);
+  check(AutomaticUsbUi.calls==2&&!AutomaticUsbUi.lastValue&&usb(page).f50014b,
+      "the updated native switch requests off and waits for confirmation");
+  AutomaticUsbUi.confirm.run();
+  check(page.renderCount==beforeChange+2&&!usb(page).f50014b&&usb(page).f50016d.contains("已关闭"),
+      "off confirmation restores the same row without reopening settings");
   check(page.rendered.size()==4&&((b$a)page.rendered.get(2)).f49978c.size()==12,
       "Compose recompose never duplicates the injected section");
   Method getter=SettingsViewModel.class.getDeclaredMethods()[0];

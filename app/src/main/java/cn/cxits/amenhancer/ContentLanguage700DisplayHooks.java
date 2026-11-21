@@ -40,8 +40,7 @@ final class ContentLanguage700DisplayHooks {
     private Field libraryTrackCredit, libraryArtistTitle;
     private ContentLanguage700Entity entities;
     private ContentLanguage700ViewRows views;
-    private Method stateRead, stateWrite;
-    private Object renderState;
+    private AppleMusic7Release.ComposeState<Long> renderState;
     private long renderRevision;
     private int failures;
 
@@ -57,7 +56,7 @@ final class ContentLanguage700DisplayHooks {
         catch (Exception | LinkageError error) { failure("native_identity", error); }
         int installed = 0;
         try {
-            installComposeState();
+            renderState = release.composeState(loader, 0L);
             installed += installSurface("library_compose", this::installLibrary);
             installed += installSurface("album_header", this::installAlbum);
             installed += installSurface("album_tracks_compose", this::installAlbumTracks);
@@ -91,18 +90,6 @@ final class ContentLanguage700DisplayHooks {
 
     private Class<?> type(String name) throws ClassNotFoundException {
         return Class.forName(name, false, loader);
-    }
-
-    private void installComposeState() throws Exception {
-        Class<?> state = type(updated ? "z0.D0" : "z0.z0");
-        Method factory = method(type(updated ? "Bh.b" : "Fi.N"), updated ? "j" : "n",
-            state, true, Object.class);
-        stateRead = state.getMethod("getValue");
-        stateWrite = state.getMethod("setValue", Object.class);
-        if (stateRead.getReturnType() != Object.class || stateWrite.getReturnType() != void.class)
-            throw new NoSuchMethodException("Compose state access");
-        renderState = factory.invoke(null, Long.valueOf(0));
-        if (renderState == null || renderState.getClass() != state) throw new IllegalStateException("Compose metadata state");
     }
 
     private void installLibrary() throws Exception {
@@ -153,7 +140,7 @@ final class ContentLanguage700DisplayHooks {
                 if (original == null || !original.equals(row.labels[label])) return;
                 try {
                     // The parent row has already entered its restart group.
-                    stateRead.invoke(renderState);
+                    renderState.get();
                     hook.args[argument] = ContentLanguage700Metadata.project(row.key, label, original, "library");
                     int changed = hook.args.length - (label == 0 ? 2 : 3);
                     hook.args[changed] = ((Integer) hook.args[changed]) & ~(14 << (3 * argument));
@@ -208,7 +195,7 @@ final class ContentLanguage700DisplayHooks {
                 ContentLanguage700Metadata.Key key = headerKeys.get(hook.thisObject);
                 if (key == null) return;
                 try {
-                    stateRead.invoke(renderState);
+                    renderState.get();
                     hook.setResult(ContentLanguage700Metadata.project(key, label, (String) hook.getResult(), "album"));
                 } catch (Exception | LinkageError error) { failure("album_text", error); }
             }
@@ -257,7 +244,7 @@ final class ContentLanguage700DisplayHooks {
                 Row row = currentRow.get();
                 if (row == null || !row.albumTrack) return;
                 try {
-                    stateRead.invoke(renderState);
+                    renderState.get();
                     for (int index = 0; index < row.labels.length; index++) {
                         Object value = hook.args[3 + index];
                         String original = row.labels[index];
@@ -587,7 +574,7 @@ final class ContentLanguage700DisplayHooks {
     }
 
     final Runnable refresh = () -> {
-        if (renderState != null) try { stateWrite.invoke(renderState, ++renderRevision); }
+        if (renderState != null) try { renderState.set(++renderRevision); }
         catch (Exception | LinkageError error) { failure("compose_refresh", error); }
         if (views != null) views.refresh();
     };

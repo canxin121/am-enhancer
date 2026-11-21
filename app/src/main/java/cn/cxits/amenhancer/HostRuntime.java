@@ -70,7 +70,10 @@ final class HostRuntime {
     static synchronized void applyConfiguration(Bundle next){
         if(next==null)return;
         if(next.containsKey("revision")&&next.getLong("revision")<LiveRouteState.get().revision)return;
+        boolean usbAutoEnabled=next.getBoolean("usbAutoEnabled",false);
+        boolean usbPolicyChanged=config.getBoolean("usbAutoEnabled",false)!=usbAutoEnabled;
         config=next;ContentLanguageHooks.onConfig(next);LiveRouteState.update(next);PlaybackSafety.restore(next);UsbVolumeController.onConfig(next);
+        if(usbPolicyChanged)AppleSettings700.onUsbPolicyChanged(usbAutoEnabled);
         // A new/unknown Apple release with no matching renderer must never silently play
         // through the speaker after USB has been selected. Keep user intent, but fault/pause.
         if(rendererProbeComplete&&!rendererCandidateAvailable&&LiveRouteState.get().usb&&!PlaybackSafety.blocked())
