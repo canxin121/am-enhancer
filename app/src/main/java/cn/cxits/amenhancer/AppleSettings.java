@@ -1,5 +1,5 @@
 package cn.cxits.amenhancer;
-import android.app.*;import android.content.*;import android.os.*;import android.view.*;import android.widget.*;import java.lang.ref.WeakReference;import java.lang.reflect.*;import java.util.*;import java.util.concurrent.atomic.AtomicBoolean;
+import android.app.*;import android.content.*;import android.os.*;import java.lang.ref.WeakReference;import java.lang.reflect.*;import java.util.*;import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Four native rows: real USB switch, device, compact audio information and usable logs. */
 final class AppleSettings {
@@ -112,7 +112,7 @@ final class AppleSettings {
      for(Object row:new Object[]{device,output,quality,formats,contentLanguages,logs,checkUpdate,installUpdate,projectGithub,releaseGithub,authorGithub,blog})
       if(Boolean.FALSE.equals(api.add.invoke(section,row)))
        throw new ScreenNotReady("native_screen_refused_row");
-    api.summary(device,"自动接管 DAC · 默认启动由 Android USB 弹窗决定");api.summary(output,"自动选择已连接的 DAC");api.summary(quality,"点击查看音源与输出");api.summary(logs,"查看与导出");api.summary(contentLanguages,ContentLanguagePanel.summary(state));
+    api.summary(device,"自动接管 DAC · 默认启动由 Android USB 弹窗决定");api.summary(output,"查看已连接的 DAC");api.summary(quality,"点击查看音源与输出");api.summary(logs,"查看与导出");api.summary(contentLanguages,ContentLanguagePanel.summary(state));
    api.summary(checkUpdate,"当前 0.1.0 · 检查签名发布通道");api.summary(installUpdate,"选择 APK 并验证签名后安装");
    api.summary(projectGithub,"github.com/canxin121/am-enhancer · 私有源码");api.summary(releaseGithub,"github.com/canxin121/am-enhancer-releases · 公开 APK");api.summary(authorGithub,"github.com/canxin121");api.summary(blog,"blog.cxits.cn");
    Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
@@ -131,16 +131,21 @@ final class AppleSettings {
   boolean desiredOn(){return state.getBoolean("usbAutoEnabled",false);}
   void render(){try{api.checked(device,desiredOn());}catch(Exception e){HostRuntime.log("NATIVE_SWITCH_RENDER_FAILED",e.getClass().getSimpleName());}api.enabled(device,!busy);api.enabled(output,!busy);
    String summary=busy?"正在处理…":state.getBoolean("faultBlocking")?"输出已暂停，查看日志":state.getBoolean("leased")?"已连接，直接输出":desiredOn()?automaticStatus(state):"关闭时使用系统输出";api.summary(device,summary);
-   String selected="自动选择已连接的 DAC";ArrayList<Bundle> list=state.getParcelableArrayList("usbDevices");if(list!=null)for(Bundle d:list)if(d.getString("id","").equals(state.getString("device","")))selected=UiStyle.clean(d.getString("name","USB DAC"),65);api.summary(output,selected.equals("未选择设备")?"自动选择已连接的 DAC":selected);api.summary(quality,new AudioInfoModel(state).summary);api.summary(logs,"查看与导出");api.summary(contentLanguages,ContentLanguagePanel.summary(state));Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
+   String selected="查看已连接的 DAC";
+   ArrayList<Bundle> list=state.getParcelableArrayList("usbDevices");
+   if(list!=null)for(Bundle d:list){
+    if(d.getString("id","").equals(state.getString("device","")))selected=UiStyle.clean(d.getString("name","USB DAC"),65);
+   }
+   api.summary(output,selected);api.summary(quality,new AudioInfoModel(state).summary);api.summary(logs,"查看与导出");api.summary(contentLanguages,ContentLanguagePanel.summary(state));Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
   }
-  void task(String op,Bundle extras,java.util.function.Consumer<Bundle> done){Activity a=alive();if(a==null)return;UiCalls.run(a,op,extras,b->{if(closed)return;busy=false;if(done!=null)done.accept(b);refresh();},e->{busy=false;render();if(ModuleAccess.unavailable(e)){needsAccess=true;connectService();}else message("操作未完成",UiStyle.clean(e.getMessage(),300));});}
-  static String automaticStatus(Bundle b){String status=b.getString("autoUsbState","");if("permission".equals(status))return "等待系统 USB 授权";if("permission_denied".equals(status))return "未授权，可在音频信息的设置中重试";return "已开启，连接 DAC 后自动切换";}
+  static String automaticStatus(Bundle b){String status=b.getString("autoUsbState","");if("permission".equals(status))return "等待系统 USB 授权";if("permission_denied".equals(status))return "未获得 USB 授权";return "已开启，连接 DAC 后自动切换";}
   void toggle(boolean on){if(busy||closed)return;if(needsAccess){connectService();return;}Activity a=alive();if(a==null)return;busy=true;render();AutomaticUsbUi.set(a,on,state,b->{busy=false;state=b;render();refresh();},()->{busy=false;render();},e->{busy=false;render();message("操作未完成",e.getMessage());});}
-  void devices(){if(busy||alive()==null)return;if(needsAccess){connectService();return;}task("retryUsb",null,b->{state=b;render();if(!desiredOn())message("输出设备","开启 USB 独占后自动选择已连接的 DAC。");else if(!b.getBoolean("armed")&&"waiting".equals(b.getString("autoUsbState")))message("等待设备","插入 DAC 后自动连接，无需重新开启开关。");});}
-  void confirmDevice(Bundle dev){Activity a=alive();if(a==null)return;UiStyle s=new UiStyle(a);LinearLayout body=s.column();body.setPadding(s.dp(24),s.dp(4),s.dp(24),0);TextView note=s.text("先摘下耳机，并调低 DAC 音量。",15,false);body.addView(note);CheckBox safe=new CheckBox(a);safe.setText("已确认低音量");safe.setMinHeight(s.dp(48));body.addView(safe);
-   AlertDialog dialog=new AlertDialog.Builder(a).setTitle(dev.getString("name","USB DAC")).setView(body).setNegativeButton("取消",null).setPositiveButton("连接",null).create();visibleDialog=dialog;dialog.setOnShowListener(v->{Button button=dialog.getButton(-1);button.setEnabled(false);safe.setOnCheckedChangeListener((x,checked)->button.setEnabled(checked));button.setOnClickListener(x->{dialog.dismiss();busy=true;render();Bundle q=new Bundle();q.putString("device",dev.getString("id"));q.putBoolean("safetyConfirmed",true);task("prepareUsb",q,this::launch);});});dialog.show();
+  void devices(){
+   Activity a=alive();
+   if(busy||closed||a==null)return;
+   if(needsAccess){connectService();return;}
+   UsbSettingsPanel.show(a);
   }
-  void launch(Bundle b){Activity a=alive();if(a==null)return;try{PendingIntent p=b.getParcelable("action");if(p==null)throw new IllegalStateException("未创建系统请求");HostUiLaunch.send(a,p);}catch(Throwable e){message("无法打开",e.getMessage());}}
   void connectService(){Activity a=alive();if(a==null)return;try{ModuleAccess.connect(a);}catch(Exception e){message("无法连接模块",e.getMessage());}}
   void openLink(String link){Activity a=alive();if(a==null)return;
    if(!EnhancerUpdateChannel.PUBLIC_REPO.equals(link)&&!EnhancerUpdateChannel.PROJECT_REPO.equals(link)&&!EnhancerUpdateChannel.AUTHOR.equals(link)&&!EnhancerUpdateChannel.BLOG.equals(link))throw new SecurityException("Unknown external destination");

@@ -12,12 +12,24 @@ final class HostSettingsService {
         if(input==null)throw new IllegalArgumentException("Missing settings command");
         String op=input.getString("op","");
         if("state".equals(op)){
-            Bundle result=provider.call("read",null,null);ArrayList<Bundle> devices=new ArrayList<>();UsbManager usb=(UsbManager)context.getSystemService(Context.USB_SERVICE);
-            for(UsbDevice device:usb.getDeviceList().values()){
-                boolean audio=device.getDeviceClass()==UsbConstants.USB_CLASS_AUDIO;for(int i=0;i<device.getInterfaceCount();i++)audio|=device.getInterface(i).getInterfaceClass()==UsbConstants.USB_CLASS_AUDIO;
-                if(!audio)continue;Bundle d=new Bundle();d.putString("id",device.getDeviceName());String name=null;try{name=device.getProductName();}catch(Exception ignored){}d.putString("name",name==null?"USB DAC":name);d.putInt("vid",device.getVendorId());d.putInt("pid",device.getProductId());d.putBoolean("permission",usb.hasPermission(device));devices.add(d);
+            Bundle result = provider.call("read", null, null);
+            ArrayList<Bundle> devices = new ArrayList<>();
+            UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+            for (UsbDevice device : usb.getDeviceList().values()) {
+                if (!AutomaticUsb.audioOutput(device)) continue;
+                Bundle description = new Bundle();
+                description.putString("id", device.getDeviceName());
+                String name = null;
+                try { name = device.getProductName(); } catch (Exception ignored) {}
+                description.putString("name", name == null ? "USB DAC" : name);
+                description.putInt("vid", device.getVendorId());
+                description.putInt("pid", device.getProductId());
+                description.putBoolean("permission", usb.hasPermission(device));
+                devices.add(description);
             }
-            result.putParcelableArrayList("usbDevices",devices);result.putString("moduleVersion",Compatibility.VERSION);return result;
+            result.putParcelableArrayList("usbDevices", devices);
+            result.putString("moduleVersion", Compatibility.VERSION);
+            return result;
         }
         if("checkUpdates".equals(op)){
             try{return EnhancerUpdateChannel.check(context,input.getBoolean("force",true));}

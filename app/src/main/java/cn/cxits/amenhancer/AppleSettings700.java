@@ -143,7 +143,7 @@ final class AppleSettings700 {
             WeakReference<Object> owner=new WeakReference<>(fragment);
             ArrayList<Object> rows=new ArrayList<>(12);
             rows.add(nativeSwitch(owner));
-            rows.add(basic(owner,"devices","输出设备","查看已连接的 DAC 与 USB 输出状态"));
+            rows.add(basic(owner,"devices","输出设备","查看已连接的 DAC"));
             rows.add(basic(owner,"audio","音频信息","查看音源与实际输出"));
             rows.add(basic(owner,"formats","输出规格","设置采样率与格式"));
             rows.add(basic(owner,"language","语言与地区",ContentLanguagePanel.summary(HostRuntime.config)));
