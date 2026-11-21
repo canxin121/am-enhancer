@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise both karaoke bind callbacks without bundling the host app."""
+"""Exercise the audited karaoke bind callbacks without bundling the host app."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -179,12 +179,6 @@ final class HostRuntime {
  }
 }
 """,
-    "cn/cxits/amenhancer/AppleMusic700Abi.java": """
-package cn.cxits.amenhancer;
-final class AppleMusic700Abi {
- static boolean isExact700(String version, long code) { return "7.0.0".equals(version) && code == 1614; }
-}
-""",
     "cn/cxits/amenhancer/KaraokeLayoutFixture.java": """
 package cn.cxits.amenhancer;
 import android.content.Context;
@@ -216,7 +210,8 @@ public final class KaraokeLayoutFixture {
   host.pm.info.code = Long.parseLong(args[1]);
   ContentLanguageLyricsLayoutHooks.install(host, loader);
   ContentLanguageLyricsLayoutHooks.install(host, loader);
-  check(XposedBridge.hooked != null && XposedBridge.hooked.getName().equals(args[2]),
+  check(XposedBridge.hooked != null && XposedBridge.hooked.getName().equals(args[2])
+      && XposedBridge.hooked.getDeclaringClass().getSimpleName().equals(args[3]),
       "each supported build must hook only its karaoke word binder");
 
   FullWidthAlphaGradientFlexboxLayout row = new FullWidthAlphaGradientFlexboxLayout();
@@ -304,16 +299,17 @@ public final class KaraokeLayoutFixture {
 """,
 }
 
-for owner, binder in (("A", "g0"), ("x", "c0")):
+for owner, binders in (("A", ("g0", "c0")), ("x", ("g0", "c0")), ("C", ("g0",)), ("z", ("g0",))):
+    methods = "".join(f"""
+ public ArrayMap {binder}(LyricsWordVector words, ArrayMap readings, FullWidthAlphaGradientFlexboxLayout row,
+     int layoutId, int lineId, boolean rtl, boolean readingRtl) {{ return new ArrayMap(); }}
+""" for binder in binders)
     stubs[f"com/apple/android/music/player/{owner}.java"] = f"""
 package com.apple.android.music.player;
 import android.util.ArrayMap;
 import com.apple.android.music.common.views.FullWidthAlphaGradientFlexboxLayout;
 import com.apple.android.music.ttml.javanative.model.LyricsWordVector;
-public class {owner} {{
- public ArrayMap {binder}(LyricsWordVector words, ArrayMap readings, FullWidthAlphaGradientFlexboxLayout row,
-     int layoutId, int lineId, boolean rtl, boolean readingRtl) {{ return new ArrayMap(); }}
-}}
+public class {owner} {{ {methods} }}
 """
 
 with tempfile.TemporaryDirectory(prefix="lyrics-layout-") as work:
@@ -322,10 +318,23 @@ with tempfile.TemporaryDirectory(prefix="lyrics-layout-") as work:
         target = directory / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(source, encoding="utf-8")
-    production = Path("app/src/main/java/cn/cxits/amenhancer/ContentLanguageLyricsLayoutHooks.java")
-    subprocess.run(["javac", "--release", "8", "-d", work, str(production),
+    release_sources = Path("app/src/main/java/cn/cxits/amenhancer")
+    subprocess.run(["javac", "--release", "8", "-d", work,
+                    str(release_sources/"ContentLanguageLyricsLayoutHooks.java"),
+                    str(release_sources/"Compatibility.java"),
+                    str(release_sources/"AppleMusic7Release.java"),
                     *map(str, directory.rglob("*.java"))], check=True)
-    for version, code, binder in (("6.5.3", "1599", "g0"), ("7.0.0", "1614", "c0")):
+    for version, code, binder, owner in (("5.0.0", "1490", "g0", "x"),
+                                         ("5.0.0", "1494", "g0", "z"),
+                                         ("5.1.1", "1514", "g0", "x"),
+                                         ("5.2.0", "1541", "g0", "C"),
+                                         ("5.2.1", "1545", "g0", "z"),
+                                         ("6.5.0", "1580", "g0", "z"),
+                                         ("6.5.1", "1583", "g0", "A"),
+                                         ("6.5.2", "1586", "g0", "z"),
+                                         ("6.5.3", "1599", "g0", "A"),
+                                         ("7.0.0", "1614", "c0", "x"),
+                                         ("7.0.1", "1622", "c0", "A")):
         subprocess.run(["java", "-cp", work, "cn.cxits.amenhancer.KaraokeLayoutFixture",
-                        version, code, binder], check=True)
-print("Karaoke word layout callbacks passed for Apple Music 6.5.3 and 7.0.0")
+                        version, code, binder, owner], check=True)
+print("Karaoke word layout callbacks passed for eleven Apple Music builds from 5.0.0 through 7.0.1")

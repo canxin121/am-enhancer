@@ -80,22 +80,17 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         XposedHelpers.findAndHookMethod(android.media.session.MediaSession.class,"setPlaybackToRemote",android.media.VolumeProvider.class,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){UsbVolumeSessions.beforeRemote((android.media.session.MediaSession)q.thisObject,(android.media.VolumeProvider)q.args[0]);}});
         for(String method:new String[]{"setActive","setPlaybackState"})XposedBridge.hookAllMethods(android.media.session.MediaSession.class,method,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())UsbVolumeSessions.changed((android.media.session.MediaSession)q.thisObject);}});
         XposedBridge.hookAllMethods(android.media.session.MediaSession.class,"release",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){UsbVolumeSessions.releasing((android.media.session.MediaSession)q.thisObject);}});
-        int settingsHooks=0;
-        for(String name:new String[]{"com.apple.android.music.settings.fragment.SettingsFragment",
-                "com.apple.android.music.settings.fragment.SettingsFragmentV2",
-                "com.apple.android.music.settings.SettingsFragment",
-                "com.apple.android.music.ui.settings.SettingsFragment"}){
+        if(p.packageName.equals(p.processName)){
             try{
-                Class<?> settings=Class.forName(name,false,p.classLoader);
-                java.util.Set<XC_MethodHook.Unhook> resumes=XposedBridge.hookAllMethods(settings,"onResume",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())AppleSettings.opened(q.thisObject);}});
-                if(resumes==null||resumes.isEmpty())continue;
+                Class<?> settings=new ApplePreferences(p.classLoader).settingsFragment();
+                XposedBridge.hookAllMethods(settings,"onResume",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())AppleSettings.opened(q.thisObject);}});
                 XposedBridge.hookAllMethods(settings,"onPause",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.paused(q.thisObject);}});
                 XposedBridge.hookAllMethods(settings,"onStop",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.closed(q.thisObject);}});
-                settingsHooks++;HostRuntime.log("HOST_SETTINGS_CANDIDATE","class="+name);
-            }catch(ClassNotFoundException ignored){}
-            catch(Throwable error){HostRuntime.log("HOST_SETTINGS_HOOK_UNAVAILABLE",name+" "+error.getClass().getSimpleName());}
+                HostRuntime.log("HOST_SETTINGS_CANDIDATE","class="+settings.getName());
+            }catch(Exception|LinkageError unavailable){
+                HostRuntime.log("HOST_LEGACY_SETTINGS_UNAVAILABLE",unavailable.getClass().getSimpleName());
+            }
         }
-        if(settingsHooks==0)HostRuntime.log("HOST_SETTINGS_UNAVAILABLE","No known Apple settings fragment lifecycle available; ordinary app settings untouched");
         try{
             Class<?> service=Class.forName(HostForegroundPlayback.SERVICE,false,p.classLoader);
             XposedBridge.hookAllMethods(service,"onCreate",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())HostForegroundPlayback.created((android.app.Service)q.thisObject);}});

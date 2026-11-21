@@ -1570,10 +1570,12 @@ final class ContentLanguageRuntime {
         }
         traceStage = "HOST_VERSION";
         String version = HostRuntime.context.getPackageManager().getPackageInfo(HostApp.PACKAGE, 0).versionName;
-        auditedHost = "6.5.2".equals(version) || "6.5.3".equals(version);
+        boolean supportedVersion = "6.5.2".equals(version) || "6.5.3".equals(version);
+        auditedHost = supportedVersion && ContentLanguageHostSource.hasCompatibleProfile();
         if (!auditedHost) {
             synchronized (ContentLanguageRuntime.class) { permitted = false; clearSnapshot(); runtimeState = "UNSUPPORTED_HOST"; }
-            ContentLanguageTrace.event("CONTENT_PREPARE_DEFERRED", "stage", traceStage, "reason", "UNSUPPORTED_HOST", "audited", "false");
+            ContentLanguageTrace.event("CONTENT_PREPARE_DEFERRED", "stage", traceStage, "reason",
+                supportedVersion ? "UNSUPPORTED_HOST_ABI" : "UNSUPPORTED_HOST", "audited", "false");
             return false;
         }
         // Restoring Apple's original display never needs an account or a disk store.

@@ -26,25 +26,35 @@ final class ContentLanguageLyricsLayoutHooks {
 
     private ContentLanguageLyricsLayoutHooks() {}
 
+    static Method wordBinder(String version, long code, ClassLoader loader) throws ReflectiveOperationException {
+        AppleMusic7Release release = AppleMusic7Release.match(version, code);
+        String owner = release == null ? Compatibility.legacyWordAdapter(version, code) : release.wordAdapter;
+        if (owner == null) return null;
+        Class<?> adapter = Class.forName("com.apple.android.music.player." + owner, false, loader);
+        Class<?> words = Class.forName("com.apple.android.music.ttml.javanative.model.LyricsWordVector", false, loader);
+        Class<?> flex = Class.forName("com.apple.android.music.common.views.FullWidthAlphaGradientFlexboxLayout", false, loader);
+        Method bind = adapter.getDeclaredMethod(release == null ? "g0" : "c0",
+            words, ArrayMap.class, flex, int.class, int.class, boolean.class, boolean.class);
+        if (bind.getReturnType() != ArrayMap.class || Modifier.isStatic(bind.getModifiers())
+                || !ViewGroup.class.isAssignableFrom(flex)) {
+            throw new NoSuchMethodException("Karaoke word binder ABI");
+        }
+        return bind;
+    }
+
     static synchronized void install(Context host, ClassLoader loader) {
         if (installed) return;
         try {
             String pkg = host.getPackageName();
             PackageInfo info = host.getPackageManager().getPackageInfo(pkg, 0);
-            boolean newer = AppleMusic700Abi.isExact700(info.versionName, info.getLongVersionCode());
-            if (!newer && !("6.5.3".equals(info.versionName) && info.getLongVersionCode() == 1599)) return;
-
-            Class<?> adapter = Class.forName("com.apple.android.music.player." + (newer ? "x" : "A"), false, loader);
-            Class<?> words = Class.forName("com.apple.android.music.ttml.javanative.model.LyricsWordVector", false, loader);
-            Class<?> flex = Class.forName("com.apple.android.music.common.views.FullWidthAlphaGradientFlexboxLayout", false, loader);
+            Method bind = wordBinder(info.versionName, info.getLongVersionCode(), loader);
+            if (bind == null) return;
+            Class<?> flex = bind.getParameterTypes()[2];
             Class<?> params = Class.forName("com.google.android.flexbox.FlexboxLayout$a", false, loader);
-            Method bind = adapter.getDeclaredMethod(newer ? "c0" : "g0",
-                words, ArrayMap.class, flex, int.class, int.class, boolean.class, boolean.class);
             Method containerAlignment = flex.getMethod("getAlignItems");
-            // Both APKs store Flexbox LayoutParams.alignSelf in this field.
+            // These releases store Flexbox LayoutParams.alignSelf in this field.
             Field itemAlignment = params.getDeclaredField("d");
-            if (bind.getReturnType() != ArrayMap.class || Modifier.isStatic(bind.getModifiers())
-                    || !ViewGroup.class.isAssignableFrom(flex) || containerAlignment.getReturnType() != int.class
+            if (containerAlignment.getReturnType() != int.class
                     || !ViewGroup.MarginLayoutParams.class.isAssignableFrom(params)
                     || itemAlignment.getType() != int.class || Modifier.isStatic(itemAlignment.getModifiers())) {
                 throw new NoSuchMethodException("Karaoke layout ABI");

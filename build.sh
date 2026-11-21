@@ -35,7 +35,7 @@ javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/PcmOu
 java -cp build/test-java cn.cxits.amenhancer.PcmOutputPolicyTests
 javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/LogPrivacy.java tests/LogPrivacyTests.java
 java -cp build/test-java cn.cxits.amenhancer.LogPrivacyTests
-javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/Compatibility.java tests/CompatibilityTests.java
+javac -parameters --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/{Compatibility,AppleMusic7Release}.java tests/CompatibilityTests.java
 java -cp build/test-java cn.cxits.amenhancer.CompatibilityTests
 javac --release 8 -d build/test-java app/src/main/java/cn/cxits/amenhancer/NativeSettingsOpenPolicy.java tests/NativeSettingsOpenPolicyTests.java
 java -cp build/test-java cn.cxits.amenhancer.NativeSettingsOpenPolicyTests

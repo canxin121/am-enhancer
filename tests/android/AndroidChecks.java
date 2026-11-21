@@ -2,17 +2,24 @@ package cn.cxits.amenhancer.tests;
 import android.app.*;
 import android.content.*;
 import android.content.pm.*;
+import android.content.res.Resources;
+import android.content.res.XmlResourceParser;
 import android.os.*;
+import android.util.AttributeSet;
+import android.util.Xml;
+import android.view.ContextThemeWrapper;
 import java.io.*;
 import java.lang.reflect.*;
 import java.nio.ByteBuffer;
+import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import dalvik.system.DexClassLoader;
+import org.xmlpull.v1.XmlPullParser;
 
 /** Installed only on the test emulator. Not included in the release APK. */
 public final class AndroidChecks extends Instrumentation {
-    int count;StringBuilder report=new StringBuilder();Bundle args;
+    int count,failedSections,unsupportedSections;StringBuilder report=new StringBuilder();Bundle args;
     public void onCreate(Bundle b){super.onCreate(b);args=b;start();}
     void check(boolean ok,String message){if(!ok)throw new AssertionError(message);count++;report.append("PASS ").append(message).append('\n');}
     Object invoke(Class<?> c,String name,Class<?>[] params,Object... values)throws Exception{Method m=c.getDeclaredMethod(name,params);m.setAccessible(true);return m.invoke(null,values);}
@@ -34,61 +41,111 @@ public final class AndroidChecks extends Instrumentation {
         public int session;public void onAudioSessionId(int id){session=id;}
         public void onPositionDiscontinuity(){}
     }
-    void classload(String version)throws Exception{
-        Context c=getTargetContext();File dir=new File(c.getCodeCacheDir(),"apple-abi-tests");dir.mkdirs();File file=new File(dir,"apple-"+version+".apk");
-        if(file.exists()&&!file.delete())throw new IOException("Cannot replace prior test APK");
-        ParcelFileDescriptor remote=getUiAutomation().executeShellCommand("cat /data/local/tmp/amhifi-apple-"+version+".apk");
-        try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(remote);FileOutputStream out=new FileOutputStream(file)){
-            check(file.setReadOnly(),"Android14 read-only DEX input "+version);byte[] buf=new byte[131072];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+    private interface Section { void run() throws Exception; }
+    private static final class UnsupportedAbi extends Exception {
+        UnsupportedAbi(String reason){super(reason);}
+    }
+    private void section(String version,String feature,Section test){
+        try{
+            test.run();
+            report.append("ABI ").append(version).append(' ').append(feature).append(" PASS\n");
+        }catch(UnsupportedAbi absent){
+            unsupportedSections++;
+            report.append("ABI ").append(version).append(' ').append(feature)
+                .append(" UNAVAILABLE ").append(absent.getMessage()).append('\n');
+        }catch(Exception|LinkageError|AssertionError failure){
+            Throwable cause=failure;
+            while(cause instanceof InvocationTargetException&&cause.getCause()!=null)cause=cause.getCause();
+            if(cause instanceof VirtualMachineError||cause instanceof ThreadDeath)throw (Error)cause;
+            failedSections++;
+            report.append("ABI ").append(version).append(' ').append(feature).append(" FAIL ")
+                .append(cause.getClass().getSimpleName()).append(' ').append(cause.getMessage()).append('\n');
         }
-        DexClassLoader cl=new DexClassLoader(file.getAbsolutePath(),dir.getAbsolutePath(),null,c.getClassLoader());
+    }
+    private static Field field(Class<?> type,String name)throws Exception{
+        Field value=type.getDeclaredField(name);
+        value.setAccessible(true);
+        return value;
+    }
+    private Class<?> moduleClass(String simple)throws Exception{
+        return Class.forName("cn.cxits.amenhancer."+simple,false,getTargetContext().getClassLoader());
+    }
+    private static Constructor<?> constructor(Class<?> type,Class<?>... parameters)throws Exception{
+        Constructor<?> result=type.getDeclaredConstructor(parameters);
+        result.setAccessible(true);
+        return result;
+    }
+    private static Method method(Class<?> type,String name,Class<?>... parameters)throws Exception{
+        Method result=type.getDeclaredMethod(name,parameters);
+        result.setAccessible(true);
+        return result;
+    }
+    private static Field instanceField(Class<?> owner,Class<?> exactType)throws NoSuchFieldException{
+        for(Class<?> type=owner;type!=null;type=type.getSuperclass()){
+            for(Field member:type.getDeclaredFields()){
+                if(!Modifier.isStatic(member.getModifiers())&&member.getType()==exactType){
+                    member.setAccessible(true);
+                    return member;
+                }
+            }
+        }
+        throw new NoSuchFieldException(owner.getName()+" field of "+exactType.getName());
+    }
+    private static boolean composeRelease(String version){return version.equals("7.0.0")||version.equals("7.0.1");}
+    void classload(String sample)throws Exception{
+        if(!sample.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9]+)?"))throw new IllegalArgumentException("Expected a numeric Apple Music version");
+        String version=sample.split("-",2)[0];
+        Context c=getTargetContext();
+        File dir=new File(c.getCodeCacheDir(),"apple-abi-tests");
+        if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create test directory");
+        File file=File.createTempFile("apple-"+sample+"-", ".apk",dir);
+        try{
+            ParcelFileDescriptor remote=getUiAutomation().executeShellCommand("cat /data/local/tmp/amhifi-apple-"+sample+".apk");
+            try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(remote);FileOutputStream out=new FileOutputStream(file)){
+                check(file.setReadOnly(),"Read-only DEX input "+version);
+                byte[] buf=new byte[131072];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+            }
+            if(file.length()==0)throw new IOException("Missing staged Apple APK "+version);
+            PackageInfo archive=c.getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(),0);
+            check(archive!=null&&"com.apple.android.music".equals(archive.packageName)&&version.equals(archive.versionName),
+                  "Apple package and version in staged APK "+version);
+            long code=archive.getLongVersionCode();
+            check(sample.equals(version)||sample.equals(version+"-"+code),"Apple build code in staged APK "+sample);
+            report.append("HOST ").append(version).append('/').append(code).append('\n');
+            DexClassLoader cl=new DexClassLoader(file.getAbsolutePath(),dir.getAbsolutePath(),null,c.getClassLoader());
+            section(sample,"audio_sink",()->audioSink(cl,version));
+            section(sample,"playback_lifecycle",()->playbackLifecycle(cl,version));
+            section(sample,"settings",()->settings(cl,version));
+            if(!composeRelease(version))section(sample,"settings_widget",()->settingsWidget(cl,file,version));
+            section(sample,"catalog_model",()->catalogModel(cl,version));
+            section(sample,"lyrics",()->lyrics(cl,version,code));
+            section(sample,"pronunciation_layout",()->pronunciationLayout(cl,file,version,code));
+            if(composeRelease(version))section(sample,"catalog_client",()->catalogClient(cl,version,code));
+            else if(version.startsWith("6.5."))section(sample,"legacy_catalog_source",()->legacyCatalogSource(cl,version));
+        }finally{
+            check(file.delete(),"Delete temporary Apple test copy "+version);
+        }
+    }
+    private void audioSink(ClassLoader cl,String version)throws Exception{
         Class<?> iface=Class.forName("com.google.android.exoplayer2.audio.AudioSink",false,cl);
-        Class<?> adapter=Class.forName("cn.cxits.amenhancer.AppleSinkAdapter",false,c.getClassLoader());
+        Class<?> adapter=moduleClass("AppleSinkAdapter");
         invoke(adapter,"validate",new Class<?>[]{Class.class},iface);check(true,"ART AudioSink full ABI accepted "+version);
+        Class<?> probeClass=moduleClass("HostAudioCompatibility");
+        Object discovered=invoke(probeClass,"discover",new Class<?>[]{ClassLoader.class},cl);
+        List<?> candidates=(List<?>)field(discovered.getClass(),"candidates").get(discovered);
+        if(version.equals("4.0.0")||version.equals("4.8.1")){
+            check(candidates.isEmpty(),"old renderer without required Sound Check guard is refused "+version);
+            throw new UnsupportedAbi(String.valueOf(field(discovered.getClass(),"reason").get(discovered)));
+        }
         Class<?> renderer=Class.forName("com.apple.android.music.playback.renderer.SVAudioRendererV2",false,cl);
         check(renderer.getDeclaredField("audioSink").getType()==iface,"ART renderer audioSink type "+version);
         check(renderer.getDeclaredField("isSoundCheckEnabled").getType()==boolean.class,"ART sound-check field "+version);
         check(renderer.getDeclaredField("vocalAttenuationStateProvider")!=null,"ART vocal provider field "+version);
-        Class<?> probeClass=Class.forName("cn.cxits.amenhancer.HostAudioCompatibility",false,c.getClassLoader());
-        Object discovered=invoke(probeClass,"discover",new Class<?>[]{ClassLoader.class},cl);
-        Field candidateList=discovered.getClass().getDeclaredField("candidates");candidateList.setAccessible(true);
-        java.util.List<?> candidates=(java.util.List<?>)candidateList.get(discovered);
         boolean matched=false;
-        for(Object candidate:candidates){Field type=candidate.getClass().getDeclaredField("renderer");type.setAccessible(true);if(type.get(candidate)==renderer)matched=true;}
+        for(Object candidate:candidates){if(field(candidate.getClass(),"renderer").get(candidate)==renderer)matched=true;}
         check(matched,"runtime automatic renderer/guard discovery accepts real host "+version);
-        // Content language hooks must only attach when the real catalog and lyric
-        // contracts exist on each Apple version; they never hook Locale globally.
-        Class<?> metadataBuilder=Class.forName("com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd$Builder",false,cl);
-        Class<?> metadataModel=Class.forName("com.apple.android.music.mediaapi.models.MediaEntity",false,cl);
-        check(metadataModel.getMethod("getHref").getReturnType()==String.class,
-              "catalog API href differs from public/share URL and is inspectable "+version);
-        Field metadataEntity=metadataBuilder.getDeclaredField("mediaEntity");
-        Field metadataParams=metadataBuilder.getDeclaredField("urlQueryParams");
-        Field metadataUrl=metadataBuilder.getDeclaredField("url");
-        check(java.util.Map.class.isAssignableFrom(metadataParams.getType())&&metadataUrl.getType()==String.class&&
-              metadataEntity.getType().getName().equals("com.apple.android.music.mediaapi.models.MediaEntity"),
-              "catalog media-query localization boundary exists "+version);
-        check(metadataBuilder.getDeclaredMethod("build").getReturnType().getName().equals("com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd"),
-              "catalog builder return ABI verified "+version);
-        Class<?> lyricModel=Class.forName("com.apple.android.music.player.viewmodel.PlayerLyricsViewModel",false,cl);
-        check(lyricModel.getDeclaredField("currentSystemLyricsLanguage").getType()==String.class&&
-              lyricModel.getDeclaredMethod("getCurrentSystemLyricsLanguage").getReturnType()==String.class&&
-              lyricModel.getDeclaredMethod("setCurrentSystemLyricsLanguage",String.class).getReturnType()==void.class,
-              "official lyric-language target field and accessors verified "+version);
-        // Exercise native-settings ABI discovery against each real APK classloader,
-        // without installing/signing a fake Apple package or running actual playback.
-        Class<?> preferences=Class.forName("cn.cxits.amenhancer.ApplePreferences",false,c.getClassLoader());
-        Constructor<?> adapterConstructor=preferences.getDeclaredConstructor(ClassLoader.class);
-        adapterConstructor.setAccessible(true);
-        Object preferenceAdapter=adapterConstructor.newInstance(cl);
-        check(preferenceAdapter!=null,"real host AndroidX settings reflection contract accepted "+version);
-        Field legacyMethods=preferences.getDeclaredField("legacyAbi");legacyMethods.setAccessible(true);
-        boolean expectedLegacy=version.startsWith("4.")||version.startsWith("5.");
-        check(legacyMethods.getBoolean(preferenceAdapter)==expectedLegacy,"actual preference methods select the matching obfuscation ABI "+version);
-        for(String methodName:new String[]{"title","summary","enabled","add","find","remove","checkedSetter"}){
-            Field field=preferences.getDeclaredField(methodName);field.setAccessible(true);
-            check(field.get(preferenceAdapter) instanceof Method,"real host native-setting operation "+methodName+" is resolved "+version);
-        }
+        Class<?> original=Class.forName("com.google.android.exoplayer2.audio.DefaultAudioSink",false,cl);
+        check(iface.isAssignableFrom(original),"real Apple DefaultAudioSink implements the validated interface "+version);
         Class<?> parameters=Class.forName("com.google.android.exoplayer2.PlaybackParameters",true,cl);
         Object defaults=parameters.getField("DEFAULT").get(null);check(parameters.getField("speed").getFloat(defaults)==1f,"ART default playback speed "+version);
         check(parameters.getField("pitch").getFloat(defaults)==1f,"ART default playback pitch "+version);
@@ -102,7 +159,8 @@ public final class AndroidChecks extends Instrumentation {
         check(fake.session>0,"real-ABI session callback "+version);
         iface.getMethod("flush").invoke(proxy);iface.getMethod("flush").invoke(proxy);iface.getMethod("reset").invoke(proxy);
         check(proxy.getClass().getName().equals("cn.cxits.amenhancer.bridge.LegacyAudioSinkBridge"),"concrete host-interface bridge loaded "+version);
-        iface.getMethod("reset").invoke(proxy);
+    }
+    private void playbackLifecycle(ClassLoader cl,String version)throws Exception{
         Class<?> simple=Class.forName("com.google.android.exoplayer2.SimpleExoPlayer",false,cl);
         check(simple.getMethod("setPlayWhenReady",boolean.class).getReturnType()==void.class,"actual player pause/play hook signature "+version);
         check(simple.getMethod("getApplicationLooper").getReturnType()==Looper.class,"actual player owning-looper accessor "+version);
@@ -120,7 +178,222 @@ public final class AndroidChecks extends Instrumentation {
         check(android.app.Service.class.isAssignableFrom(mediaService)&&mediaService.getDeclaredMethod("onCreate")!=null,"actual Apple mediaPlayback service lifecycle hook exists "+version);
         Class<?> focusController=Class.forName("com.apple.android.music.playback.controller.LocalMediaPlayerController",false,cl);
         check(focusController.getMethod("onAudioFocusChange",int.class).getReturnType()==void.class,"actual focus callback can be traced without suppressing it "+version);
-        check(file.delete(),"Delete temporary Apple test copy "+version);
+    }
+    private void settings(ClassLoader cl,String version)throws Exception{
+        Class<?> compose;
+        try{
+            compose=Class.forName("com.apple.android.music.settings2.fragment.SettingsFragment",false,cl);
+        }catch(ClassNotFoundException legacy){
+            Class<?> preferences=moduleClass("ApplePreferences");
+            Object adapter=constructor(preferences,ClassLoader.class).newInstance(cl);
+            Method resolve=preferences.getDeclaredMethod("settingsFragment");
+            resolve.setAccessible(true);
+            Class<?> fragment=(Class<?>)resolve.invoke(adapter);
+            report.append("Native preference fragment ").append(version).append(' ').append(fragment.getName()).append('\n');
+            check(fragment.getDeclaredMethod("onResume").getReturnType()==void.class,"legacy settings resume hook "+version);
+            check(fragment.getDeclaredMethod("onPause").getReturnType()==void.class,"legacy settings pause hook "+version);
+            check(fragment.getDeclaredMethod("onStop").getReturnType()==void.class,"legacy settings stop hook "+version);
+            for(String operation:new String[]{"title","summary","enabled","add","find","remove","checkedSetter"}){
+                Method method=(Method)field(preferences,operation).get(adapter);
+                check(method!=null,"legacy settings "+operation+"="+method.getName()+" "+version);
+            }
+            return;
+        }
+        check(Arrays.stream(compose.getDeclaredMethods()).anyMatch(m->m.getName().equals("PageContent")
+              &&m.getReturnType()==void.class&&m.getParameterCount()==2),"Compose page hook "+version);
+        Class<?> model=Class.forName("com.apple.android.music.settings2.model.SettingsViewModel",false,cl);
+        check(Arrays.stream(model.getDeclaredMethods()).anyMatch(m->m.getName().equals("getPreferenceItems")
+              &&List.class.isAssignableFrom(m.getReturnType())&&m.getParameterCount()>=20
+              &&m.getParameterTypes()[0]==boolean.class),"Compose preference model hook "+version);
+        Class<?> adapter=moduleClass("AppleSettings700$Adapter");
+        Object instance=constructor(adapter,ClassLoader.class).newInstance(cl);
+        Method decorate=adapter.getDeclaredMethod("decorate",Object.class,Object.class);
+        decorate.setAccessible(true);
+        Object owner=new Object(),existing=new Object();
+        List<?> original=Collections.singletonList(existing);
+        List<?> updated=(List<?>)decorate.invoke(instance,original,owner);
+        check(updated.size()==2&&updated.get(0)==existing,"real Compose category built without replacing host rows "+version);
+        List<?> rows=null;
+        for(Field member:updated.get(1).getClass().getDeclaredFields()){
+            if(!Modifier.isStatic(member.getModifiers())&&List.class.isAssignableFrom(member.getType())){
+                member.setAccessible(true);
+                rows=(List<?>)member.get(updated.get(1));
+                break;
+            }
+        }
+        check(rows!=null&&rows.size()==12&&((Class<?>)field(adapter,"toggle").get(instance)).isInstance(rows.get(0)),
+              "Compose builds native USB switch and 11 settings rows "+version);
+        check(decorate.invoke(instance,updated,owner)==updated,"Compose settings insertion remains idempotent "+version);
+    }
+    private Resources archiveResources(File file)throws Exception{
+        ApplicationInfo info=new ApplicationInfo();
+        info.packageName="com.apple.android.music";
+        info.sourceDir=info.publicSourceDir=file.getAbsolutePath();
+        return getTargetContext().getPackageManager().getResourcesForApplication(info);
+    }
+    private void settingsWidget(ClassLoader cl,File file,String version)throws Exception{
+        Resources resources=archiveResources(file);
+        String pkg="com.apple.android.music";
+        int theme=resources.getIdentifier("AppTheme","style",pkg);
+        Context context=new ContextThemeWrapper(getTargetContext(),theme){
+            @Override public Resources getResources(){return resources;}
+            @Override public ClassLoader getClassLoader(){return cl;}
+        };
+        AtomicReference<Exception> error=new AtomicReference<>();
+        runOnMainSync(()->{
+            try{
+                Class<?> adapter=moduleClass("ApplePreferences");
+                Object api=constructor(adapter,ClassLoader.class).newInstance(cl);
+                Class<?> pref=(Class<?>)field(adapter,"preference").get(api),screen=(Class<?>)field(adapter,"screen").get(api),
+                    managerType=(Class<?>)field(adapter,"manager").get(api);
+                Object manager=constructor(managerType,Context.class).newInstance(context);
+                Object root=constructor(screen,Context.class,AttributeSet.class).newInstance(context,null);
+                instanceField(pref,managerType).set(root,manager);
+                instanceField(managerType,screen).set(manager,root);
+                Class<?> fragmentType=(Class<?>)method(adapter,"settingsFragment").invoke(api);
+                Object fragment=constructor(fragmentType).newInstance();
+                instanceField(fragmentType,managerType).set(fragment,manager);
+                check(method(adapter,"root",Object.class).invoke(api,fragment)==root,"find real host preference screen "+version);
+                Method add=(Method)field(adapter,"add").get(api),find=(Method)field(adapter,"find").get(api);
+                Object sound=soundCheckTemplate(cl,context,resources,pkg);
+                if(sound!=null){
+                    int key=resources.getIdentifier("KEY_SOUND_CHECK","string",pkg);
+                    check(!Boolean.FALSE.equals(add.invoke(root,sound))
+                          &&find.invoke(root,resources.getString(key))==sound,"add host XML Sound Check row "+version);
+                }
+                String persistenceCheck;
+                switch(((Method)field(adapter,"enabled").get(api)).getName()){
+                    case "N": persistenceCheck="W"; break;
+                    case "L": persistenceCheck="U"; break;
+                    case "H": persistenceCheck="O"; break;
+                    default: persistenceCheck="N"; break;
+                }
+                Method shouldPersist=method(pref,persistenceCheck);
+                boolean hostPersistence=sound!=null&&(Boolean)shouldPersist.invoke(sound);
+                Class<?> pageType=moduleClass("AppleSettings$Page");
+                Object page=constructor(pageType,Activity.class,adapter,Object.class).newInstance(null,api,root);
+                String category="cn.cxits.amenhancer.settings";
+                Object usb=find.invoke(root,category+".usb");
+                check(usb!=null&&((Class<?>)field(adapter,"twoState").get(api)).isInstance(usb),"real native two-state USB row "+version);
+                if(sound!=null){
+                    check(usb.getClass()==sound.getClass(),"USB row uses host Sound Check widget class "+version);
+                    for(String name:new String[]{"rowLayout","widgetLayout"}){
+                        Field layout=(Field)field(adapter,name).get(api);
+                        check(layout.getInt(usb)==layout.getInt(sound),"USB row copies "+name+" "+version);
+                    }
+                }
+                check(!((Boolean)shouldPersist.invoke(usb))&&(sound==null||hostPersistence==(Boolean)shouldPersist.invoke(sound)),
+                      "USB switch uses broker state and leaves host preference persistence intact "+version);
+                method(adapter,"checked",Object.class,boolean.class).invoke(api,usb,true);
+                for(String suffix:new String[]{"device","quality","formats","contentLanguages","logs","checkUpdate",
+                          "installUpdate","projectGithub","releaseGithub","authorGithub","blog"})
+                    check(find.invoke(root,category+"."+suffix)!=null,"native settings row "+suffix+" "+version);
+                method(pageType,"close").invoke(page);
+                check(find.invoke(root,category)==null,"native settings page removes its own category "+version);
+            }catch(Exception failure){error.set(failure);}
+            catch(LinkageError|AssertionError failure){error.set(new Exception(failure));}
+        });
+        if(error.get()!=null)throw error.get();
+    }
+    private Object soundCheckTemplate(ClassLoader cl,Context context,Resources resources,String pkg)throws Exception{
+        int key=resources.getIdentifier("KEY_SOUND_CHECK","string",pkg);
+        if(key==0)return null;
+        int settings=resources.getIdentifier("settings_preference","xml",pkg);
+        try(XmlResourceParser xml=resources.getXml(settings)){
+            while(xml.next()!=XmlPullParser.END_DOCUMENT){
+                if(xml.getEventType()!=XmlPullParser.START_TAG)continue;
+                for(int index=0;index<xml.getAttributeCount();index++){
+                    if("key".equals(xml.getAttributeName(index))&&xml.getAttributeResourceValue(index,0)==key){
+                        String tag=xml.getName();
+                        Class<?> type=Class.forName(tag.contains(".")?tag:"androidx.preference."+tag,false,cl);
+                        return constructor(type,Context.class,AttributeSet.class).newInstance(context,Xml.asAttributeSet(xml));
+                    }
+                }
+            }
+        }
+        throw new IllegalStateException("Host XML Sound Check row unavailable");
+    }
+    private void catalogModel(ClassLoader cl,String version)throws Exception{
+        Class<?> builder=Class.forName("com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd$Builder",false,cl);
+        Class<?> model=Class.forName("com.apple.android.music.mediaapi.models.MediaEntity",false,cl);
+        check(model.getMethod("getHref").getReturnType()==String.class,"catalog model exposes its API href "+version);
+        check(builder.getDeclaredField("url").getType()==String.class&&Map.class.isAssignableFrom(builder.getDeclaredField("urlQueryParams").getType())
+              &&builder.getDeclaredField("mediaEntity").getType()==model,"catalog query command model ABI "+version);
+        check(builder.getDeclaredMethod("build").getReturnType().getName().equals("com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd"),
+              "catalog builder return ABI "+version);
+    }
+    private Object release(String version,long code)throws Exception{
+        return invoke(moduleClass("AppleMusic7Release"),"match",new Class<?>[]{String.class,long.class},version,code);
+    }
+    private void lyrics(ClassLoader cl,String version,long code)throws Exception{
+        try{
+            constructor(moduleClass("ContentLanguageLyricsNative"),ClassLoader.class).newInstance(cl);
+        }catch(InvocationTargetException failure){
+            Throwable cause=failure.getCause();
+            if(version.startsWith("4.")&&(cause instanceof ClassNotFoundException||cause instanceof NoSuchMethodException))
+                throw new UnsupportedAbi(cause.getMessage());
+            throw failure;
+        }
+        Class<?> model=Class.forName("com.apple.android.music.player.viewmodel.PlayerLyricsViewModel",false,cl);
+        check(model.getDeclaredField("currentSystemLyricsLanguage").getType()==String.class
+              &&model.getDeclaredMethod("getCurrentSystemLyricsLanguage").getReturnType()==String.class
+              &&model.getDeclaredMethod("setCurrentSystemLyricsLanguage",String.class).getReturnType()==void.class,
+              "official lyric-language field and accessors "+version);
+        if(composeRelease(version)){
+            Object facts=invoke(moduleClass("AppleMusic700Abi"),"probe",new Class<?>[]{moduleClass("AppleMusic7Release"),ClassLoader.class},release(version,code),cl);
+            check(field(facts.getClass(),"lyricsCore").getBoolean(facts)&&field(facts.getClass(),"lyricsFragment").getBoolean(facts),
+                  "Compose-era native lyric and fragment contracts "+version);
+        }else{
+            Class<?> fragment=Class.forName("com.apple.android.music.player.fragment.PlayerLyricsViewFragment",false,cl);
+            Class<?> ptr=Class.forName("com.apple.android.music.ttml.javanative.model.SongInfo$SongInfoPtr",false,cl);
+            try{
+                check(fragment.getDeclaredMethod("R2",ptr).getReturnType()==void.class
+                      &&fragment.getDeclaredMethod("F2",ptr).getReturnType()==boolean.class
+                      &&fragment.getDeclaredMethod("G2",ptr).getReturnType()==boolean.class,
+                      "legacy native lyric fragment methods "+version);
+            }catch(NoSuchMethodException unavailable){
+                if(version.startsWith("5."))throw new UnsupportedAbi("Native parser exists, fragment projection ABI differs");
+                throw unavailable;
+            }
+        }
+    }
+    private void pronunciationLayout(ClassLoader cl,File file,String version,long code)throws Exception{
+        Method bind=(Method)invoke(moduleClass("ContentLanguageLyricsLayoutHooks"),"wordBinder",
+            new Class<?>[]{String.class,long.class,ClassLoader.class},version,code,cl);
+        if(version.startsWith("4.")){
+            check(bind==null,"older lyric rows do not accept the pronunciation layout hook "+version);
+            throw new UnsupportedAbi("Host uses the earlier lyric layout");
+        }
+        check(bind!=null,"audited karaoke binder "+version);
+        check(bind.getParameterTypes()[2].getMethod("getAlignItems").getReturnType()==int.class,
+              "host Flexbox container alignment "+version);
+        Class<?> params=Class.forName("com.google.android.flexbox.FlexboxLayout$a",false,cl);
+        check(params.getDeclaredField("d").getType()==int.class,"host Flexbox child alignment "+version);
+        Resources resources=archiveResources(file);
+        for(String id:new String[]{"lyrics_pronunciation_vertical_container","lyrics_no_break_container","song_lyrics_word","song_lyrics_bg_word"})
+            check(resources.getIdentifier(id,"id","com.apple.android.music")!=0,"real karaoke resource "+id+" "+version);
+    }
+    private void catalogClient(ClassLoader cl,String version,long code)throws Exception{
+        constructor(moduleClass("ContentLanguage700CatalogSource"),moduleClass("AppleMusic7Release"),ClassLoader.class)
+            .newInstance(release(version,code),cl);
+        check(true,"version-specific authorized catalog client contract "+version);
+    }
+    private void legacyCatalogSource(ClassLoader cl,String version)throws Exception{
+        Class<?> source=moduleClass("ContentLanguageHostSource");
+        Object[] profiles=(Object[])field(source,"PROFILES").get(null);
+        Method preflight=method(source,"profileOwner",ClassLoader.class,moduleClass("ContentLanguageHostSource$Profile"));
+        for(Object candidate:profiles){
+            try{
+                Class<?> owner=(Class<?>)preflight.invoke(null,cl,candidate);
+                check(owner!=null,"legacy catalog and inventory profile "+owner.getName()+" "+version);
+                return;
+            }catch(InvocationTargetException failure){
+                Throwable cause=failure.getCause();
+                if(!(cause instanceof ReflectiveOperationException)&&!(cause instanceof LinkageError))throw failure;
+            }
+        }
+        if(version.equals("6.5.3"))throw new NoSuchMethodException("Regression in the audited legacy catalog source");
+        throw new UnsupportedAbi("No compatible catalog and native inventory profile for this APK");
     }
     public void onStart(){
         Bundle result=new Bundle();try{
@@ -141,9 +414,14 @@ public final class AndroidChecks extends Instrumentation {
             check(!((Boolean)invoke(nativeClass,"nativeSetPlayerVolume",new Class<?>[]{long.class,float.class},0L,.5f)),"missing device never accepts a volume command");
             check(invoke(nativeClass,"nativeOutputStats",new Class<?>[]{long.class},0L)==null,"missing device never fabricates completion counters");
             check(invoke(nativeClass,"nativeReadHardwareState",new Class<?>[]{long.class},0L)==null,"hardware state is absent without a live DAC");
-            String versions=args==null?null:args.getString("versions");if(versions!=null)for(String v:versions.split(","))classload(v);
+            String versions=args==null?null:args.getString("versions");
+            if(versions!=null)for(String v:versions.split(","))section(v,"apk",()->classload(v));
             java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(c.getApplicationInfo().sourceDir)){byte[] chunk=new byte[65536];int n;while((n=in.read(chunk))!=-1)digest.update(chunk,0,n);}StringBuilder sha=new StringBuilder();for(byte x:digest.digest())sha.append(String.format(java.util.Locale.ROOT,"%02x",x&255));
-            result.putString("stream",report.toString()+"\nANDROID_CHECKS_PASSED="+count+"\nTESTED_APK_SHA256="+sha+"\nActual USB playback NOT tested.\n");finish(Activity.RESULT_OK,result);
+            result.putString("stream",report.toString()+"\nANDROID_CHECKS_PASSED="+count+"\nANDROID_ABI_SECTIONS_FAILED="+failedSections
+                +"\nANDROID_ABI_SECTIONS_UNAVAILABLE="+unsupportedSections+"\nTESTED_APK_SHA256="+sha
+                +"\nTESTED_APK_BUILD_STAMP="+field(moduleClass("BuildStamp"),"ID").get(null)
+                +"\nActual USB playback NOT tested.\n");
+            finish(failedSections==0?Activity.RESULT_OK:1,result);
         }catch(Throwable e){StringWriter sw=new StringWriter();e.printStackTrace(new PrintWriter(sw));result.putString("stream",report+"\nFAILED\n"+sw);finish(1,result);}
     }
 }

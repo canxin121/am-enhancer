@@ -24,6 +24,15 @@ public final class CompatibilityTests {
         for(String version:new String[]{"4.9.7","5.1.1","6.5.2","6.5.3"}){
             check("known_release_abi_checked".equals(Compatibility.supportPolicy(version,777777)),"Known release still needs a runtime ABI check");
         }
+        String[] exactNames={"5.0.0","5.0.0","5.2.0","5.2.1","6.5.0","6.5.1","7.0.0","7.0.1"};
+        long[] exactCodes={1490,1494,1541,1545,1580,1583,1614,1622};
+        for(int i=0;i<exactNames.length;i++){
+            String name=exactNames[i];long code=exactCodes[i];
+            check("known_release_abi_checked".equals(Compatibility.supportPolicy(name,code)),"Audited build has release metadata evidence");
+            check("versionName+versionCode".equals(Compatibility.matchBasis(name,code)),"Exact version and code basis is visible");
+            check(!Compatibility.isKnown(name,999999),"An alternate code still needs its own version evidence");
+            check(Compatibility.shouldAutoProbe(name,999999),"An alternate code remains eligible for the runtime probe");
+        }
         check(Compatibility.shouldAutoProbe(null,0),"Absent version metadata is not an automatic hard rejection");
         check(!Compatibility.isKnown(null,777777),"Unknown nameless build not assumed compatible");
         check(!Compatibility.isKnown("",0),"No metadata is not compatibility");

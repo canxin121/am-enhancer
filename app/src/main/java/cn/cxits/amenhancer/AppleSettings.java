@@ -24,7 +24,9 @@ final class AppleSettings {
    ApplePreferences api=new ApplePreferences(fragment.getClass().getClassLoader());
    Object root=api.root(fragment);
    if(root==null){request.retry("preference_screen_not_ready");return;}
-   Activity a=(Activity)fragment.getClass().getMethod("getActivity").invoke(fragment);
+   Activity a;
+   try{a=(Activity)fragment.getClass().getMethod("getActivity").invoke(fragment);}
+   catch(NoSuchMethodException obfuscated){a=UiStyle.activity(api.context(root));}
    if(!UiStyle.alive(a)){request.retry("host_activity_not_ready");return;}
    if(old!=null){old.close();pages.remove(fragment);}
    Page page=new Page(a,api,root);

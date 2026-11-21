@@ -570,20 +570,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         } catch(Throwable error) { fatal(error); ContentLanguageTrace.failure("account_observers",error); HostRuntime.log("CONTENT_ACCOUNT_OBSERVER_UNAVAILABLE",error.getClass().getSimpleName()); }
         for(Profile candidate:PROFILES) {
             try {
-                Class<?> owner=Class.forName(candidate.api,false,loader), continuation=Class.forName(CONTINUATION,false,loader);
-                Method custom=owner.getDeclaredMethod(candidate.custom,String.class,Map.class,continuation);
-                Method sf=owner.getDeclaredMethod(candidate.storefront,continuation);
-                Class<?> raw=Class.forName(candidate.raw,false,loader);
-                raw.getDeclaredConstructor(String.class,continuation,owner);
-                // The generated Function1 bridge is erased in DEX even though JADX
-                // prints invoke(Continuation). Its constructor retains the typed ABI.
-                Method rawInvoke=raw.getDeclaredMethod("invoke",Object.class);
-                if(rawInvoke.getReturnType()!=Object.class) throw new IllegalStateException("Raw request ABI mismatch");
-                if(custom.getReturnType()!=Object.class || sf.getReturnType()!=Object.class) throw new IllegalStateException("Media API ABI mismatch");
-                Class<?> query=Class.forName(candidate.query+".g",false,loader);
-                Method scan=Class.forName(LIBRARY,false,loader).getDeclaredMethod(candidate.inventoryMethod,query);
-                if(!scan.getReturnType().getName().equals(candidate.rx)) throw new IllegalStateException("Inventory ABI mismatch");
-                Class.forName(candidate.query+".h",false,loader).getDeclaredMethod(candidate.downloadSetter,Class.forName(candidate.query+".g$a",false,loader));
+                Class<?> owner=profileOwner(loader,candidate);
                 XposedBridge.hookAllConstructors(owner,new XC_MethodHook() {
                     protected void afterHookedMethod(MethodHookParam p) {
                         if(!p.hasThrowable()) {
@@ -614,6 +601,24 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             });
         }catch(Throwable unavailable){fatal(unavailable);ContentLanguageTrace.failure("native_readiness_wake",unavailable);}
     }
+
+    private static Class<?> profileOwner(ClassLoader loader,Profile candidate)throws ReflectiveOperationException {
+        Class<?> owner=Class.forName(candidate.api,false,loader), continuation=Class.forName(CONTINUATION,false,loader);
+        Method custom=owner.getDeclaredMethod(candidate.custom,String.class,Map.class,continuation);
+        Method sf=owner.getDeclaredMethod(candidate.storefront,continuation);
+        Class<?> raw=Class.forName(candidate.raw,false,loader);
+        raw.getDeclaredConstructor(String.class,continuation,owner);
+        // The generated Function1 bridge is erased in DEX. Its constructor retains the typed ABI.
+        Method rawInvoke=raw.getDeclaredMethod("invoke",Object.class);
+        if(rawInvoke.getReturnType()!=Object.class) throw new NoSuchMethodException("Raw request ABI mismatch");
+        if(custom.getReturnType()!=Object.class || sf.getReturnType()!=Object.class) throw new NoSuchMethodException("Media API ABI mismatch");
+        Class<?> query=Class.forName(candidate.query+".g",false,loader);
+        Method scan=Class.forName(LIBRARY,false,loader).getDeclaredMethod(candidate.inventoryMethod,query);
+        if(!scan.getReturnType().getName().equals(candidate.rx)) throw new NoSuchMethodException("Inventory ABI mismatch");
+        Class.forName(candidate.query+".h",false,loader).getDeclaredMethod(candidate.downloadSetter,Class.forName(candidate.query+".g$a",false,loader));
+        return owner;
+    }
+    static boolean hasCompatibleProfile(){return profile!=null;}
 
     static android.os.Bundle diagnostics() {
         android.os.Bundle result=new android.os.Bundle();

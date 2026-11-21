@@ -134,6 +134,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import static cn.cxits.amenhancer.ContentLanguageCache.*;
 final class ContentLanguageHostSource implements Source {
+    static boolean hasCompatibleProfile(){return true;}
     static final AtomicInteger constructors=new AtomicInteger(),fetches=new AtomicInteger(),accountReads=new AtomicInteger();
     static final AtomicInteger readerForks=new AtomicInteger(),visibleActive=new AtomicInteger(),visiblePeak=new AtomicInteger();
     final int visibleLane;int maintenanceLane=-1;
