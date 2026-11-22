@@ -319,9 +319,9 @@ public final class AppleMusic700MetadataFixtures {
   check("歌手名".equals(video.project(1,"Artist Original")),"video credit uses the verified linked artist");
   check("Video One (live)".equals(video.project(0,"Video One (live)")),"unverified variant titles are preserved");
   reply("/v1/catalog/us/playlists?ids=pl.artist&l=en-US",
-      playlist("pl.artist","Artist Essentials","Apple Music Pop","Official playlist notes."));
+      playlist("pl.artist","Artist Essentials","Apple Music Pop","<b>Official playlist notes.</b>"));
   reply("/v1/catalog/cn/playlists?ids=pl.artist&l=zh-Hans-CN",
-      playlist("pl.artist","艺人代表作","Apple Music 流行乐","官方歌单介绍。"));
+      playlist("pl.artist","艺人代表作","Apple Music 流行乐","<b>官方歌单介绍。</b>"));
   ContentLanguage700CatalogSource.Names playlist=reader.load("playlists",Collections.singleton("pl.artist")).get("pl.artist");
   check("艺人代表作".equals(playlist.project(0,"Artist Essentials")),"public playlist cards and headers use the official title");
   check("Apple Music 流行乐".equals(playlist.project(1,"Apple Music Pop")),"playlists use curatorName for their credit");
@@ -331,16 +331,45 @@ public final class AppleMusic700MetadataFixtures {
           Label.class,boolean.class,CharSequence.class));
   ContentLanguage700Metadata.Key playlistKey=new ContentLanguage700Metadata.Key("pl.artist");
   android.widget.TextView description=new android.widget.TextView();
-  description.setText("Official playlist notes.");
+  java.util.function.Function<String,CharSequence> renderNotes =
+      text->new android.text.SpannableStringBuilder(text.replace("<b>","").replace("</b>",""));
+  description.setText("Official playlist… 更多");
   playlistViews.bindDescription(description,null,playlistKey,
-      new String[]{"Artist Essentials","Apple Music Pop",null,"Official playlist notes."},"playlist_header");
+      new String[]{"Artist Essentials","Apple Music Pop",null,"<b>Official playlist notes.</b>"},"playlist_header",renderNotes);
+  playlistViews.descriptionLaidOut(description,"Official playlist notes.");
   ContentLanguage700Metadata.entries.put("pl.artist",playlist);
   playlistViews.refresh();
-  check("官方歌单介绍。".contentEquals(description.getText()),"a bound playlist description follows the catalog result");
+  check("官方歌单介绍。".contentEquals(description.getText())&&description.getText() instanceof android.text.SpannableStringBuilder,
+      "an ellipsized HTML preview renders the localized description when it arrives");
   description.setText("官方歌单… 更多");
   playlistViews.descriptionLaidOut(description,"官方歌单介绍。");
   playlistViews.unbind(description);
   check("Official playlist notes.".contentEquals(description.getText()),"retiring an ellipsized header restores its source text");
+
+  reply("/v1/catalog/us/playlists?ids=pl.notes&l=en-US",
+      playlist("pl.notes","Karaoke","Apple Music","<b>Karaoke notes.</b>"));
+  reply("/v1/catalog/cn/playlists?ids=pl.notes&l=zh-Hans-CN",
+      playlist("pl.notes","卡拉永远 OK","Apple Music","<b>中文歌单简介。</b>"));
+  ContentLanguage700Metadata.Key notesKey=new ContentLanguage700Metadata.Key("pl.notes");
+  String[] notesLabels={"Karaoke",null,null,"<b>Karaoke notes.</b>"};
+  android.widget.TextView notesTitle=new android.widget.TextView(), notesBody=new android.widget.TextView();
+  notesTitle.setText("Karaoke");
+  notesBody.setText("Karaoke notes.");
+  Object dialog=new Object();
+  playlistViews.bind(notesTitle,null,dialog,null,null,notesKey,notesLabels,"playlist_notes");
+  playlistViews.bindDescription(notesBody,dialog,notesKey,notesLabels,"playlist_notes",renderNotes);
+  check("Karaoke notes.".contentEquals(notesBody.getText()),"the open dialog initially retains its rendered host HTML");
+  ContentLanguage700CatalogSource.Names notes=reader.load("playlists",Collections.singleton("pl.notes")).get("pl.notes");
+  ContentLanguage700Metadata.entries.put("pl.notes",notes);
+  playlistViews.refresh();
+  check("卡拉永远 OK".contentEquals(notesTitle.getText())&&"中文歌单简介。".contentEquals(notesBody.getText()),
+      "a late lookup updates the title and HTML description in the same open dialog");
+  check(notesBody.getText() instanceof android.text.SpannableStringBuilder,"dialog text uses the native rendering mode");
+  ContentLanguage700Metadata.entries.remove("pl.notes");
+  playlistViews.refresh();
+  check("Karaoke".contentEquals(notesTitle.getText())&&"Karaoke notes.".contentEquals(notesBody.getText()),
+      "clearing the selected language restores the dialog's rendered source");
+
   for(String invalid:Arrays.asList("ids=20&l=en-US","ids=pl.artist,pl.artist&l=en-US","ids=pl.artist&l=en-US&include=artists")) {
    try {
     ContentLanguageSourcePolicy.rawReadUrl("/v1/catalog/us/playlists?"+invalid);

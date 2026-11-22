@@ -1,8 +1,12 @@
 package cn.cxits.amenhancer;
 
 import android.content.res.Resources;
+import android.os.Bundle;
 import android.os.Looper;
+import android.text.Html;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
@@ -13,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.Function;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
@@ -20,6 +25,8 @@ import de.robv.android.xposed.XposedBridge;
 final class ContentLanguage700DisplayHooks {
     private static final String MUSIC = ContentLanguage700Entity.MUSIC;
     private static final String FRAME = "amh.catalog.render";
+    private static final Function<String, CharSequence> PLAYLIST_PREVIEW_NOTES =
+        text -> Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY);
     private final ClassLoader loader;
     private final AppleMusic7Release release;
     private final boolean updated;
@@ -31,6 +38,8 @@ final class ContentLanguage700DisplayHooks {
     private final ContentLanguage700Entity.WeakKeys<Row> trackRows = new ContentLanguage700Entity.WeakKeys<>();
     private final ContentLanguage700Entity.WeakKeys<ContentLanguage700Metadata.Key> queueKeys =
         new ContentLanguage700Entity.WeakKeys<>();
+    private final ThreadLocal<ContentLanguage700Metadata.Key> openingPlaylistNotes = new ThreadLocal<>();
+    private final ContentLanguage700Entity.WeakKeys<PlaylistNotes> playlistNotes = new ContentLanguage700Entity.WeakKeys<>();
     private final Map<Object, ViewBinding> viewBindings = new WeakHashMap<>();
     private static final String[][] BINDING_LABELS = {
         {"list_title", "list_subtitle"}, {"title", "subtitle", "grid_a_c_subtitle"}, {"title_view", "subtitle_view"},
@@ -389,6 +398,7 @@ final class ContentLanguage700DisplayHooks {
         installSurface("room_artists", () -> installRoomRows("R0", updated ? "ya.d" : "xa.e", binding, root));
         installSurface("room_playlists", () -> installRoomRows("S0", updated ? "ya.p" : "xa.r", binding, root));
         installSurface("playlist_headers", () -> installPlaylistHeaders(binding, root));
+        installSurface("playlist_notes", this::installPlaylistNotes);
     }
 
     private void installLibraryDetails(Class<?> binding, Field root) throws Exception {
@@ -492,6 +502,105 @@ final class ContentLanguage700DisplayHooks {
         });
     }
 
+    private void installPlaylistNotes() throws Exception {
+        String collection = MUSIC + "collection.mediaapi.";
+        Class<?> controller = type(collection + "controller.PlaylistPageController");
+        Class<?> sheet = type(collection + "fragment.CollectionNotesBottomSheetFragment");
+        Class<?> wide = type(collection + "fragment." + (updated ? "E" : "I"));
+        Class<?> keys = type(collection + "fragment." + (updated ? "F$a" : "J$a"));
+        Class<?> fragment = type(updated ? "androidx.fragment.app.o" : "androidx.fragment.app.n");
+        Class<?> dialog = type("androidx.fragment.app.DialogFragment");
+        if (!dialog.isAssignableFrom(sheet) || !dialog.isAssignableFrom(wide))
+            throw new IllegalStateException("Playlist notes dialog ancestry");
+        String bodyKey = (String) field(keys, "b", String.class, true).get(null);
+        String titleKey = (String) field(keys, "c", String.class, true).get(null);
+        if (bodyKey == null || titleKey == null || bodyKey.equals(titleKey))
+            throw new IllegalStateException("Playlist notes argument keys");
+        Field current = field(controller, "playlist", entities.playlist);
+        Method getArguments = method(fragment, "getArguments", Bundle.class, false);
+        Method show = method(dialog, "show", void.class, false,
+            type(updated ? "androidx.fragment.app.G" : "androidx.fragment.app.F"), String.class);
+        Method openStatic = method(controller, "addHeaderModel$lambda$53$lambda$50$lambda$49$lambda$43",
+            void.class, true, controller, entities.playlist, View.class);
+        Method openMotion = method(controller, "addHeaderModel$lambda$28$lambda$22$lambda$21$lambda$16",
+            void.class, true, controller, entities.playlist, View.class);
+        Method sheetView = method(sheet, "onCreateView", View.class, false, LayoutInflater.class, ViewGroup.class, Bundle.class);
+        Method wideView = method(wide, "onCreateView", View.class, false, LayoutInflater.class, ViewGroup.class, Bundle.class);
+        XC_MethodHook opening = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                hook.setObjectExtra(FRAME, openingPlaylistNotes.get());
+                openingPlaylistNotes.remove();
+                if (!onMain() || !((View) hook.args[2]).isAttachedToWindow()) return;
+                try {
+                    Object playlist = hook.args[1];
+                    if (current.get(hook.args[0]) == playlist) {
+                        ContentLanguage700Metadata.Key key = entities.key(playlist);
+                        if (key != null) openingPlaylistNotes.set(key);
+                    }
+                } catch (Exception | LinkageError error) { failure("playlist_notes_owner", error); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                ContentLanguage700Metadata.Key previous = (ContentLanguage700Metadata.Key) hook.getObjectExtra(FRAME);
+                if (previous == null) openingPlaylistNotes.remove();
+                else openingPlaylistNotes.set(previous);
+            }
+        };
+        XposedBridge.hookMethod(openStatic, opening);
+        XposedBridge.hookMethod(openMotion, opening);
+        XposedBridge.hookMethod(show, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                ContentLanguage700Metadata.Key key = openingPlaylistNotes.get();
+                Class<?> kind = hook.thisObject.getClass();
+                if (key == null || !"notes_dialog".equals(hook.args[1]) || kind != sheet && kind != wide) return;
+                try {
+                    Bundle arguments = (Bundle) getArguments.invoke(hook.thisObject);
+                    if (arguments == null) return;
+                    String[] labels = {arguments.getString(titleKey), null, null, arguments.getString(bodyKey)};
+                    playlistNotes.put(hook.thisObject, new PlaylistNotes(key, arguments, labels));
+                    hook.setObjectExtra(FRAME, Boolean.TRUE);
+                } catch (Exception | LinkageError error) { failure("playlist_notes_show", error); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (hook.hasThrowable() && hook.getObjectExtra(FRAME) == Boolean.TRUE)
+                    playlistNotes.put(hook.thisObject, null);
+            }
+        });
+        Function<String, CharSequence> sheetNotes = text -> Html.fromHtml(text.replace("\n", "<br />"), Html.FROM_HTML_MODE_LEGACY);
+        Function<String, CharSequence> wideNotes = text -> Html.fromHtml(text, Html.FROM_HTML_MODE_COMPACT);
+        XC_MethodHook bind = new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam hook) {
+                if (!onMain() || hook.hasThrowable() || !(hook.getResult() instanceof View)) return;
+                PlaylistNotes notes = playlistNotes.get(hook.thisObject);
+                if (notes == null) return;
+                try {
+                    if (getArguments.invoke(hook.thisObject) != notes.arguments) return;
+                    View root = (View) hook.getResult();
+                    Resources resources = root.getResources();
+                    View title = root.findViewById(resources.getIdentifier("notes_collection_title", "id", HostApp.PACKAGE));
+                    View body = root.findViewById(resources.getIdentifier("notes_text", "id", HostApp.PACKAGE));
+                    if (!(title instanceof TextView) || !(body instanceof TextView)) return;
+                    views.bind((TextView) title, null, hook.thisObject, null, null, notes.key, notes.labels, "playlist_notes");
+                    views.bindDescription((TextView) body, hook.thisObject, notes.key, notes.labels, "playlist_notes",
+                        hook.thisObject.getClass() == wide ? wideNotes : sheetNotes);
+                } catch (Exception | LinkageError error) { failure("playlist_notes_bind", error); }
+            }
+        };
+        XposedBridge.hookMethod(sheetView, bind);
+        XposedBridge.hookMethod(wideView, bind);
+    }
+
+    private static final class PlaylistNotes {
+        final ContentLanguage700Metadata.Key key;
+        final Bundle arguments;
+        final String[] labels;
+
+        PlaylistNotes(ContentLanguage700Metadata.Key key, Bundle arguments, String[] labels) {
+            this.key = key;
+            this.arguments = arguments;
+            this.labels = labels;
+        }
+    }
+
     private Class<?> epoxyCallback() throws ClassNotFoundException {
         return type(updated ? "com.airbnb.epoxy.b0" : "com.airbnb.epoxy.c0");
     }
@@ -585,7 +694,7 @@ final class ContentLanguage700DisplayHooks {
         if (row == null) return;
         try {
             views.bind(row.title.get(), row.credit.get(), binding, null, null, row.key, row.labels, row.surface);
-            views.bindDescription(row.description.get(), binding, row.key, row.labels, row.surface);
+            views.bindDescription(row.description.get(), binding, row.key, row.labels, row.surface, PLAYLIST_PREVIEW_NOTES);
         } catch (Exception | LinkageError error) { failure(row.surface + "_labels", error); }
     }
 
@@ -772,8 +881,12 @@ final class ContentLanguage700DisplayHooks {
     }
 
     private static Field field(Class<?> owner, String name, Class<?> type) throws Exception {
+        return field(owner, name, type, false);
+    }
+
+    private static Field field(Class<?> owner, String name, Class<?> type, boolean statik) throws Exception {
         Field field = owner.getDeclaredField(name);
-        if (field.getType() != type || Modifier.isStatic(field.getModifiers()))
+        if (field.getType() != type || Modifier.isStatic(field.getModifiers()) != statik)
             throw new NoSuchFieldException(owner.getName() + "." + name);
         field.setAccessible(true);
         return field;

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -30,12 +31,12 @@ final class ContentLanguage700ViewRows {
 
     void bind(TextView title, TextView credit, Object carrier, Field item, Object owner,
             ContentLanguage700Metadata.Key key, String[] labels, String surface) throws Exception {
-        bind(title, credit, carrier, item, owner, key, labels, surface, 0);
+        bind(title, credit, carrier, item, owner, key, labels, surface, 0, null);
     }
 
-    void bindDescription(TextView view, Object binding, ContentLanguage700Metadata.Key key,
-            String[] labels, String surface) throws Exception {
-        bind(view, null, binding, null, null, key, labels, surface, ContentLanguage700CatalogSource.DESCRIPTION);
+    void bindDescription(TextView view, Object binding, ContentLanguage700Metadata.Key key, String[] labels,
+            String surface, Function<String, CharSequence> renderer) throws Exception {
+        bind(view, null, binding, null, null, key, labels, surface, ContentLanguage700CatalogSource.DESCRIPTION, renderer);
     }
 
     void descriptionLaidOut(TextView view, CharSequence fullText) {
@@ -46,16 +47,17 @@ final class ContentLanguage700ViewRows {
     }
 
     private void bind(TextView title, TextView credit, Object carrier, Field item, Object owner,
-            ContentLanguage700Metadata.Key key, String[] labels, String surface, int field) throws Exception {
+            ContentLanguage700Metadata.Key key, String[] labels, String surface, int field,
+            Function<String, CharSequence> renderer) throws Exception {
         if (title == null) return;
         Row row = rows.get(title);
-        if (row != null && !row.same(credit, carrier, owner, key, labels, field)) {
+        if (row != null && !row.same(credit, carrier, owner, key, labels, field, renderer)) {
             unbind(title);
             row = null;
         }
         if (key == null) return;
         if (row == null) {
-            row = new Row(credit, carrier, item, owner, key, labels, surface, field);
+            row = new Row(credit, carrier, item, owner, key, labels, surface, field, renderer);
             rows.put(title, row);
             title.addOnAttachStateChangeListener(attachment);
         }
@@ -102,7 +104,7 @@ final class ContentLanguage700ViewRows {
     }
 
     private void updateTitle(TextView view, Row row, boolean project) throws Exception {
-        String original = row.labels[row.field];
+        CharSequence original = row.original;
         if (TextUtils.isEmpty(original)) return;
         CharSequence rendered = view.getText();
         CharSequence logical = row.field == 0 && logicalTitle.getDeclaringClass().isInstance(view)
@@ -117,7 +119,9 @@ final class ContentLanguage700ViewRows {
         } else if (row.lastTitle == null || !TextUtils.equals(row.lastTitle, current)) {
             return;
         }
-        String next = project ? ContentLanguage700Metadata.project(row.key, row.field, original, row.surface) : original;
+        String source = row.labels[row.field];
+        String value = project ? ContentLanguage700Metadata.project(row.key, row.field, source, row.surface) : source;
+        CharSequence next = source.equals(value) ? original : row.render(value);
         if (!TextUtils.equals(current, next)) {
             view.setText(next);
             if (formatted) formatTitle.invoke(null, view, explicit.getBoolean(view), next);
@@ -127,7 +131,7 @@ final class ContentLanguage700ViewRows {
                 || row.lastTitle != null && TextUtils.equals(description, row.lastTitle))) {
             view.setContentDescription(next);
         }
-        row.lastTitle = TextUtils.equals(next, original) ? null : next;
+        row.lastTitle = TextUtils.equals(next, original) ? null : next.toString();
         row.formatted = formatted;
     }
 
@@ -186,13 +190,15 @@ final class ContentLanguage700ViewRows {
         final String[] labels;
         final String surface;
         final int field;
+        final Function<String, CharSequence> renderer;
+        final CharSequence original;
         String lastTitle;
         boolean formatted;
         String fullDescription, displayedDescription;
         CharSequence originalCredit, lastCredit;
 
         Row(TextView credit, Object carrier, Field item, Object owner, ContentLanguage700Metadata.Key key,
-                String[] labels, String surface, int field) {
+                String[] labels, String surface, int field, Function<String, CharSequence> renderer) {
             this.credit = new WeakReference<>(credit);
             this.carrier = new WeakReference<>(carrier);
             this.item = item;
@@ -201,11 +207,18 @@ final class ContentLanguage700ViewRows {
             this.labels = labels;
             this.surface = surface;
             this.field = field;
+            this.renderer = renderer;
+            original = render(labels[field]);
         }
 
-        boolean same(TextView credit, Object carrier, Object owner, ContentLanguage700Metadata.Key key, String[] labels, int field) {
+        CharSequence render(String text) {
+            return renderer == null || TextUtils.isEmpty(text) ? text : renderer.apply(text);
+        }
+
+        boolean same(TextView credit, Object carrier, Object owner, ContentLanguage700Metadata.Key key, String[] labels,
+                int field, Function<String, CharSequence> renderer) {
             return this.credit.get() == credit && this.carrier.get() == carrier && this.owner.get() == owner
-                && this.field == field && this.key.equals(key) && Arrays.equals(this.labels, labels);
+                && this.field == field && this.renderer == renderer && this.key.equals(key) && Arrays.equals(this.labels, labels);
         }
     }
 }
