@@ -1851,13 +1851,19 @@ final class ContentLanguageRuntime {
     /** Album editorial HTML needs both the complete name group and its own
      * exact official document proof. A matching title alone grants nothing. */
     static String lookupAlbumEditorial(String catalogId,String sourceId,String title,String artist,String album,String original) {
+        return lookupEditorial("albums",catalogId,sourceId,title,artist,album,original);
+    }
+    static String lookupPlaylistEditorial(String catalogId,String sourceId,String title,String original) {
+        return lookupEditorial("playlists",catalogId,sourceId,title,"","",original);
+    }
+    private static String lookupEditorial(String type,String catalogId,String sourceId,String title,String artist,String album,String original) {
         long epoch=policyEpoch,generation=displayEpoch;
         if(!auditedHost||catalogId==null||language.isEmpty()||account.isEmpty())return original;
-        String identity=ContentLanguageCache.identityKey("albums",catalogId);
+        String identity=ContentLanguageCache.identityKey(type,catalogId);
         Map<String,ContentLanguageCache.Entry> snapshot=active;
         ContentLanguageCache.Entry entry=snapshot.get(identity);
         if(entry==null){traceLookup(identity,"editorial","CACHE_MISS",-1,0);return original;}
-        if(!"albums".equals(entry.resourceType)||conflicts.contains(identity)||!account.equals(entry.account)||!language.equals(entry.language)){
+        if(!type.equals(entry.resourceType)||conflicts.contains(identity)||!account.equals(entry.account)||!language.equals(entry.language)){
             traceLookup(identity,"editorial","NAMESPACE_MISMATCH",-1,0);return original;
         }
         if(sourceId!=null&&!allowsSource(entry,sourceId)){

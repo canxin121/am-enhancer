@@ -79,7 +79,7 @@ final class ContentLanguageCache {
     /** Additive, versioned official-field payload. Old records retain their valid
      * names; they need a supplemental fetch rather than destructive migration. */
     static final class Extra {
-        static final int VERSION=2,MAX_BIO=16384,MAX_EDITORIAL=16384;
+        static final int VERSION=3,MAX_BIO=16384,MAX_EDITORIAL=16384;
         static final Extra NONE=new Extra(0,false,"",Collections.emptySet(),"NOT_REQUESTED","NOT_REQUESTED","NOT_REQUESTED");
         final int version; final boolean retryable;
         final String biography,artistState,albumState,biographyState,editorial,editorialState;
@@ -146,7 +146,9 @@ final class ContentLanguageCache {
             Extra value=new Extra(version,Boolean.parseBoolean(retry),required(p,"fields.biography"),proofs,
                 required(p,"fields.artistState"),required(p,"fields.albumState"),required(p,"fields.biographyState"),editorial,editorialProofs,editorialState);
             if(!type.equals("artists")&&!value.biography.isEmpty())throw new IllegalArgumentException("Biography resource mismatch");
-            if(!type.equals("albums")&&!value.editorial.isEmpty())throw new IllegalArgumentException("Editorial resource mismatch");return value;
+            if(!type.equals("albums")&&!(type.equals("playlists")&&version>=3)&&!value.editorial.isEmpty())
+                throw new IllegalArgumentException("Editorial resource mismatch");
+            return value;
         }
         private static String required(Properties p,String name){String v=p.getProperty(name);if(v==null)throw new IllegalArgumentException("Missing supplemental property");return v;}
     }
@@ -170,7 +172,8 @@ final class ContentLanguageCache {
                 String provenance,String resourceType,String displayStorefront,Extra extra) {
             this.extra=Objects.requireNonNull(extra);
             if(!"artists".equals(resourceType)&&!extra.biography.isEmpty())throw new IllegalArgumentException("Biography resource mismatch");
-            if(!"albums".equals(resourceType)&&!extra.editorial.isEmpty())throw new IllegalArgumentException("Editorial resource mismatch");
+            if(!"albums".equals(resourceType)&&!("playlists".equals(resourceType)&&extra.version>=3)&&!extra.editorial.isEmpty())
+                throw new IllegalArgumentException("Editorial resource mismatch");
             this.displayStorefront = bounded(displayStorefront, 16);
             this.resourceType = type(resourceType);
             this.outcome = Objects.requireNonNull(outcome); this.catalogId = bounded(catalogId, 128);

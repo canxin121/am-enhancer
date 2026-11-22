@@ -255,6 +255,7 @@ final class ContentLanguageRuntime {
         return !java.util.Objects.equals(names[0],title) && "<p>Official original</p>".equals(original) ? "<p>官方介绍</p>" : original;
     }
     static String lookupAlbumEditorial(String id,String source,String title,String artist,String album,String original) { return original; }
+    static String lookupPlaylistEditorial(String id,String source,String title,String original) { return original; }
     // Adapter-only stub. Real source-index/persistence/race checks run in Runtime fixtures.
     static String resolveLibraryCatalog(String type,String source,String title,String artist,String album) {
         aliasReads++;

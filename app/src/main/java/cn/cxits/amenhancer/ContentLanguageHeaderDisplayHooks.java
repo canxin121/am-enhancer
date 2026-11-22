@@ -26,6 +26,7 @@ import de.robv.android.xposed.XposedBridge;
 final class ContentLanguageHeaderDisplayHooks {
     private static final String MUSIC="com.apple.android.music.";
     private static final String EXTRA="amh.content.header.binding";
+    private static final int DESCRIPTION_VARIABLE=287;
     private static final int MAX_MODELS=96,MAX_BINDINGS=96;
     private static final List<ModelOrigin> models=new ArrayList<>();
     private static final List<BoundHeader> bindings=new ArrayList<>();
@@ -56,6 +57,7 @@ final class ContentLanguageHeaderDisplayHooks {
         final Field titleProperty,artistProperty,titleView,artistView,root,favorite;
         final Method execute;
         final TitleFormat titleFormat;
+        final DescriptionLayout description;
         Layout(ClassLoader loader,String implementation,String base,String titleProperty,String artistProperty,
                 String titleView,String artistView)throws Exception {
             this(loader,implementation,base,titleProperty,artistProperty,titleView,artistView,null,null);
@@ -73,6 +75,7 @@ final class ContentLanguageHeaderDisplayHooks {
             this.titleFormat=titleFormat;this.favorite=favorite==null?null:field(parent,favorite,boolean.class);
             root=field(type(loader,"androidx.databinding.ViewDataBinding"),"d",View.class);
             execute=method(this.implementation,"l");
+            description=artistProperty==null&&titleFormat!=null?DescriptionLayout.find(parent,this.implementation):null;
         }
         boolean properties(Object binding,ModelOrigin origin)throws Exception {
             return implementation==binding.getClass()
@@ -80,11 +83,26 @@ final class ContentLanguageHeaderDisplayHooks {
                 && (artistProperty==null||Objects.equals(artistProperty.get(binding),origin.artist));
         }
     }
+    private static final class DescriptionLayout {
+        final Field property;
+        final Method set;
+        DescriptionLayout(Field property,Method set){this.property=property;this.set=set;}
+        static DescriptionLayout find(Class<?> parent,Class<?> implementation)throws Exception {
+            try{
+                Field property=field(parent,"s0",String.class);
+                Method set=implementation.getDeclaredMethod("h0",int.class,Object.class);
+                if(set.getReturnType()!=boolean.class||Modifier.isStatic(set.getModifiers()))return null;
+                set.setAccessible(true);
+                return new DescriptionLayout(property,set);
+            }catch(NoSuchFieldException|NoSuchMethodException missing){return null;}
+        }
+    }
     private static final class Contract {
         final String name;
         final Class<?> base,concrete,controller,callback,concreteSubclass;
         final Field title,artist,owner,controllerOwner,boundCallback,callbackOwner,callbackController;
         final Field subclassOwner,subclassController,currentOwner;
+        final Field description;
         final Layout[] layouts;
         Contract(ClassLoader loader,String name,String base,String concrete,String controller,
                 String title,String artist,String owner,String controllerOwner,String callback,Layout...layouts)throws Exception {
@@ -109,6 +127,9 @@ final class ContentLanguageHeaderDisplayHooks {
                 subclassOwner=field(concreteSubclass,"a0",entity);subclassController=field(concreteSubclass,"Z",this.controller);
             }else{concreteSubclass=null;subclassOwner=null;subclassController=null;}
             this.layouts=layouts;
+            Field notes=null;
+            for(Layout layout:layouts)if(layout.description!=null){notes=field(this.base,"Q",String.class);break;}
+            description=notes;
         }
         Object resource(Object model)throws Exception {
             if(model==null||(model.getClass()!=concrete&&model.getClass()!=concreteSubclass))return null;
@@ -149,12 +170,15 @@ final class ContentLanguageHeaderDisplayHooks {
         final ModelOrigin origin;
         final WeakReference<View> root;
         final WeakReference<TextView> titleView,artistView;
+        final String originalDescription;
         String lastTitle,lastRendered,lastArtist;
-        boolean ownsTitle,ownsArtist,favorite,applying;
+        String lastDescription;
+        boolean ownsTitle,ownsArtist,ownsDescription,favorite,applying;
         BoundHeader(Object binding,Layout layout,ModelOrigin origin)throws Exception {
             this.binding=new WeakReference<>(binding);this.layout=layout;this.origin=origin;
             root=new WeakReference<>((View)layout.root.get(binding));titleView=new WeakReference<>((TextView)layout.titleView.get(binding));
             artistView=new WeakReference<>(layout.artistView==null?null:(TextView)layout.artistView.get(binding));
+            originalDescription=layout.description==null?null:(String)origin.contract.description.get(origin.model.get());
         }
     }
     private static final class TitlePass {
@@ -207,8 +231,55 @@ final class ContentLanguageHeaderDisplayHooks {
             ready=true;
             ContentLanguageTrace.event("CONTENT_HEADER_CONTRACT","stage","installed","profile","apple_653","count",Integer.toString(installed),"visual_verified","false");
         }catch(Throwable failure){fail("contract",failure);}
+        try{installPlaylistPopup(loader);}catch(Throwable failure){fail("playlist_popup_contract",failure);}
         ContentLanguageAlbumEditorialDisplayHooks.installVerified653(loader);
         ContentLanguageAlbumToolbarDisplayHooks.installVerified653(loader);
+    }
+    private static void installPlaylistPopup(ClassLoader loader)throws Exception {
+        Class<?> playlist=type(loader,MUSIC+"mediaapi.models.Playlist");
+        Class<?> controller=type(loader,MUSIC+"collection.mediaapi.controller.PlaylistPageController");
+        Class<?> page;
+        Method first,second;
+        try{
+            page=type(loader,"k6.x");
+            first=controller.getDeclaredMethod("addHeaderModel$lambda$26$lambda$21$lambda$20$lambda$15",controller,playlist,View.class);
+            second=controller.getDeclaredMethod("addHeaderModel$lambda$51$lambda$48$lambda$47$lambda$41",controller,playlist,View.class);
+        }catch(ClassNotFoundException|NoSuchMethodException missing){return;}
+        Field owner=field(controller,"playlist",playlist),pageController=field(controller,"playlistPageViewController",page);
+        Method open=method(page,"I0",String.class,String.class);
+        ThreadLocal<Object[]> opening=new ThreadLocal<>();
+        XC_MethodHook capture=new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p){
+                p.setObjectExtra(EXTRA+".popup",opening.get());
+                opening.remove();
+                if(!usable()||p.args[0]==null||p.args[1]==null)return;
+                try{
+                    if(owner.get(p.args[0])==p.args[1])opening.set(p.args);
+                }catch(IllegalAccessException failure){fail("playlist_popup_owner",failure);}
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p){
+                Object previous=p.getObjectExtra(EXTRA+".popup");
+                if(previous==null)opening.remove();else opening.set((Object[])previous);
+            }
+        };
+        XposedBridge.hookMethod(first,capture);
+        XposedBridge.hookMethod(second,capture);
+        XposedBridge.hookMethod(open,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p){
+                Object[] captured=opening.get();
+                if(captured==null||!usable())return;
+                try{
+                    if(owner.get(captured[0])!=captured[1]||pageController.get(captured[0])!=p.thisObject)return;
+                    ContentLanguageDisplayHooks.HeaderSnapshot snapshot=ContentLanguageDisplayHooks.captureHeaderSnapshot(captured[1]);
+                    if(snapshot==null||!"playlists".equals(snapshot.type)||!ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(snapshot)
+                            ||!Objects.equals(p.args[0],snapshot.originalTitle)&&!Objects.equals(p.args[0],snapshot.title))return;
+                    String value=ContentLanguageDisplayHooks.projectPlaylistEditorial(snapshot,(String)p.args[1]);
+                    if(!ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(snapshot))return;
+                    p.args[0]=snapshot.title;
+                    p.args[1]=value;
+                }catch(IllegalAccessException failure){fail("playlist_popup_open",failure);}
+            }
+        });
     }
     private static void bindHook(Method method,List<Contract> contracts,int index){
         XposedBridge.hookMethod(method,new XC_MethodHook(){
@@ -246,6 +317,9 @@ final class ContentLanguageHeaderDisplayHooks {
                         if(previous!=null&&previous.origin==origin&&previous.titleView.get()==next.titleView.get()&&previous.artistView.get()==next.artistView.get()){
                             next.lastTitle=previous.lastTitle;next.lastRendered=previous.lastRendered;next.lastArtist=previous.lastArtist;
                             next.ownsTitle=previous.ownsTitle;next.ownsArtist=previous.ownsArtist;
+                            if(Objects.equals(previous.originalDescription,next.originalDescription)){
+                                next.lastDescription=previous.lastDescription;next.ownsDescription=previous.ownsDescription;
+                            }
                         }
                         p.setObjectExtra(EXTRA,next);
                     }catch(Throwable failure){fail("capture",failure);}
@@ -400,6 +474,7 @@ final class ContentLanguageHeaderDisplayHooks {
             else{item.lastTitle=nextTitle;item.lastRendered=text(title);item.ownsTitle=true;}
             if(!stillBound(item,binding,model)){trace("rejected",contract,"CHANGED_DURING_APPLY",0);return;}
             if(artist!=null){if(!text(artist).equals(nextArtist)){artist.setText(nextArtist);mask|=2;}item.lastArtist=nextArtist;item.ownsArtist=true;}
+            if(applyDescription(item,binding,model,snapshot))mask|=4;
             if(!ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(snapshot)){
                 // A reentrant host text callback may change policy. Withdraw only
                 // text still owned by this exact binding, never another model.
@@ -421,6 +496,23 @@ final class ContentLanguageHeaderDisplayHooks {
         ContentLanguageAlbumToolbarDisplayHooks.refreshAttached();
         if(!usable())return;
         synchronized(bindings){for(BoundHeader item:new ArrayList<>(bindings))apply(item,true);}
+    }
+    private static boolean applyDescription(BoundHeader item,Object binding,Object model,
+            ContentLanguageDisplayHooks.HeaderSnapshot snapshot)throws Exception {
+        DescriptionLayout description=item.layout.description;
+        if(description==null||!Objects.equals(item.originalDescription,item.origin.contract.description.get(model)))return false;
+        String current=(String)description.property.get(binding);
+        if(!Objects.equals(current,item.originalDescription)&&!(item.ownsDescription&&Objects.equals(current,item.lastDescription)))return false;
+        String value=ContentLanguageDisplayHooks.projectPlaylistEditorial(snapshot,item.originalDescription);
+        if(Objects.equals(value,current)||!stillBound(item,binding,model))return false;
+        if(!Boolean.TRUE.equals(description.set.invoke(binding,DESCRIPTION_VARIABLE,value)))return false;
+        item.lastDescription=value;item.ownsDescription=true;
+        if(!ContentLanguageDisplayHooks.isHeaderSnapshotCurrent(snapshot)&&stillBound(item,binding,model)
+                &&Objects.equals(value,description.property.get(binding))){
+            description.set.invoke(binding,DESCRIPTION_VARIABLE,item.originalDescription);
+            item.ownsDescription=false;
+        }
+        return true;
     }
     static String diagnostics(){synchronized(bindings){return "contracts="+installed+" models="+models.size()+" bindings="+bindings.size()+" applications="+applications.get();}}
     private static void trace(String stage,Contract contract,String reason,int mask){ContentLanguageTrace.event("CONTENT_HEADER_BIND","stage",stage,"profile",contract.name,"reason",reason,"changed_mask",Integer.toString(mask),"source","header_binding","visual_verified","false");}

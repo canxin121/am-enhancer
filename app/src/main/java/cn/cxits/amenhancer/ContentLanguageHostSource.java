@@ -490,7 +490,8 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
     ContentLanguageHostSource forkMaintenanceScanner(){return maintenanceReader("maintenance-scan");}
     ContentLanguageHostSource forkMaintenanceReader(int lane){
-        if(lane<0||lane>=8)throw new IllegalArgumentException("Invalid maintenance reader lane");
+        if(lane<0||lane>=ContentLanguageConcurrency.AUTOMATIC_LIBRARY_LANES)
+            throw new IllegalArgumentException("Invalid maintenance reader lane");
         return maintenanceReader("maintenance-"+lane);
     }
     private ContentLanguageHostSource maintenanceReader(String directory){
@@ -3267,12 +3268,17 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
                 return new ContentLanguageCache.Result(ContentLanguageCache.Outcome.BASELINE_UNVERIFIED,item.catalogId,storefront,language,"","","","",
                     "baseline-incomplete;checked="+original.checked+";total="+capability.supported.size()+";reason="+original.reason,item.resourceType);
             }
-            // Playlist names use a title-only group. Curator UI is independent
-            // and must never inherit a song artist/album replacement. Preserve
-            // the verified title after all owner and original-group checks.
             if("playlists".equals(item.resourceType)){
+                Set<String> descriptions=new LinkedHashSet<>();
+                if(!selected.description.isEmpty())for(Names candidate:compared.values()){
+                    if(candidate!=null&&matches(item,candidate)&&!candidate.description.isEmpty())
+                        descriptions.add(ContentLanguageCache.digest(candidate.description));
+                    if(descriptions.size()==2)break;
+                }
                 ContentLanguageCache.Extra extra=new ContentLanguageCache.Extra(ContentLanguageCache.Extra.VERSION,false,"",
-                    Collections.emptySet(),"NOT_APPLICABLE","NOT_APPLICABLE","NOT_APPLICABLE");
+                    Collections.emptySet(),"NOT_APPLICABLE","NOT_APPLICABLE","NOT_APPLICABLE",
+                    descriptions.isEmpty()?"":selected.description,descriptions,
+                    descriptions.isEmpty()?"OFFICIAL_TARGET_NOT_PRESENT":"VERIFIED");
                 checkCurrent(expectedAccount,generation,policy);
                 return new ContentLanguageCache.Result(ContentLanguageCache.Outcome.SUPPORTED_RESPONSE,item.catalogId,storefront,language,"",
                     selected.title,selected.artist,selected.album,"apple-catalog;l="+negotiated+";display-sf="+displayStorefront+";same-id;field-language=unknown",
@@ -3754,7 +3760,7 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
     }
     private void cacheNames(String key,Names value,MemoScope scope){
         scope.check();
-        int bytes=2*(key.length()+value.title.length()+value.artist.length()+value.album.length());
+        int bytes=2*(key.length()+value.title.length()+value.artist.length()+value.album.length()+value.description.length());
         CachedNames old=nameResponses.remove(key);if(old!=null)nameResponseBytes-=old.bytes;
         while(!nameResponses.isEmpty()&&(nameResponses.size()>=NAME_CACHE_ENTRIES||nameResponseBytes+bytes>NAME_CACHE_BYTES)){
             Iterator<CachedNames> values=nameResponses.values().iterator();nameResponseBytes-=values.next().bytes;values.remove();
@@ -3879,7 +3885,11 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         if(!resourceType.equals(jsonString(entity,"type")) || !id.equals(jsonString(entity,"id")))throw new IdentityMismatchException();
         JSONObject attributes=entity.optJSONObject("attributes");
         if(attributes==null || jsonString(attributes,"name").isEmpty())throw new ContentMissingException();
-        return new Names(jsonString(attributes,"name"),"playlists".equals(resourceType)?"":jsonString(attributes,"artistName"),"songs".equals(resourceType)?jsonString(attributes,"albumName"):"");
+        boolean playlist="playlists".equals(resourceType);
+        String description=playlist?jsonString(attributes.optJSONObject("description"),"standard"):"";
+        if(playlist&&description.isEmpty())description=jsonString(attributes.optJSONObject("editorialNotes"),"standard");
+        return new Names(jsonString(attributes,"name"),playlist?"":jsonString(attributes,"artistName"),
+            "songs".equals(resourceType)?jsonString(attributes,"albumName"):"",description);
     }
 
     private Names names(Object client,String path,String language,String expectedType,String expectedId) throws Exception {
@@ -3910,10 +3920,23 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
             if(!expectedId.equals(text(call(entity,"getId"))) || !expectedType.equals(text(call(entity,"getType")))) throw new IdentityMismatchException();
             Object attributes=call(entity,"getAttributes");
             if(attributes==null) throw new ContentMissingException();
-            Names value=new Names(text(call(attributes,"getName")),"playlists".equals(expectedType)?"":text(call(attributes,"getArtistName")),"songs".equals(expectedType)?text(call(attributes,"getAlbumName")):"");
+            boolean playlist="playlists".equals(expectedType);
+            String description=playlist?playlistDescription(attributes):"";
+            Names value=new Names(text(call(attributes,"getName")),playlist?"":text(call(attributes,"getArtistName")),
+                "songs".equals(expectedType)?text(call(attributes,"getAlbumName")):"",description);
             if(value.title.isEmpty()) throw new ContentMissingException();
             return value;
         }
+    }
+
+    private static String playlistDescription(Object attributes) {
+        try {
+            Object description=call(attributes,"getDescription");
+            String value=description==null?"":text(call(description,"getStandard"));
+            if(!value.isEmpty())return value;
+            Object editorial=call(attributes,"getEditorialNotes");
+            return editorial==null?"":text(call(editorial,"getStandard"));
+        } catch(Exception | LinkageError unavailable) {return "";}
     }
 
     private Object await(Object receiver,String method,Class<?>[] prefix,Object[] arguments) throws Exception {
@@ -4007,14 +4030,18 @@ final class ContentLanguageHostSource implements ContentLanguageCache.Source {
         Capability(String language,Set<String> supported,long policy,MemoScope scope) { this.defaultLanguage=language; this.supported=Collections.unmodifiableSet(supported);this.policy=policy;this.scope=scope; }
     }
     private static final class Names {
-        final String title,artist,album,storefront,resourceType,catalogId,language;
+        final String title,artist,album,description,storefront,resourceType,catalogId,language;
         Names(String title,String artist,String album) throws IOException {
+            this(title,artist,album,"");
+        }
+        Names(String title,String artist,String album,String description) throws IOException {
             if(title.length()>4096 || artist.length()>4096 || album.length()>4096)throw new IOException("Oversized official metadata");
             this.title=title;this.artist=artist;this.album=album;
+            this.description=description.length()<=ContentLanguageCache.Extra.MAX_EDITORIAL?description:"";
             storefront=resourceType=catalogId=language="";
         }
         Names(Names value,String storefront,String resourceType,String catalogId,String language){
-            title=value.title;artist=value.artist;album=value.album;
+            title=value.title;artist=value.artist;album=value.album;description=value.description;
             this.storefront=storefront;this.resourceType=resourceType;this.catalogId=catalogId;this.language=language;
         }
     }

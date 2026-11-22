@@ -1043,6 +1043,12 @@ final class ContentLanguageDisplayHooks {
     static boolean isHeaderSnapshotCurrent(HeaderSnapshot snapshot) {
         return isHeaderSnapshotCurrent(snapshot, false);
     }
+    static String projectPlaylistEditorial(HeaderSnapshot snapshot, String original) {
+        if(snapshot==null||snapshot.key==null||!"playlists".equals(snapshot.type)||!isHeaderSnapshotCurrent(snapshot))return original;
+        Key key=snapshot.key;
+        String value=ContentLanguageRuntime.lookupPlaylistEditorial(key.catalog,key.source,key.baseline[0],original);
+        return isHeaderSnapshotCurrent(snapshot)?value:original;
+    }
     private static boolean isHeaderSnapshotCurrent(HeaderSnapshot snapshot, boolean scopedRender) {
         if (snapshot==null || !ContentLanguageRuntime.isAuditedHost()
                 || (Looper.myLooper()!=Looper.getMainLooper() && !(scopedRender && ContentLanguageRenderHooks.isActive()))

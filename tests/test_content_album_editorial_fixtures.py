@@ -80,6 +80,16 @@ public class AlbumPageController{
  private static void buildHeaderModelInternal$lambda$41$lambda$38$lambda$37$lambda$35(AlbumPageController c,Album a,android.view.View v)throws Exception{open(c,a);}
  private static void buildHeaderModelInternal$lambda$18$lambda$15$lambda$14$lambda$12(AlbumPageController c,Album a,android.view.View v)throws Exception{open(c,a);}
 }'''
+playlist_controller='com/apple/android/music/collection/mediaapi/controller/PlaylistPageController.java'
+fixtures[playlist_controller]=fixtures[playlist_controller].replace('public Playlist playlist;', '''public Playlist playlist;
+ public k6.x playlistPageViewController=new k6.x();
+ private static void addHeaderModel$lambda$26$lambda$21$lambda$20$lambda$15(PlaylistPageController c,Playlist p,android.view.View v)throws Exception{
+  de.robv.android.xposed.XposedBridge.invoke(k6.x.class.getDeclaredMethod("I0",String.class,String.class),
+   c.playlistPageViewController,p.title,"<p>Original playlist</p>");
+ }
+ private static void addHeaderModel$lambda$51$lambda$48$lambda$47$lambda$41(PlaylistPageController c,Playlist p,android.view.View v)throws Exception{
+  addHeaderModel$lambda$26$lambda$21$lambda$20$lambda$15(c,p,v);
+ }''')
 for model,binding in [('y','W3'),('z','Z3')]:
     fixtures[f'com/apple/android/music/{model}.java']=f'''package com.apple.android.music;public class {model} extends com.airbnb.epoxy.w{{public String N,O,Q;public com.airbnb.epoxy.b0 k;public boolean skipSame;public void J(androidx.databinding.ViewDataBinding b){{n7.{binding} v=(n7.{binding})b;v.p0=N;v.q0=O;v.s0=Q;}}public void K(com.airbnb.epoxy.w old,androidx.databinding.ViewDataBinding b){{if(!skipSame)J(b);}}}}'''
 for name in ['W3','Z3']:
@@ -103,12 +113,19 @@ runtime=runtime.replace(old,r'''static boolean editorialReady,editorialNullableB
         return editorialNullableBaseline && original==null || "<p>Original album &amp; editorial</p>".equals(original) || editorialTarget.equals(original) ? editorialTarget : original;
     }''')
 fixtures['cn/cxits/amenhancer/ContentLanguageRuntime.java']=runtime
+fixtures['cn/cxits/amenhancer/ContentLanguageRuntime.java']=fixtures['cn/cxits/amenhancer/ContentLanguageRuntime.java'].replace(
+    'static String lookupPlaylistEditorial(String id,String source,String title,String original) { return original; }',
+    '''static String lookupPlaylistEditorial(String id,String source,String title,String original) {
+        return selected && accountKnown && editorialReady && "pl.101".equals(id)
+            && "original-pl.101:title".equals(title) && "<p>Original playlist</p>".equals(original) ? "<p>官方歌单介绍</p>" : original;
+    }''')
 
 fixtures['cn/cxits/amenhancer/ContentLanguageAlbumEditorialFixtureTests.java']=r'''
 package cn.cxits.amenhancer;
 import java.lang.reflect.*;import java.util.*;import java.util.concurrent.atomic.AtomicReference;
 import com.apple.android.music.mediaapi.models.*;import com.apple.android.music.mediaapi.models.internals.*;
 import com.apple.android.music.collection.mediaapi.controller.AlbumPageController;import de.robv.android.xposed.XposedBridge;
+import com.apple.android.music.collection.mediaapi.controller.PlaylistPageController;
 public final class ContentLanguageAlbumEditorialFixtureTests{
  static int checks;static final String RAW="<p>Original album &amp; editorial</p>",TARGET="<p>官方专辑 &amp; 介绍</p>";
  static void check(boolean v,String why){checks++;if(!v)throw new AssertionError(why);}
@@ -133,9 +150,24 @@ public final class ContentLanguageAlbumEditorialFixtureTests{
   String n=motion?"buildHeaderModelInternal$lambda$18$lambda$15$lambda$14$lambda$12":"buildHeaderModelInternal$lambda$41$lambda$38$lambda$37$lambda$35";
   Method m=AlbumPageController.class.getDeclaredMethod(n,AlbumPageController.class,Album.class,android.view.View.class);m.setAccessible(true);XposedBridge.invoke(m,null,c,a,new android.view.View());
  }
+ static void playlistDescription()throws Exception{
+  Playlist p=new Playlist();p.id="pl.101";p.title="original-pl.101:title";
+  PlaylistPageController c=new PlaylistPageController(p);
+  PlaylistPageController.f model=new PlaylistPageController.f(c,p);model.Q="<p>Original playlist</p>";
+  n7.X3 inline=new n7.X3();ContentLanguageRuntime.editorialReady=false;bind(model,inline,false);
+  eq(model.Q,inline.rendered,"playlist keeps original until official description arrives");
+  ContentLanguageRuntime.editorialReady=true;epoch();refresh(inline);eq("<p>官方歌单介绍</p>",inline.rendered,"visible playlist description refreshes");
+  Method open=PlaylistPageController.class.getDeclaredMethod("addHeaderModel$lambda$26$lambda$21$lambda$20$lambda$15",PlaylistPageController.class,Playlist.class,android.view.View.class);
+  open.setAccessible(true);XposedBridge.invoke(open,null,c,p,new android.view.View());
+  eq(inline.rendered,c.playlistPageViewController.document,"playlist More shows the same verified description");
+  eq(inline.c0.getText().toString(),c.playlistPageViewController.title,"playlist More uses the header title");
+  ContentLanguageRuntime.selected=false;epoch();refresh(inline);eq(model.Q,inline.rendered,"language change withdraws the inline playlist description");
+  reset();ContentLanguageRuntime.editorialReady=false;
+ }
  public static void main(String[] args)throws Exception{
   android.os.Looper.getMainLooper();ClassLoader loader=ContentLanguageAlbumEditorialFixtureTests.class.getClassLoader();ContentLanguageDisplayHooks.install(loader);ContentLanguageHeaderDisplayHooks.installVerified653(loader);
   check(ContentLanguageHeaderDisplayHooks.diagnostics().contains("contracts=11"),"name adapter exact shared header contracts installed alongside editorial");
+  playlistDescription();
   Album album=new Album();AlbumPageController controller=new AlbumPageController();AlbumPageController.c model=new AlbumPageController.c(controller,album);n7.X3 view=new n7.X3();
   bind(model,view,false);eq(RAW,view.rendered,"missing target keeps original HTML");
   ContentLanguageRuntime.editorialReady=true;epoch();refresh(view);eq(TARGET,view.rendered,"late official album editorial updates frozen header binding");

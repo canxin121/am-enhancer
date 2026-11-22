@@ -151,7 +151,7 @@ final class ContentLanguageHostSource implements Source {
     ContentLanguageHostSource(ClassLoader loader,String salt,java.io.File inventoryRoot,Store store){this(loader,salt,inventoryRoot);}
     private ContentLanguageHostSource(int lane,boolean maintenance){visibleLane=-1;maintenanceLane=lane;}
     ContentLanguageHostSource forkMaintenanceScanner(){return new ContentLanguageHostSource(-2,true);}
-    ContentLanguageHostSource forkMaintenanceReader(int lane){if(lane<0||lane>=8)throw new AssertionError("unbounded automatic reader");return new ContentLanguageHostSource(lane,true);}
+    ContentLanguageHostSource forkMaintenanceReader(int lane){if(lane<0||lane>=ContentLanguageConcurrency.AUTOMATIC_LIBRARY_LANES)throw new AssertionError("unbounded automatic reader");return new ContentLanguageHostSource(lane,true);}
     static volatile boolean automaticEnabled;
     static volatile String automaticRevision="native-1";
     static volatile List<Item> automaticInventory=Collections.emptyList();

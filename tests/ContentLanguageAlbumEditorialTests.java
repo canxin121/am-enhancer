@@ -54,10 +54,14 @@ public final class ContentLanguageAlbumEditorialTests {
     }
     private static void persistence()throws Exception{
         Extra current=extra(false);Properties properties=new Properties();current.write(properties);Extra read=Extra.read(properties,"albums");
-        equal(2,read.version,"v2 records explicit supplemental schema");equal(TARGET,read.projectEditorial(RAW),"v2 roundtrip projects exact original document");
+        equal(Extra.VERSION,read.version,"current supplemental schema is explicit");equal(TARGET,read.projectEditorial(RAW),"roundtrip projects exact original document");
         equal(TARGET,read.projectEditorial(TARGET),"already selected official document remains stable");equal("<p>Manual</p>",read.projectEditorial("<p>Manual</p>"),"same owner name cannot bypass independent HTML proof");
         equal(null,read.projectEditorial(null),"unproven missing source text remains missing");
         reject(()->Extra.read(properties,"artists"),"artist record cannot carry album document");reject(()->Extra.read(properties,"songs"),"song record cannot carry album document");
+        equal(TARGET,Extra.read(properties,"playlists").projectEditorial(RAW),"current cache accepts a verified playlist description");
+        Properties v2=new Properties();v2.putAll(properties);v2.setProperty("fields.version","2");
+        equal(TARGET,Extra.read(v2,"albums").projectEditorial(RAW),"older album descriptions remain available");
+        reject(()->Extra.read(v2,"playlists"),"older schemas did not carry playlist descriptions");
         reject(()->new Extra(2,false,"",Collections.emptySet(),"NOT_APPLICABLE","NOT_APPLICABLE","NOT_APPLICABLE",TARGET,Collections.emptySet(),"OFFICIAL_RESPONSE"),"unproven nonempty editorial rejected");
         reject(()->new Extra(1,false,"",Collections.emptySet(),"NOT_APPLICABLE","NOT_APPLICABLE","NOT_APPLICABLE",TARGET,proofs(),"OFFICIAL_RESPONSE"),"v1 cannot be silently relabeled with new document fields");
         Properties corrupt=new Properties();corrupt.putAll(properties);corrupt.remove("fields.editorialProof.0");reject(()->Extra.read(corrupt,"albums"),"partial persisted proof rejected");
