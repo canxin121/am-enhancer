@@ -16,6 +16,7 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.WeakHashMap;
 import java.util.function.Function;
 import de.robv.android.xposed.XC_MethodHook;
@@ -33,9 +34,9 @@ final class ContentLanguage700DisplayHooks {
     private final boolean updated;
     private final ThreadLocal<Row> currentRow = new ThreadLocal<>();
     private final ThreadLocal<ArtistCard> artistCard = new ThreadLocal<>();
-    private final ThreadLocal<Boolean> albumRender = new ThreadLocal<>();
     private final ContentLanguage700Entity.WeakKeys<ContentLanguage700Metadata.Key> headerKeys =
         new ContentLanguage700Entity.WeakKeys<>();
+    private final ContentLanguage700Entity.WeakKeys<Row> albumHeaders = new ContentLanguage700Entity.WeakKeys<>();
     private final ContentLanguage700Entity.WeakKeys<Row> trackRows = new ContentLanguage700Entity.WeakKeys<>();
     private final ContentLanguage700Entity.WeakKeys<ContentLanguage700Metadata.Key> queueKeys =
         new ContentLanguage700Entity.WeakKeys<>();
@@ -167,15 +168,19 @@ final class ContentLanguage700DisplayHooks {
     }
 
     private void installAlbum() throws Exception {
-        Class<?> header = type("B7.d"), concrete = type("B7.d$a");
+        Class<?> header = type("B7.d"), concrete = type("B7.d$a"), labels = type("B7.f");
         if (!header.isAssignableFrom(concrete)) throw new IllegalStateException("Album header ancestry");
         Method transform = method(type(MUSIC + "collection2.viewmodel.AlbumViewModel"), "transformToHeaderMetadata",
             header, false, entities.album);
-        Method render = method(type(MUSIC + "collection2.fragment.AlbumPageFragment"), "w1", void.class, false,
-            type("B7.e"), type("A7.a$a"), java.util.List.class, type(updated ? "t7.f" : "t7.e"),
-            type(updated ? "U.L" : "U.P"), float.class, type(updated ? "mh.w" : "nh.w"), type("z0.m"), int.class);
-        Method title = method(concrete, "getTitle", String.class, false);
-        Method artist = method(concrete, "getSubtitle", String.class, false);
+        Class<?> content = type(MUSIC + "collection2.fragment.AlbumPageFragment$b");
+        Field metadata = field(content, "H", header), presentation = field(content, "l", labels);
+        Method bind = method(content, "invoke", Object.class, false, Object.class, Object.class);
+        Field title = field(labels, "a", String.class), artist = field(labels, "b", String.class);
+        Field favorite = field(labels, "c", boolean.class), explicit = field(labels, "d", boolean.class),
+            titleInImage = field(labels, "e", boolean.class);
+        Constructor<?> copy = labels.getDeclaredConstructor(String.class, String.class, boolean.class, boolean.class, boolean.class);
+        Method render = method(type("v7.F"), "d", void.class, true,
+            type("v7.G"), type("B7.c"), labels, type("H0.h"), type("z0.m"), int.class);
         XposedBridge.hookMethod(transform, new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam hook) {
                 Object result = hook.getResult();
@@ -186,30 +191,36 @@ final class ContentLanguage700DisplayHooks {
                 } catch (Exception | LinkageError error) { failure("album_identity", error); }
             }
         });
-        XposedBridge.hookMethod(render, new XC_MethodHook() {
+        // The host remembers its header labels. Keep their association with the album at the point
+        // where both are passed to the page content, then project the labels at each render.
+        XposedBridge.hookMethod(bind, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam hook) {
                 if (!onMain()) return;
-                hook.setObjectExtra(FRAME, albumRender.get());
-                albumRender.set(Boolean.TRUE);
-            }
-            @Override protected void afterHookedMethod(MethodHookParam hook) {
-                if (hook.getObjectExtra(FRAME) == Boolean.TRUE) albumRender.set(Boolean.TRUE);
-                else albumRender.remove();
+                try {
+                    Object value = presentation.get(hook.thisObject);
+                    ContentLanguage700Metadata.Key key = headerKeys.get(metadata.get(hook.thisObject));
+                    albumHeaders.put(value, key == null ? null : new Row(key,
+                        new String[] {(String) title.get(value), (String) artist.get(value)}));
+                } catch (Exception | LinkageError error) { failure("album_header_identity", error); }
             }
         });
-        hookAlbumLabel(title, 0);
-        hookAlbumLabel(artist, 1);
-    }
-
-    private void hookAlbumLabel(Method getter, int label) {
-        XposedBridge.hookMethod(getter, new XC_MethodHook() {
-            @Override protected void afterHookedMethod(MethodHookParam hook) {
-                if (hook.hasThrowable() || albumRender.get() != Boolean.TRUE) return;
-                ContentLanguage700Metadata.Key key = headerKeys.get(hook.thisObject);
-                if (key == null) return;
+        XposedBridge.hookMethod(render, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                Object value = hook.args[2];
+                Row row = albumHeaders.get(value);
+                if (row == null || !onMain()) return;
                 try {
                     renderState.get();
-                    hook.setResult(ContentLanguage700Metadata.project(key, label, (String) hook.getResult(), "album"));
+                    String name = ContentLanguage700Metadata.project(row.key, 0, row.labels[0], "album");
+                    String credit = ContentLanguage700Metadata.project(row.key, 1, row.labels[1], "album");
+                    if (!Objects.equals(title.get(value), name) || !Objects.equals(artist.get(value), credit)) {
+                        Object localized = copy.newInstance(name, credit, favorite.getBoolean(value),
+                            explicit.getBoolean(value), titleInImage.getBoolean(value));
+                        albumHeaders.put(localized, row);
+                        hook.args[2] = localized;
+                    }
+                    // Recheck the labels argument even when this pass restores the source text.
+                    hook.args[5] = ((Integer) hook.args[5]) & ~(14 << 6);
                 } catch (Exception | LinkageError error) { failure("album_text", error); }
             }
         });
