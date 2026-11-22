@@ -6,7 +6,7 @@
 
 # AM Enhancer · 0.1.0
 
-**Private LSPosed module for Apple Music Android.** [音乐内容语言实验（实机反馈无效，见根因复查）](docs/CONTENT_LANGUAGE_ROOT_CAUSE.zh-CN.md)。 [Apple Music 跨版本自动兼容策略](docs/APPLE_VERSION_COMPATIBILITY.md)。 界面全部在 Apple Music 自己的设置中；模块没有单独的启动器或设置页。
+**Private LSPosed module for Apple Music Android.** 所有模块设置位于 Apple Music 原生设置中。维护 Apple Music **6.5.3** 以及 **7.0.0 起的版本**。[版本适配策略](docs/APPLE_VERSION_COMPATIBILITY.md) · [逐版功能检查清单](docs/APPLE_MUSIC_FUNCTION_CHECKLIST.zh-CN.md)
 
 ## 版本策略
 
@@ -66,7 +66,7 @@ Apple Music → 设置 → **USB HiFi**，使用宿主自己的PreferenceCategor
 
 先摘下耳机、调低已有硬件音量，再授权DAC。开始播放后在Apple Music内按音量键；后台/熄屏路由仍使用Apple已有的MediaSession。无需打开模块App。
 
-版本6.5.3/1599的真实设置类、资源和生命周期已做API37测试。旧版音频接口检查覆盖4.9.7、5.1.1、6.5.2；它们的新设置入口没有同等的完整UI验证，结构不匹配时只放弃设置注入并记录原因，不能声称所有版本通用。
+使用 Apple Music 6.5.3（1599）或 7.0.0 起的版本。新构建进入维护范围后，按实际接口检查原生设置、内容语言、歌词和音频；各版本结果见[逐版功能检查清单](docs/APPLE_MUSIC_FUNCTION_CHECKLIST.zh-CN.md)。
 
 ## 音质策略
 
@@ -76,9 +76,7 @@ Sound Check保留，实际增益是Apple增益乘USB用户增益。数字衰减�
 
 ## 验证边界
 
-真实6.5.3偏好控件及资源在测试宿主中渲染；验证了实际SettingsFragment字段发现、设置回调、跨UID操作和实际系统ZIP保存。还完成API37的四版本音频接口、Sound Check/整数PCM、日志持久化、无启动器下后台/熄屏音量键回归。见[测试记录](docs/VERIFICATION.md)。
-
-这些不等于在用户手机上做了真实LSPosed注入、USB DAC声音或物理位完美验收。API34后台音量路由仍有此前记录的框架限制；不通过系统全局Hook抢夺音量键。
+按 Apple Music 的版本名和构建号核对 APK 接口、实际 LSPosed 注入、登录后页面与实体 DAC 四类证据。历史测试见[测试记录](docs/VERIFICATION.md)，现行记录见[逐版功能检查清单](docs/APPLE_MUSIC_FUNCTION_CHECKLIST.zh-CN.md)。
 
 ## 构建
 

@@ -2,6 +2,8 @@
 
 VersionName is fixed at **0.1.0**. VersionCode is fixed at **4008** for update compatibility. Do not change either value, tags or public version labels without an explicit user request. Changes are identified by Git commit and artifact SHA-256.
 
+Maintain Apple Music Android **6.5.3**, the last 6.x release before 7.0.0, and **7.0.0 onward**. Check the host version before installing feature hooks. Record ABI and device results separately for each build using [the function checklist](docs/APPLE_MUSIC_FUNCTION_CHECKLIST.zh-CN.md).
+
 All settings belong inside Apple Music’s native settings UI. The module has no launcher/settings Activity. Non-UI USB authorization/export helpers are allowed.
 
 Preserve working USB output, Sound Check normalization and volume-key routing. No fixed host certificate pin. No global system_server hook or overlay/accessibility permission.

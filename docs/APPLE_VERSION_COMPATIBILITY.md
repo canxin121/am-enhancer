@@ -1,134 +1,17 @@
-# Apple Music version-independent compatibility policy
+# Apple Music Android 版本适配
 
-## What changes
+维护范围是 **6.5.3** 和 **7.0.0 起的正式版本**。6.5.3 是 7.0.0 发布前的最后一个 6.x。按数值版本比较，7.1、8.x、10.x 等后续系列均在范围内。AM Enhancer 自身版本固定为 **0.1.0（4008）**。[Uptodown 发布历史](https://apple-music.en.uptodown.com/android/versions) · [APKPure 发布历史](https://apkpure.net/apple-music-app/com.apple.android.music/versions)
 
-The four historical interface-checked releases (`4.9.7`, `5.1.1`, `6.5.2`,
-`6.5.3`) retain their release metadata labels. The other builds in the matrix
-with an accepted renderer are recognized by the measured version name and
-build code. Every release is eligible for the same bounded runtime probe,
-which must validate the actual renderer and sink before routing audio.
+## 启用规则
 
-The installed app must still have the exact `com.apple.android.music` package
-name and run under its actual Android UID for module IPC. No signing-certificate
-pin, global Xposed hook, external whitelist, or Apple private data collection is
-introduced.
+- 在 `Application.attach` 读取宿主自己安装的版本。4.x、5.x、其他 6.x 及无法识别的版本停在版本判定，日志记录 `HOST_VERSION_SKIPPED` 或 `HOST_VERSION_UNAVAILABLE`。
+- 6.5.3 走 AndroidX 原生设置与旧版内容、歌词接口。7.0.0 起走 Compose 与对应的目录及歌词适配。依赖混淆名的适配使用版本名和构建号选择，再核对实际成员、类型或资源。
+- 范围内的新构建在确认功能接口前仍会进行共用的音频结构检查。日志 `HOST_FEATURE_PROFILE_UNAVAILABLE` 表示该构建的现代设置、目录及歌词映射待补。目录与歌词的各个适配分别初始化。
+- 音频接管要求完整 `AudioSink` 接口、类型吻合的实例字段、Sound Check 等保护字段和已构造的 `DefaultAudioSink`。本地模式保留 Apple 输出。选用 USB 后遇到不匹配的接口时暂停并报告故障，避免意外外放。
+- USB 权限请求和租约也检查维护范围。Android USB 授权、调用方 UID 校验、模块签名和更新验证仍由对应流程执行。
 
-For every discovered Apple renderer class, the module requires:
+## 验证
 
-1. A complete legacy ExoPlayer-2 `AudioSink` interface matching the concrete
-   bridge's implemented signatures. Additional **default** interface methods
-   are allowed; added abstract methods or changed/missing signatures are not.
-2. One unambiguous, correctly typed `AudioSink` instance field (named
-   `audioSink` or uniquely found by type, including inherited fields).
-3. The verified Sound Check, input-format and vocal-state guard fields. The
-   strict USB adapter must still evaluate source content, vocal attenuation,
-   channel count, PCM format and runtime errors as before.
-4. An actual `DefaultAudioSink` instance on a constructed renderer; the module
-   never substitutes a sink for an arbitrary object or a different playback ABI.
+每个新版本用真实 Apple 签名 APK 核对接口，并在测试设备上逐项检查。测试记录包括 Apple 版本名和构建号、Android 版本、模块 APK 的 SHA-256 和注入的 BuildStamp。逐步操作、预期和本轮逐版结果见[功能检查清单](APPLE_MUSIC_FUNCTION_CHECKLIST.zh-CN.md)。
 
-Only after every check passes is the transparent router installed. Rejected
-candidates leave ordinary playback untouched while USB is off; if USB was
-selected, the module faults/pauses rather than silently starting Java media
-`AudioTrack` on the device speaker. User off remains an immediate restoration
-path. No automatic retry-loop, bypass of platform USB permission, or force
-restart is added.
-
-Native Apple settings probe the actual AndroidX preference members and the
-root settings fragment's resume, pause and stop callbacks. The switch uses the
-host's Sound Check widget type and layout whenever the host supplies that row.
-The persistence flag is resolved together with the two widget resource fields.
-Changing the module switch's confirmed state leaves the host's preference
-persistence intact. Apple Music 7.0 uses its Compose settings models.
-
-The pronunciation fix selects the word binder by exact build and checks the
-Flexbox alignment fields and lyric resource IDs. It applies only to the host's
-annotated rows. Apple Music 5.0.0 builds 1490 and 1494 have different binders
-and settings fragments.
-
-Legacy content in 6.5.2 and 6.5.3 also requires a matching catalog and native
-inventory profile. The tested 6.5.2 APK has a different ABI from the earlier
-audited sample. When its profile fails discovery, the module reports
-`UNSUPPORTED_HOST_ABI` and retains Apple's normal names and requests.
-
-## Verified APK interfaces on Android 15
-
-Each row uses an Apple-signed `com.apple.android.music` APK. The harness reads
-the real DEX and resources through a read-only classloader. It builds and
-removes the module's category using the archived AndroidX widgets and settings
-XML, or builds the Compose model on 7.0. It also checks player lifecycle
-members and exercises the concrete audio bridge against every accepted sink
-interface. Playback and signed-in surface checks on a phone are separate.
-
-| Apple Music | Native settings | USB renderer and bridge | Pronunciation layout | Metadata and lyric source boundaries |
-|---|---|---|---|---|
-| 4.0.0 / 1239 | AndroidX | Rejected. Required Sound Check state is absent | Earlier lyric layout | Earlier TTML parser |
-| 4.8.1 / 1397 | AndroidX | Rejected. Required Sound Check state is absent | Earlier lyric layout | Native translation interface is absent |
-| 4.9.7 / 1464 | AndroidX | Accepted | Earlier lyric layout | Native translation interface is absent |
-| 5.0.0 / 1490 | AndroidX | Accepted | Word binder `x.g0` | Native parser resolves. The legacy fragment projection is unavailable |
-| 5.0.0 / 1494 | AndroidX | Accepted | Word binder `z.g0` | Native parser resolves. The legacy fragment projection is unavailable |
-| 5.1.1 / 1514 | AndroidX | Accepted | Word binder `x.g0` | Native parser resolves. The legacy fragment projection is unavailable |
-| 5.2.0 / 1541 | AndroidX | Accepted | Word binder `C.g0` | Native parser resolves. The legacy fragment projection is unavailable |
-| 5.2.1 / 1545 | AndroidX | Accepted | Word binder `z.g0` | Native parser resolves. The legacy fragment projection is unavailable |
-| 6.5.0 / 1580 | AndroidX | Accepted | Word binder `z.g0` | Native lyric methods resolve. Catalog and inventory profile unavailable |
-| 6.5.1 / 1583 | AndroidX | Accepted | Word binder `A.g0` | Native lyric methods resolve. Catalog and inventory profile unavailable |
-| 6.5.2 / 1586 | AndroidX | Accepted | Word binder `z.g0` | Native lyric methods resolve. Catalog and inventory profile unavailable on this APK |
-| 6.5.3 / 1599 | AndroidX | Accepted | Word binder `A.g0` | Native lyric methods and audited catalog and inventory profile resolve |
-| 7.0.0 / 1614 | Compose | Accepted | Word binder `x.c0` | Native lyric fragment and authorized catalog client resolve |
-| 7.0.1 / 1622 | Compose | Accepted | Word binder `A.c0` | Native lyric fragment and authorized catalog client resolve |
-
-The 6.5.2 base APK in this matrix has SHA-256
-`1e7151d02cac39a9f70d017bcc26e3b0fd4c2afb3aa30c363206d8616a4fec59`.
-Its `s8.F` methods differ from the previously audited
-`a05a36a5678015fd49d8c73aed2087e7a2f8f3232376733a2cf2f82623895736` sample.
-The settings and audio probes are independent of this catalog profile.
-
-The ARM64 emulator run passed 876 assertions and reported 16 expected
-unavailable sections across the 14 APKs. The real Android AudioTrack
-prebuffer test and the USB exit transaction test passed 16 and 24
-assertions respectively. The 7.0.0 and 7.0.1 display adapters each resolved
-eight rendering surfaces using the actual host classes and a test hook
-registry.
-
-On the Android 11 RMX3125 with Apple Music 7.0.1 / 1622, the module updated
-in place with the existing development signer. The pulled APK matched SHA-256
-`1ba64edf9dd84ef131950e39a6ee043f4f701425d02a064b3e65b68228f6ed21`.
-Apple Music logged the injected BuildStamp
-`be8128203b23997dbd0b8158f9d37a288f3091a277f97b59d282fc59c5fde2a0`,
-accepted its renderer, and displayed the USB and language settings rows.
-The phone check covered injection and native settings. Physical DAC playback
-and live historical application sessions remain outstanding.
-
-## Limitations and how to test a new release
-
-A new Apple version may change from ExoPlayer 2 to another sink ABI, obfuscate
-required Sound Check or vocal-state fields, or move to an entirely new renderer.
-Those changes need a separately validated adapter, not a guessed version entry.
-The fallback preserves normal Apple Music output while USB is off and refuses
-unsafe USB takeover. Audio, volume, source sampling rate and actual DAC output
-remain unverified until exercised on a real device.
-
-Build the module with `bash build.sh`. Build instrumentation with
-`AMHIFI_UNSIGNED_ONLY=1 bash tests/android/build-test.sh` and sign the test APK
-with the module's development signer before installing it on an isolated
-emulator. Verify each archived Apple APK's package, version and signature, then
-stage it at `/data/local/tmp/amhifi-apple-<sample>.apk`. The second 5.0.0
-sample uses `5.0.0-1494`.
-
-```sh
-adb -s <test-emulator> shell am instrument -w -r \
-  -e versions 4.0.0,4.8.1,4.9.7,5.0.0,5.0.0-1494,5.1.1,5.2.0,5.2.1,6.5.0,6.5.1,6.5.2,6.5.3,7.0.0,7.0.1 \
-  cn.cxits.amenhancer.tests/.AndroidChecks
-```
-
-Each sample reports its version code and independent outcomes. `UNAVAILABLE`
-identifies an expected ABI gap. A `FAIL` on an expected contract makes the
-instrumentation fail. The summary identifies the tested module by APK SHA-256
-and BuildStamp. `UsbDisableChecks` and `UsbExitTransactionChecks` cover normal
-output restoration and exit ordering. Exported host diagnostics associate
-`AUDIO_COMPAT_ACCEPTED`, `AUDIO_COMPAT_REJECTED`, and
-`AUDIO_COMPAT_PROBE_READY` with the injected build. Physical DAC playback,
-format, and volume behavior require device and hardware verification.
-
-`versionName=0.1.0` / `versionCode=4008` belong to **AM Enhancer**, not the
-Apple Music host, and remain pinned. Distinguish same-version builds by source
-commit and signed APK SHA-256.
+4.x、5.x 及其他 6.x 的过往测试矩阵保留在本文件的 Git 历史中。
