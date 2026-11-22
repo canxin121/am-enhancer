@@ -10,6 +10,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Objects;
 import java.util.WeakHashMap;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -31,12 +32,18 @@ final class ContentLanguage700ViewRows {
 
     void bind(TextView title, TextView credit, Object carrier, Field item, Object owner,
             ContentLanguage700Metadata.Key key, String[] labels, String surface) throws Exception {
-        bind(title, credit, carrier, item, owner, key, labels, surface, 0, null);
+        bind(title, credit, carrier, item, owner, key, labels, surface, 0, null, false, null);
+    }
+
+    void bindHome(TextView title, TextView credit, Object binding, ContentLanguage700Metadata.Key key, String[] labels,
+            String surface, boolean heading, ContentLanguage700HomeText localText) throws Exception {
+        bind(title, credit, binding, null, null, key, labels, surface, 0, null, heading, localText);
     }
 
     void bindDescription(TextView view, Object binding, ContentLanguage700Metadata.Key key, String[] labels,
             String surface, Function<String, CharSequence> renderer) throws Exception {
-        bind(view, null, binding, null, null, key, labels, surface, ContentLanguage700CatalogSource.DESCRIPTION, renderer);
+        bind(view, null, binding, null, null, key, labels, surface,
+            ContentLanguage700CatalogSource.DESCRIPTION, renderer, false, null);
     }
 
     void descriptionLaidOut(TextView view, CharSequence fullText) {
@@ -48,16 +55,16 @@ final class ContentLanguage700ViewRows {
 
     private void bind(TextView title, TextView credit, Object carrier, Field item, Object owner,
             ContentLanguage700Metadata.Key key, String[] labels, String surface, int field,
-            Function<String, CharSequence> renderer) throws Exception {
+            Function<String, CharSequence> renderer, boolean heading, ContentLanguage700HomeText localText) throws Exception {
         if (title == null) return;
         Row row = rows.get(title);
-        if (row != null && !row.same(credit, carrier, owner, key, labels, field, renderer)) {
+        if (row != null && !row.same(credit, carrier, owner, key, labels, field, renderer, heading, localText)) {
             unbind(title);
             row = null;
         }
-        if (key == null) return;
+        if (key == null && localText == null) return;
         if (row == null) {
-            row = new Row(credit, carrier, item, owner, key, labels, surface, field, renderer);
+            row = new Row(credit, carrier, item, owner, key, labels, surface, field, renderer, heading, localText);
             rows.put(title, row);
             title.addOnAttachStateChangeListener(attachment);
         }
@@ -104,10 +111,14 @@ final class ContentLanguage700ViewRows {
     }
 
     private void updateTitle(TextView view, Row row, boolean project) throws Exception {
-        CharSequence original = row.original;
-        if (TextUtils.isEmpty(original)) return;
+        if (TextUtils.isEmpty(row.original)) return;
         CharSequence rendered = view.getText();
-        CharSequence logical = row.field == 0 && logicalTitle.getDeclaringClass().isInstance(view)
+        if (row.heading && row.headingText == null) {
+            if (!matchesHeading(rendered, row.labels[0])) return;
+            row.headingText = new SpannableStringBuilder(rendered);
+        }
+        CharSequence original = row.heading ? row.headingText : row.original;
+        CharSequence logical = row.field == 0 && !row.heading && logicalTitle.getDeclaringClass().isInstance(view)
             ? (CharSequence) logicalTitle.get(view) : null;
         boolean formatted = TextUtils.equals(logical, original)
             || row.lastTitle != null && row.formatted && TextUtils.equals(logical, row.lastTitle);
@@ -120,14 +131,21 @@ final class ContentLanguage700ViewRows {
             return;
         }
         String source = row.labels[row.field];
-        String value = project ? ContentLanguage700Metadata.project(row.key, row.field, source, row.surface) : source;
+        String value = source;
+        if (project) value = row.localText == null ? ContentLanguage700Metadata.project(row.key, row.field, source, row.surface)
+            : row.localText.project(ContentLanguage700Metadata.selectedLanguage());
         CharSequence next = source.equals(value) ? original : row.render(value);
+        if (row.heading && !source.equals(value))
+            next = new SpannableStringBuilder(original).replace(0, source.length(), value);
         if (!TextUtils.equals(current, next)) {
             view.setText(next);
             if (formatted) formatTitle.invoke(null, view, explicit.getBoolean(view), next);
         }
         CharSequence description = view.getContentDescription();
-        if (!TextUtils.equals(description, next) && (TextUtils.equals(description, original)
+        if (row.heading && current != null && description != null && description.toString().startsWith(current + " ")
+                && !TextUtils.equals(current, next)) {
+            view.setContentDescription(new SpannableStringBuilder(description).replace(0, current.length(), next));
+        } else if (!TextUtils.equals(description, next) && (TextUtils.equals(description, original)
                 || row.lastTitle != null && TextUtils.equals(description, row.lastTitle))) {
             view.setContentDescription(next);
         }
@@ -135,9 +153,16 @@ final class ContentLanguage700ViewRows {
         row.formatted = formatted;
     }
 
+    private static boolean matchesHeading(CharSequence rendered, String source) {
+        if (rendered == null || !rendered.toString().startsWith(source)) return false;
+        for (int i = source.length(); i < rendered.length(); ++i)
+            if (!Character.isSpaceChar(rendered.charAt(i))) return false;
+        return true;
+    }
+
     private static void updateCredit(Row row, boolean project) {
         TextView view = row.credit.get();
-        if (view == null || project && view.getVisibility() != View.VISIBLE) return;
+        if (view == null || row.key == null || project && view.getVisibility() != View.VISIBLE) return;
         CharSequence rendered = view.getText();
         boolean owned = row.lastCredit != null && TextUtils.equals(row.lastCredit, rendered);
         if (!project && !owned) return;
@@ -192,13 +217,17 @@ final class ContentLanguage700ViewRows {
         final int field;
         final Function<String, CharSequence> renderer;
         final CharSequence original;
+        final boolean heading;
+        final ContentLanguage700HomeText localText;
+        CharSequence headingText;
         String lastTitle;
         boolean formatted;
         String fullDescription, displayedDescription;
         CharSequence originalCredit, lastCredit;
 
         Row(TextView credit, Object carrier, Field item, Object owner, ContentLanguage700Metadata.Key key,
-                String[] labels, String surface, int field, Function<String, CharSequence> renderer) {
+                String[] labels, String surface, int field, Function<String, CharSequence> renderer, boolean heading,
+                ContentLanguage700HomeText localText) {
             this.credit = new WeakReference<>(credit);
             this.carrier = new WeakReference<>(carrier);
             this.item = item;
@@ -208,6 +237,8 @@ final class ContentLanguage700ViewRows {
             this.surface = surface;
             this.field = field;
             this.renderer = renderer;
+            this.heading = heading;
+            this.localText = localText;
             original = render(labels[field]);
         }
 
@@ -216,9 +247,10 @@ final class ContentLanguage700ViewRows {
         }
 
         boolean same(TextView credit, Object carrier, Object owner, ContentLanguage700Metadata.Key key, String[] labels,
-                int field, Function<String, CharSequence> renderer) {
+                int field, Function<String, CharSequence> renderer, boolean heading, ContentLanguage700HomeText localText) {
             return this.credit.get() == credit && this.carrier.get() == carrier && this.owner.get() == owner
-                && this.field == field && this.renderer == renderer && this.key.equals(key) && Arrays.equals(this.labels, labels);
+                && this.field == field && this.renderer == renderer && this.heading == heading
+                && this.localText == localText && Objects.equals(this.key, key) && Arrays.equals(this.labels, labels);
         }
     }
 }

@@ -199,12 +199,14 @@ final class ContentLanguage700CatalogSource {
 
             Map<String, Names> result = new LinkedHashMap<>();
             Set<String> remaining = new LinkedHashSet<>(baseline.keySet());
+            Map<String, String> targetTags = new LinkedHashMap<>();
             for (String targetRegion : ContentLanguageSourcePolicy.readStorefrontCandidates(language, region)) {
                 Capability target;
                 try { target = capability(api, targetRegion); }
                 catch (Missing unavailable) { continue; }
                 String tag = ContentLanguageSourcePolicy.negotiate(language, target.supported);
                 if (tag.isEmpty()) continue;
+                targetTags.put(targetRegion, tag);
                 Map<String, ContentLanguageFieldResolver.Resource> localized =
                     resources(api, targetRegion, tag, type, remaining);
                 Map<String, ContentLanguageFieldResolver.Resource> device = Collections.emptyMap();
@@ -225,8 +227,42 @@ final class ContentLanguage700CatalogSource {
                 }
                 if (remaining.isEmpty()) break;
             }
+            if ("albums".equals(type) && !remaining.isEmpty() && !targetTags.isEmpty())
+                fillMissingAlbumCredits(api, region, original.defaultLanguage, baseline, remaining, targetTags, result);
             current.check();
             return result;
+        }
+
+        private void fillMissingAlbumCredits(Object api, String region, String originalTag,
+                Map<String, ContentLanguageFieldResolver.Resource> baseline, Set<String> remaining,
+                Map<String, String> targetTags, Map<String, Names> result) throws Exception {
+            Map<String, String> artistByAlbum = new LinkedHashMap<>();
+            for (String id : remaining) {
+                ContentLanguageFieldResolver.Resource album = baseline.get(id);
+                ContentLanguageFieldResolver.Link link = album.artists.single("artists");
+                if (link != null && !album.artist.isEmpty()) artistByAlbum.put(id, link.id);
+            }
+            Map<String, ContentLanguageFieldResolver.Resource> originals = optionalResources(api, region, originalTag,
+                "artists", new LinkedHashSet<>(artistByAlbum.values()));
+            artistByAlbum.entrySet().removeIf(entry -> {
+                ContentLanguageFieldResolver.Resource artist = originals.get(entry.getValue());
+                return artist == null || !artist.title.equals(baseline.get(entry.getKey()).artist);
+            });
+            for (Map.Entry<String, String> target : targetTags.entrySet()) {
+                if (artistByAlbum.isEmpty()) break;
+                if (region.equals(target.getKey()) && originalTag.equals(target.getValue())) continue;
+                Map<String, ContentLanguageFieldResolver.Resource> localized = optionalResources(api, target.getKey(),
+                    target.getValue(), "artists", new LinkedHashSet<>(artistByAlbum.values()));
+                for (Map.Entry<String, String> entry : artistByAlbum.entrySet()) {
+                    ContentLanguageFieldResolver.Resource artist = localized.get(entry.getValue());
+                    if (artist == null) continue;
+                    ContentLanguageFieldResolver.Resource album = baseline.get(entry.getKey());
+                    ContentLanguageFieldResolver.Selection fields = new ContentLanguageFieldResolver.Selection(album);
+                    fields.artist = artist.title;
+                    result.put(album.id, new Names(album, null, album, fields));
+                }
+                artistByAlbum.keySet().removeAll(result.keySet());
+            }
         }
 
         private void prefetchRelated(Object api, String region, String originalTag, String targetRegion, String targetTag,

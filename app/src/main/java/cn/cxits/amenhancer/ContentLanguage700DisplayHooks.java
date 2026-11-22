@@ -24,6 +24,7 @@ import de.robv.android.xposed.XposedBridge;
 /** Audited 7.0 Compose and DataBinding consumers of catalog names. */
 final class ContentLanguage700DisplayHooks {
     private static final String MUSIC = ContentLanguage700Entity.MUSIC;
+    private static final String HOME = MUSIC + "listennow.ListenNowEpoxyController$";
     private static final String FRAME = "amh.catalog.render";
     private static final Function<String, CharSequence> PLAYLIST_PREVIEW_NOTES =
         text -> Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY);
@@ -45,7 +46,7 @@ final class ContentLanguage700DisplayHooks {
         {"list_title", "list_subtitle"}, {"title", "subtitle", "grid_a_c_subtitle"}, {"title_view", "subtitle_view"},
         {"titleView", "subtitleView"}, {"title_grid_d2", "subtitle_d2"}, {"title_grid_e", "subtitle_e"},
         {"episode_item_title", "episode_item_subtitle"},
-        {"collection_header_title", "collection_header_artist"}, {"label"}
+        {"collection_header_title", "collection_header_artist"}, {"header_title_textview"}, {"label"}
     };
     private int[][] bindingIds;
     private Field libraryTrackCredit, libraryArtistTitle;
@@ -397,6 +398,13 @@ final class ContentLanguage700DisplayHooks {
         installSurface("room_grid", () -> installRoomGrid(binding, root));
         installSurface("room_artists", () -> installRoomRows("R0", updated ? "ya.d" : "xa.e", binding, root));
         installSurface("room_playlists", () -> installRoomRows("S0", updated ? "ya.p" : "xa.r", binding, root));
+        installSurface("home_shelf", () -> installHomeShelfHeaders(binding, root));
+        installHomeFeatured(binding, root);
+        installSurface("home_concerts", () -> {
+            Class<?> model = type(MUSIC + "O"), callback = type(HOME + "o");
+            hookEpoxyBinding(model, binding, root, "home_concerts", field(model, "k", callback),
+                field(callback, "b", entities.recommendation));
+        });
         installSurface("playlist_headers", () -> installPlaylistHeaders(binding, root));
         installSurface("playlist_notes", this::installPlaylistNotes);
     }
@@ -423,7 +431,8 @@ final class ContentLanguage700DisplayHooks {
                     Object target = holderBinding.get(hook.thisObject), owner = hook.args[0];
                     clearViewBinding(target);
                     ContentLanguage700Metadata.Key key = entities.collectionKey(owner);
-                    if (key != null) registerViewBinding(target, (View) root.get(target), key, entities.collectionLabels(owner), "library");
+                    if (key != null) registerViewBinding(target, (View) root.get(target), key,
+                        entities.collectionLabels(owner), "library", null);
                 } catch (Exception | LinkageError error) { failure("library_details_bind", error); }
             }
             @Override protected void afterHookedMethod(MethodHookParam hook) {
@@ -443,7 +452,8 @@ final class ContentLanguage700DisplayHooks {
         Class<?> fromLibrary = type(MUSIC + "library2." + (updated ? "k" : "m"));
         Field libraryOwner = field(fromLibrary, updated ? "a" : "b", updated ? entities.entity : Object.class);
         Field roomOwner = field(type(updated ? "ya.k" : "xa.l"), "b", entities.entity);
-        hookEpoxyBinding(model, binding, root, "catalog_list", callback, libraryOwner, roomOwner);
+        Field homeOwner = field(type(HOME + "Q"), "c", entities.entity);
+        hookEpoxyBinding(model, binding, root, "catalog_list", callback, libraryOwner, roomOwner, homeOwner);
     }
 
     private void installChartTracks(Class<?> binding, Field root) throws Exception {
@@ -468,14 +478,38 @@ final class ContentLanguage700DisplayHooks {
     private void installArtistAlbumRows(Class<?> binding, Field root) throws Exception {
         Class<?> model = type(MUSIC + "y1"), callback = type(MUSIC + "profiles." + (updated ? "p" : "o"));
         hookEpoxyBinding(model, binding, root, "artist_album_card", field(model, "k", epoxyCallback()),
-            field(callback, "c", entities.entity));
+            field(callback, "c", entities.entity), field(type(HOME + "N"), "a", entities.entity));
     }
 
     private void installRoomGrid(Class<?> binding, Field root) throws Exception {
         Class<?> model = type(MUSIC + "v1"), callback = type(updated ? "ya.g" : "xa.h");
         Class<?> profile = type(MUSIC + "profiles." + (updated ? "n" : "m"));
         hookEpoxyBinding(model, binding, root, "catalog_grid", field(model, "k", epoxyCallback()),
-            field(callback, "c", entities.entity), field(profile, "c", entities.entity));
+            field(callback, "c", entities.entity), field(profile, "c", entities.entity),
+            field(type(HOME + "m"), "c", entities.entity));
+    }
+
+    private void installHomeFeatured(Class<?> binding, Field root) {
+        installSurface("home_video_card", () -> hookHomeFeatured("M0", "y", "c", binding, root));
+        installSurface("home_featured_card", () -> hookHomeFeatured("N0", "C", "c", binding, root));
+        installSurface("home_hero", () -> hookHomeFeatured("r1", "X", "a", binding, root));
+    }
+
+    private void installHomeShelfHeaders(Class<?> binding, Field root) throws Exception {
+        Class<?> model = type(MUSIC + "S"), callback = type(updated ? "J4.N" : "Od.l");
+        // The section header with artwork retains the recommendation's primary media item.
+        hookEpoxyBinding(model, binding, root, "home_shelf", field(model, "k", callback),
+            field(callback, updated ? "b" : "a", Object.class));
+        Class<?> simple = type(MUSIC + "F0"), simpleCallback = type(updated ? "J4.X3" : "Od.j");
+        hookEpoxyBinding(simple, binding, root, "home_shelf", field(simple, "k", epoxyCallback()),
+            field(simpleCallback, "b", Object.class));
+    }
+
+    private void hookHomeFeatured(String modelName, String callbackName, String ownerName, Class<?> binding, Field root)
+            throws Exception {
+        Class<?> model = type(MUSIC + modelName), callback = type(HOME + callbackName);
+        hookEpoxyBinding(model, binding, root, "home_featured", field(model, "k", callback),
+            field(callback, ownerName, entities.entity));
     }
 
     private void installRoomRows(String modelName, String callbackName, Class<?> binding, Field root) throws Exception {
@@ -620,9 +654,22 @@ final class ContentLanguage700DisplayHooks {
                     for (Field ownerField : owners) {
                         if (!ownerField.getDeclaringClass().isInstance(source)) continue;
                         Object owner = ownerField.get(source);
-                        ContentLanguage700Metadata.Key key = entities.key(owner);
-                        if (key != null)
-                            registerViewBinding(target, (View) root.get(target), key, entities.labels(owner), surface);
+                        if (!entities.entity.isInstance(owner)) break;
+                        if ("home_concerts".equals(surface)) {
+                            if (entities.homeConcerts(owner)) registerConcertBanner(target, (View) root.get(target));
+                            break;
+                        }
+                        boolean homeCard = ownerField.getDeclaringClass().getName().startsWith(HOME);
+                        boolean homeLabel = homeCard || "home_shelf".equals(surface) || "playlist_header".equals(surface);
+                        String[] labels = homeLabel ? entities.labels(owner) : null;
+                        ContentLanguage700HomeText localTitle = homeLabel ? entities.homeTitle(owner, labels[0]) : null;
+                        ContentLanguage700Metadata.Key key = localTitle != null ? null
+                            : homeCard ? entities.homeKey(owner) : entities.key(owner);
+                        if (key != null || localTitle != null) {
+                            String rowSurface = homeCard && !"home_featured".equals(surface) ? "home_card" : surface;
+                            registerViewBinding(target, (View) root.get(target), key,
+                                labels == null ? entities.labels(owner) : labels, rowSurface, localTitle);
+                        }
                         break;
                     }
                 } catch (Exception | LinkageError error) { failure(surface + "_epoxy_bind", error); }
@@ -644,16 +691,30 @@ final class ContentLanguage700DisplayHooks {
         ViewBinding previous = viewBindings.remove(target);
         if (previous != null) {
             views.unbind(previous.title.get());
+            if (previous.localTitle != null) views.unbind(previous.credit.get());
             views.unbind(previous.description.get());
         }
     }
 
+    private void registerConcertBanner(Object binding, View root) {
+        if (root == null) return;
+        TextView title = textView(root, "banner_title");
+        if (title != null) viewBindings.put(binding, new ViewBinding(title, textView(root, "banner_desc"),
+            textView(root, "concert_tooltip_button_layout"), null, null, "home_concerts", ContentLanguage700HomeText.CONCERTS));
+    }
+
+    private static TextView textView(View root, String resource) {
+        int id = root.getResources().getIdentifier(resource, "id", HostApp.PACKAGE);
+        View view = id == 0 ? null : root.findViewById(id);
+        return view instanceof TextView ? (TextView) view : null;
+    }
+
     private void registerViewBinding(Object binding, View root, ContentLanguage700Metadata.Key key,
-            String[] labels, String surface) throws IllegalAccessException {
+            String[] labels, String surface, ContentLanguage700HomeText localTitle) throws IllegalAccessException {
         if (root == null) return;
         TextView artistTitle = libraryText(binding, libraryArtistTitle);
         if (artistTitle != null) {
-            viewBindings.put(binding, new ViewBinding(artistTitle, null, null, key, labels, surface));
+            viewBindings.put(binding, new ViewBinding(artistTitle, null, null, key, labels, surface, localTitle));
             return;
         }
         if (bindingIds == null) {
@@ -680,7 +741,7 @@ final class ContentLanguage700DisplayHooks {
                 if (id != 0) notes = root.findViewById(id);
             }
             viewBindings.put(binding, new ViewBinding((TextView) title, credit,
-                notes instanceof TextView ? (TextView) notes : null, key, labels, surface));
+                notes instanceof TextView ? (TextView) notes : null, key, labels, surface, localTitle));
             break;
         }
     }
@@ -693,26 +754,44 @@ final class ContentLanguage700DisplayHooks {
         ViewBinding row = viewBindings.get(binding);
         if (row == null) return;
         try {
-            views.bind(row.title.get(), row.credit.get(), binding, null, null, row.key, row.labels, row.surface);
+            if (row.localTitle == ContentLanguage700HomeText.CONCERTS) {
+                bindHomeCopy(row.title.get(), binding, row.localTitle, row.surface);
+                bindHomeCopy(row.credit.get(), binding, ContentLanguage700HomeText.CONCERTS_DESCRIPTION, row.surface);
+                bindHomeCopy(row.description.get(), binding, ContentLanguage700HomeText.CONCERTS_LOCATION, row.surface);
+                return;
+            }
+            boolean heading = "home_shelf".equals(row.surface);
+            if (heading || row.localTitle != null) {
+                views.bindHome(row.title.get(), row.credit.get(), binding, row.key, row.labels, row.surface, heading, row.localTitle);
+            } else {
+                views.bind(row.title.get(), row.credit.get(), binding, null, null, row.key, row.labels, row.surface);
+            }
+            if (row.localTitle == ContentLanguage700HomeText.REPLAY_MONTHLY)
+                bindHomeCopy(row.credit.get(), binding, ContentLanguage700HomeText.REPLAY_DESCRIPTION, row.surface);
             views.bindDescription(row.description.get(), binding, row.key, row.labels, row.surface, PLAYLIST_PREVIEW_NOTES);
         } catch (Exception | LinkageError error) { failure(row.surface + "_labels", error); }
+    }
+
+    private void bindHomeCopy(TextView view, Object binding, ContentLanguage700HomeText copy, String surface) throws Exception {
+        views.bindHome(view, null, binding, null, new String[] {copy.original}, surface, false, copy);
     }
 
     private static final class ViewBinding {
         final WeakReference<TextView> title, credit, description;
         final ContentLanguage700Metadata.Key key;
         final String[] labels;
-
         final String surface;
+        final ContentLanguage700HomeText localTitle;
 
         ViewBinding(TextView title, TextView credit, TextView description, ContentLanguage700Metadata.Key key,
-                String[] labels, String surface) {
+                String[] labels, String surface, ContentLanguage700HomeText localTitle) {
             this.title = new WeakReference<>(title);
             this.credit = new WeakReference<>(credit);
             this.description = new WeakReference<>(description);
             this.key = key;
             this.labels = labels;
             this.surface = surface;
+            this.localTitle = localTitle;
         }
     }
 

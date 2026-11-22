@@ -102,6 +102,8 @@ final class ContentLanguage700Metadata {
 
     static synchronized boolean installed() { return source != null; }
 
+    static synchronized String selectedLanguage() { return scope == null ? "" : scope.selectedLanguage; }
+
     /** Await the selected-language catalog record before querying lyric providers. */
     static synchronized String[] lyricSearchLabels(String catalog, String[] original, Runnable ready) {
         Key key = Key.of("songs", catalog);

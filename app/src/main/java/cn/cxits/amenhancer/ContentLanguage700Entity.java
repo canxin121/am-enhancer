@@ -17,11 +17,13 @@ final class ContentLanguage700Entity {
     static final String MUSIC = "com.apple.android.music.";
     private static final String MODELS = MUSIC + "mediaapi.models.";
     final Class<?> entity, song, album, playlist, station, playback, nativeSong, collectionItem;
-    private final Class<?> albumLibrary, nativeAlbum, nativeArtist, albumItem;
+    final Class<?> recommendation;
+    private final Class<?> albumLibrary, nativeAlbum, nativeArtist, albumItem, editorialItem;
     private final Method id, type, title, attrs, artist, curator, provider, albumName, params, catalog, cloud, albumCloud, artistCloud, songCloud;
     private final Method description, descriptionStandard, editorial, editorialStandard, editorialShort;
     private final Method relationships, related, next, library, localId, storeId, meta, catalogIds, fromLibrary;
     private final Method subscription, nativeType, nativeTitle, nativeCredit, nativeCollection, nativeId, nativeSubtitle, persistent;
+    private final Method favoritePlaylist, playlistType, kind, playId, playKind;
     private final Map<Class<?>, String> kinds = new HashMap<>();
     private final WeakKeys<String> nativeCatalog = new WeakKeys<>();
     private final WeakKeys<ContentLanguage700Metadata.Key> collectionKeys = new WeakKeys<>();
@@ -32,6 +34,8 @@ final class ContentLanguage700Entity {
         album = Class.forName(MODELS + "Album", false, loader);
         playlist = Class.forName(MODELS + "Playlist", false, loader);
         station = Class.forName(MODELS + "RadioStation", false, loader);
+        recommendation = Class.forName(MODELS + "Recommendation", false, loader);
+        editorialItem = Class.forName(MODELS + "EditorialItem", false, loader);
         for (String kind : new String[] {"Song", "Album", "Artist"}) {
             String resource = kind.toLowerCase(java.util.Locale.ROOT) + "s";
             kinds.put(Class.forName(MODELS + kind, false, loader), resource);
@@ -57,6 +61,9 @@ final class ContentLanguage700Entity {
         artist = getter(attributes, "getArtistName", String.class);
         curator = getter(attributes, "getCuratorName", String.class);
         provider = getter(attributes, "getStationProviderName", String.class);
+        kind = getter(attributes, "getKind", String.class);
+        playlistType = getter(attributes, "getPlaylistType", String.class);
+        favoritePlaylist = getter(playlist, "isFavoritePlaylist", boolean.class);
         description = getter(attributes, "getDescription", descriptionType);
         descriptionStandard = getter(descriptionType, "getStandard", String.class);
         editorial = getter(attributes, "getEditorialNotes", editorialType);
@@ -65,6 +72,8 @@ final class ContentLanguage700Entity {
         albumName = getter(attributes, "getAlbumName", String.class);
         params = getter(attributes, "getPlayParams", playParams);
         catalog = getter(playParams, "getCatalogId", String.class);
+        playId = getter(playParams, "getId", String.class);
+        playKind = getter(playParams, "getKind", String.class);
         relationships = getter(entity, "getRelationships", Map.class);
         related = getter(relationship, "getEntities", relationshipRows);
         next = getter(relationship, "getNext", String.class);
@@ -200,10 +209,49 @@ final class ContentLanguage700Entity {
     String[] labels(Object owner) throws Exception {
         Object attributes = attrs.invoke(owner);
         Class<?> model = owner.getClass();
-        Method credit = model == playlist ? curator : model == station ? provider : artist;
+        boolean isPlaylist = playlist.isInstance(owner);
+        Method credit = isPlaylist ? curator : model == station ? provider : artist;
         return new String[] {(String) title.invoke(owner), attributes == null ? null : (String) credit.invoke(attributes),
             attributes == null ? null : (String) albumName.invoke(attributes),
-            model == playlist && attributes != null ? playlistNotes(attributes) : null};
+            isPlaylist && attributes != null ? playlistNotes(attributes) : null};
+    }
+
+    ContentLanguage700Metadata.Key homeKey(Object owner) throws Exception {
+        if (owner.getClass() == station && "stations".equals(type.invoke(owner))) {
+            Object attributes = attrs.invoke(owner);
+            String stationId = (String) id.invoke(owner);
+            if (attributes != null && "artistOnly".equals(kind.invoke(attributes))
+                    && stationId != null && stationId.startsWith("ra.a-")) {
+                Object play = params.invoke(attributes);
+                if (play != null && "radioStation".equals(playKind.invoke(play)) && stationId.equals(playId.invoke(play))) {
+                    // The artist-only station label is the catalog artist name. The renderer
+                    // still requires that it match that artist's verified source name.
+                    return ContentLanguage700Metadata.Key.of("artists", stationId.substring("ra.a-".length()));
+                }
+            }
+        }
+        return key(owner);
+    }
+
+    ContentLanguage700HomeText homeTitle(Object owner, String name) throws Exception {
+        Class<?> model = owner.getClass();
+        Object attributes = attrs.invoke(owner);
+        if (attributes == null) return null;
+        if (playlist.isInstance(owner)) return ContentLanguage700HomeText.playlist(name, (Boolean) favoritePlaylist.invoke(owner),
+            (String) playlistType.invoke(attributes));
+        if (model == station) return ContentLanguage700HomeText.station(name, (String) kind.invoke(attributes));
+        if (model == recommendation && "personal-recommendation".equals(type.invoke(owner))
+                && "music-recommendations".equals(kind.invoke(attributes))) return ContentLanguage700HomeText.shelf(name);
+        if (model == editorialItem && "6444321639".equals(id.invoke(owner))
+                && ContentLanguage700HomeText.REPLAY_MONTHLY.original.equals(name)) return ContentLanguage700HomeText.REPLAY_MONTHLY;
+        return null;
+    }
+
+    boolean homeConcerts(Object owner) throws Exception {
+        if (owner.getClass() != recommendation || !"personal-recommendation".equals(type.invoke(owner))) return false;
+        Object attributes = attrs.invoke(owner);
+        Object recommendationKind = attributes == null ? null : kind.invoke(attributes);
+        return "concerts-for-you".equals(recommendationKind) || "MusicConcertsEmptyShelf".equals(recommendationKind);
     }
 
     private String playlistNotes(Object attributes) throws Exception {

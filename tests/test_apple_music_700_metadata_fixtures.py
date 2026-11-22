@@ -100,6 +100,8 @@ final class ContentLanguage700Metadata {
   Key(String id){this.id=id;}
  }
  static final Map<String,ContentLanguage700CatalogSource.Names> entries=new HashMap<>();
+ static String language="zh-Hans";
+ static String selectedLanguage(){return language;}
  static String project(Key key,int field,String original,String surface){
   ContentLanguage700CatalogSource.Names names=entries.get(key.id);
   return names==null?original:names.project(field,original);
@@ -194,6 +196,12 @@ public final class AppleMusic700MetadataFixtures {
   JSONObject video=row("music-videos","40",title);
   video.getJSONObject("attributes").put("artistName","Artist Original");
   return video.put("relationships",new JSONObject().put("artists",new JSONObject().put("data",
+      new JSONArray().put(row("artists","20","Artist Original")))));
+ }
+ private static JSONObject albumWithArtist(String id,String title,String artist)throws Exception {
+  JSONObject album=row("albums",id,title);
+  album.getJSONObject("attributes").put("artistName",artist);
+  return album.put("relationships",new JSONObject().put("artists",new JSONObject().put("data",
       new JSONArray().put(row("artists","20","Artist Original")))));
  }
  private static JSONObject playlist(String id,String title,String curator,String notes)throws Exception {
@@ -311,6 +319,15 @@ public final class AppleMusic700MetadataFixtures {
       "album page and library album title use the same verified record");
   check("歌手名".equals(reader.load("artists",Collections.singleton("20")).get("20").project(0,"Artist Original")),
       "artist rows use the artist resource's name");
+  reply("/v1/catalog/us/albums?ids=31,32&l=en-US&include=artists",
+      albumWithArtist("31","Region-only album","Artist Original"), albumWithArtist("32","Another album","Different credit"));
+  Map<String,ContentLanguage700CatalogSource.Names> albumCredits=reader.load("albums",
+      new LinkedHashSet<>(Arrays.asList("31","32")));
+  check(albumCredits.size()==1&&albumCredits.containsKey("31"),"an absent album uses only an exact canonical artist credit");
+  check("歌手名".equals(albumCredits.get("31").project(1,"Artist Original")),
+      "the same public artist can be localized when the selected storefront does not carry the album");
+  check("Region-only album".equals(albumCredits.get("31").project(0,"Region-only album")),
+      "the missing target release leaves the verified album name intact");
   rows(song);
   reply("/v1/catalog/us/music-videos?ids=40&l=en-US&include=artists",musicVideo("Video One"));
   reply("/v1/catalog/cn/music-videos?ids=40&l=zh-Hans-CN&include=artists",musicVideo("短片一"));
@@ -345,6 +362,34 @@ public final class AppleMusic700MetadataFixtures {
   playlistViews.descriptionLaidOut(description,"官方歌单介绍。");
   playlistViews.unbind(description);
   check("Official playlist notes.".contentEquals(description.getText()),"retiring an ellipsized header restores its source text");
+
+  android.widget.TextView shelf=new android.widget.TextView();
+  shelf.setText("Artist Essentials\u00a0\u00a0");
+  shelf.setContentDescription("Artist Essentials\u00a0\u00a0 heading");
+  playlistViews.bindHome(shelf,null,shelf,playlistKey,new String[]{"Artist Essentials",null,null},"home_shelf",true,null);
+  check("艺人代表作\u00a0\u00a0".contentEquals(shelf.getText())
+      &&"艺人代表作\u00a0\u00a0 heading".contentEquals(shelf.getContentDescription()),
+      "a Home section named for its primary media keeps the host heading and accessibility formatting");
+  playlistViews.unbind(shelf);
+  check("Artist Essentials\u00a0\u00a0".contentEquals(shelf.getText()),"a recycled Home heading restores its source");
+
+  ContentLanguage700HomeText stationText=ContentLanguage700HomeText.station("Listener’s Station","user");
+  android.widget.TextView homeStation=new android.widget.TextView();
+  homeStation.setText(stationText.original);
+  playlistViews.bindHome(homeStation,null,homeStation,null,new String[]{stationText.original,null,null},
+      "home_card",false,stationText);
+  check("Listener的电台".contentEquals(homeStation.getText()),"personal station localizes its label without a catalog ID");
+  ContentLanguage700Metadata.language="zh-Hant";
+  playlistViews.refresh();
+  check("Listener的電台".contentEquals(homeStation.getText()),"a bound Home label follows the selected Chinese script");
+  ContentLanguage700Metadata.language="";
+  playlistViews.refresh();
+  check(stationText.original.contentEquals(homeStation.getText()),"disabling metadata localization restores the Home label");
+  ContentLanguage700Metadata.language="zh-Hans";
+  check(ContentLanguage700HomeText.station("Listener’s Station","streaming")==null,
+      "a station's spelling alone does not mark it as the personal station");
+  check(ContentLanguage700HomeText.playlist("Favourite Songs",false,"library-playlists")==null,
+      "a user playlist with the same title is not treated as Apple's favorites playlist");
 
   reply("/v1/catalog/us/playlists?ids=pl.notes&l=en-US",
       playlist("pl.notes","Karaoke","Apple Music","<b>Karaoke notes.</b>"));
@@ -426,6 +471,6 @@ production = Path("app/src/main/java/cn/cxits/amenhancer")
 subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes),
                 *[str(production / (name + ".java")) for name in
                   ("AppleMusic7Release", "ContentLanguage700CatalogSource", "ContentLanguageFieldResolver",
-                   "ContentLanguageSourcePolicy", "ContentLanguage700ViewRows")],
+                   "ContentLanguageSourcePolicy", "ContentLanguage700ViewRows", "ContentLanguage700HomeText")],
                 *map(str, source.rglob("*.java"))], check=True)
 subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.AppleMusic700MetadataFixtures"], check=True)
