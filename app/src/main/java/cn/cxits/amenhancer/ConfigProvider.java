@@ -41,7 +41,7 @@ public final class ConfigProvider extends ContentProvider {
             // An updated output adapter must never inherit an armed full-scale session silently.
             migration.edit().putInt("configuredBuild",Compatibility.MODULE_VERSION_CODE).putString("mode","off")
                 .putBoolean("armed",false).putBoolean("hardwareConfirmed",false)
-                .putBoolean("compatibleOptIn",false).putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",migration.getLong("revision",0)+1)
+                .putBoolean("faultBlocking",false).remove("faultStage").remove("faultSummary").remove("faultDetail").remove("faultAt").putLong("revision",migration.getLong("revision",0)+1)
                 .remove("pendingNonce").remove("pendingDevice").remove("pendingUsbDeviceId").remove("pendingAt").remove("pendingHardwareConfirmed").apply();
         }
 
@@ -141,7 +141,6 @@ public final class ConfigProvider extends ContentProvider {
         b.putBoolean("usbAutoEnabled",p.getBoolean("usbAutoEnabled",false));b.putBoolean("autoSafetyApproved",p.getBoolean("autoSafetyApproved",false));b.putString("autoUsbState",p.getString("autoUsbState","off"));
         b.putString("mode",p.getString("mode","off"));b.putBoolean("armed",p.getBoolean("armed",false));
         b.putBoolean("hardwareConfirmed",p.getBoolean("hardwareConfirmed",false));
-        b.putBoolean("compatibleOptIn",p.getBoolean("compatibleOptIn",false));
         b.putString("device",p.getString("device",""));b.putString("identity",p.getString("identity",""));
         b.putLong("revision",p.getLong("revision",0));b.putLong("lastUsbDetachRevision",p.getLong("lastUsbDetachRevision",-1));
         boolean fault=p.getBoolean("faultBlocking",false);b.putBoolean("faultBlocking",fault);
@@ -284,7 +283,7 @@ public final class ConfigProvider extends ContentProvider {
         SharedPreferences p=prefs(c);
         if(p.getBoolean("faultBlocking",false))throw new IllegalStateException("USB output is latched after a fault; confirm and reconnect the DAC to recover");
         if(!"usb".equals(p.getString("mode","off"))||!p.getBoolean("armed",false)||!p.getBoolean("hardwareConfirmed",false))throw new SecurityException("USB output not armed");
-        HostApp.requireCompatible(c,p.getBoolean("compatibleOptIn",false));
+        HostApp.requireCompatible(c);
         if(caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,Binder.getCallingPid());
         if(extras==null||extras.getBinder("client")==null)throw new IllegalArgumentException("Missing death token");
         if(owner!=null){Bundle busy=settings();busy.putBoolean("leaseBusy",true);logs.record("USB_LEASE_BUSY","request queued; live owner retained","I","module",caller,Binder.getCallingPid());return busy;}

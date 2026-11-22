@@ -20,11 +20,11 @@ final class HostApp {
             throw new IllegalStateException("无法读取 Apple Music 的应用信息，请检查系统应用可见性设置。",e);
         }finally{Binder.restoreCallingIdentity(token);}
     }
-    static PackageInfo requireCompatible(Context context,boolean allowUnknown){
+    static PackageInfo requireCompatible(Context context){
         PackageInfo p=requireInstalled(context);
-        // Do not reject a genuine installed Apple Music solely for a new versionCode/name.
-        // The host process validates the *actual* renderer and AudioSink ABI before any
-        // field is replaced. allowUnknown is kept for legacy callers, not as an unsafe bypass.
+        if(!Compatibility.isSupported(p.versionName))
+            throw new IllegalStateException("AM Enhancer 支持 Apple Music "+Compatibility.LAST_SIX
+                +" 和 7.0.0 起的版本。当前版本："+String.valueOf(p.versionName));
         return p;
     }
     static boolean ownsCallingUid(Context context,int callingUid){

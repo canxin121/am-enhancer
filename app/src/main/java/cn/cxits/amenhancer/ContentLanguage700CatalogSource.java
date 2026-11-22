@@ -40,12 +40,13 @@ final class ContentLanguage700CatalogSource {
 
     ContentLanguage700CatalogSource(AppleMusic7Release release, ClassLoader loader) throws Exception {
         this.loader = loader;
-        boolean changed = release == AppleMusic7Release.V701;
+        boolean changed = release != AppleMusic7Release.V700;
+        boolean patch = release.uses702Abi();
         continuation = Class.forName("kotlin.coroutines.Continuation", false, loader);
         backend = Class.forName("w9.Q", false, loader);
         Class<?> api = Class.forName("w9.a", false, loader);
-        Class<?> factory = Class.forName(changed ? "G0.c" : "Se.L", false, loader);
-        client = factory.getDeclaredMethod(changed ? "g" : "h");
+        Class<?> factory = Class.forName(patch ? "E.a" : changed ? "G0.c" : "Se.L", false, loader);
+        client = factory.getDeclaredMethod(release == AppleMusic7Release.V701 ? "g" : "h");
         storefront = backend.getDeclaredMethod("f0", continuation);
         Class<?> raw = Class.forName("w9.H1", false, loader);
         rawGet = raw.getDeclaredConstructor(String.class, continuation, backend);

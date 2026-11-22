@@ -226,6 +226,7 @@ public final class ContentUnifiedConfigurationTests {
         try{
             // A conflicting process default proves the source is the host resources.
             Locale.setDefault(locale("fr-FR"));Build.VERSION.SDK_INT=30;
+            ContentLanguageHooks.install(ContentUnifiedConfigurationTests.class.getClassLoader(),true);
             int initial=ConfigurationConsumers.total();
             ContentLanguageHooks.onConfig(null);ContentLanguageHooks.onConfig(new Bundle());
             equal(ConfigurationConsumers.total(),initial,"missing content configuration produces no consumer updates");
@@ -298,6 +299,13 @@ public final class ContentUnifiedConfigurationTests {
             equal(frozen(legacy),oldCopy,"legacy separate lyric and display contracts remain untouched");
             equal(old.getString("lyricTranslationLanguage",""),"fr-FR","legacy lyrics do not inherit catalog language implicitly");
             equal(old.getString("lyricPronunciationScript",""),"Latn","legacy manual pronunciation remains available to old fixtures");
+
+            ContentLanguageHooks.install(ContentUnifiedConfigurationTests.class.getClassLoader(),false);
+            int modernBefore=ConfigurationConsumers.total();
+            ContentLanguageHooks.onConfig(state("ja-JP",++revision));
+            equal(ConfigurationConsumers.total(),modernBefore+3,"modern host dispatches to request, display and lyric policy");
+            check(ConfigurationConsumers.request==legacy&&ConfigurationConsumers.runtime==legacy,
+                "modern host leaves the 6.5.3 request and display consumers untouched");
 
             equal(ContentLanguageHooks.languageForLocale(null),"","null locale is safely unresolved");
             check(ContentLanguageHooks.effectiveConfiguration(null,locale("ja-JP"))==null,"null effective configuration remains absent");

@@ -25,7 +25,7 @@ public final class ContentLanguageChecks extends Instrumentation {
     };
     private static final String[] ROUTE_FIELDS = {
         "revision", "outputConfigRevision", "mode", "armed", "leased",
-        "usbAutoEnabled", "autoSafetyApproved", "hardwareConfirmed", "compatibleOptIn",
+        "usbAutoEnabled", "autoSafetyApproved", "hardwareConfirmed",
         "device", "identity", "lease", "lastUsbDetachRevision", "faultBlocking"
     };
     private int checks;

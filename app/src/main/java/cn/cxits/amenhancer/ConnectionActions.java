@@ -31,7 +31,7 @@ final class ConnectionActions {
         u.requestPermission(device,PendingIntent.getBroadcast(c,9003,i,flags));
     }
     static void validateApple(Context c){
-        HostApp.requireCompatible(c,ConfigProvider.prefs(c).getBoolean("compatibleOptIn",false));
+        HostApp.requireCompatible(c);
     }
     static void arm(Context c,UsbDevice d,String nonce){
         validateApple(c);SharedPreferences p=ConfigProvider.prefs(c);UsbManager u=(UsbManager)c.getSystemService(Context.USB_SERVICE);

@@ -2344,7 +2344,10 @@ for name, content in fixtures.items():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
     files.append(str(path))
-subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes), args.policy, args.cache, args.runtime, *files], check=True)
+production = Path("app/src/main/java/cn/cxits/amenhancer")
+compatibility = [str(production / name) for name in ("Compatibility.java", "AppleMusic7Release.java")]
+subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", str(classes),
+                args.policy, args.cache, args.runtime, *compatibility, *files], check=True)
 if args.case != "automatic-library":
     subprocess.run(["java", "-cp", str(classes), "cn.cxits.amenhancer.ContentLanguageRuntimeFixtureTests", *([] if args.case == "all" else [args.case])], check=True)
 if args.case in ("all", "automatic-library"):

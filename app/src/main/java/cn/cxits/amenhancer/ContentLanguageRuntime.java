@@ -1570,7 +1570,7 @@ final class ContentLanguageRuntime {
         }
         traceStage = "HOST_VERSION";
         String version = HostRuntime.context.getPackageManager().getPackageInfo(HostApp.PACKAGE, 0).versionName;
-        boolean supportedVersion = "6.5.2".equals(version) || "6.5.3".equals(version);
+        boolean supportedVersion = Compatibility.isLegacy(version);
         auditedHost = supportedVersion && ContentLanguageHostSource.hasCompatibleProfile();
         if (!auditedHost) {
             synchronized (ContentLanguageRuntime.class) { permitted = false; clearSnapshot(); runtimeState = "UNSUPPORTED_HOST"; }

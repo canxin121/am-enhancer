@@ -1,72 +1,91 @@
 package cn.cxits.amenhancer;
 import android.app.Application;
 import android.content.Context;
+import android.content.pm.PackageInfo;
 import android.os.Bundle;
+import android.util.Log;
 import java.lang.reflect.*;
 import de.robv.android.xposed.*;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygoteInit {
+    private static final String ATTACHED_HOST = "amEnhancerHost";
     private static String apkPath;
     public void initZygote(StartupParam p){apkPath=p.modulePath;}
     public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam p)throws Throwable{
-        if(!ConfigProvider.HOST.equals(p.packageName))return;
-        HostRuntime.moduleApk=apkPath;
-        HostRuntime.log("HOOK_LOADED","0.1.0 build="+BuildStamp.ID+" commit="+BuildStamp.COMMIT+" protocol="+BuildStamp.PROTOCOL+" process="+p.processName);
-        // Content metadata/lyrics language hooks are host-scoped and do not change
-        // Android Locale, subscription storefront or audio playback internals.
-        // A failure in one enhancement must not prevent settings, configuration
-        // polling, and the other host-scoped hooks from being installed.
-        initializeSafely("CONTENT_HOOK_BOOTSTRAP_FAILED",()->ContentLanguageHooks.install(p.classLoader));
+        if(!HostApp.PACKAGE.equals(p.packageName))return;
+        boolean mainProcess = p.packageName.equals(p.processName);
         XposedHelpers.findAndHookMethod(Application.class,"attach",Context.class,new XC_MethodHook(){
-            protected void afterHookedMethod(MethodHookParam q){
-                if(q.hasThrowable())return;
-                Context host=(Context)q.args[0];Application app=(Application)q.thisObject;
-                HostRuntime.context=host;
-                // Re-acquire the exact read-only control provider URI before
-                // first cold config load, even when Android package visibility
-                // was revoked by an in-place module update. No settings UI.
-                ModuleAccess.requestColdAccess(host);
-                // 7.0 moved its lyrics popup, settings and obfuscated
-                // MediaApi. Audit the exact runtime ABI without enabling
-                // unrelated old hooks or altering audio output.
-                initializeSafely("HOST_700_ABI_PROBE_FAILED",()->AppleMusic700Abi.inspect(host,p.classLoader));
-                // 7.0 settings are Compose model rows, not androidx.preference.
-                // Attach only to the audited settings2 PageContent and
-                // getPreferenceItems lifecycle. Preserve every Apple row.
-                if(p.packageName.equals(p.processName))
-                    initializeSafely("HOST_700_SETTINGS_INIT_FAILED",
-                        ()->{try{AppleSettings700.install(host,p.classLoader);}
-                            catch(Exception mismatch){throw new IllegalStateException(mismatch);}});
-                if(p.packageName.equals(p.processName))
-                    initializeSafely("CONTENT_700_REQUEST_INIT_FAILED",
-                        ()->{try{ContentLanguage700RequestHooks.install(host,p.classLoader);}
-                            catch(Exception mismatch){throw new IllegalStateException(mismatch);}});
-                if(p.packageName.equals(p.processName))
-                    initializeSafely("CONTENT_700_METADATA_INIT_FAILED",
-                        ()->{try{ContentLanguage700Metadata.install(host,p.classLoader);}
-                            catch(Exception mismatch){throw new IllegalStateException(mismatch);}});
-                // Lyrics 7.0 uses its own independently audited Fragment,
-                // native parser and popup. Never reuse the 6.5.x hooks here.
-                if(p.packageName.equals(p.processName)){
-                    initializeSafely("HOST_700_LYRICS_INIT_FAILED",
-                        ()->ContentLanguageLyrics700Hooks.install(host,p.classLoader));
-                    initializeSafely("HOST_LYRIC_LAYOUT_INIT_FAILED",
-                        ()->ContentLanguageLyricsLayoutHooks.install(host,p.classLoader));
+            private boolean initialized;
+
+            @Override protected void beforeHookedMethod(MethodHookParam q){
+                Context host = (Context) q.args[0];
+                if(initialized || host == null || !HostApp.PACKAGE.equals(host.getPackageName())) return;
+                PackageInfo info;
+                try{
+                    info = HostApp.requireInstalled(host);
+                }catch(IllegalStateException unavailable){
+                    Log.i("AMEnhancer","event=HOST_VERSION_UNAVAILABLE build="+BuildStamp.ID+" process="+p.processName);
+                    return;
                 }
-                // This must start before any optional initializer. A failure in
-                // lifecycle/volume/UI setup cannot strand the initial config.
-                HostRuntime.startConfigPolling();
-                if(p.packageName.equals(p.processName))
-                    initializeSafely("HOST_COLD_CONFIG_CONNECTOR_FAILED",()->HostColdStartupConnector.install(app));
-                initializeSafely("USB_VOLUME_INIT_FAILED",()->UsbVolumeController.initialize(host,app));
-                initializeSafely("HOST_FOREGROUND_INIT_FAILED",()->HostForegroundPlayback.initialize(app));
-                initializeSafely("QUALITY_BADGE_INIT_FAILED",()->QualityBadgeUi.initialize(app));
-                initializeSafely("HOST_ROUTE_INIT_FAILED",()->HostOutputRoute.initialize(app));
-                try{HostRuntime.applyConfiguration(HostRuntime.read());HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
-                catch(Throwable e){HostRuntime.log("CONFIG_UNAVAILABLE","请在 Apple Music 设置 → AM Enhancer 中连接模块服务："+e.getClass().getSimpleName());}
+                if(!Compatibility.isSupported(info.versionName)){
+                    Log.i("AMEnhancer","event=HOST_VERSION_SKIPPED build="+BuildStamp.ID+" process="+p.processName
+                        +" host="+LogPrivacy.clean(info.versionName,64)+"/"+info.getLongVersionCode()
+                        +" policy="+Compatibility.OUTSIDE_RANGE);
+                    return;
+                }
+                initialized = true;
+                q.setObjectExtra(ATTACHED_HOST, info);
+                // Legacy renderers resolve their bindings using the attached base context.
+                HostRuntime.context = host;
+                installEarlyHooks(p.classLoader, p.processName, mainProcess, info);
+            }
+
+            @Override protected void afterHookedMethod(MethodHookParam q){
+                PackageInfo info = (PackageInfo) q.getObjectExtra(ATTACHED_HOST);
+                if(q.hasThrowable() || info == null) return;
+                initializeHost((Context) q.args[0], (Application) q.thisObject, p.classLoader, mainProcess, info);
             }
         });
+    }
+
+    private static void initializeHost(Context host, Application app, ClassLoader loader,
+            boolean mainProcess, PackageInfo info) {
+        // Recover the read-only control provider before loading the cold configuration.
+        ModuleAccess.requestColdAccess(host);
+        if(mainProcess){
+            if(!Compatibility.isLegacy(info.versionName)){
+                if(AppleMusic7Release.match(info.versionName,info.getLongVersionCode()) == null){
+                    HostRuntime.log("HOST_FEATURE_PROFILE_UNAVAILABLE",
+                        "host="+info.versionName+"/"+info.getLongVersionCode()+" features=settings,catalog,lyrics");
+                }else{
+                    initializeSafely("HOST_700_ABI_PROBE_FAILED",()->AppleMusic700Abi.inspect(host,loader));
+                    initializeSafely("HOST_700_SETTINGS_INIT_FAILED",()->AppleSettings700.install(host,loader));
+                    initializeSafely("CONTENT_700_REQUEST_INIT_FAILED",()->ContentLanguage700RequestHooks.install(host,loader));
+                    initializeSafely("CONTENT_700_METADATA_INIT_FAILED",()->ContentLanguage700Metadata.install(host,loader));
+                    initializeSafely("HOST_700_LYRICS_INIT_FAILED",()->ContentLanguageLyrics700Hooks.install(host,loader));
+                }
+            }
+            initializeSafely("HOST_LYRIC_LAYOUT_INIT_FAILED",()->ContentLanguageLyricsLayoutHooks.install(host,loader));
+        }
+        // An optional lifecycle, volume or UI initializer must not strand the initial config.
+        HostRuntime.startConfigPolling();
+        if(mainProcess)
+            initializeSafely("HOST_COLD_CONFIG_CONNECTOR_FAILED",()->HostColdStartupConnector.install(app));
+        initializeSafely("USB_VOLUME_INIT_FAILED",()->UsbVolumeController.initialize(host,app));
+        initializeSafely("HOST_FOREGROUND_INIT_FAILED",()->HostForegroundPlayback.initialize(app));
+        initializeSafely("QUALITY_BADGE_INIT_FAILED",()->QualityBadgeUi.initialize(app));
+        initializeSafely("HOST_ROUTE_INIT_FAILED",()->HostOutputRoute.initialize(app));
+        try{HostRuntime.applyConfiguration(HostRuntime.read());HostRuntime.report("模块已加载；mode="+HostRuntime.config.getString("mode","off")+"；等待 Apple 音频 renderer");}
+        catch(Throwable e){HostRuntime.log("CONFIG_UNAVAILABLE","请在 Apple Music 设置 → AM Enhancer 中连接模块服务："+e.getClass().getSimpleName());}
+    }
+
+    private static void installEarlyHooks(ClassLoader loader, String process, boolean mainProcess, PackageInfo info){
+        boolean legacy = Compatibility.isLegacy(info.versionName);
+        HostRuntime.moduleApk=apkPath;
+        HostRuntime.log("HOOK_LOADED",Compatibility.VERSION+" build="+BuildStamp.ID+" commit="+BuildStamp.COMMIT
+            +" protocol="+BuildStamp.PROTOCOL+" process="+process+" host="+info.versionName+"/"+info.getLongVersionCode());
+        initializeSafely("CONTENT_HOOK_BOOTSTRAP_FAILED",()->ContentLanguageHooks.install(loader,legacy));
         XposedHelpers.findAndHookMethod(android.app.Activity.class,"dispatchKeyEvent",android.view.KeyEvent.class,new XC_MethodHook(){
             protected void beforeHookedMethod(MethodHookParam q){if(UsbVolumeKeys.handle((android.app.Activity)q.thisObject,(android.view.KeyEvent)q.args[0]))q.setResult(true);}
         });
@@ -80,9 +99,9 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         XposedHelpers.findAndHookMethod(android.media.session.MediaSession.class,"setPlaybackToRemote",android.media.VolumeProvider.class,new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){UsbVolumeSessions.beforeRemote((android.media.session.MediaSession)q.thisObject,(android.media.VolumeProvider)q.args[0]);}});
         for(String method:new String[]{"setActive","setPlaybackState"})XposedBridge.hookAllMethods(android.media.session.MediaSession.class,method,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())UsbVolumeSessions.changed((android.media.session.MediaSession)q.thisObject);}});
         XposedBridge.hookAllMethods(android.media.session.MediaSession.class,"release",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){UsbVolumeSessions.releasing((android.media.session.MediaSession)q.thisObject);}});
-        if(p.packageName.equals(p.processName)){
+        if(mainProcess && legacy){
             try{
-                Class<?> settings=new ApplePreferences(p.classLoader).settingsFragment();
+                Class<?> settings=new ApplePreferences(loader).settingsFragment();
                 XposedBridge.hookAllMethods(settings,"onResume",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())AppleSettings.opened(q.thisObject);}});
                 XposedBridge.hookAllMethods(settings,"onPause",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.paused(q.thisObject);}});
                 XposedBridge.hookAllMethods(settings,"onStop",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){AppleSettings.closed(q.thisObject);}});
@@ -92,7 +111,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
             }
         }
         try{
-            Class<?> service=Class.forName(HostForegroundPlayback.SERVICE,false,p.classLoader);
+            Class<?> service=Class.forName(HostForegroundPlayback.SERVICE,false,loader);
             XposedBridge.hookAllMethods(service,"onCreate",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())HostForegroundPlayback.created((android.app.Service)q.thisObject);}});
             XposedBridge.hookAllMethods(android.app.Service.class,"attach",new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable()&&HostForegroundPlayback.isHostService(q.thisObject))HostRuntime.log("HOST_FGS_ATTACHED","actual service attached; onCreate will activate readiness");}});
             XposedBridge.hookAllMethods(service,"onDestroy",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){HostForegroundPlayback.destroyed((android.app.Service)q.thisObject);}});
@@ -102,7 +121,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
             RuntimeIdentity.foregroundHook=true;
         }catch(Throwable e){HostRuntime.log("HOST_FGS_HOOK_UNAVAILABLE",e.getClass().getSimpleName()+": "+e.getMessage());}
         try{
-            Class<?> controller=Class.forName("com.apple.android.music.playback.controller.LocalMediaPlayerController",false,p.classLoader);
+            Class<?> controller=Class.forName("com.apple.android.music.playback.controller.LocalMediaPlayerController",false,loader);
             XposedBridge.hookAllMethods(controller,"onAudioFocusChange",new XC_MethodHook(){
                 protected void beforeHookedMethod(MethodHookParam q){
                     if(q.args.length==0||!(q.args[0] instanceof Integer))return;
@@ -138,7 +157,7 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         // Apple music uses ExoPlayerImpl; ExoSimplePlayer is a separate wrapper, not a subclass.
         for(String className:new String[]{"com.google.android.exoplayer2.ExoPlayerImpl","com.google.android.exoplayer2.SimpleExoPlayer"}){
             try {
-                Class<?> player=Class.forName(className,false,p.classLoader);
+                Class<?> player=Class.forName(className,false,loader);
                 XposedBridge.hookAllConstructors(player,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable())PlaybackSafety.registerPlayer(q.thisObject);}});
                 XposedBridge.hookAllMethods(player,"setPlayWhenReady",new XC_MethodHook(){protected void beforeHookedMethod(MethodHookParam q){
                     PlaybackSafety.registerPlayer(q.thisObject);
@@ -148,14 +167,14 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
             }catch(Throwable e){HostRuntime.log("PLAYER_PAUSE_HOOK_UNAVAILABLE",className+" "+e.getClass().getSimpleName());}
         }
         try{
-            Class<?> wrapper=Class.forName("com.apple.android.music.playback.player.ExoMediaPlayer",false,p.classLoader);
+            Class<?> wrapper=Class.forName("com.apple.android.music.playback.player.ExoMediaPlayer",false,loader);
             XposedBridge.hookAllConstructors(wrapper,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){
                 if(q.hasThrowable())return;
                 try{Field f=q.thisObject.getClass().getDeclaredField("player");f.setAccessible(true);PlaybackSafety.registerPlayer(f.get(q.thisObject));}catch(Throwable e){HostRuntime.log("APPLE_PLAYER_CAPTURE_FAILED",e.getClass().getSimpleName());}
             }});
         }catch(Throwable e){HostRuntime.log("APPLE_PLAYER_WRAPPER_UNAVAILABLE",e.getClass().getSimpleName());}
         XposedBridge.hookAllConstructors(android.media.session.MediaSession.class,new XC_MethodHook(){protected void afterHookedMethod(MethodHookParam q){if(!q.hasThrowable()){PlaybackSafety.registerSession((android.media.session.MediaSession)q.thisObject);String tag=q.args.length>1&&q.args[1] instanceof String?(String)q.args[1]:"";UsbVolumeSessions.register((android.media.session.MediaSession)q.thisObject,tag);}}});
-        HostAudioCompatibility.Result discovered=HostAudioCompatibility.discover(p.classLoader);
+        HostAudioCompatibility.Result discovered=HostAudioCompatibility.discover(loader);
         int installed=0;
         for(HostAudioCompatibility.Candidate candidate:discovered.candidates){
             try{
@@ -169,11 +188,13 @@ public final class HookEntry implements IXposedHookLoadPackage,IXposedHookZygote
         HostRuntime.rendererProbeComplete=true;
         HostRuntime.audioCompatibilityError=installed>0?"":discovered.reason;
         HostRuntime.log(installed>0?"AUDIO_COMPAT_PROBE_READY":"AUDIO_COMPAT_PROBE_UNAVAILABLE",
-            "candidates="+installed+" "+discovered.reason+"; unknown release labels use the same ABI checks");
+            "candidates="+installed+" "+discovered.reason);
         RuntimeIdentity.liveRouteHook=installed>0;
     }
 
-    private static void initializeSafely(String event,Runnable task){
+    private interface Initializer { void run() throws Exception; }
+
+    private static void initializeSafely(String event,Initializer task){
         try{task.run();}
         catch(Throwable error){
             if(error instanceof VirtualMachineError||error instanceof ThreadDeath)throw (Error)error;

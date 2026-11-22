@@ -18,8 +18,7 @@ public final class PolicyChecks extends Instrumentation {
         try{return m.invoke(null,values);}catch(InvocationTargetException e){throw e.getCause();}
     }
     public void onStart(){
-        Bundle result=new Bundle();Context c=getTargetContext();SharedPreferences prefs=c.getSharedPreferences("hifi_v2",Context.MODE_PRIVATE);
-        boolean previous=prefs.getBoolean("compatibleOptIn",false);
+        Bundle result=new Bundle();Context c=getTargetContext();
         try{
             String scenario=args.getString("scenario","absent");
             Bundle state=c.getContentResolver().call(android.net.Uri.parse("content://cn.cxits.amenhancer.config/control"),"read",null,null);
@@ -28,7 +27,6 @@ public final class PolicyChecks extends Instrumentation {
             check(!state.containsKey("appleSignerValid"),"no misleading signature-valid status remains");
             check(!state.getBoolean("armed"),"policy tests do not arm audio output");
             check(!((Boolean)invoke("HostApp","ownsCallingUid",new Class<?>[]{Context.class,int.class},c,2000)),"shell UID never becomes the installed host");
-            prefs.edit().putBoolean("compatibleOptIn",false).commit();
             if(scenario.equals("absent")){
                 check(!state.getBoolean("appleInstalled"),"uninstalled host reported as absent");
                 Throwable error=null;try{invoke("ConnectionActions","validateApple",new Class<?>[]{Context.class},c);}catch(Throwable t){error=t;}
@@ -47,23 +45,30 @@ public final class PolicyChecks extends Instrumentation {
                 check(!h.toString().equals("88ba590ec2e1ea33c4458daf59489faee2cef297a9b4071e18cf82ef531100aa"),"fixture is not signed by the previous Apple certificate");
                 check(!h.toString().equals("e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5"),"fixture is not signed with the module certificate");
                 if(scenario.equals("known")){
-                    check(app.versionName.equals("6.5.2")&&app.getLongVersionCode()==777777,"same release label with alternate build code installed");
+                    check(app.versionName.equals("6.5.3")&&app.getLongVersionCode()==777777,"last 6.x label with alternate build code installed");
                     invoke("ConnectionActions","validateApple",new Class<?>[]{Context.class},c);check(true,"setup accepts different certificate and alternate build code");
-                    invoke("HostApp","requireCompatible",new Class<?>[]{Context.class,boolean.class},c,false);check(true,"shared hook/broker compatibility gate accepts same fixture");
+                    invoke("HostApp","requireCompatible",new Class<?>[]{Context.class},c);check(true,"shared version gate accepts same fixture");
                     check("versionName".equals(state.getString("versionMatchBasis")),"diagnostics disclose release-label matching");
+                    check("unverified_auto_probe".equals(state.getString("compatibilityPolicy")),"alternate 6.5.3 build is eligible but unaudited");
                 }else if(scenario.equals("unknown")){
                     check(app.versionName.equals("9.9.9"),"unknown release fixture installed");
                     invoke("ConnectionActions","validateApple",new Class<?>[]{Context.class},c);
                     check(true,"unknown release is allowed to reach ABI probes without a version opt-in");
-                    invoke("HostApp","requireCompatible",new Class<?>[]{Context.class,boolean.class},c,false);
-                    check(true,"legacy version gate cannot block capability discovery");
-                    check("unverified_version".equals(state.getString("versionMatchBasis")),"unknown version is not advertised as validated");
+                    invoke("HostApp","requireCompatible",new Class<?>[]{Context.class},c);
+                    check(true,"future host is eligible for capability discovery");
+                    check("versionName".equals(state.getString("versionMatchBasis")),"future version is within maintenance by its label");
                     check("unverified_auto_probe".equals(state.getString("compatibilityPolicy")),"unknown fixture reports pending automatic structural probe, not proven playback");
+                }else if(scenario.equals("retired")){
+                    check(app.versionName.equals("6.5.2")&&app.getLongVersionCode()==1586,"previously known 6.x fixture installed");
+                    Throwable error=null;
+                    try{invoke("ConnectionActions","validateApple",new Class<?>[]{Context.class},c);}catch(Throwable t){error=t;}
+                    check(error instanceof IllegalStateException&&error.getMessage().contains("6.5.2"),"USB setup rejects retired host");
+                    check("unsupported_version".equals(state.getString("versionMatchBasis")),"retired version has no profile");
+                    check("outside_maintenance_range".equals(state.getString("compatibilityPolicy")),"installed retired host reports the maintenance boundary");
                 }else throw new IllegalArgumentException("Unknown test scenario");
             }
             MessageDigest sha=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(c.getApplicationInfo().sourceDir)){byte[] b=new byte[65536];int len;while((len=in.read(b))!=-1)sha.update(b,0,len);}StringBuilder hex=new StringBuilder();for(byte b:sha.digest())hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
             result.putString("stream",report+"\nPOLICY_CHECKS_PASSED="+n+"\nSCENARIO="+scenario+"\nTESTED_APK_SHA256="+hex+"\nNo USB device or audio was used.\n");finish(Activity.RESULT_OK,result);
         }catch(Throwable t){StringWriter sw=new StringWriter();t.printStackTrace(new PrintWriter(sw));result.putString("stream",report+"\nFAILED\n"+sw);finish(1,result);}
-        finally{prefs.edit().putBoolean("compatibleOptIn",previous).commit();}
     }
 }

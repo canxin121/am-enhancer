@@ -46,7 +46,7 @@ final class ContentLanguage700RequestHooks {
         if (!build.getReturnType().getName().equals("com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd")
                 || withPath.getReturnType() != builder)
             throw new NoSuchMethodException("7.0 catalog command ABI mismatch");
-        boolean updated = release == AppleMusic7Release.V701;
+        boolean updated = release != AppleMusic7Release.V700;
         Class<?> http = Class.forName("y9.k", false, loader);
         Class<?> body = Class.forName(updated ? "jk.C" : "kk.C", false, loader);
         Class<?> coroutine = Class.forName(updated ? "gi.c" : "hi.c", false, loader);

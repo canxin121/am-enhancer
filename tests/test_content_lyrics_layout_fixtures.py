@@ -299,7 +299,7 @@ public final class KaraokeLayoutFixture {
 """,
 }
 
-for owner, binders in (("A", ("g0", "c0")), ("x", ("g0", "c0")), ("C", ("g0",)), ("z", ("g0",))):
+for owner, binders in (("A", ("g0", "c0")), ("x", ("c0",))):
     methods = "".join(f"""
  public ArrayMap {binder}(LyricsWordVector words, ArrayMap readings, FullWidthAlphaGradientFlexboxLayout row,
      int layoutId, int lineId, boolean rtl, boolean readingRtl) {{ return new ArrayMap(); }}
@@ -324,17 +324,11 @@ with tempfile.TemporaryDirectory(prefix="lyrics-layout-") as work:
                     str(release_sources/"Compatibility.java"),
                     str(release_sources/"AppleMusic7Release.java"),
                     *map(str, directory.rglob("*.java"))], check=True)
-    for version, code, binder, owner in (("5.0.0", "1490", "g0", "x"),
-                                         ("5.0.0", "1494", "g0", "z"),
-                                         ("5.1.1", "1514", "g0", "x"),
-                                         ("5.2.0", "1541", "g0", "C"),
-                                         ("5.2.1", "1545", "g0", "z"),
-                                         ("6.5.0", "1580", "g0", "z"),
-                                         ("6.5.1", "1583", "g0", "A"),
-                                         ("6.5.2", "1586", "g0", "z"),
-                                         ("6.5.3", "1599", "g0", "A"),
+    for version, code, binder, owner in (("6.5.3", "1599", "g0", "A"),
                                          ("7.0.0", "1614", "c0", "x"),
-                                         ("7.0.1", "1622", "c0", "A")):
+                                         ("7.0.1", "1622", "c0", "A"),
+                                         ("7.0.2", "1624", "c0", "A"),
+                                         ("7.0.3", "1626", "c0", "A")):
         subprocess.run(["java", "-cp", work, "cn.cxits.amenhancer.KaraokeLayoutFixture",
                         version, code, binder, owner], check=True)
-print("Karaoke word layout callbacks passed for eleven Apple Music builds from 5.0.0 through 7.0.1")
+print("Karaoke word layout callbacks passed for 6.5.3 and all four audited 7.0 builds")

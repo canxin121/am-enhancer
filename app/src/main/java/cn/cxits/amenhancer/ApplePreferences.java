@@ -4,27 +4,9 @@ import android.util.AttributeSet;
 import java.lang.reflect.*;
 import java.util.*;
 
-/** Use installed Apple Music's preference toolkit. A missing/ambiguous contract only skips our rows. */
+/** AndroidX preference adapter for Apple Music 6.5.3. */
 final class ApplePreferences {
-    private static final String[] SETTINGS_FRAGMENTS={
-        "com.apple.android.music.settings.fragment.SettingsFragment",
-        "com.apple.android.music.settings.fragment.SettingsFragmentV2",
-        "com.apple.android.music.settings.SettingsFragment",
-        "com.apple.android.music.ui.settings.SettingsFragment",
-        "com.apple.android.music.settings.fragment.S",
-        "com.apple.android.music.settings.fragment.P",
-        "com.apple.android.music.settings.fragment.L",
-        "com.apple.android.music.settings.fragment.O",
-        "com.apple.android.music.settings.fragment.U",
-        "ma.u0", "td.b1"
-    };
-    // These triples are the persistent flag, row layout and widget layout used by
-    // AndroidX on the inspected Apple builds. The resource fields identify the
-    // layout as a pair; an individual short field name can mean something else.
-    private static final String[][] FIELD_LAYOUTS={
-        {"J","W","X"}, {"Q","d0","e0"}, {"K","X","Y"}, {"I","V","W"},
-        {"L","Y","Z"}, {"M","Z","a0"}, {"O","b0","c0"}
-    };
+    private static final String SETTINGS_FRAGMENT="com.apple.android.music.settings.fragment.SettingsFragment";
     final Class<?> preference,group,screen,category,listener,manager;
     final Class<?> twoState;
     final Method title,summary,add,find,remove,enabled;
@@ -67,55 +49,21 @@ final class ApplePreferences {
         found.setAccessible(true);
         return found;
     }
-    private Field[] fieldLayout()throws Exception{
-        Field[] found=new Field[3];
-        for(String[] aliases:FIELD_LAYOUTS){
-            Field flag=optionalNamed(preference,aliases[0],boolean.class);
-            Field row=optionalNamed(preference,aliases[1],int.class);
-            Field widget=optionalNamed(preference,aliases[2],int.class);
-            if(flag==null||row==null||widget==null)continue;
-            if(found[0]!=null)throw new NoSuchFieldException("Ambiguous Preference field layout");
-            found=new Field[]{flag,row,widget};
-        }
-        return found;
-    }
     ApplePreferences(ClassLoader loader)throws Exception{
         preference=Class.forName("androidx.preference.Preference",false,loader);
         group=Class.forName("androidx.preference.PreferenceGroup",false,loader);
         screen=Class.forName("androidx.preference.PreferenceScreen",false,loader);
         category=Class.forName("androidx.preference.PreferenceCategory",false,loader);
         twoState=Class.forName("androidx.preference.TwoStatePreference",false,loader);
-        Field oldContext=optionalNamed(preference,"e",Context.class);
-        Field oldKey=optionalNamed(preference,"E",String.class);
-        Field oldOrder=optionalNamed(preference,"z",int.class);
-        boolean legacyFieldLayout=oldContext!=null&&oldKey!=null&&oldOrder!=null;
-        boolean legacyAbi=optionalMethod(preference,new Class<?>[]{CharSequence.class},"L")!=null&&
-                optionalMethod(preference,new Class<?>[]{boolean.class},"H")!=null&&
-                optionalMethod(preference,new Class<?>[]{CharSequence.class},"J")==null&&
-                optionalMethod(group,new Class<?>[]{CharSequence.class},"R")!=null;
-        Field earlyContext=optionalNamed(preference,"s",Context.class);
-        Field laterContext=optionalNamed(preference,"z",Context.class);
-        String titleName,summaryName,enabledName,addName,findName,removeName,checkedName,managerName;
-        if(earlyContext!=null){
-            context=earlyContext;key=optionalNamed(preference,"D",String.class);order=optionalNamed(preference,"y",int.class);
-            titleName="T";summaryName="R";enabledName="N";addName="Y";findName="Z";removeName="d0";checkedName="Y";managerName="t";
-        }else if(laterContext!=null){
-            context=laterContext;key=optionalNamed(preference,"K",String.class);order=optionalNamed(preference,"F",int.class);
-            titleName="R";summaryName="P";enabledName="L";addName="W";findName="X";removeName="b0";checkedName="W";managerName="A";
-        }else{
-            context=legacyFieldLayout?oldContext:optionalNamed(preference,"a",Context.class);
-            key=legacyFieldLayout?oldKey:optionalNamed(preference,"x",String.class);
-            order=legacyFieldLayout?oldOrder:optionalNamed(preference,"g",int.class);
-            titleName=legacyAbi?"L":"K";summaryName=legacyAbi?"K":"J";enabledName=legacyAbi?"H":"G";
-            addName=legacyAbi?"Q":"P";findName=legacyAbi?"R":"Q";removeName=legacyAbi?"U":"S";checkedName=legacyAbi?"Q":"P";
-            managerName=legacyFieldLayout?"u":"b";
-        }
-        title=method(preference,new Class<?>[]{CharSequence.class},titleName,"setTitle");
-        summary=method(preference,new Class<?>[]{CharSequence.class},summaryName,"setSummary");
-        enabled=method(preference,new Class<?>[]{boolean.class},enabledName,"setEnabled");
-        add=method(group,new Class<?>[]{preference},addName,"addPreference");
-        find=method(group,new Class<?>[]{CharSequence.class},findName,"findPreference");
-        remove=method(group,new Class<?>[]{preference},removeName,"removePreference");
+        context=optionalNamed(preference,"a",Context.class);
+        key=optionalNamed(preference,"x",String.class);
+        order=optionalNamed(preference,"g",int.class);
+        title=method(preference,new Class<?>[]{CharSequence.class},"K","setTitle");
+        summary=method(preference,new Class<?>[]{CharSequence.class},"J","setSummary");
+        enabled=method(preference,new Class<?>[]{boolean.class},"G","setEnabled");
+        add=method(group,new Class<?>[]{preference},"P","addPreference");
+        find=method(group,new Class<?>[]{CharSequence.class},"Q","findPreference");
+        remove=method(group,new Class<?>[]{preference},"S","removePreference");
         contextGetter=context==null?method(preference,new Class<?>[0],"getContext"):null;
         keySetter=key==null?method(preference,new Class<?>[]{String.class},"setKey"):null;
         orderSetter=order==null?method(preference,new Class<?>[]{int.class},"setOrder"):null;
@@ -123,30 +71,24 @@ final class ApplePreferences {
         click=listenerField(1);
         listener=click.getType();
         changeListener=listenerField(2);
-        Field managerField=RendererCompatibility.namedField(preference,managerName);
+        Field managerField=RendererCompatibility.namedField(preference,"b");
         manager=managerField!=null?managerField.getType():load(loader,"androidx.preference.PreferenceManager");
-        Field[] layout=fieldLayout();
-        persistent=layout[0];rowLayout=layout[1];widgetLayout=layout[2];
+        persistent=optionalNamed(preference,"O",boolean.class);
+        Field row=optionalNamed(preference,"b0",int.class);
+        Field widget=optionalNamed(preference,"c0",int.class);
+        rowLayout=row!=null&&widget!=null?row:null;
+        widgetLayout=rowLayout!=null?widget:null;
         persistentSetter=optionalMethod(preference,new Class<?>[]{boolean.class},"setPersistent");
         if(persistentSetter==null&&persistent==null)throw new NoSuchFieldException("Preference persistence ABI");
-        checkedSetter=method(twoState,new Class<?>[]{boolean.class},checkedName,"setChecked");
+        checkedSetter=method(twoState,new Class<?>[]{boolean.class},"P","setChecked");
     }
     Class<?> settingsFragment()throws Exception{
-        ClassLoader loader=preference.getClassLoader();
-        Class<?> match=null;
-        for(String name:SETTINGS_FRAGMENTS){
-            try{
-                Class<?> fragment=Class.forName(name,false,loader);
-                fragment.getDeclaredMethod("onResume");
-                fragment.getDeclaredMethod("onPause");
-                fragment.getDeclaredMethod("onStop");
-                if(!hasScreenField(fragment))continue;
-                if(match!=null)throw new IllegalStateException("Ambiguous Apple settings fragment");
-                match=fragment;
-            }catch(ClassNotFoundException|NoSuchMethodException absent){/* Try the next audited entry point. */}
-        }
-        if(match==null)throw new NoSuchMethodException("Apple settings lifecycle ABI");
-        return match;
+        Class<?> fragment=Class.forName(SETTINGS_FRAGMENT,false,preference.getClassLoader());
+        fragment.getDeclaredMethod("onResume");
+        fragment.getDeclaredMethod("onPause");
+        fragment.getDeclaredMethod("onStop");
+        if(!hasScreenField(fragment))throw new NoSuchFieldException("Apple settings screen ABI");
+        return fragment;
     }
     private boolean hasScreenField(Class<?> fragment){
         for(Class<?> type=fragment;type!=null;type=type.getSuperclass()){

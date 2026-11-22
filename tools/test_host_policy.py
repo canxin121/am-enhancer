@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Test only on the disposable read-only API36 emulator launched for this patch.
-Never run against a user's phone: fixture package names are deliberate identity tests.
-"""
+"""Check host-version and broker policy on an isolated Android emulator."""
 from pathlib import Path
-import subprocess,json,hashlib,re,sys
-R=Path(__file__).resolve().parents[1];A=['adb','-s','emulator-5600'];OUT=R/'evidence';OUT.mkdir(exist_ok=True)
+import argparse,subprocess,json,hashlib,re
+R=Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--serial',required=True,help='ADB serial of the isolated emulator')
+parser.add_argument('--module-apk',type=Path,default=R/'dist/am-enhancer-0.1.0.apk')
+parser.add_argument('--test-apk',type=Path,default=R/'build/instrumentation/amhifi-tests.apk')
+args=parser.parse_args()
+A=['adb','-s',args.serial]
+OUT=R/'build/host-policy-tests';OUT.mkdir(parents=True,exist_ok=True)
 def run(*args,timeout=60):return subprocess.check_output(A+list(args),text=True,stderr=subprocess.STDOUT,timeout=timeout)
 assert run('shell','getprop','ro.kernel.qemu').strip()=='1','Refuse non-emulator target'
-assert run('shell','getprop','ro.build.version.sdk').strip()=='36','Wrong disposable emulator'
 for pkg in ('com.apple.android.music','cn.cxits.amenhancer.unrelated'):
  assert not run('shell','pm','list','packages',pkg).strip(),'Refuse to overwrite any pre-existing fixture-named package'
-run('install','--no-incremental','-r',str(R/'dist/am-enhancer-0.4.0-rc8.apk'))
-run('install','--no-incremental','-r',str(R/'build/instrumentation/amhifi-tests.apk'))
+run('install','--no-incremental','-r',str(args.module_apk))
+run('install','--no-incremental','-r',str(args.test_apk))
 installed=[];results=[]
 try:
- for scenario,fixture in [('absent',None),('known','host-known'),('unknown','host-unknown')]:
+ for scenario,fixture in [('absent',None),('retired','host-retired'),('known','host-known'),('unknown','host-unknown')]:
   if fixture:
    print(run('install','--no-incremental','-r',str(R/'build/fixtures'/f'{fixture}.apk')),flush=True)
    if 'com.apple.android.music' not in installed:installed.append('com.apple.android.music')
@@ -38,6 +42,6 @@ try:
 finally:
  for pkg in installed:
   print('CLEANUP',pkg,run('uninstall',pkg).strip(),flush=True)
-record={'scenarios':results,'cross_uid_host_allowed':True,'host_cannot_read_or_clear_diagnostic_history':True,'native_loaded_from_separate_host_uid':True,'cross_uid_unrelated_denied':True,'host_cannot_use_ui_only_stop':True,'disarmed_usb_not_bypassed':True,'physical_device_or_usb_used':False,'fixtures_removed':True,'apk_sha256':hashlib.sha256((R/'dist/am-enhancer-0.4.0-rc8.apk').read_bytes()).hexdigest()}
+record={'scenarios':results,'cross_uid_host_allowed':True,'host_cannot_read_or_clear_diagnostic_history':True,'native_loaded_from_separate_host_uid':True,'cross_uid_unrelated_denied':True,'host_cannot_use_ui_only_stop':True,'disarmed_usb_not_bypassed':True,'physical_device_or_usb_used':False,'fixtures_removed':True,'apk_sha256':hashlib.sha256(args.module_apk.read_bytes()).hexdigest()}
 (OUT/'HOST_POLICY_TESTS.json').write_text(json.dumps(record,ensure_ascii=False,indent=2)+'\n')
 print(json.dumps(record,ensure_ascii=False,indent=2))

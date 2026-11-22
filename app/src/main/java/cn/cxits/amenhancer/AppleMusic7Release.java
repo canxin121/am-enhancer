@@ -6,7 +6,9 @@ import java.lang.reflect.Modifier;
 /** Host releases whose Compose, lyric binding and catalog entry points were audited. */
 enum AppleMusic7Release {
     V700("7.0.0", 1614, "f1", "m1", "l1", "l0", "o0", "a0", "H", "c0", "x"),
-    V701("7.0.1", 1622, "g1", "n1", "m1", "m0", "p0", "Z", "F", "b0", "A");
+    V701("7.0.1", 1622, "g1", "n1", "m1", "m0", "p0", "Z", "F", "b0", "A"),
+    V702("7.0.2", 1624, "f1", "m1", "l1", "l0", "o0", "Z", "F", "b0", "A"),
+    V703("7.0.3", 1626, V702);
 
     final String version;
     final long code;
@@ -29,18 +31,29 @@ enum AppleMusic7Release {
         this.wordAdapter = wordAdapter;
     }
 
+    AppleMusic7Release(String version, long code, AppleMusic7Release abi) {
+        this(version, code, abi.songPointer, abi.lyricViewModel, abi.lyricPopup, abi.viewBinding,
+            abi.pickerView, abi.menuClick, abi.translationClick, abi.pronunciationClick, abi.wordAdapter);
+    }
+
+    boolean uses702Abi() {
+        return this == V702 || this == V703;
+    }
+
     static AppleMusic7Release match(String version, long code) {
+        if (version == null) return null;
+        String name = version.trim();
         for (AppleMusic7Release release : values()) {
-            if (release.code == code && release.version.equals(version)) return release;
+            if (release.code == code && release.version.equals(name)) return release;
         }
         return null;
     }
 
     <T> ComposeState<T> composeState(ClassLoader loader, T initial) throws ReflectiveOperationException {
-        boolean updated = this == V701;
-        Class<?> state = Class.forName(updated ? "z0.D0" : "z0.z0", false, loader);
-        Class<?> factoryOwner = Class.forName(updated ? "Bh.b" : "Fi.N", false, loader);
-        Method factory = factoryOwner.getDeclaredMethod(updated ? "j" : "n", Object.class);
+        boolean patch = uses702Abi();
+        Class<?> state = Class.forName(patch ? "z0.C0" : this == V701 ? "z0.D0" : "z0.z0", false, loader);
+        Class<?> factoryOwner = Class.forName(patch ? "C4.f" : this == V701 ? "Bh.b" : "Fi.N", false, loader);
+        Method factory = factoryOwner.getDeclaredMethod(patch ? "h" : this == V701 ? "j" : "n", Object.class);
         Method read = state.getMethod("getValue"), write = state.getMethod("setValue", Object.class);
         if (!Modifier.isStatic(factory.getModifiers()) || factory.getReturnType() != state
                 || read.getReturnType() != Object.class || write.getReturnType() != void.class) {

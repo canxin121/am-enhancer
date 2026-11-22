@@ -43,10 +43,16 @@ final class LogPanel {
   case 4:new AlertDialog.Builder(activity).setTitle("清除日志？").setMessage("不影响播放设置和已导出的文件。").setNegativeButton("取消",null).setPositiveButton("清除",(d,w)->UiCalls.run(activity,"clearLogs",null,value->{lastTail="";entries=Collections.emptyList();applyFilter(false);UiCalls.main.removeCallbacks(poll);refresh();},e->message("清理失败",e.getMessage()))).show();return true;
   case 5:UiCalls.run(activity,"state",null,settings->{
    String version=settings.getString("appleVersion", "未知");
-   String policy="unverified_auto_probe".equals(settings.getString("compatibilityPolicy", ""))?"发行版未验证；自动尝试接口探测":"已知发行版；仍须检查实际音频接口";
+   String policy;
+   switch(settings.getString("compatibilityPolicy","")){
+    case Compatibility.PROFILE: policy="已匹配版本适配，功能由实际接口检查决定";break;
+    case Compatibility.PROBE: policy="在维护范围内，此构建的部分功能仍待适配验证";break;
+    case Compatibility.OUTSIDE_RANGE: policy="此 Apple Music 版本已退出维护范围";break;
+    default: policy="未读取到 Apple Music 版本";
+   }
    String actual=settings.getBoolean("sinkObserved")?"曾观测到透明路由成功安装（不代表 DAC 已验证）":settings.getBoolean("hookObserved")?"模块已注入，尚未确认音频路由":"尚未观测到模块注入";
    String message="Apple Music "+version+"（构建 "+settings.getLong("appleCode")+"）\n"+policy+"\n\n"+actual+"\n\n"+
-       "无需手动添加版本白名单。音频接口与保护字段匹配才接管；不匹配时保留原版输出。若 USB 已开启则暂停并报告错误，避免自动转到扬声器。";
+       "维护范围为 Apple Music "+Compatibility.LAST_SIX+" 和 7.0.0 起的版本。USB 独占在音频接口与保护字段匹配后接管。";
    new AlertDialog.Builder(activity).setTitle("版本兼容性").setMessage(message).setNegativeButton("关闭",null)
        .setPositiveButton("复制诊断摘要",(d,w)->UiCalls.run(activity,"summary",null,value->copy(value.getString("text","")),e->message("复制失败",e.getMessage()))).show();
   },e->message("读取失败",e.getMessage()));return true;
