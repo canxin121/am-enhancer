@@ -4,7 +4,19 @@ import android.content.Context;import android.media.*;import android.os.*;import
 final class HostOutputRoute {
  private static final Map<AudioTrack,Boolean> tracks=Collections.synchronizedMap(new WeakHashMap<>());
  private static AudioDeviceInfo remembered;private static boolean exclusive,restorePending;private static Context context;private static final Handler main=new Handler(Looper.getMainLooper());
- static void initialize(Context c){context=c.getApplicationContext();try{((AudioManager)context.getSystemService(Context.AUDIO_SERVICE)).registerAudioDeviceCallback(new AudioDeviceCallback(){public void onAudioDevicesAdded(AudioDeviceInfo[] d){scan();}public void onAudioDevicesRemoved(AudioDeviceInfo[] d){scan();}},main);}catch(Throwable e){HostRuntime.log("SYSTEM_ROUTE_WATCH_UNAVAILABLE",e.getClass().getSimpleName());}}
+ static void initialize(Context host){
+  // Application.attach can finish before Android publishes the application context.
+  Context application=host.getApplicationContext();
+  context=application!=null?application:host;
+  try{
+   AudioManager audio=(AudioManager)context.getSystemService(Context.AUDIO_SERVICE);
+   audio.registerAudioDeviceCallback(new AudioDeviceCallback(){
+    public void onAudioDevicesAdded(AudioDeviceInfo[] devices){scan();}
+    public void onAudioDevicesRemoved(AudioDeviceInfo[] devices){scan();}
+   },main);
+   HostRuntime.log("SYSTEM_ROUTE_WATCH_READY","host audio device callback registered");
+  }catch(RuntimeException e){HostRuntime.log("SYSTEM_ROUTE_WATCH_UNAVAILABLE",e.getClass().getSimpleName());}
+ }
  private static void scan(){HostRuntime.control.post(()->{try{ModuleAccess.call(context,"scanUsb",null);}catch(Throwable ignored){}});}
  static boolean usb(AudioDeviceInfo d){return d!=null&&(d.getType()==AudioDeviceInfo.TYPE_USB_DEVICE||d.getType()==AudioDeviceInfo.TYPE_USB_HEADSET||d.getType()==AudioDeviceInfo.TYPE_USB_ACCESSORY);}
  static void created(AudioTrack t){if(t==null)return;try{AudioAttributes a=t.getAudioAttributes();if(a==null||a.getUsage()!=AudioAttributes.USAGE_MEDIA)return;tracks.put(t,false);t.addOnRoutingChangedListener(router->capture(t),main);}catch(Throwable ignored){}}
