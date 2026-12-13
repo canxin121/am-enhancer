@@ -66,9 +66,9 @@ public final class EnhancerUpdateChecks extends Instrumentation {
   envelope.put("payload",Base64.encodeToString(tampered,Base64.NO_WRAP));
   ok(rejects(channel,"verifyEnvelope",new Class<?>[]{Context.class,byte[].class},SecurityException.class,target,envelope.toString().getBytes("UTF-8")),"tampered signed update payload is rejected before any release claims");
   ok(rejects(channel,"verifyEnvelope",new Class<?>[]{Context.class,byte[].class},SecurityException.class,target,new byte[40000]),"oversized update feed is rejected before parsing");
-  for(String untrusted:new String[]{"http://github.com/canxin121/am-enhancer-releases/releases/download/v0.1.0/x.apk","https://github.com.attacker.test/canxin121/am-enhancer-releases/releases/download/v0.1.0/x.apk","https://github.com/attacker/amhifi-releases/releases/download/v0.1.0/x.apk","https://github.com/canxin121/am-enhancer-releases/releases/download/v0.1.0/x.apk?token=1"})
+  for(String untrusted:new String[]{"http://github.com/canxin121/am-enhancer/releases/download/v0.1.0/x.apk","https://github.com.attacker.test/canxin121/am-enhancer/releases/download/v0.1.0/x.apk","https://github.com/attacker/amhifi-releases/releases/download/v0.1.0/x.apk","https://github.com/canxin121/am-enhancer/releases/download/v0.1.0/x.apk?token=1"})
    ok(rejects(channel,"validateApkUrl",new Class<?>[]{String.class},SecurityException.class,untrusted),"untrusted APK host/path/query URL is rejected");
-  call(channel,"validateApkUrl",new Class<?>[]{String.class},"https://github.com/canxin121/am-enhancer-releases/releases/download/v0.1.0/AM-Enhancer-0.1.0.apk");
+  call(channel,"validateApkUrl",new Class<?>[]{String.class},"https://github.com/canxin121/am-enhancer/releases/download/v0.1.0/AM-Enhancer-0.1.0.apk");
   ok(true,"exact public AM Enhancer release HTTPS host/path is allowed");
   Class<?> stamp=Class.forName(pkg+".BuildStamp",true,loader);Field epoch=stamp.getDeclaredField("EPOCH"),id=stamp.getDeclaredField("ID");epoch.setAccessible(true);id.setAccessible(true);
   long now=epoch.getLong(null);String activeId=(String)id.get(null);

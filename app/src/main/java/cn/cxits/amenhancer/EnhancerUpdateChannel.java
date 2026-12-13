@@ -15,11 +15,11 @@ import java.util.concurrent.FutureTask;
 
 /** Signed public update feed. An unpublished draft is NEVER advertised as an available update. */
 final class EnhancerUpdateChannel {
- static final String PUBLIC_REPO="https://github.com/canxin121/am-enhancer-releases";
+ static final String PUBLIC_REPO="https://github.com/canxin121/am-enhancer";
  static final String RELEASES_PAGE=PUBLIC_REPO+"/releases";
  static final String AUTHOR="https://github.com/canxin121";
  static final String BLOG="https://blog.cxits.cn";
- static final String FEED="https://raw.githubusercontent.com/canxin121/am-enhancer-releases/main/update.json";
+ static final String FEED="https://raw.githubusercontent.com/canxin121/am-enhancer/main/update.json";
  static final String TRUSTED_CERT="e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5";
  static final int MAX_FEED_BYTES=32768,MAX_PAYLOAD_BYTES=16384;
  static final long MAX_APK_BYTES=160L*1024L*1024L;
@@ -118,7 +118,7 @@ final class EnhancerUpdateChannel {
  static void validateApkUrl(String value)throws Exception {
   URI u=new URI(value);
   if(!"https".equals(u.getScheme())||u.getUserInfo()!=null||u.getPort()!=-1||u.getQuery()!=null||u.getFragment()!=null
-   ||!"github.com".equals(u.getHost())||!u.getRawPath().startsWith("/canxin121/am-enhancer-releases/releases/download/")||!u.getRawPath().endsWith(".apk"))
+   ||!"github.com".equals(u.getHost())||!u.getRawPath().startsWith("/canxin121/am-enhancer/releases/download/")||!u.getRawPath().endsWith(".apk"))
    throw new SecurityException("Update APK must come from the public AM Enhancer release channel");
  }
  static void validateRedirect(String value)throws Exception {

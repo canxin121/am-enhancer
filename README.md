@@ -80,7 +80,7 @@
 - 已安装 **Apple Music** `6.5.3` 或 `7.0.0` 及以上版本
 
 ### 安装步骤
-1. 前往 [GitHub Releases](https://github.com/canxin121/am-enhancer-releases/releases) 下载最新版本的 **AM Enhancer** APK 并安装。
+1. 前往 [GitHub Releases](https://github.com/canxin121/am-enhancer/releases) 下载最新版本的 **AM Enhancer** APK 并安装。
 2. 打开 **LSPosed 管理器** → 进入「模块」→ 启用 **AM Enhancer**。
 3. 在模块作用域中勾选 **Apple Music**（`com.apple.android.music`）。
 4. 强制停止并重新打开 Apple Music（首次安装或大版本覆盖安装建议重启一次手机以确保模块完整生效）。
@@ -147,7 +147,7 @@
 <div align="center">
   <br />
   <sub>
-    <a href="https://github.com/canxin121/am-enhancer-releases">公开发布仓库</a> ·
+    <a href="https://github.com/canxin121/am-enhancer">项目仓库</a> ·
     <a href="https://github.com/canxin121">作者 GitHub</a> ·
     <a href="https://blog.cxits.cn">作者博客</a> ·
     <a href="LICENSE">MIT License</a>

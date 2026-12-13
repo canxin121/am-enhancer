@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Source after android-sdk-env.sh when a module APK needs signing.
-MODULE_SIGNER_SHA256=eb477eb8fb3bdbfe3dbc491ef8f7319fb9d7a324673b9e54d4dba1e24610f999
-MODULE_SIGNING_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/signing/local-20261030"
+MODULE_SIGNER_SHA256=22d5494471b34ea0a4b961c088da7b1af26cbf4c8e2b819aed8ece9b812cb8e9
+MODULE_SIGNING_DIR="${AMHIFI_SIGNING_DIR:-$HOME/.config/am-enhancer/signing}"
 MODULE_KEYSTORE="${AMHIFI_KEYSTORE:-$MODULE_SIGNING_DIR/module-signing.p12}"
-MODULE_KEY_ALIAS="${AMHIFI_KEY_ALIAS:-am-enhancer-local-20261030}"
+MODULE_KEY_ALIAS="${AMHIFI_KEY_ALIAS:-am-enhancer-dev}"
 MODULE_PASSWORD_FILE="${AMHIFI_SIGNING_PASSWORD_FILE:-$MODULE_SIGNING_DIR/keystore-password.txt}"
 if [[ -n "${AMHIFI_SIGNING_PASSWORD:-}" ]]; then
  MODULE_PASSWORD_SOURCE=env:AMHIFI_SIGNING_PASSWORD

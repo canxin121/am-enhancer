@@ -79,7 +79,7 @@ public final class HostSettingsChecks extends Instrumentation {
   addMonitor(links);
   try{
    Method clickRow=pref.getMethod("E",View.class);
-   for(String[] link:new String[][]{{"projectGithub","https://github.com/canxin121/am-enhancer-releases"},{"authorGithub","https://github.com/canxin121"},{"blog","https://blog.cxits.cn"}}){
+   for(String[] link:new String[][]{{"projectGithub","https://github.com/canxin121/am-enhancer"},{"authorGithub","https://github.com/canxin121"},{"blog","https://blog.cxits.cn"}}){
     Object row=find.invoke(root,"cn.cxits.amenhancer.settings."+link[0]);
     launched.set(null);
     ui(()->clickRow.invoke(row,new View(activity)));

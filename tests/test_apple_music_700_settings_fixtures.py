@@ -408,7 +408,7 @@ final class ModuleAccess {static int connected;static void connect(Activity a){c
  'cn/cxits/amenhancer/EnhancerUpdateChannel.java': '''
 package cn.cxits.amenhancer;
 final class EnhancerUpdateChannel {
- static final String PUBLIC_REPO="https://github.com/canxin121/am-enhancer-releases",
+ static final String PUBLIC_REPO="https://github.com/canxin121/am-enhancer",
  RELEASES_PAGE=PUBLIC_REPO+"/releases",
  AUTHOR="https://github.com/author",BLOG="https://blog.invalid";
 }''',
@@ -475,7 +475,7 @@ public final class Apple700SettingsFixtures {
   ((b$b$b)rows.get(3)).f49999j.invoke();
   check(OutputSettingsPanel.opened==1,"output format row uses existing settings panel");
   ((b$b$b)rows.get(7)).f49999j.invoke();
-  check(app.links==1&&"https://github.com/canxin121/am-enhancer-releases".equals(app.lastLink),
+  check(app.links==1&&"https://github.com/canxin121/am-enhancer".equals(app.lastLink),
       "project GitHub opens the public APK repository directly");
   b$b$b update=(b$b$b)rows.get(6);
   String build="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -515,7 +515,7 @@ public final class Apple700SettingsFixtures {
    }else{
     check("查看 GitHub 发布".equals(result.positiveLabel),"other results offer the GitHub release page");
     result.pressPositive();
-    check(app.links==previousLinks+1&&"https://github.com/canxin121/am-enhancer-releases/releases".equals(app.lastLink),
+    check(app.links==previousLinks+1&&"https://github.com/canxin121/am-enhancer/releases".equals(app.lastLink),
         "result opens the public releases page for "+status[0]);
    }
   }
