@@ -1,83 +1,155 @@
-> **Project:** AM Enhancer · Android package: `cn.cxits.amenhancer` · Version pinned to `0.1.0 / 4008`.
->
-> 在 Apple Music 原生设置中选择「检查更新」。发现已签名的新构建后，可以从 GitHub 下载 APK，再由 Android 确认安装。结果页也提供 GitHub Releases 链接。[项目身份与更新机制](docs/AM_ENHANCER_IDENTITY_AND_UPDATES.md)
->
-<p align="center"><img src="docs/assets/am-enhancer-icon.png" alt="AM Enhancer selected music icon" width="132"></p>
+<div align="center">
+  <img src="docs/assets/am-enhancer-icon.png" alt="AM Enhancer" width="112" />
 
-# AM Enhancer · 0.1.0
+  <h1>AM Enhancer</h1>
 
-**Private LSPosed module for Apple Music Android.** 所有模块设置位于 Apple Music 原生设置中。维护 Apple Music **6.5.3** 以及 **7.0.0 起的版本**。[版本适配策略](docs/APPLE_VERSION_COMPATIBILITY.md) · [逐版功能检查清单](docs/APPLE_MUSIC_FUNCTION_CHECKLIST.zh-CN.md)
+  <p><strong>为 Android 端 Apple Music 打造的轻量增强模块</strong></p>
+  <p>USB 独占 Hi-Fi 输出 · 内容语言与地区自定义 · 歌词翻译与注音增强 · 原生设置无缝集成</p>
 
-## 版本策略
+  <p>
+    <img src="https://img.shields.io/badge/Version-0.1.0-fa233b?style=flat-square" alt="Version 0.1.0" />
+    <img src="https://img.shields.io/badge/Apple%20Music-6.5.3%20%7C%207.0.0+-222222?style=flat-square" alt="Apple Music 6.5.3 & 7.0.0+" />
+    <img src="https://img.shields.io/badge/Platform-Android%20(LSPosed)-3ddc84?style=flat-square" alt="Android LSPosed" />
+    <img src="https://img.shields.io/badge/License-MIT-0969da?style=flat-square" alt="MIT License" />
+  </p>
 
-用户明确要求版本回到并固定在 **0.1.0**。`VERSION`、`release-policy.json`、Android manifest与构建检查共同锁定。为允许覆盖已有模块而不降级安装，内部`versionCode`保持4008并同时冻结。未得到用户明确要求，不调整任一版本号；后续修订使用Git commit和APK SHA-256识别。见[AGENTS.md](AGENTS.md)。
+  <p>
+    <a href="#核心功能">核心功能</a> ·
+    <a href="#界面预览">界面预览</a> ·
+    <a href="#安装指南">安装指南</a> ·
+    <a href="#使用教程">使用教程</a> ·
+    <a href="#常见问题">常见问题</a>
+  </p>
+</div>
 
-## 同版本服务连接修复
+<br />
 
-当前0.1.0修订修复`Unknown authority cn.cxits.amenhancer.config`。真实Apple不声明模块查询权限；首次进入USB HiFi时点“USB独占播放”完成受限服务连接，返回后正常选择DAC。连接权持久保存，USB设备授权仍独立进行。没有重建单独设置页。详见[修复与复现](docs/PROVIDER_VISIBILITY_FIX.md)。
+## 核心功能
 
-## DAC即时切换与后台播放修复
+- **USB 独占 Hi-Fi 输出**：接入外置 USB DAC（小尾巴/解码耳放）自动切换独占直出，保留音源原始采样率，插拔即用，无需重启 Apple Music；拔出设备或关闭开关后自动暂停并恢复系统输出。
+- **自定义语言与地区**：自由设置曲目、艺人、专辑名称及简介的显示语言，并可独立切换首页、新发现与广播的展示地区，不影响原有账号订阅与资料库。
+- **歌词翻译与注音增强**：支持外语歌词的中文翻译与罗马音注音显示，并可在 Apple Music 官方、网易云音乐、QQ 音乐等多个来源之间一键切换。
+- **完全融入原生界面**：没有多余的桌面图标和独立 App，所有开关与选项都直接整合在 Apple Music 原生「设置」页面中，风格统一、上手即用。
 
-当前同版本修订无需为了日常连接DAC而重启Apple Music：授权后在已有播放器的线程内切换，暂停状态不会自动播放；停止独占后原版输出保持暂停，手动播放恢复。首次安装更新后的Hook仍需一次性重新加载宿主/重启手机。
+---
 
-后台输出补齐Apple原生mediaPlayback前台服务生命周期，保留有界缓冲宽限，同时尊重用户暂停和真正音频焦点丢失。详见[实现、日志依据和测试边界](docs/LIVE_ROUTE_AND_BACKGROUND.md)。
+## 界面预览
 
-## 当前修订：核对实际加载代码
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="33%">
+        <img src="assets/app_pic(2).jpg" alt="Apple Music 原生设置入口" width="230" />
+        <br />
+        <sub><b>原生设置入口</b><br />直接集成于 Apple Music 设置页</sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="assets/app_pic(3).jpg" alt="实时音频信息弹窗" width="230" />
+        <br />
+        <sub><b>实时音频信息</b><br />点击音质标签查看音源与 DAC 输出</sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="assets/app_pic(5).jpg" alt="歌词翻译与注音效果" width="230" />
+        <br />
+        <sub><b>歌词翻译与注音</b><br />原文、罗马音与译文自然排版</sub>
+      </td>
+    </tr>
+  </table>
+  <table>
+    <tr>
+      <td align="center" width="50%">
+        <img src="assets/app_pic(1).jpg" alt="歌词翻译来源选择" width="230" />
+        <br />
+        <sub><b>翻译来源切换</b><br />支持官方、网易云音乐、QQ 音乐</sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="assets/app_pic(4).jpg" alt="歌词注音来源选择" width="230" />
+        <br />
+        <sub><b>注音来源切换</b><br />多来源自由匹配，随时刷新</sub>
+      </td>
+    </tr>
+  </table>
+</div>
 
-0.1.0不再只靠版本标签判断修复是否生效：执行DEX构建指纹与已安装APK核对，旧注入明确提示；诊断显示短构建指纹。配置变化即时通知现有播放器，USB播放服务在可见播放操作时提前建立。详见[实际注入核对与测试](docs/RUNTIME_IDENTITY_FIX.md)。
+---
 
-## 通用外部音频登记
+## 安装指南
 
-USB独占播放现在按真实生命周期登记到Android AudioService的external-player活动列表，暂停/停止/卡流时撤销。无需识别或修改具体冻结模块；不使用静音AudioTrack或全局保活。音频仍直接输出USB。API34/37真实系统记录、原生PCM和退出清理已检查；强制忽略播放状态的root冻结不属于应用可保证阻止的范围。见[说明与验证边界](docs/EXTERNAL_PLAYBACK_ACTIVITY.md)。
+### 使用前准备
+- 已配置 **LSPosed** 框架的 Android 设备
+- 已安装 **Apple Music** `6.5.3` 或 `7.0.0` 及以上版本
 
-## 关闭USB独占恢复系统输出
+### 安装步骤
+1. 前往 [GitHub Releases](https://github.com/canxin121/am-enhancer-releases/releases) 下载最新版本的 **AM Enhancer** APK 并安装。
+2. 打开 **LSPosed 管理器** → 进入「模块」→ 启用 **AM Enhancer**。
+3. 在模块作用域中勾选 **Apple Music**（`com.apple.android.music`）。
+4. 强制停止并重新打开 Apple Music（首次安装或大版本覆盖安装建议重启一次手机以确保模块完整生效）。
 
-当前修订修复退出后原版sink被held阻断、无法预填缓冲导致的无声等待。Apple设置点击一次“关闭USB独占”即释放设备并恢复本地媒体音量；暂停一次避免外放，点原播放键即可走系统当前输出，无需重开Apple Music。详见[复现与修复](docs/USB_DISABLE_RECOVERY.md)。
+> **提示**：AM Enhancer 没有桌面启动图标。启用成功后，直接打开 **Apple Music → 右上角菜单 → 设置**，向下滑动即可看到 **AM Enhancer** 分组。
 
-## Android 系统 USB 默认应用（当前实现）
+---
 
-**不再在模块内提供“连接 DAC 时打开 Apple Music”的假开关。** 当 USB 独占需要申请控制 DAC 权限时，若Android认定本模块可处理该USB设备，系统授权弹窗可显示「连接此USB设备时始终打开AM Enhancer」勾选项。是否自动打开由Android自身保存的默认USB应用决定，模块不冒充或修改其状态。Android在接入时确实选择模块且授权USB后，模块安全核对DAC并打开 Apple Music，**不自动播放音乐**；独占开关始终独立记住用户想要自动接管的状态，拔出不会关闭。详见[Android 系统 USB 默认处理](docs/ANDROID_SYSTEM_USB_DEFAULT.md)。
+## 使用教程
 
-## 实时输出与原生音质页面
+### 1. 开启 USB 独占播放
+1. 打开 **Apple Music → 设置 → AM Enhancer**，开启 **USB 独占** 开关。
+2. 插入 USB DAC 设备，在系统弹出的 USB 权限窗口中点击允许。
+   - 若希望以后插入该 DAC 时自动打开 Apple Music，可勾选系统弹窗中的「连接此 USB 设备时始终打开 AM Enhancer」（打开后不会自动播放，放心接入）。
+3. 开始播放音乐后，点击播放页的 **音质标签**（或设置中的 **音频信息**），即可随时查看当前连接设备、音源 PCM 规格与 DAC 实际输出规格。
+4. 如需自定义采样率或位深偏好，可在 **输出规格** 中进行调整（默认保持原采样率输出）。
 
-音频信息右上角“设置”直接走 Apple Music 原生设置导航，不再打开另一个USB小窗。输出规格的位深可以单选，保存后当前独占播放会话会按新参数重新建立DAC物理输出，队列及播放状态保留；具体硬件切换可能产生短暂间隔。没有USB独占时音质标签恢复原版 Apple Music 自带弹窗。见[实现与验证](docs/LIVE_OUTPUT_AND_NATIVE_QUALITY.md)。
+> **听音安全提醒**：首次授权并连接 USB DAC 前，建议先摘下耳机并将硬件音量调低，避免初始音量过大损伤听力。
 
-## 自动USB与稳定切歌
+### 2. 自定义内容语言与展示地区
+1. 进入 **Apple Music → 设置 → AM Enhancer → 语言与地区**。
+2. **语言**：选择你偏好的显示语言（如跟随系统、简体中文、日文等），用于统一显示歌曲、艺人、专辑名称、官方介绍与歌词译文。
+3. **地区**：选择首页、新发现与广播的展示地区；切换地区不会影响你当前的 Apple Music 账号、资料库和收藏内容。
 
-开关改为独立的自动接管偏好：连接DAC自动切换，拔出暂停并恢复原输出，偏好不会随断开清除。下一轨预读不再抢占第二个DAC句柄。音频信息增加“设置”，音量HUD改为紧凑矢量图标单行。输出规格可选择采样率/位深/缓冲，默认仍原采样率；手动目标以硬件实际支持为准。详见[实现与验证边界](docs/AUTOMATIC_USB_AND_OUTPUT.md)。
+### 3. 切换歌词翻译与注音来源
+1. 在歌曲播放页打开歌词界面，可通过歌词菜单独立开关 **显示发音** 与 **显示翻译**。
+2. 如果当前歌曲缺少官方译文或注音，或你想更换更贴合的版本，在菜单中打开 **翻译来源** 或 **注音来源**。
+3. 在列表中选择 **Apple Music**、**网易云音乐** 或 **QQ 音乐** 的匹配结果，点击 **完成** 即可立即生效。
 
-## 当前音频信息窗口
+### 4. 检查与更新模块
+- 在 **Apple Music → 设置 → AM Enhancer** 中点击 **检查更新**，即可检查已签名的公开发布更新并按提示完成下载安装。
+- 也可以点击 **安装更新**，选择本地已下载的官方签名 APK 进行校验并安装。
 
-点击播放页音质标签或设置中的音频信息，显示随内容收缩的居中小窗口：设备状态、音源PCM格式、DAC输出格式。已移除处理区、音量百分比和底部按钮栏。开关、日志与音量控制仍保留原来的入口和行为。详见[紧凑音频信息](docs/COMPACT_AUDIO_INFO.md)。
+---
 
-## 上一版界面说明
+## 常见问题
 
-点击播放页原有音质标签，查看简洁的“音源 → 处理 → 输出”面板。Apple设置中的USB独占改为与音量平衡相同的原生开关；音频信息使用同一面板。日志可筛选、搜索、展开详情和直接导出。播放/USB退出/后台逻辑未修改。详见[UI改版](docs/NATIVE_UI_REDESIGN.md)。
+**Q：安装后为什么在手机桌面上找不到 AM Enhancer 图标？**  
+这是正常设计。AM Enhancer 是一款纯集成式模块，所有功能入口都位于 **Apple Music → 设置 → AM Enhancer** 中，无需额外打开独立 App。
 
-## 控制入口
+**Q：拔掉 DAC 或关闭 USB 独占后，为什么音乐会暂停？**  
+为了避免突然切回手机扬声器造成外放尴尬，断开 DAC 或关闭 USB 独占时会自动暂停播放并恢复系统默认音量，直接点击播放键即可继续通过系统当前音频设备收听。
 
-Apple Music → 设置 → **USB HiFi**，使用宿主自己的PreferenceCategory、Preference、主题、布局和字体资源，不打包Apple UI实现。四项入口：USB独占开关、输出设备、音频信息、日志。
+**Q：支持哪些版本的 Apple Music？**  
+当前维护支持 **Apple Music 6.5.3** 以及 **7.0.0 及以上版本**。
 
-首次服务可见性由一个仅接受系统确认Apple调用身份的显式握手Activity完成；它无启动器、不展示设置。USB授权与文件保存仍由非导出的一次性系统交接Activity完成；它没有设置页，不在启动器出现。日志仍支持ZIP、首个错误、详细记录15分钟和清理。固件/ROM正常USB权限弹窗保留。
+**Q：遇到问题怎么反馈？**  
+可以在 **AM Enhancer → 日志** 中导出脱敏日志，附带你的 Apple Music 版本号与复现步骤进行反馈。
 
-## 安装与使用
+---
 
-从本私有仓库Release下载模块APK后覆盖安装，LSPosed作用域仅选`com.apple.android.music`，重启手机以清掉旧注入类。新的设置架构首次迁移会关闭旧USB会话，需要在Apple设置内重新选择设备并确认安全音量。
+<details>
+<summary><b>更多文档与开源声明（开发者 / 进阶参考）</b></summary>
 
-先摘下耳机、调低已有硬件音量，再授权DAC。开始播放后在Apple Music内按音量键；后台/熄屏路由仍使用Apple已有的MediaSession。无需打开模块App。
+- [版本适配策略](docs/APPLE_VERSION_COMPATIBILITY.md)
+- [逐版功能检查清单](docs/APPLE_MUSIC_FUNCTION_CHECKLIST.zh-CN.md)
+- [项目身份与更新机制](docs/AM_ENHANCER_IDENTITY_AND_UPDATES.md)
+- [音质策略说明](docs/AUDIO_QUALITY.md)
+- [从源码构建（BUILD.md）](docs/BUILD.md)
+- [第三方开源声明](THIRD_PARTY_NOTICES.md)
 
-使用 Apple Music 6.5.3（1599）或 7.0.0 起的版本。新构建进入维护范围后，按实际接口检查原生设置、内容语言、歌词和音频；各版本结果见[逐版功能检查清单](docs/APPLE_MUSIC_FUNCTION_CHECKLIST.zh-CN.md)。
+</details>
 
-## 音质策略
-
-Apple公开无损流为ALAC，解码输出PCM；未发现Apple Music原生DSD选项。保持源采样率、不降位深、不强制升频、不加入PCM转DSD。支持的DAC优先选择更宽整数输出（32/24位），给数字音量保留更多舍入精度；缺少该格式则回退到不低于源精度的原生格式，不改采样率。
-
-Sound Check保留，实际增益是Apple增益乘USB用户增益。数字衰减不标为位完美。设备格式与源PCM格式分开记录；DAC显示更大位数不代表音源信息增加。详见[音质分析](docs/AUDIO_QUALITY.md)。
-
-## 验证边界
-
-按 Apple Music 的版本名和构建号核对 APK 接口、实际 LSPosed 注入、登录后页面与实体 DAC 四类证据。历史测试见[测试记录](docs/VERIFICATION.md)，现行记录见[逐版功能检查清单](docs/APPLE_MUSIC_FUNCTION_CHECKLIST.zh-CN.md)。
-
-## 构建
-
-参见 [BUILD.md](docs/BUILD.md)。AM Enhancer 自有代码采用 [MIT 许可](LICENSE)。第三方依赖的许可和来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。仓库不含Apple APK/反编译实现、签名私钥、账号令牌、工具链/模拟器磁盘或字体文件。
+<div align="center">
+  <br />
+  <sub>
+    <a href="https://github.com/canxin121/am-enhancer-releases">公开发布仓库</a> ·
+    <a href="https://github.com/canxin121">作者 GitHub</a> ·
+    <a href="https://blog.cxits.cn">作者博客</a> ·
+    <a href="LICENSE">MIT License</a>
+  </sub>
+</div>
