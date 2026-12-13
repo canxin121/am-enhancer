@@ -89,15 +89,19 @@ final class UpdateDownload {
             if (!buildId.isEmpty() && !buildId.equals(channel.getString("buildId"))) {
                 throw new IllegalStateException("可用构建已变化，请重新检查更新。");
             }
-            file = File.createTempFile("ame-github-update-", ".apk", context.getCacheDir());
-            status("正在连接 GitHub 下载…");
+            boolean patchedHost = EnhancerUpdateChannel.TARGET_PATCHED_HOST.equals(channel.getString("target"));
+            file = File.createTempFile(patchedHost ? "ame-patched-host-update-" : "ame-github-update-",
+                    ".apk", context.getCacheDir());
+            status(patchedHost ? "正在连接 GitHub 下载 Apple Music 便携版…" : "正在连接 GitHub 下载…");
+            String label = patchedHost ? "正在从 GitHub 下载 Apple Music 便携版" : "正在从 GitHub 下载";
             EnhancerUpdateChannel.downloadTo(channel.getString("apkUrl"), channel.getLong("sizeBytes"),
                     channel.getString("sha256"), file,
-                    (received, total) -> publish(new State("正在从 GitHub 下载", true, received, total, null, null)));
+                    (received, total) -> publish(new State(label, true, received, total, null, null)));
             status("正在校验 APK 的包名、签名和构建…");
-            UpdatePackageVerification.Apk apk = UpdatePackageVerification.inspect(context, file);
+            UpdatePackageVerification.Apk apk = UpdatePackageVerification.inspectForTarget(context, file, patchedHost);
             if (!apk.newer || !channel.getString("buildId").equals(apk.buildId)
-                    || channel.getInt("versionCode") != apk.versionCode) {
+                    || channel.getInt("versionCode") != apk.versionCode
+                    || (patchedHost && channel.getLong("hostVersionCode") != apk.hostVersionCode)) {
                 throw new SecurityException("下载的 APK 与签名清单中的新构建不一致。");
             }
             publish(new State("", false, 0, 0, file, apk));

@@ -22,11 +22,13 @@ public final class EnhancerUpdateInstaller extends Activity {
  private ProgressBar progress;
  private volatile boolean working;
  private boolean remote;
+ private boolean patchedHost;
  private String requestedBuild="";
  private UpdateDownload downloadTask;
  private final Consumer<UpdateDownload.State> downloadUpdates=this::showDownload;
  private File candidate;
  private String candidateBuild="";
+ private boolean candidatePatchedHost;
  static PendingIntent issue(Context c,String mode,String buildId){
   String action="remote".equals(mode)?"remote":"local";
   Intent i=new Intent(c,EnhancerUpdateInstaller.class).setAction(action).putExtra("buildId",buildId)
@@ -36,13 +38,22 @@ public final class EnhancerUpdateInstaller extends Activity {
  @Override public void onCreate(Bundle state){super.onCreate(state);
   String action=getIntent().getAction();
   remote=state==null?"remote".equals(action):state.getBoolean("remote");
+  HostApp.PatchedHostInfo hostInfo=HostApp.inspectPatchedHost(this);
+  patchedHost=state==null?(hostInfo!=null):state.getBoolean("patchedHost",hostInfo!=null);
+  candidatePatchedHost=state!=null&&state.getBoolean("candidatePatchedHost",patchedHost);
   String build=state==null?getIntent().getStringExtra("buildId"):state.getString("requestedBuild");
   requestedBuild=build==null?"":build;
   UiStyle style=new UiStyle(this);LinearLayout root=style.column();root.setBackgroundColor(style.background);
   root.setPadding(style.dp(23),style.dp(38),style.dp(23),style.dp(20));
   TextView heading=style.text("AM Enhancer",23,true);root.addView(heading);
-  TextView caption=style.text("模块更新 · 版本 0.1.0",14,false);caption.setTextColor(style.secondary);LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(-1,-2);a.topMargin=style.dp(8);root.addView(caption,a);
-  status=style.text(remote?"准备从 GitHub 下载 APK。":"请选取已下载的 APK。签名不匹配的安装包将被拒绝。",14,false);status.setTextColor(style.secondary);status.setLineSpacing(style.dp(4),1f);
+  String captionText=patchedHost
+   ?(hostInfo!=null?"Apple Music 便携版更新 · "+hostInfo.hostVersionName+" / AM Enhancer "+hostInfo.moduleVersionName:"Apple Music 便携版更新 · 版本 "+Compatibility.VERSION)
+   :"模块更新 · 版本 "+Compatibility.VERSION;
+  TextView caption=style.text(captionText,14,false);caption.setTextColor(style.secondary);LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(-1,-2);a.topMargin=style.dp(8);root.addView(caption,a);
+  String initialStatus=remote
+   ?(patchedHost?"准备从 GitHub 下载 Apple Music 便携版 APK。":"准备从 GitHub 下载 APK。")
+   :(patchedHost?"请选取已下载的 Apple Music 便携版或模块 APK。签名不匹配的安装包将被拒绝。":"请选取已下载的 APK。签名不匹配的安装包将被拒绝。");
+  status=style.text(initialStatus,14,false);status.setTextColor(style.secondary);status.setLineSpacing(style.dp(4),1f);
   LinearLayout.LayoutParams b=new LinearLayout.LayoutParams(-1,-2);b.topMargin=style.dp(27);root.addView(status,b);
   progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
   progress.setMax(1000);progress.setVisibility(View.GONE);
@@ -81,7 +92,8 @@ public final class EnhancerUpdateInstaller extends Activity {
  }
  @Override protected void onSaveInstanceState(Bundle out){
   super.onSaveInstanceState(out);
-  out.putBoolean("remote",remote);out.putString("requestedBuild",requestedBuild);
+  out.putBoolean("remote",remote);out.putBoolean("patchedHost",patchedHost);out.putBoolean("candidatePatchedHost",candidatePatchedHost);
+  out.putString("requestedBuild",requestedBuild);
   if(candidate!=null)out.putString("candidate",candidate.getAbsolutePath());
  }
  @Override public Object onRetainNonConfigurationInstance(){return working&&candidate!=null?null:downloadTask;}
@@ -155,15 +167,22 @@ public final class EnhancerUpdateInstaller extends Activity {
   try{checkFileVerified(file);}catch(Throwable error){file.delete();onUi(()->{candidate=null;busy(false);message("APK 验证失败："+UiStyle.clean(error.getMessage(),170));});}
  },"AME-verify-install-apk").start();}
  private void checkFileVerified(File file)throws Exception {
-  UpdatePackageVerification.Apk info=UpdatePackageVerification.inspect(getApplicationContext(),file);
+  UpdatePackageVerification.Apk info=remote
+   ?UpdatePackageVerification.inspectForTarget(getApplicationContext(),file,patchedHost)
+   :UpdatePackageVerification.inspect(getApplicationContext(),file);
   if(!info.newer)throw new IllegalStateException("此 APK 已安装或比当前构建旧，不能作为更新。");
   if(remote&&!requestedBuild.isEmpty()&&!requestedBuild.equals(info.buildId))
    throw new SecurityException("下载的 APK 构建标识与请求不一致。");
   onUi(()->showVerified(file,info));
  }
  private void showVerified(File file,UpdatePackageVerification.Apk info){
-  candidate=file;candidateBuild=info.buildId;busy(false);
-  message("APK 已验证 · "+info.versionName+" · 构建 "+info.buildId.substring(0,8)+"\n点击安装后，请在 Android 安装器中确认。");
+  candidate=file;candidateBuild=info.buildId;candidatePatchedHost=info.patchedHost;busy(false);
+  if(info.patchedHost){
+   message("便携版 APK 已验证 · Apple Music "+info.hostVersionName+" · AM Enhancer "+info.versionName+" · 构建 "+info.buildId.substring(0,8)
+    +"\n点击安装后，请在 Android 安装器中确认覆盖更新 Apple Music。");
+  }else{
+   message("APK 已验证 · "+info.versionName+" · 构建 "+info.buildId.substring(0,8)+"\n点击安装后，请在 Android 安装器中确认。");
+  }
  }
  private void install(){if(working||candidate==null)return;
   if(!getPackageManager().canRequestPackageInstalls()){
@@ -176,16 +195,21 @@ public final class EnhancerUpdateInstaller extends Activity {
   busy(true);message("正在向 Android 安装器提交已验证的 APK…");File file=candidate;
   new Thread(()->{
    int id=-1;try{
-    UpdatePackageVerification.Apk confirmed=UpdatePackageVerification.inspect(getApplicationContext(),file);
-    if(!confirmed.newer||!candidateBuild.equals(confirmed.buildId))throw new SecurityException("待安装文件已更换，重新验证后再试");
+    UpdatePackageVerification.Apk confirmed=remote
+     ?UpdatePackageVerification.inspectForTarget(getApplicationContext(),file,patchedHost)
+     :UpdatePackageVerification.inspect(getApplicationContext(),file);
+    if(!confirmed.newer||!candidateBuild.equals(confirmed.buildId)||candidatePatchedHost!=confirmed.patchedHost)
+     throw new SecurityException("待安装文件已更换，重新验证后再试");
     PackageInstaller manager=getPackageManager().getPackageInstaller();
     PackageInstaller.SessionParams params=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-    params.setAppPackageName(getPackageName());params.setSize(file.length());
+    params.setAppPackageName(confirmed.packageName);params.setSize(file.length());
     if(Build.VERSION.SDK_INT>=31)params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
     id=manager.createSession(params);
     try(PackageInstaller.Session session=manager.openSession(id);InputStream in=new FileInputStream(file);OutputStream out=session.openWrite("base.apk",0,file.length())){
      byte[] chunk=new byte[65536];int n;while((n=in.read(chunk))!=-1)out.write(chunk,0,n);session.fsync(out);
-     Intent callback=new Intent(this,EnhancerUpdateInstaller.class).setAction(ACTION_STATUS).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+     Intent callback=new Intent(this,EnhancerUpdateInstaller.class).setAction(ACTION_STATUS)
+      .putExtra("patchedHost",confirmed.patchedHost)
+      .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP);
      PendingIntent pending=PendingIntent.getActivity(this,id,callback,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE);
      session.commit(pending.getIntentSender());
     }
@@ -195,12 +219,23 @@ public final class EnhancerUpdateInstaller extends Activity {
   },"AME-package-install").start();
  }
  private void handleInstallResult(Intent intent){int state=intent.getIntExtra(PackageInstaller.EXTRA_STATUS,Integer.MIN_VALUE);
+  boolean isPatched=intent.getBooleanExtra("patchedHost",candidatePatchedHost||patchedHost);
   if(state==PackageInstaller.STATUS_PENDING_USER_ACTION){Intent approve=intent.getParcelableExtra(Intent.EXTRA_INTENT);
    if(approve==null){busy(false);message("系统安装确认请求缺失。");return;}
    busy(true);
-   try{startActivity(approve);message("请在 Android 安装器中确认。安装后重启手机，使 LSPosed 加载新模块。");}
+   try{
+    startActivity(approve);
+    message(isPatched
+     ?"请在 Android 安装器中确认更新 Apple Music 便携版。安装后重新打开 Apple Music 即可生效。"
+     :"请在 Android 安装器中确认。安装后重启手机，使 LSPosed 加载新模块。");
+   }
    catch(Exception error){busy(false);message("系统安装器无法启动："+UiStyle.clean(error.getMessage(),160));}
-  }else if(state==PackageInstaller.STATUS_SUCCESS){message("安装完成。请重启手机，让 LSPosed 加载新的 AM Enhancer 模块。");busy(false);}
+  }else if(state==PackageInstaller.STATUS_SUCCESS){
+   message(isPatched
+    ?"Apple Music 便携版安装完成，重新打开 Apple Music 即可生效。"
+    :"安装完成。请重启手机，让 LSPosed 加载新的 AM Enhancer 模块。");
+   busy(false);
+  }
   else{String detail=UiStyle.clean(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE),170);
    message("更新未安装："+(detail.isEmpty()?"系统拒绝或取消安装。":detail));busy(false);}
  }

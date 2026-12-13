@@ -20,19 +20,22 @@ final class EnhancerUpdateChannel {
  static final String AUTHOR="https://github.com/canxin121";
  static final String BLOG="https://blog.cxits.cn";
  static final String FEED="https://raw.githubusercontent.com/canxin121/am-enhancer/main/update.json";
- static final String TRUSTED_CERT="e2cacbdede8e2c75899f132ca7232f1d38e86258cdc1a4121f0e7a5a399743c5";
+ static final String TRUSTED_CERT="22d5494471b34ea0a4b961c088da7b1af26cbf4c8e2b819aed8ece9b812cb8e9";
+ static final String TARGET_MODULE="module",TARGET_PATCHED_HOST="patched_host";
  static final int MAX_FEED_BYTES=32768,MAX_PAYLOAD_BYTES=16384;
- static final long MAX_APK_BYTES=160L*1024L*1024L;
+ static final long MAX_APK_BYTES=256L*1024L*1024L;
  private static final Object lock=new Object();
- private static Bundle last;private static long checkedAt;
+ private static Bundle last;private static long checkedAt;private static boolean lastPatchedHost;
  private static FutureTask<Bundle> inFlight;
  static Bundle check(Context context,boolean force)throws Exception {
+  final HostApp.PatchedHostInfo hostInfo=HostApp.inspectPatchedHost(context);
+  final boolean patchedHost=hostInfo!=null;
   FutureTask<Bundle> task;
   boolean start=false;
   synchronized(lock){
    if(inFlight==null){
-    if(!force&&last!=null&&android.os.SystemClock.elapsedRealtime()-checkedAt<30*60*1000L)return new Bundle(last);
-    inFlight=new FutureTask<>(()->readVerifiedUpdate(context));
+    if(!force&&last!=null&&lastPatchedHost==patchedHost&&android.os.SystemClock.elapsedRealtime()-checkedAt<30*60*1000L)return new Bundle(last);
+    inFlight=new FutureTask<>(()->readVerifiedUpdate(context,hostInfo));
     start=true;
    }
    task=inFlight;
@@ -50,13 +53,21 @@ final class EnhancerUpdateChannel {
    throw new IllegalStateException(cause);
   }
  }
- private static Bundle readVerifiedUpdate(Context context)throws Exception {
+ private static Bundle readVerifiedUpdate(Context context,HostApp.PatchedHostInfo hostInfo)throws Exception {
   byte[] downloaded=fetch(FEED,MAX_FEED_BYTES);
-  Bundle verified=verifyEnvelope(context,downloaded);
-  verified.putString("installedVersion",Compatibility.VERSION);
-  verified.putString("installedBuildId",BuildStamp.ID);
+  boolean patchedHost=hostInfo!=null;
+  Bundle verified=verifyEnvelope(context,downloaded,patchedHost,hostInfo);
+  if(patchedHost){
+   verified.putString("installedHostVersion",hostInfo.hostVersionName);
+   verified.putLong("installedHostVersionCode",hostInfo.hostVersionCode);
+   verified.putString("installedVersion",hostInfo.moduleVersionName);
+   verified.putString("installedBuildId",hostInfo.buildId);
+  }else{
+   verified.putString("installedVersion",Compatibility.VERSION);
+   verified.putString("installedBuildId",BuildStamp.ID);
+  }
   verified.putLong("checkedAt",System.currentTimeMillis());
-  synchronized(lock){last=new Bundle(verified);checkedAt=android.os.SystemClock.elapsedRealtime();}
+  synchronized(lock){last=new Bundle(verified);lastPatchedHost=patchedHost;checkedAt=android.os.SystemClock.elapsedRealtime();}
   return verified;
  }
  static byte[] fetch(String address,int max)throws Exception {
@@ -85,6 +96,10 @@ final class EnhancerUpdateChannel {
   }
  }
  static Bundle verifyEnvelope(Context context,byte[] document)throws Exception {
+  HostApp.PatchedHostInfo hostInfo=HostApp.inspectPatchedHost(context);
+  return verifyEnvelope(context,document,hostInfo!=null,hostInfo);
+ }
+ static Bundle verifyEnvelope(Context context,byte[] document,boolean patchedHost,HostApp.PatchedHostInfo hostInfo)throws Exception {
   if(document.length>MAX_FEED_BYTES||document.length<20)throw new SecurityException("Malformed update manifest");
   JSONObject envelope=new JSONObject(new String(document,StandardCharsets.UTF_8));
   if(envelope.getInt("schema")!=1)throw new SecurityException("Unsupported signed channel envelope");
@@ -94,27 +109,66 @@ final class EnhancerUpdateChannel {
   Signature validator=Signature.getInstance("SHA256withRSA");validator.initVerify(trustedCertificate(context).getPublicKey());validator.update(payload);
   if(!validator.verify(signature))throw new SecurityException("Update manifest signature verification failed");
   JSONObject signed=new JSONObject(new String(payload,StandardCharsets.UTF_8));
-  return interpret(signed);
+  return interpret(signed,patchedHost,hostInfo);
  }
  static Bundle interpret(JSONObject signed)throws Exception {
+  return interpret(signed,false,null);
+ }
+ static Bundle interpret(JSONObject signed,boolean patchedHost,HostApp.PatchedHostInfo hostInfo)throws Exception {
   if(signed.getInt("schema")!=1)throw new SecurityException("Unrecognized signed update schema");
-  Bundle b=new Bundle();b.putBoolean("available",signed.getBoolean("available"));
+  Bundle b=new Bundle();
+  b.putString("target",patchedHost?TARGET_PATCHED_HOST:TARGET_MODULE);
+  b.putBoolean("available",signed.getBoolean("available"));
   if(!signed.getBoolean("available")){
    b.putString("status","held");b.putString("reason",signed.optString("reason","not_published"));return b;
   }
+  if(patchedHost)return interpretPatchedHost(signed,b,hostInfo);
   String url=signed.getString("apkUrl");validateApkUrl(url);
   String sha=signed.getString("sha256").toLowerCase(Locale.ROOT),build=signed.getString("buildId");
   if(!sha.matches("[0-9a-f]{64}")||!build.matches("[0-9a-f]{64}"))throw new SecurityException("Untrusted APK update digest/build ID");
   int versionCode=signed.getInt("versionCode");long epoch=signed.getLong("buildEpoch"),size=signed.getLong("sizeBytes");
   if(versionCode<1||epoch<1||size<102400||size>MAX_APK_BYTES)throw new SecurityException("Invalid signed update version/size");
   boolean newer=isNewer(versionCode,epoch,build);
+  b.putString("targetPackage",ModuleAccess.MODULE);
   b.putString("status",newer?"new":"current");b.putBoolean("newer",newer);
   b.putString("version",signed.getString("versionName"));b.putInt("versionCode",versionCode);b.putLong("buildEpoch",epoch);
   b.putString("buildId",build);b.putString("apkUrl",url);b.putString("sha256",sha);b.putLong("sizeBytes",size);
   b.putString("notes",UiStyle.clean(signed.optString("notes",""),1300));
   return b;
  }
- static boolean isNewer(int code,long epoch,String id){return code>Compatibility.MODULE_VERSION_CODE||(code==Compatibility.MODULE_VERSION_CODE&&epoch>BuildStamp.EPOCH&&!BuildStamp.ID.equals(id));}
+ private static Bundle interpretPatchedHost(JSONObject signed,Bundle b,HostApp.PatchedHostInfo hostInfo)throws Exception {
+  JSONObject host=signed.optJSONObject("patchedHost");
+  if(host==null||!host.optBoolean("available",true)){
+   b.putBoolean("available",false);b.putString("status","held");b.putString("reason","patched_host_not_published");return b;
+  }
+  if(!HostApp.PACKAGE.equals(host.optString("packageName","")))throw new SecurityException("Untrusted patched host package name");
+  String url=host.getString("apkUrl");validateApkUrl(url);
+  String sha=host.getString("sha256").toLowerCase(Locale.ROOT),build=host.getString("buildId");
+  if(!sha.matches("[0-9a-f]{64}")||!build.matches("[0-9a-f]{64}"))throw new SecurityException("Untrusted patched host digest/build ID");
+  String hostVersionName=host.getString("hostVersionName"),moduleVersionName=host.getString("moduleVersionName");
+  long hostVersionCode=host.getLong("hostVersionCode"),epoch=host.getLong("buildEpoch"),size=host.getLong("sizeBytes");
+  int moduleVersionCode=host.getInt("moduleVersionCode");
+  if(hostVersionName.isEmpty()||moduleVersionName.isEmpty()||hostVersionCode<1||moduleVersionCode<1||epoch<1||size<102400||size>MAX_APK_BYTES)
+   throw new SecurityException("Invalid signed patched host version/size");
+  boolean newer=isPatchedHostNewer(hostVersionCode,moduleVersionCode,epoch,build,hostInfo);
+  b.putString("targetPackage",HostApp.PACKAGE);
+  b.putString("status",newer?"new":"current");b.putBoolean("newer",newer);
+  b.putString("hostVersion",hostVersionName);b.putLong("hostVersionCode",hostVersionCode);
+  b.putString("version",moduleVersionName);b.putInt("versionCode",moduleVersionCode);b.putLong("buildEpoch",epoch);
+  b.putString("buildId",build);b.putString("apkUrl",url);b.putString("sha256",sha);b.putLong("sizeBytes",size);
+  b.putString("notes",UiStyle.clean(host.optString("notes",signed.optString("notes","")),1300));
+  return b;
+ }
+ static boolean isNewer(int code,long epoch,String id){return isNewer(code,epoch,id,Compatibility.MODULE_VERSION_CODE,BuildStamp.EPOCH,BuildStamp.ID);}
+ static boolean isNewer(int code,long epoch,String id,int currentCode,long currentEpoch,String currentId){
+  return code>currentCode||(code==currentCode&&epoch>currentEpoch&&!currentId.equals(id));
+ }
+ static boolean isPatchedHostNewer(long hostCode,int moduleCode,long epoch,String id,HostApp.PatchedHostInfo installed){
+  if(installed==null)return isNewer(moduleCode,epoch,id);
+  if(hostCode<installed.hostVersionCode)return false;
+  if(hostCode>installed.hostVersionCode)return true;
+  return isNewer(moduleCode,epoch,id,installed.moduleVersionCode,installed.buildEpoch,installed.buildId);
+ }
  static void validateApkUrl(String value)throws Exception {
   URI u=new URI(value);
   if(!"https".equals(u.getScheme())||u.getUserInfo()!=null||u.getPort()!=-1||u.getQuery()!=null||u.getFragment()!=null

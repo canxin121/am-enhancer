@@ -64,20 +64,33 @@ final class UpdateCheckUi {
             dialog.dismiss();
             if (!UiStyle.alive(activity)) return;
             if (failure != null) {
-                showResult(activity, "检查更新失败", UiStyle.clean(failure.getMessage(), 250), "", callback);
+                showResult(activity, "检查更新失败", UiStyle.clean(failure.getMessage(), 250), "", false, callback);
                 return;
             }
+            boolean patchedHost = EnhancerUpdateChannel.TARGET_PATCHED_HOST.equals(reply.getString("target"));
+            String installedVersion = UiStyle.clean(reply.getString("installedVersion", Compatibility.VERSION), 32);
+            String installedHostVersion = UiStyle.clean(reply.getString("installedHostVersion", ""), 32);
+            String installedBuild = reply.getString("installedBuildId", BuildStamp.ID);
+            String installedBuildShort = installedBuild.substring(0, Math.min(8, installedBuild.length()));
+            String currentLabel = patchedHost && !installedHostVersion.isEmpty()
+                    ? "Apple Music " + installedHostVersion + " · AM Enhancer " + installedVersion
+                    : installedVersion;
             String status = reply.getString("status", "held");
             if ("new".equals(status) && reply.getBoolean("newer", false)) {
                 String build = reply.getString("buildId", "");
-                String message = "AM Enhancer " + UiStyle.clean(reply.getString("version", ""), 32)
+                String notes = UiStyle.clean(reply.getString("notes", ""), 400);
+                String header = patchedHost
+                        ? "Apple Music " + UiStyle.clean(reply.getString("hostVersion", ""), 32)
+                                + " · AM Enhancer " + UiStyle.clean(reply.getString("version", ""), 32)
+                        : "AM Enhancer " + UiStyle.clean(reply.getString("version", ""), 32);
+                String message = header
                         + "\n构建 " + build.substring(0, Math.min(8, build.length()))
-                        + "\n\n" + UiStyle.clean(reply.getString("notes", ""), 400);
-                showResult(activity, "发现新构建", message, build, callback);
+                        + (notes.isEmpty() ? "" : "\n\n" + notes);
+                showResult(activity, patchedHost ? "发现新版便携包" : "发现新构建", message, build, patchedHost, callback);
             } else if ("held".equals(status)) {
-                showResult(activity, "公开更新暂不可用", "当前版本 0.1.0\n公开签名清单暂未提供可用构建。", "", callback);
+                showResult(activity, "公开更新暂不可用", "当前版本 " + currentLabel + "\n公开签名清单暂未提供可用构建。", "", patchedHost, callback);
             } else {
-                showResult(activity, "没有可用更新", "当前版本 0.1.0\n构建 " + BuildStamp.ID.substring(0, 8), "", callback);
+                showResult(activity, "没有可用更新", "当前版本 " + currentLabel + "\n构建 " + installedBuildShort, "", patchedHost, callback);
             }
         }
     }
@@ -98,21 +111,23 @@ final class UpdateCheckUi {
     }
 
     private static void showResult(Activity activity, String title, String message,
-                                   String build, Consumer<Dialog> shown) {
+                                   String build, boolean patchedHost, Consumer<Dialog> shown) {
         AlertDialog.Builder dialog = new AlertDialog.Builder(activity).setTitle(title).setMessage(message)
                 .setNegativeButton("关闭", null);
         if (build.isEmpty()) {
             dialog.setPositiveButton("查看 GitHub 发布", (ignored, which) -> openReleases(activity));
         } else {
             dialog.setNeutralButton("查看 GitHub 发布", (ignored, which) -> openReleases(activity));
-            dialog.setPositiveButton("下载 GitHub APK", (ignored, which) -> prepareDownload(activity, build, shown));
+            dialog.setPositiveButton(patchedHost ? "下载便携版 APK" : "下载 GitHub APK",
+                    (ignored, which) -> prepareDownload(activity, build, patchedHost, shown));
         }
         shown.accept(dialog.show());
     }
 
-    private static void prepareDownload(Activity activity, String build, Consumer<Dialog> shown) {
+    private static void prepareDownload(Activity activity, String build, boolean patchedHost, Consumer<Dialog> shown) {
         if (!UiStyle.alive(activity)) return;
-        AlertDialog progress = showProgress(activity, "正在准备下载", "正在打开 GitHub APK 下载…");
+        AlertDialog progress = showProgress(activity, "正在准备下载",
+                patchedHost ? "正在打开 Apple Music 便携版下载…" : "正在打开 GitHub APK 下载…");
         shown.accept(progress);
         Bundle input = new Bundle();
         input.putString("mode", "remote");
@@ -125,12 +140,12 @@ final class UpdateCheckUi {
                 if (intent == null) throw new IllegalStateException("未收到下载请求。");
                 HostUiLaunch.send(activity, intent);
             } catch (Exception failure) {
-                showResult(activity, "无法开始下载", UiStyle.clean(failure.getMessage(), 200), "", shown);
+                showResult(activity, "无法开始下载", UiStyle.clean(failure.getMessage(), 200), "", patchedHost, shown);
             }
         }, failure -> {
             if (!progress.isShowing()) return;
             progress.dismiss();
-            showResult(activity, "无法开始下载", UiStyle.clean(failure.getMessage(), 200), "", shown);
+            showResult(activity, "无法开始下载", UiStyle.clean(failure.getMessage(), 200), "", patchedHost, shown);
         });
     }
 

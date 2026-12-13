@@ -9,7 +9,7 @@
   <p>
     <img src="https://img.shields.io/badge/Version-0.1.0-fa233b?style=flat-square" alt="Version 0.1.0" />
     <img src="https://img.shields.io/badge/Apple%20Music-6.5.3%20%7C%207.0.0+-222222?style=flat-square" alt="Apple Music 6.5.3 & 7.0.0+" />
-    <img src="https://img.shields.io/badge/Platform-Android%20(LSPosed)-3ddc84?style=flat-square" alt="Android LSPosed" />
+    <img src="https://img.shields.io/badge/Platform-Android%20(LSPosed%20%7C%20免%20Root%20便携版)-3ddc84?style=flat-square" alt="Android LSPosed & Non-Root" />
     <img src="https://img.shields.io/badge/License-MIT-0969da?style=flat-square" alt="MIT License" />
   </p>
 
@@ -75,17 +75,21 @@
 
 ## 安装指南
 
-### 使用前准备
-- 已配置 **LSPosed** 框架的 Android 设备
-- 已安装 **Apple Music** `6.5.3` 或 `7.0.0` 及以上版本
+前往 [GitHub Releases](https://github.com/canxin121/am-enhancer/releases) 根据你的设备环境选择以下任一方式安装：
 
-### 安装步骤
-1. 前往 [GitHub Releases](https://github.com/canxin121/am-enhancer/releases) 下载最新版本的 **AM Enhancer** APK 并安装。
+### 方式一：免 Root 便携版（无需解锁 / 无需 LSPosed）
+1. 下载最新 Release 中的 **`AppleMusic-7.0.3-am-enhancer-0.1.0.apk`**（内嵌模块的 Apple Music 便携版）以及配套的 **`am-enhancer-0.1.0.apk`**（提供设置服务、USB 独占授权与更新安装器）。
+2. 如手机上已安装官方版 Apple Music，因签名不同需先卸载原版（或安装到工作资料隔离使用）。
+3. 依次安装两个 APK，直接打开 Apple Music 登录使用即可。
+
+### 方式二：LSPosed 模块版（适合已 Root 设备）
+- 已配置 **LSPosed** 框架，且已安装官方 **Apple Music** `6.5.3` 或 `7.0.0` 及以上版本。
+1. 下载最新 Release 中的 **`am-enhancer-0.1.0.apk`** 并安装。
 2. 打开 **LSPosed 管理器** → 进入「模块」→ 启用 **AM Enhancer**。
 3. 在模块作用域中勾选 **Apple Music**（`com.apple.android.music`）。
 4. 强制停止并重新打开 Apple Music（首次安装或大版本覆盖安装建议重启一次手机以确保模块完整生效）。
 
-> **提示**：AM Enhancer 没有桌面启动图标。启用成功后，直接打开 **Apple Music → 右上角菜单 → 设置**，向下滑动即可看到 **AM Enhancer** 分组。
+> **提示**：AM Enhancer 没有桌面启动图标。安装成功后，直接打开 **Apple Music → 右上角菜单 → 设置**，向下滑动即可看到 **AM Enhancer** 分组。
 
 ---
 
@@ -110,8 +114,10 @@
 2. 如果当前歌曲缺少官方译文或注音，或你想更换更贴合的版本，在菜单中打开 **翻译来源** 或 **注音来源**。
 3. 在列表中选择 **Apple Music**、**网易云音乐** 或 **QQ 音乐** 的匹配结果，点击 **完成** 即可立即生效。
 
-### 4. 检查与更新模块
-- 在 **Apple Music → 设置 → AM Enhancer** 中点击 **检查更新**，即可检查已签名的公开发布更新并按提示完成下载安装。
+### 4. 检查与更新
+- 在 **Apple Music → 设置 → AM Enhancer** 中点击 **检查更新**，会自动识别你当前使用的是 **免 Root 便携版** 还是 **LSPosed 模块版**：
+  - **免 Root 便携版**：直接检查并下载覆盖更新新版 `AppleMusic-*-am-enhancer-*.apk`，安装后重新打开 Apple Music 即可生效，无需重启手机。
+  - **LSPosed 模块版**：检查并更新模块本体 `am-enhancer-*.apk`。
 - 也可以点击 **安装更新**，选择本地已下载的官方签名 APK 进行校验并安装。
 
 ---
