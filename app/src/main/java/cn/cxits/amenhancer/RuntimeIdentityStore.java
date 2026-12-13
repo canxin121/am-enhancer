@@ -16,7 +16,15 @@ final class RuntimeIdentityStore {
         return new Bundle(b);
     }
     synchronized void noteLegacy(int uid,int pid,String event,String detail){if(peers.containsKey(pid))return;if(("HOOK_LOADED".equals(event)&&!detail.contains(" build="))||("STATUS".equals(event)&&detail.contains("SVAudioRendererV2.audioSink；"))){Bundle b=new Bundle();b.putString("buildId","legacy-unidentified");b.putInt("protocol",0);hello(uid,pid,b);}}
-    synchronized void requireCurrent(int uid,int pid){Bundle b=peers.get(pid);if(b==null||!b.getBoolean("matchesInstalled"))throw new IllegalStateException("模块更新尚未加载，请重启手机一次。连接 DAC 本身不需要重启应用。");}
+    synchronized void requireCurrent(int uid,int pid){
+        Bundle b=peers.get(pid);
+        if(b==null||!b.getBoolean("matchesInstalled")){
+            if(HostApp.isPatchedHost(context)){
+                throw new IllegalStateException("Apple Music 便携版与 AM Enhancer 模块版本不一致，已暂停增强功能。请点击「检查更新」将两个安装包同步更新到相同版本。");
+            }
+            throw new IllegalStateException("模块更新尚未加载，请重启手机一次。连接 DAC 本身不需要重启应用。");
+        }
+    }
     synchronized boolean current(int pid){Bundle b=peers.get(pid);return b!=null&&b.getBoolean("matchesInstalled");}
     synchronized Bundle snapshot(){Bundle b=new Bundle();b.putString("installedBuildId",BuildStamp.ID);b.putString("installedCommit",BuildStamp.COMMIT);b.putString("installedApkSha256",installedSha);b.putLong("installedBuildEpoch",BuildStamp.EPOCH);b.putInt("protocol",BuildStamp.PROTOCOL);ArrayList<Bundle> values=new ArrayList<>();for(Bundle p:peers.values())values.add(new Bundle(p));b.putParcelableArrayList("hosts",values);return b;}
 }

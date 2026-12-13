@@ -237,6 +237,12 @@ final class AppleSettings700 {
         Activity a=owner(reference);
         if(a==null)return; // Detached preferences never control a newer host.
         HostRuntime.log("HOST_SETTINGS_700_ROW_CLICK","row="+action);
+        if(HostRuntime.runtimeMismatch&&("usb".equals(action)||"devices".equals(action)
+                ||"audio".equals(action)||"formats".equals(action)||"language".equals(action))){
+            if("usb".equals(action))onUsbPolicyChanged(false);
+            showRuntimeMismatch(a);
+            return;
+        }
         switch(action){
             case "usb":
                 if(!(value instanceof Boolean))return;
@@ -262,6 +268,24 @@ final class AppleSettings700 {
             case "author":openLink(a,EnhancerUpdateChannel.AUTHOR);break;
             case "blog":openLink(a,EnhancerUpdateChannel.BLOG);break;
             default:break;
+        }
+    }
+    private static void showRuntimeMismatch(Activity a){
+        if(!UiStyle.alive(a))return;
+        String loaded=BuildStamp.ID.substring(0,Math.min(8,BuildStamp.ID.length()));
+        String installed=HostRuntime.runtimeMismatchInstalledBuild;
+        String installedShort=installed==null||installed.isEmpty()?"未知":installed.substring(0,Math.min(8,installed.length()));
+        if(HostRuntime.runtimeMismatchPatchedHost){
+            new AlertDialog.Builder(a).setTitle("版本不一致，功能已暂停")
+                .setMessage("Apple Music 便携版内嵌构建（"+loaded+"）与外部 AM Enhancer 模块（"+installedShort+"）版本不一致。\n\n为防止出现异常，增强功能已暂停工作。请将两个安装包更新到相同版本后重新打开 Apple Music。")
+                .setNegativeButton("关闭",null)
+                .setPositiveButton("检查并更新",(d,w)->UpdateCheckUi.show(a,dialog->{}))
+                .show();
+        }else{
+            new AlertDialog.Builder(a).setTitle("模块更新尚未生效")
+                .setMessage("当前 Apple Music 进程加载的构建（"+loaded+"）与已安装模块（"+installedShort+"）不一致。\n\n为防止异常，增强功能已暂停。请重启手机让 LSPosed 加载新版模块。")
+                .setPositiveButton("知道了",null)
+                .show();
         }
     }
     private static void error(Activity a,Throwable error){

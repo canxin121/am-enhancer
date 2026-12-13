@@ -57,9 +57,13 @@ final class EnhancerUpdateChannel {
   byte[] downloaded=fetch(FEED,MAX_FEED_BYTES);
   boolean patchedHost=hostInfo!=null;
   Bundle verified=verifyEnvelope(context,downloaded,patchedHost,hostInfo);
+  verified.putString("installedModuleVersion",Compatibility.VERSION);
+  verified.putString("installedModuleBuildId",BuildStamp.ID);
   if(patchedHost){
    verified.putString("installedHostVersion",hostInfo.hostVersionName);
    verified.putLong("installedHostVersionCode",hostInfo.hostVersionCode);
+   verified.putString("installedHostModuleVersion",hostInfo.moduleVersionName);
+   verified.putString("installedHostBuildId",hostInfo.buildId);
    verified.putString("installedVersion",hostInfo.moduleVersionName);
    verified.putString("installedBuildId",hostInfo.buildId);
   }else{
@@ -122,21 +126,27 @@ final class EnhancerUpdateChannel {
   if(!signed.getBoolean("available")){
    b.putString("status","held");b.putString("reason",signed.optString("reason","not_published"));return b;
   }
-  if(patchedHost)return interpretPatchedHost(signed,b,hostInfo);
   String url=signed.getString("apkUrl");validateApkUrl(url);
   String sha=signed.getString("sha256").toLowerCase(Locale.ROOT),build=signed.getString("buildId");
   if(!sha.matches("[0-9a-f]{64}")||!build.matches("[0-9a-f]{64}"))throw new SecurityException("Untrusted APK update digest/build ID");
   int versionCode=signed.getInt("versionCode");long epoch=signed.getLong("buildEpoch"),size=signed.getLong("sizeBytes");
   if(versionCode<1||epoch<1||size<102400||size>MAX_APK_BYTES)throw new SecurityException("Invalid signed update version/size");
-  boolean newer=isNewer(versionCode,epoch,build);
+  String versionName=signed.getString("versionName");
+  String notes=UiStyle.clean(signed.optString("notes",""),1300);
+  boolean moduleNewer=isNewer(versionCode,epoch,build);
+  b.putBoolean("moduleNewer",moduleNewer);
+  b.putString("moduleVersion",versionName);b.putInt("moduleVersionCode",versionCode);b.putLong("moduleBuildEpoch",epoch);
+  b.putString("moduleBuildId",build);b.putString("moduleApkUrl",url);b.putString("moduleSha256",sha);b.putLong("moduleSizeBytes",size);
+  b.putString("moduleNotes",notes);
+  if(patchedHost)return interpretPatchedHost(signed,b,hostInfo,moduleNewer);
   b.putString("targetPackage",ModuleAccess.MODULE);
-  b.putString("status",newer?"new":"current");b.putBoolean("newer",newer);
-  b.putString("version",signed.getString("versionName"));b.putInt("versionCode",versionCode);b.putLong("buildEpoch",epoch);
+  b.putString("status",moduleNewer?"new":"current");b.putBoolean("newer",moduleNewer);
+  b.putString("version",versionName);b.putInt("versionCode",versionCode);b.putLong("buildEpoch",epoch);
   b.putString("buildId",build);b.putString("apkUrl",url);b.putString("sha256",sha);b.putLong("sizeBytes",size);
-  b.putString("notes",UiStyle.clean(signed.optString("notes",""),1300));
+  b.putString("notes",notes);
   return b;
  }
- private static Bundle interpretPatchedHost(JSONObject signed,Bundle b,HostApp.PatchedHostInfo hostInfo)throws Exception {
+ private static Bundle interpretPatchedHost(JSONObject signed,Bundle b,HostApp.PatchedHostInfo hostInfo,boolean moduleNewer)throws Exception {
   JSONObject host=signed.optJSONObject("patchedHost");
   if(host==null||!host.optBoolean("available",true)){
    b.putBoolean("available",false);b.putString("status","held");b.putString("reason","patched_host_not_published");return b;
@@ -150,13 +160,30 @@ final class EnhancerUpdateChannel {
   int moduleVersionCode=host.getInt("moduleVersionCode");
   if(hostVersionName.isEmpty()||moduleVersionName.isEmpty()||hostVersionCode<1||moduleVersionCode<1||epoch<1||size<102400||size>MAX_APK_BYTES)
    throw new SecurityException("Invalid signed patched host version/size");
-  boolean newer=isPatchedHostNewer(hostVersionCode,moduleVersionCode,epoch,build,hostInfo);
-  b.putString("targetPackage",HostApp.PACKAGE);
-  b.putString("status",newer?"new":"current");b.putBoolean("newer",newer);
+  boolean hostNewer=isPatchedHostNewer(hostVersionCode,moduleVersionCode,epoch,build,hostInfo);
+  boolean pairMismatch=hostInfo!=null&&(!BuildStamp.ID.equals(hostInfo.buildId)||Compatibility.MODULE_VERSION_CODE!=hostInfo.moduleVersionCode);
+  boolean anyNewer=hostNewer||moduleNewer;
+  String hostNotes=UiStyle.clean(host.optString("notes",signed.optString("notes","")),1300);
+  b.putBoolean("hostNewer",hostNewer);
+  b.putBoolean("pairMismatch",pairMismatch);
   b.putString("hostVersion",hostVersionName);b.putLong("hostVersionCode",hostVersionCode);
-  b.putString("version",moduleVersionName);b.putInt("versionCode",moduleVersionCode);b.putLong("buildEpoch",epoch);
-  b.putString("buildId",build);b.putString("apkUrl",url);b.putString("sha256",sha);b.putLong("sizeBytes",size);
-  b.putString("notes",UiStyle.clean(host.optString("notes",signed.optString("notes","")),1300));
+  b.putString("hostModuleVersion",moduleVersionName);b.putInt("hostModuleVersionCode",moduleVersionCode);
+  b.putLong("hostBuildEpoch",epoch);b.putString("hostBuildId",build);
+  b.putString("hostApkUrl",url);b.putString("hostSha256",sha);b.putLong("hostSizeBytes",size);
+  b.putString("hostNotes",hostNotes);
+  b.putString("targetPackage",hostNewer||!moduleNewer?HostApp.PACKAGE:ModuleAccess.MODULE);
+  b.putString("status",anyNewer?"new":(pairMismatch?"mismatch":"current"));
+  b.putBoolean("newer",anyNewer);
+  if(hostNewer||!moduleNewer){
+   b.putString("version",moduleVersionName);b.putInt("versionCode",moduleVersionCode);b.putLong("buildEpoch",epoch);
+   b.putString("buildId",build);b.putString("apkUrl",url);b.putString("sha256",sha);b.putLong("sizeBytes",size);
+   b.putString("notes",hostNotes);
+  }else{
+   b.putString("version",b.getString("moduleVersion",""));b.putInt("versionCode",b.getInt("moduleVersionCode",0));
+   b.putLong("buildEpoch",b.getLong("moduleBuildEpoch",0));b.putString("buildId",b.getString("moduleBuildId",""));
+   b.putString("apkUrl",b.getString("moduleApkUrl",""));b.putString("sha256",b.getString("moduleSha256",""));
+   b.putLong("sizeBytes",b.getLong("moduleSizeBytes",0));b.putString("notes",b.getString("moduleNotes",""));
+  }
   return b;
  }
  static boolean isNewer(int code,long epoch,String id){return isNewer(code,epoch,id,Compatibility.MODULE_VERSION_CODE,BuildStamp.EPOCH,BuildStamp.ID);}

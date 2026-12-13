@@ -116,7 +116,7 @@
 
 ### 4. 检查与更新
 - 在 **Apple Music → 设置 → AM Enhancer** 中点击 **检查更新**，会自动识别你当前使用的是 **免 Root 便携版** 还是 **LSPosed 模块版**：
-  - **免 Root 便携版**：直接检查并下载覆盖更新新版 `AppleMusic-*-am-enhancer-*.apk`，安装后重新打开 Apple Music 即可生效，无需重启手机。
+  - **免 Root 便携版**：会同时检查 `AppleMusic-*-am-enhancer-*.apk` 便携版与配套 `am-enhancer-*.apk` 模块的更新，并按顺序引导将两个安装包更新到相同版本；若两者版本不一致，增强功能会自动暂停并提示同步更新，避免异常。
   - **LSPosed 模块版**：检查并更新模块本体 `am-enhancer-*.apk`。
 - 也可以点击 **安装更新**，选择本地已下载的官方签名 APK 进行校验并安装。
 

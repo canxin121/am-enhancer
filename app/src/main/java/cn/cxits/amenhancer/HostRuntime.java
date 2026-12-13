@@ -58,6 +58,8 @@ final class HostRuntime {
     private static boolean pollStarted,observerRegistered;private static long lastConfigError;
     static final AtomicBoolean coldConfigApplied=new AtomicBoolean();
     static volatile boolean coldConfigAccessMissing;
+    static volatile boolean runtimeMismatch,runtimeMismatchPatchedHost;
+    static volatile String runtimeMismatchInstalledBuild="";
     private static final Runnable reload=()->{try{applyConfiguration(read());}catch(Throwable error){long now=SystemClock.elapsedRealtime();if(now-lastConfigError>30000){lastConfigError=now;log("CONFIG_REFRESH_FAILED",error.getClass().getSimpleName()+": "+error.getMessage());}}};
     private static final ContentObserver configObserver=new ContentObserver(control){public void onChange(boolean self){control.removeCallbacks(reload);control.post(reload);}};
     static synchronized void startConfigPolling(){
@@ -89,9 +91,30 @@ final class HostRuntime {
         try{b=ModuleAccess.call(c,"runtimeHello",RuntimeIdentity.hello());coldConfigAccessMissing=false;}
         catch(ModuleAccess.Unavailable failure){coldConfigAccessMissing=true;throw failure;}
         if(!b.getBoolean("runtimeMatches")){
-        log("RUNTIME_RELOAD_REQUIRED","loaded="+BuildStamp.ID+" installed="+(b.getBundle("runtime")==null?"unknown":b.getBundle("runtime").getString("installedBuildId")));
-        Bundle safe=new Bundle(b);safe.putString("mode","off");safe.putBoolean("armed",false);return safe;
-    }return b;}
+            String installedBuild=b.getBundle("runtime")==null?"unknown":b.getBundle("runtime").getString("installedBuildId","unknown");
+            runtimeMismatch=true;
+            runtimeMismatchPatchedHost=b.getBoolean("patchedHost",false);
+            runtimeMismatchInstalledBuild=installedBuild;
+            log("RUNTIME_RELOAD_REQUIRED","loaded="+BuildStamp.ID+" installed="+installedBuild+" patchedHost="+runtimeMismatchPatchedHost);
+            Bundle safe=new Bundle(b);
+            safe.putString("mode","off");
+            safe.putBoolean("armed",false);
+            safe.putBoolean("usbAutoEnabled",false);
+            Bundle disabledContent=new Bundle();
+            Bundle origContent=b.getBundle("contentLanguages");
+            disabledContent.putLong("revision",origContent==null?0L:origContent.getLong("revision",0L));
+            disabledContent.putString("catalogLanguage","");
+            disabledContent.putString("storefront","");
+            disabledContent.putString("lyricTranslationLanguage","");
+            disabledContent.putString("lyricSelectionMode","");
+            safe.putBundle("contentLanguages",disabledContent);
+            return safe;
+        }
+        runtimeMismatch=false;
+        runtimeMismatchPatchedHost=b.getBoolean("patchedHost",false);
+        runtimeMismatchInstalledBuild=BuildStamp.ID;
+        return b;
+    }
     /** The platform-verified transparent bootstrap grants the same provider
      * URI as manual connection. Refresh on the control worker after it returns. */
     static void refreshColdConfigSoon(){

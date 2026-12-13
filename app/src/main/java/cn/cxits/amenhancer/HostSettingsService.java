@@ -38,17 +38,38 @@ final class HostSettingsService {
             String buildId=input.getString("buildId","");
             if(!buildId.isEmpty()&&(!"remote".equals(mode)||!buildId.matches("[0-9a-f]{64}")))
                 throw new IllegalArgumentException("Invalid requested update build");
-            Bundle out=new Bundle();out.putParcelable("action",EnhancerUpdateInstaller.issue(context,mode,buildId));return out;
+            String defaultTarget=HostApp.isPatchedHost(context)?EnhancerUpdateChannel.TARGET_PATCHED_HOST:EnhancerUpdateChannel.TARGET_MODULE;
+            String target=input.getString("target",defaultTarget);
+            if(!EnhancerUpdateChannel.TARGET_MODULE.equals(target)&&!EnhancerUpdateChannel.TARGET_PATCHED_HOST.equals(target))
+                throw new IllegalArgumentException("Invalid update target");
+            boolean alsoUpdateModule=input.getBoolean("alsoUpdateModule",false);
+            String moduleBuildId=input.getString("moduleBuildId","");
+            if(!moduleBuildId.isEmpty()&&!moduleBuildId.matches("[0-9a-f]{64}"))
+                throw new IllegalArgumentException("Invalid requested module update build");
+            Bundle out=new Bundle();
+            out.putParcelable("action",EnhancerUpdateInstaller.issue(context,mode,target,buildId,alsoUpdateModule,moduleBuildId));
+            return out;
         }
-        if("outputPreferences".equals(op))return provider.configureOutput(input);
+        if("outputPreferences".equals(op)){
+            provider.requireCallerRuntimeCurrent(Binder.getCallingUid(),Binder.getCallingPid());
+            return provider.configureOutput(input);
+        }
         if("contentLanguages".equals(op)){
+            provider.requireCallerRuntimeCurrent(Binder.getCallingUid(),Binder.getCallingPid());
             ContentLanguagePreferences.save(ConfigProvider.prefs(context),input);
             return provider.call("read",null,null);
         }
-        if("automaticUsb".equals(op))return provider.configureAutomatic(input);
-        if("retryUsb".equals(op))return provider.retryAutomatic();
+        if("automaticUsb".equals(op)){
+            if(input.getBoolean("enabled"))provider.requireCallerRuntimeCurrent(Binder.getCallingUid(),Binder.getCallingPid());
+            return provider.configureAutomatic(input);
+        }
+        if("retryUsb".equals(op)){
+            provider.requireCallerRuntimeCurrent(Binder.getCallingUid(),Binder.getCallingPid());
+            return provider.retryAutomatic();
+        }
         if("stop".equals(op))return provider.call("stop",null,null);
         if("prepareUsb".equals(op)){
+            provider.requireCallerRuntimeCurrent(Binder.getCallingUid(),Binder.getCallingPid());
             if(!input.getBoolean("safetyConfirmed"))throw new SecurityException("Confirm low output volume first");
             String device=input.getString("device","");UsbManager usb=(UsbManager)context.getSystemService(Context.USB_SERVICE);if(!usb.getDeviceList().containsKey(device))throw new IllegalStateException("所选 USB 设备已断开");
             return flow(context,"usb",device);

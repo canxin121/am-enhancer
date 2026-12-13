@@ -64,6 +64,9 @@ public final class ConfigProvider extends ContentProvider {
         automatic.schedule(false);
         return true;
     }
+    synchronized void requireCallerRuntimeCurrent(int caller,int pid){
+        if(caller!=android.os.Process.myUid())runtimeIdentity.requireCurrent(caller,pid);
+    }
     synchronized boolean outputProgressing(){return owner!=null&&lastAudio.getBoolean("running")&&lastAudio.getBoolean("playing")&&lastAudio.getLong("delta")>0&&SystemClock.elapsedRealtime()-audioAt<2500;}
     synchronized void presenceNote(String event,String detail){logs.record(event,detail,"I","module",android.os.Process.myUid(),android.os.Process.myPid());}
     private Bundle restoreLease(int caller,Bundle request){
@@ -147,6 +150,7 @@ public final class ConfigProvider extends ContentProvider {
         b.putString("faultStage",p.getString("faultStage",""));b.putString("faultSummary",p.getString("faultSummary",""));b.putString("faultDetail",p.getString("faultDetail",""));b.putLong("faultAt",p.getLong("faultAt",0));
         b.putString("status",fault?p.getString("faultSummary","")+"\n"+p.getString("faultDetail",""):status);b.putLong("statusAgeMs",SystemClock.elapsedRealtime()-statusAt);
         b.putBundle("runtime",runtimeIdentity.snapshot());
+        b.putBoolean("patchedHost",HostApp.isPatchedHost(getContext()));
         b.putInt("api",Build.VERSION.SDK_INT);b.putString("hostSignaturePolicy","not_pinned");
         try{PackageInfo app=HostApp.requireInstalled(getContext());b.putBoolean("appleInstalled",true);b.putString("appleVersion",app.versionName);b.putLong("appleCode",app.getLongVersionCode());b.putString("versionMatchBasis",Compatibility.matchBasis(app.versionName,app.getLongVersionCode()));b.putString("compatibilityPolicy",Compatibility.supportPolicy(app.versionName,app.getLongVersionCode()));}
         catch(IllegalStateException e){b.putBoolean("appleInstalled",false);b.putString("appleLookupError",e.getMessage());}
