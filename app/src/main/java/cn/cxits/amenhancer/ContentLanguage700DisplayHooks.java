@@ -33,6 +33,7 @@ final class ContentLanguage700DisplayHooks {
     private final AppleMusic7Release release;
     private final boolean updated;
     private final boolean patch;
+    private final boolean v710;
     private final String composerClass;
     private final ThreadLocal<Row> currentRow = new ThreadLocal<>();
     private final ThreadLocal<ArtistCard> artistCard = new ThreadLocal<>();
@@ -62,13 +63,14 @@ final class ContentLanguage700DisplayHooks {
     ContentLanguage700DisplayHooks(AppleMusic7Release release, ClassLoader loader) {
         this.release = release;
         this.loader = loader;
+        v710 = release.uses710Abi();
         updated = release != AppleMusic7Release.V700;
         patch = release.uses702Abi();
-        composerClass = patch ? "z0.n" : "z0.m";
+        composerClass = v710 ? "m94" : patch ? "z0.n" : "z0.m";
     }
 
     boolean install() throws Exception {
-        entities = new ContentLanguage700Entity(loader);
+        entities = new ContentLanguage700Entity(loader, release);
         try { entities.observeNativeRows(loader); }
         catch (Exception | LinkageError error) { failure("native_identity", error); }
         int installed = 0;
@@ -83,7 +85,7 @@ final class ContentLanguage700DisplayHooks {
             Class<?> custom = type(MUSIC + "common.views.CustomTextView");
             if (!TextView.class.isAssignableFrom(custom)) throw new IllegalStateException("Catalog label type");
             views = new ContentLanguage700ViewRows(field(custom, "g", CharSequence.class), field(custom, "j", boolean.class),
-                method(type("q8.T1"), "b", void.class, true, custom, boolean.class, CharSequence.class));
+                method(type(v710 ? "sp3" : "q8.T1"), "b", void.class, true, custom, boolean.class, CharSequence.class));
             installed += installSurface("player", () -> installPlayer(custom));
             installed += installSurface("search", () -> installSearch(custom));
             installed += installSurface("view_bindings", this::installDataBoundRows);
@@ -112,18 +114,18 @@ final class ContentLanguage700DisplayHooks {
 
     private void installLibrary() throws Exception {
         Class<?> composer = type(composerClass);
-        Method render = method(type(MUSIC + "library3." + (updated ? "v0" : "n0")), "k", void.class, true,
+        Method render = method(type(v710 ? "bkb" : MUSIC + "library3." + (updated ? "v0" : "n0")), "k", void.class, true,
             entities.entity, int.class, type(MUSIC + "library2.LibraryViewModel"),
-            type(updated ? MUSIC + "library3.i" : "S.t"), type(updated ? "Sb.o" : "Ba.c"), composer, int.class);
-        Class<?> modifier = type("O0.i"), style = type(release == AppleMusic7Release.V701 ? "z1.U" : "z1.X");
-        Method title = method(type(updated ? "Xb.f" : "Wb.f"), "a", void.class, true,
+            type(v710 ? "zab" : updated ? MUSIC + "library3.i" : "S.t"), type(v710 ? "abb" : updated ? "Sb.o" : "Ba.c"), composer, int.class);
+        Class<?> modifier = type(v710 ? "o3e" : "O0.i"), style = type(v710 ? "ehl" : release == AppleMusic7Release.V701 ? "z1.U" : "z1.X");
+        Method title = method(type(v710 ? "wb5" : updated ? "Xb.f" : "Wb.f"), "a", void.class, true,
             modifier, String.class, style, int.class, int.class, long.class, long.class, long.class,
-            boolean.class, boolean.class, type("K1.h"), composer, int.class, int.class);
-        Method subtitle = method(type(patch ? "w0.S5" : updated ? "w0.V5" : "w0.O5"), "b", void.class, true,
-            String.class, modifier, long.class, long.class, type(updated ? "D1.n" : "D1.j"),
-            type(updated ? "D1.p" : "D1.l"), type(updated ? "D1.f" : "D1.d"), long.class,
-            type("K1.i"), type("K1.h"), long.class, int.class, boolean.class, int.class, int.class,
-            type(updated ? "oi.l" : "pi.l"), style, composer, int.class, int.class, int.class);
+            boolean.class, boolean.class, type(v710 ? "r4l" : "K1.h"), composer, int.class, int.class);
+        Method subtitle = method(type(v710 ? "lfl" : patch ? "w0.S5" : updated ? "w0.V5" : "w0.O5"), "b", void.class, true,
+            String.class, modifier, long.class, long.class, type(v710 ? "ge8" : updated ? "D1.n" : "D1.j"),
+            type(v710 ? "je8" : updated ? "D1.p" : "D1.l"), type(v710 ? "id8" : updated ? "D1.f" : "D1.d"), long.class,
+            type(v710 ? "t6l" : "K1.i"), type(v710 ? "r4l" : "K1.h"), long.class, int.class, boolean.class, int.class, int.class,
+            type(v710 ? "co8" : updated ? "oi.l" : "pi.l"), style, composer, int.class, int.class, int.class);
         XposedBridge.hookMethod(render, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam hook) {
                 hook.setObjectExtra(FRAME, currentRow.get());
@@ -172,19 +174,21 @@ final class ContentLanguage700DisplayHooks {
     }
 
     private void installAlbum() throws Exception {
-        Class<?> header = type("B7.d"), concrete = type("B7.d$a"), labels = type("B7.f");
+        Class<?> header = type(v710 ? "el3" : "B7.d"), concrete = type(v710 ? "el3$a" : "B7.d$a"),
+            labels = type(v710 ? "qm3" : "B7.f");
         if (!header.isAssignableFrom(concrete)) throw new IllegalStateException("Album header ancestry");
         Method transform = method(type(MUSIC + "collection2.viewmodel.AlbumViewModel"), "transformToHeaderMetadata",
             header, false, entities.album);
-        Class<?> content = type(MUSIC + "collection2.fragment.AlbumPageFragment$b");
-        Field metadata = field(content, "H", header), presentation = field(content, "l", labels);
+        Class<?> content = type(v710 ? "au" : MUSIC + "collection2.fragment.AlbumPageFragment$b");
+        Field metadata = field(content, v710 ? "L" : "H", header), presentation = field(content, v710 ? "y" : "l", labels);
         Method bind = method(content, "invoke", Object.class, false, Object.class, Object.class);
         Field title = field(labels, "a", String.class), artist = field(labels, "b", String.class);
         Field favorite = field(labels, "c", boolean.class), explicit = field(labels, "d", boolean.class),
             titleInImage = field(labels, "e", boolean.class);
         Constructor<?> copy = labels.getDeclaredConstructor(String.class, String.class, boolean.class, boolean.class, boolean.class);
-        Method render = method(type(patch ? "v7.E" : "v7.F"), "d", void.class, true,
-            type(patch ? "v7.F" : "v7.G"), type("B7.c"), labels, type("H0.h"), type(composerClass), int.class);
+        Method render = method(type(v710 ? "bl3" : patch ? "v7.E" : "v7.F"), v710 ? "f" : "d", void.class, true,
+            type(v710 ? "cl3" : patch ? "v7.F" : "v7.G"), type(v710 ? "ek3" : "B7.c"), labels,
+            type(v710 ? "qo8" : "H0.h"), type(composerClass), int.class);
         XposedBridge.hookMethod(transform, new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam hook) {
                 Object result = hook.getResult();
@@ -231,20 +235,24 @@ final class ContentLanguage700DisplayHooks {
     }
 
     private void installAlbumTracks() throws Exception {
-        Class<?> data = type("D7.n"), item = type("D7.h");
+        Class<?> data = type(v710 ? "jsl" : "D7.n"), item = type(v710 ? "xrl" : "D7.h");
         Field track = field(item, "c", data), id = field(data, "a", String.class);
         Field title = field(data, "c", String.class), credit = field(data, "d", String.class);
         Method transform = method(type(MUSIC + "collection2.viewmodel.AlbumViewModel"), "transformToTrackList",
             List.class, false, entities.album);
-        Class<?> label = type(patch ? "Sb.X5" : updated ? "Sb.Y5" : "Rb.a6");
-        Class<?> style = type(release == AppleMusic7Release.V701 ? "z1.U" : "z1.X");
-        Constructor<?> labelConstructor = label.getDeclaredConstructor(String.class, long.class, style, int.class);
+        Class<?> label = type(v710 ? "hul" : patch ? "Sb.X5" : updated ? "Sb.Y5" : "Rb.a6");
+        Class<?> style = type(v710 ? "ehl" : release == AppleMusic7Release.V701 ? "z1.U" : "z1.X");
+        Constructor<?> labelConstructor = v710
+            ? label.getDeclaredConstructor(int.class, long.class, style, String.class)
+            : label.getDeclaredConstructor(String.class, long.class, style, int.class);
         Field text = field(label, "a", String.class), color = field(label, "b", long.class),
             font = field(label, "c", style), lines = field(label, "d", int.class);
-        Method render = method(type(patch ? "Sb.W5" : updated ? "Sb.X5" : "Rb.Z5"), "e", void.class, true,
-            type("O0.i"), type("O0.i"), type(patch ? "Sb.B5" : updated ? "Sb.C5" : "Rb.E5"),
+        Method render = method(type(v710 ? "qtl" : patch ? "Sb.W5" : updated ? "Sb.X5" : "Rb.Z5"), v710 ? "f" : "e", void.class, true,
+            type(v710 ? "o3e" : "O0.i"), type(v710 ? "o3e" : "O0.i"),
+            type(v710 ? "krl" : patch ? "Sb.B5" : updated ? "Sb.C5" : "Rb.E5"),
             label, label, label, long.class, boolean.class, type(composerClass), int.class, int.class);
-        Class<?> first = type("y7.f"), alternate = type(release == AppleMusic7Release.V701 ? "y7.C" : "y7.B");
+        Class<?> first = type(v710 ? "brl" : "y7.f"),
+            alternate = type(v710 ? "kc3" : release == AppleMusic7Release.V701 ? "y7.C" : "y7.B");
         Field firstTrack = field(first, "a", data), alternateTrack = field(alternate, "a", data);
         Method firstRender = method(first, "invoke", Object.class, false, Object.class, Object.class);
         Method alternateRender = method(alternate, "invoke", Object.class, false, Object.class, Object.class);
@@ -280,8 +288,9 @@ final class ContentLanguage700DisplayHooks {
                         if (value == null || original == null || !original.equals(text.get(value))) continue;
                         String translated = ContentLanguage700Metadata.project(row.key, index, original, "album_track");
                         if (!original.equals(translated)) {
-                            hook.args[3 + index] = labelConstructor.newInstance(translated, color.get(value),
-                                font.get(value), lines.get(value));
+                            hook.args[3 + index] = v710
+                                ? labelConstructor.newInstance(lines.get(value), color.get(value), font.get(value), translated)
+                                : labelConstructor.newInstance(translated, color.get(value), font.get(value), lines.get(value));
                         }
                         // Both a new translation and a restored original need a change check.
                         hook.args[9] = ((Integer) hook.args[9]) & ~(14 << (3 * (3 + index)));
@@ -310,16 +319,17 @@ final class ContentLanguage700DisplayHooks {
 
     private void installArtistCards() throws Exception {
         String function = updated ? "oi." : "pi.";
-        Method card = method(type(patch ? "la.t1" : updated ? "la.y1" : "la.x1"), "a", void.class, false,
-            type("O0.i"), int.class, List.class, type("W8.d"), boolean.class, String.class,
-            type(function + "q"), type(function + "p"), boolean.class, type(composerClass), int.class);
+        Method card = method(type(v710 ? "sqg" : patch ? "la.t1" : updated ? "la.y1" : "la.x1"), "a", void.class, false,
+            type(v710 ? "o3e" : "O0.i"), int.class, List.class, type(v710 ? "d09" : "W8.d"), boolean.class, String.class,
+            type(v710 ? "so8" : function + "q"), type(v710 ? "qo8" : function + "p"), boolean.class, type(composerClass), int.class);
         Iterable<Method> subtitles = entities.subtitleGetters();
-        Method songCredit = method(type(patch ? "ka.d$a" : updated ? "ka.c$a" : "ka.e$a"),
+        Method songCredit = method(type(v710 ? "arg$a" : patch ? "ka.d$a" : updated ? "ka.c$a" : "ka.e$a"),
             "k", String.class, true, entities.entity);
-        Method stationCard = method(type(updated ? "Vb.C0" : "Ub.H0"), "a", void.class, true,
-            type("O0.i"), String.class, String.class, String.class, String.class, type(updated ? "V0.y" : "V0.z"),
-            float.class, type("j7.a"), boolean.class, boolean.class, int.class, type(function + "a"),
-            type(composerClass), int.class);
+        Method stationCard = method(type(v710 ? "afk" : updated ? "Vb.C0" : "Ub.H0"), "a", void.class, true,
+            type(v710 ? "o3e" : "O0.i"), String.class, String.class, String.class, String.class,
+            type(v710 ? "cq3" : updated ? "V0.y" : "V0.z"),
+            float.class, type(v710 ? "q65" : "j7.a"), boolean.class, boolean.class, int.class,
+            type(v710 ? "ao8" : function + "a"), type(composerClass), int.class);
         XposedBridge.hookMethod(card, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam hook) {
                 hook.setObjectExtra(FRAME, artistCard.get());
@@ -391,9 +401,9 @@ final class ContentLanguage700DisplayHooks {
         Class<?> binding = type("androidx.databinding.ViewDataBinding");
         Field root = field(binding, "d", View.class);
         Method execute = method(binding, "m", void.class, false);
-        Class<?> holder = type("com.airbnb.epoxy.l$a");
+        Class<?> holder = type(v710 ? "hd5$a" : "com.airbnb.epoxy.l$a");
         Field holderBinding = field(holder, "a", binding);
-        Method unbind = method(type("com.airbnb.epoxy.l"), "M", void.class, false, holder);
+        Method unbind = method(type(v710 ? "hd5" : "com.airbnb.epoxy.l"), v710 ? "J" : "M", void.class, false, holder);
         XposedBridge.hookMethod(execute, new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam hook) {
                 if (onMain() && !hook.hasThrowable()) applyViewBinding(hook.thisObject);
@@ -413,12 +423,12 @@ final class ContentLanguage700DisplayHooks {
         installSurface("artist_videos", () -> installArtistVideoRows(binding, root));
         installSurface("artist_album_cards", () -> installArtistAlbumRows(binding, root));
         installSurface("room_grid", () -> installRoomGrid(binding, root));
-        installSurface("room_artists", () -> installRoomRows("R0", updated ? "ya.d" : "xa.e", binding, root));
-        installSurface("room_playlists", () -> installRoomRows("S0", patch ? "ya.n" : updated ? "ya.p" : "xa.r", binding, root));
+        installSurface("room_artists", () -> installRoomRows(v710 ? "m3i" : MUSIC + "R0", v710 ? "p02" : updated ? "ya.d" : "xa.e", binding, root));
+        installSurface("room_playlists", () -> installRoomRows(v710 ? "j4i" : MUSIC + "S0", v710 ? "y3i" : patch ? "ya.n" : updated ? "ya.p" : "xa.r", binding, root));
         installSurface("home_shelf", () -> installHomeShelfHeaders(binding, root));
         installHomeFeatured(binding, root);
         installSurface("home_concerts", () -> {
-            Class<?> model = type(MUSIC + "O"), callback = type(HOME + "o");
+            Class<?> model = type(v710 ? "gn4" : MUSIC + "O"), callback = type(HOME + "o");
             hookEpoxyBinding(model, binding, root, "home_concerts", field(model, "k", callback),
                 field(callback, "b", entities.recommendation));
         });
@@ -427,20 +437,20 @@ final class ContentLanguage700DisplayHooks {
     }
 
     private void installLibraryDetails(Class<?> binding, Field root) throws Exception {
-        Class<?> holder = type("Z6.d$b");
-        if (holder.getSuperclass() != type("androidx.recyclerview.widget.RecyclerView$D"))
+        Class<?> holder = type(v710 ? "a92$b" : "Z6.d$b");
+        if (holder.getSuperclass() != type(v710 ? "androidx.recyclerview.widget.RecyclerView$d0" : "androidx.recyclerview.widget.RecyclerView$D"))
             throw new IllegalStateException("Library holder ancestry");
         Field holderBinding = field(holder, "u", binding);
         // The song subtitle and artist title have binding fields without Android view IDs.
         Class<?> custom = type(MUSIC + "common.views.CustomTextView");
-        Class<?> trackBinding = type(updated ? "q8.gd" : "q8.hd");
-        Class<?> artistBinding = type(updated ? "q8.J7" : "q8.K7");
+        Class<?> trackBinding = type(v710 ? "aqj" : updated ? "q8.gd" : "q8.hd");
+        Class<?> artistBinding = type(v710 ? "od7" : updated ? "q8.J7" : "q8.K7");
         if (!binding.isAssignableFrom(trackBinding) || !binding.isAssignableFrom(artistBinding))
             throw new IllegalStateException("Library row binding ancestry");
-        libraryTrackCredit = field(trackBinding, release == AppleMusic7Release.V701 ? "x0" : "w0", custom);
-        libraryArtistTitle = field(artistBinding, release == AppleMusic7Release.V701 ? "g0" : "f0", custom);
+        libraryTrackCredit = field(trackBinding, v710 ? "q0" : release == AppleMusic7Release.V701 ? "x0" : "w0", custom);
+        libraryArtistTitle = field(artistBinding, v710 ? "c0" : release == AppleMusic7Release.V701 ? "g0" : "f0", custom);
         Method bind = method(holder, "s", void.class, false, entities.collectionItem,
-            type(MUSIC + "common." + (updated ? "R0" : "U0")), type("q8.w0"), type("f8.g"));
+            type(v710 ? "cnm" : MUSIC + "common." + (updated ? "R0" : "U0")), type(v710 ? "oo0" : "q8.w0"), type(v710 ? "gmk" : "f8.g"));
         XposedBridge.hookMethod(bind, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam hook) {
                 if (!onMain()) return;
@@ -464,73 +474,73 @@ final class ContentLanguage700DisplayHooks {
     }
 
     private void installLibraryRecents(Class<?> binding, Field root) throws Exception {
-        Class<?> model = type(MUSIC + "w1");
+        Class<?> model = type(v710 ? "zwk" : MUSIC + "w1");
         Field callback = field(model, "k", epoxyCallback());
-        Class<?> fromLibrary = type(MUSIC + "library2." + (updated ? "k" : "m"));
+        Class<?> fromLibrary = type(v710 ? "shb" : MUSIC + "library2." + (updated ? "k" : "m"));
         Field libraryOwner = field(fromLibrary, updated ? "a" : "b", updated ? entities.entity : Object.class);
-        Field roomOwner = field(type(patch ? "ya.i" : updated ? "ya.k" : "xa.l"), "b", entities.entity);
-        Field homeOwner = field(type(HOME + "Q"), "c", entities.entity);
+        Field roomOwner = field(type(v710 ? "w02" : patch ? "ya.i" : updated ? "ya.k" : "xa.l"), "b", entities.entity);
+        Field homeOwner = field(type(HOME + (v710 ? "q0" : "Q")), "c", entities.entity);
         hookEpoxyBinding(model, binding, root, "catalog_list", callback, libraryOwner, roomOwner, homeOwner);
     }
 
     private void installChartTracks(Class<?> binding, Field root) throws Exception {
-        Class<?> model = type(MUSIC + "T0");
-        Class<?> callback = type(patch ? "ya.r" : updated ? "ya.t" : "xa.w");
+        Class<?> model = type(v710 ? "r4i" : MUSIC + "T0");
+        Class<?> callback = type(v710 ? "e4i" : patch ? "ya.r" : updated ? "ya.t" : "xa.w");
         hookEpoxyBinding(model, binding, root, "chart_track", field(model, "k", callback),
             field(callback, "b", entities.entity));
     }
 
     private void installArtistSongRows(Class<?> binding, Field root) throws Exception {
-        Class<?> model = type(MUSIC + "s1"), callback = type(MUSIC + "profiles." + (updated ? "f" : "e"));
+        Class<?> model = type(v710 ? "nwk" : MUSIC + "s1"), callback = type(v710 ? "fz1" : MUSIC + "profiles." + (updated ? "f" : "e"));
         hookEpoxyBinding(model, binding, root, "artist_song", field(model, "k", epoxyCallback()),
             field(callback, "c", entities.entity));
     }
 
     private void installArtistVideoRows(Class<?> binding, Field root) throws Exception {
-        Class<?> model = type(MUSIC + "m1"), callback = type(MUSIC + "profiles." + (updated ? "t" : "s"));
+        Class<?> model = type(v710 ? "gak" : MUSIC + "m1"), callback = type(v710 ? "tz1" : MUSIC + "profiles." + (updated ? "t" : "s"));
         hookEpoxyBinding(model, binding, root, "artist_video", field(model, "k", callback),
             field(callback, "c", entities.entity));
     }
 
     private void installArtistAlbumRows(Class<?> binding, Field root) throws Exception {
-        Class<?> model = type(MUSIC + "y1"), callback = type(MUSIC + "profiles." + (updated ? "p" : "o"));
+        Class<?> model = type(v710 ? "bxk" : MUSIC + "y1"), callback = type(v710 ? "pz1" : MUSIC + "profiles." + (updated ? "p" : "o"));
         hookEpoxyBinding(model, binding, root, "artist_album_card", field(model, "k", epoxyCallback()),
-            field(callback, "c", entities.entity), field(type(HOME + "N"), "a", entities.entity));
+            field(callback, "c", entities.entity), field(type(HOME + (v710 ? "n0" : "N")), "a", entities.entity));
     }
 
     private void installRoomGrid(Class<?> binding, Field root) throws Exception {
-        Class<?> model = type(MUSIC + "v1"), callback = type(patch ? "ya.e" : updated ? "ya.g" : "xa.h");
-        Class<?> profile = type(MUSIC + "profiles." + (updated ? "n" : "m"));
+        Class<?> model = type(v710 ? "ywk" : MUSIC + "v1"), callback = type(v710 ? "s02" : patch ? "ya.e" : updated ? "ya.g" : "xa.h");
+        Class<?> profile = type(v710 ? "nz1" : MUSIC + "profiles." + (updated ? "n" : "m"));
         hookEpoxyBinding(model, binding, root, "catalog_grid", field(model, "k", epoxyCallback()),
             field(callback, "c", entities.entity), field(profile, "c", entities.entity),
             field(type(HOME + "m"), "c", entities.entity));
     }
 
     private void installHomeFeatured(Class<?> binding, Field root) {
-        installSurface("home_video_card", () -> hookHomeFeatured("M0", "y", "c", binding, root));
-        installSurface("home_featured_card", () -> hookHomeFeatured("N0", "C", "c", binding, root));
-        installSurface("home_hero", () -> hookHomeFeatured("r1", "X", "a", binding, root));
+        installSurface("home_video_card", () -> hookHomeFeatured(v710 ? "pfg" : MUSIC + "M0", "y", "c", binding, root));
+        installSurface("home_featured_card", () -> hookHomeFeatured(v710 ? "qfg" : MUSIC + "N0", v710 ? "c0" : "C", "c", binding, root));
+        installSurface("home_hero", () -> hookHomeFeatured(v710 ? "crk" : MUSIC + "r1", v710 ? "x0" : "X", "a", binding, root));
     }
 
     private void installHomeShelfHeaders(Class<?> binding, Field root) throws Exception {
-        Class<?> model = type(MUSIC + "S"), callback = type(patch ? "J4.J0" : updated ? "J4.N" : "Od.l");
+        Class<?> model = type(v710 ? "st4" : MUSIC + "S"), callback = type(v710 ? "yqg" : patch ? "J4.J0" : updated ? "J4.N" : "Od.l");
         // The section header with artwork retains the recommendation's primary media item.
         hookEpoxyBinding(model, binding, root, "home_shelf", field(model, "k", callback),
-            field(callback, updated ? "b" : "a", Object.class));
-        Class<?> simple = type(MUSIC + "F0"), simpleCallback = type(updated ? "J4.X3" : "Od.j");
+            field(callback, updated ? "b" : "a", v710 ? entities.entity : Object.class));
+        Class<?> simple = type(v710 ? "ome" : MUSIC + "F0"), simpleCallback = type(v710 ? "uqg" : updated ? "J4.X3" : "Od.j");
         hookEpoxyBinding(simple, binding, root, "home_shelf", field(simple, "k", epoxyCallback()),
-            field(simpleCallback, "b", Object.class));
+            field(simpleCallback, "b", v710 ? entities.entity : Object.class));
     }
 
     private void hookHomeFeatured(String modelName, String callbackName, String ownerName, Class<?> binding, Field root)
             throws Exception {
-        Class<?> model = type(MUSIC + modelName), callback = type(HOME + callbackName);
+        Class<?> model = type(modelName), callback = type(HOME + callbackName);
         hookEpoxyBinding(model, binding, root, "home_featured", field(model, "k", callback),
             field(callback, ownerName, entities.entity));
     }
 
     private void installRoomRows(String modelName, String callbackName, Class<?> binding, Field root) throws Exception {
-        Class<?> model = type(MUSIC + modelName), callback = type(callbackName);
+        Class<?> model = type(modelName), callback = type(callbackName);
         hookEpoxyBinding(model, binding, root, "room_list", field(model, "k", callback),
             field(callback, "c", entities.entity));
     }
@@ -539,11 +549,11 @@ final class ContentLanguage700DisplayHooks {
         String controller = MUSIC + "collection.mediaapi.controller.PlaylistPageController";
         Class<?> header = type(controller + "$f"), motion = type(controller + "$g");
         Class<?> paragraph = type(MUSIC + "common.views.EditorsTextParagraph");
-        Method ellipsize = method(paragraph, "h", void.class, false, String.class, CharSequence.class, int.class);
+        Method ellipsize = method(paragraph, v710 ? "e" : "h", void.class, false, String.class, CharSequence.class, int.class);
         hookEpoxyBinding(header.getSuperclass(), binding, root, "playlist_header", null,
-            field(header, release == AppleMusic7Release.V701 ? "g0" : "f0", entities.playlist));
+            field(header, v710 ? "Z" : release == AppleMusic7Release.V701 ? "g0" : "f0", entities.playlist));
         hookEpoxyBinding(motion.getSuperclass(), binding, root, "playlist_header", null,
-            field(motion, release == AppleMusic7Release.V701 ? "j0" : "i0", entities.playlist));
+            field(motion, v710 ? "c0" : release == AppleMusic7Release.V701 ? "j0" : "i0", entities.playlist));
         // Apple's paragraph adds its own More text during layout.
         XposedBridge.hookMethod(ellipsize, new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam hook) {
@@ -557,9 +567,9 @@ final class ContentLanguage700DisplayHooks {
         String collection = MUSIC + "collection.mediaapi.";
         Class<?> controller = type(collection + "controller.PlaylistPageController");
         Class<?> sheet = type(collection + "fragment.CollectionNotesBottomSheetFragment");
-        Class<?> wide = type(collection + "fragment." + (updated ? "E" : "I"));
-        Class<?> keys = type(collection + "fragment." + (updated ? "F$a" : "J$a"));
-        Class<?> fragment = type(updated ? "androidx.fragment.app.o" : "androidx.fragment.app.n");
+        Class<?> wide = type(collection + "fragment." + (v710 ? "a" : updated ? "E" : "I"));
+        Class<?> keys = type(collection + "fragment." + (v710 ? "b$a" : updated ? "F$a" : "J$a"));
+        Class<?> fragment = type(v710 ? "androidx.fragment.app.g" : updated ? "androidx.fragment.app.o" : "androidx.fragment.app.n");
         Class<?> dialog = type("androidx.fragment.app.DialogFragment");
         if (!dialog.isAssignableFrom(sheet) || !dialog.isAssignableFrom(wide))
             throw new IllegalStateException("Playlist notes dialog ancestry");
@@ -570,10 +580,10 @@ final class ContentLanguage700DisplayHooks {
         Field current = field(controller, "playlist", entities.playlist);
         Method getArguments = method(fragment, "getArguments", Bundle.class, false);
         Method show = method(dialog, "show", void.class, false,
-            type(updated ? "androidx.fragment.app.G" : "androidx.fragment.app.F"), String.class);
-        Method openStatic = method(controller, "addHeaderModel$lambda$53$lambda$50$lambda$49$lambda$43",
+            type(v710 ? "androidx.fragment.app.m" : updated ? "androidx.fragment.app.G" : "androidx.fragment.app.F"), String.class);
+        Method openStatic = method(controller, v710 ? "addHeaderModel$lambda$5$3$0$4" : "addHeaderModel$lambda$53$lambda$50$lambda$49$lambda$43",
             void.class, true, controller, entities.playlist, View.class);
-        Method openMotion = method(controller, "addHeaderModel$lambda$28$lambda$22$lambda$21$lambda$16",
+        Method openMotion = method(controller, v710 ? "addHeaderModel$lambda$1$2$0$3" : "addHeaderModel$lambda$28$lambda$22$lambda$21$lambda$16",
             void.class, true, controller, entities.playlist, View.class);
         Method sheetView = method(sheet, "onCreateView", View.class, false, LayoutInflater.class, ViewGroup.class, Bundle.class);
         Method wideView = method(wide, "onCreateView", View.class, false, LayoutInflater.class, ViewGroup.class, Bundle.class);
@@ -653,14 +663,14 @@ final class ContentLanguage700DisplayHooks {
     }
 
     private Class<?> epoxyCallback() throws ClassNotFoundException {
-        return type(updated ? "com.airbnb.epoxy.b0" : "com.airbnb.epoxy.c0");
+        return type(v710 ? "i1f" : updated ? "com.airbnb.epoxy.b0" : "com.airbnb.epoxy.c0");
     }
 
     private void hookEpoxyBinding(Class<?> model, Class<?> binding, Field root, String surface,
             Field callback, Field... owners) throws Exception {
-        Class<?> epoxy = type("com.airbnb.epoxy.w");
-        Method full = method(model, "K", void.class, false, binding);
-        Method partial = method(model, "L", void.class, false, epoxy, binding);
+        Class<?> epoxy = type(v710 ? "af7" : "com.airbnb.epoxy.w");
+        Method full = method(model, v710 ? "I" : "K", void.class, false, binding);
+        Method partial = method(model, v710 ? "H" : "L", void.class, false, epoxy, binding);
         XC_MethodHook bind = new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam hook) {
                 if (!onMain()) return;
@@ -813,7 +823,11 @@ final class ContentLanguage700DisplayHooks {
     }
 
     private void installPlayer(Class<?> custom) throws Exception {
-        String[][] layouts = patch
+        String[][] layouts = v710
+            ? new String[][] {{"tyd", "h0", "Z", "U", "uyd", "vyd", "wyd", "xyd"},
+                {"wae", "l0", "i0", "T", "xae", "yae"}, {"ck8", "c0", "W", "V", "dk8"},
+                {"xta", "a0", "U", "T", "yta"}}
+            : patch
             ? new String[][] {{"X4", "u0", "g0", "f0", "Y4"},
                 {"V9", "n0", "f0", "a0", "W9", "X9", "Y9", "Z9"}, {"b5", "i0", "c0", "b0", "c5"},
                 {"d8", "g0", "a0", "Z", "e8"}, {"la", "r0", "o0", "n0", "ma", "na"}}
@@ -824,16 +838,17 @@ final class ContentLanguage700DisplayHooks {
             : new String[][] {{"X4", "u0", "g0", "f0", "Y4"},
                 {"W9", "n0", "f0", "a0", "X9", "Y9", "Z9", "aa"}, {"b5", "i0", "c0", "b0", "c5"},
                 {"e8", "g0", "a0", "Z", "f8"}, {"ma", "r0", "o0", "n0", "na", "oa"}};
+        String pkg = v710 ? "" : "q8.";
         ArrayList<Method> execute = new ArrayList<>();
         ArrayList<XC_MethodHook> callbacks = new ArrayList<>();
         for (String[] layout : layouts) {
-            Class<?> base = type("q8." + layout[0]);
+            Class<?> base = type(pkg + layout[0]);
             Field item = field(base, layout[1], entities.playback), title = field(base, layout[2], custom),
                 artist = field(base, layout[3], custom);
             for (int index = 4; index < layout.length; index++) {
-                Class<?> binding = type("q8." + layout[index]);
+                Class<?> binding = type(pkg + layout[index]);
                 if (binding.getSuperclass() != base) throw new IllegalStateException("Player binding ancestry");
-                execute.add(method(binding, "l", void.class, false));
+                execute.add(method(binding, v710 ? "k" : "l", void.class, false));
                 callbacks.add(new XC_MethodHook() {
                     @Override protected void afterHookedMethod(MethodHookParam hook) {
                         if (!onMain() || hook.hasThrowable()) return;
@@ -851,20 +866,21 @@ final class ContentLanguage700DisplayHooks {
     }
 
     private void installSearch(Class<?> custom) throws Exception {
-        String prefix = updated ? "Fa." : "Ea.";
-        Class<?> holder = type(prefix + "c");
+        String prefix = v710 ? "" : updated ? "Fa." : "Ea.";
+        Class<?> holder = type(v710 ? "gpi" : prefix + "c");
         Method title = method(holder, "m", custom, false), credit = method(holder, "l", TextView.class, false);
-        for (String name : new String[] {"f", "m", "k"}) {
+        String[] models = v710 ? new String[] {"mui", "plj", "alj"} : new String[] {"f", "m", "k"};
+        for (String name : models) {
             hookViewRow(type(prefix + name), holder, "x", title, credit, null, "search");
         }
     }
 
     private void installQueue(Class<?> custom) throws Exception {
-        Class<?> media = type("z3.w"), metadata = type("z3.y");
+        Class<?> media = type(v710 ? "n7d" : "z3.w"), metadata = type(v710 ? "sad" : "z3.y");
         Field details = field(media, "d", metadata);
         Field name = field(metadata, "a", CharSequence.class), artist = field(metadata, "b", CharSequence.class),
             album = field(metadata, "c", CharSequence.class);
-        Class<?> converter = type(MUSIC + "player." + (updated ? "P" : "M"));
+        Class<?> converter = type(v710 ? "r7d" : MUSIC + "player." + (updated ? "P" : "M"));
         Class<?> queued = type(MUSIC + "playback.model.PlayerQueueItem"), song = type(MUSIC + "playback.model.PlayerMediaItem");
         Method item = method(queued, "getItem", song, false), kind = method(song, "getType", int.class, false),
             catalog = method(song, "getSubscriptionStoreId", String.class, false),
@@ -890,16 +906,18 @@ final class ContentLanguage700DisplayHooks {
                 catch (Exception | LinkageError error) { failure("queue_catalog_identity", error); }
             }
         });
-        String[][] layouts = patch ? new String[][] {{"Bd", "Cd", "c0"}, {"Dd", "Ed", "e0"}}
+        String[][] layouts = v710 ? new String[][] {{"vqj", "wqj", "W"}, {"xqj", "yqj", "Y"}}
+            : patch ? new String[][] {{"Bd", "Cd", "c0"}, {"Dd", "Ed", "e0"}}
             : updated ? new String[][] {{"Bd", "Cd", "d0"}, {"Dd", "Ed", "f0"}}
             : new String[][] {{"Cd", "Dd", "c0"}, {"Ed", "Fd", "e0"}};
+        String pkg = v710 ? "" : "q8.";
         for (String[] layout : layouts) {
-            Class<?> base = type("q8." + layout[0]), binding = type("q8." + layout[1]);
+            Class<?> base = type(pkg + layout[0]), binding = type(pkg + layout[1]);
             if (binding.getSuperclass() != base) throw new IllegalStateException("Queue binding ancestry");
             Field mediaItem = field(base, layout[2], media);
-            Field title = field(base, release == AppleMusic7Release.V701 ? "b0" : "a0", custom),
-                credit = field(base, release == AppleMusic7Release.V701 ? "a0" : "Z", custom);
-            XposedBridge.hookMethod(method(binding, "l", void.class, false), new XC_MethodHook() {
+            Field title = field(base, v710 ? "U" : release == AppleMusic7Release.V701 ? "b0" : "a0", custom),
+                credit = field(base, v710 ? "T" : release == AppleMusic7Release.V701 ? "a0" : "Z", custom);
+            XposedBridge.hookMethod(method(binding, v710 ? "k" : "l", void.class, false), new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam hook) {
                     if (!onMain() || hook.hasThrowable()) return;
                     try {
@@ -920,17 +938,18 @@ final class ContentLanguage700DisplayHooks {
     }
 
     private void installCollectionRows(Class<?> custom) throws Exception {
-        Class<?> albumRow = type("q7.a"), playlistRow = type("q7.d$a");
-        hookViewRow(type("q7.b"), albumRow, "k", method(albumRow, "g", custom, false),
+        Class<?> albumRow = type(v710 ? "vr" : "q7.a"), playlistRow = type(v710 ? "kn3$a" : "q7.d$a");
+        hookViewRow(type(v710 ? "gi3" : "q7.b"), albumRow, "k", method(albumRow, "g", custom, false),
             method(albumRow, "f", custom, false), null, "album_track");
-        hookViewRow(type("q7.d"), playlistRow, "x", method(playlistRow, "h", custom, false),
+        hookViewRow(type(v710 ? "kn3" : "q7.d"), playlistRow, "x", method(playlistRow, "h", custom, false),
             null, field(playlistRow, "g", TextView.class), "playlist_track");
     }
 
     private void hookViewRow(Class<?> model, Class<?> holder, String ownerField, Method title,
             Method credit, Field creditField, String surface) throws Exception {
         Field item = field(model, ownerField, entities.entity);
-        Method bind = method(model, "J", void.class, false, holder);
+        Method bind = v710 ? method(model, "i", void.class, false, Object.class)
+            : method(model, "J", void.class, false, holder);
         XposedBridge.hookMethod(bind, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam hook) {
                 if (!onMain()) return;

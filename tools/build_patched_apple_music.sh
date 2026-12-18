@@ -6,7 +6,7 @@ source tools/android-build-env.sh
 source tools/module-signing.sh
 
 MODULE_VERSION="$(tr -d '[:space:]' < VERSION)"
-HOST_VERSION="${AMHIFI_HOST_VERSION:-7.0.3}"
+HOST_VERSION="${AMHIFI_HOST_VERSION:-7.1.0}"
 BASE_APK="${AMHIFI_BASE_APPLE_MUSIC_APK:-/tmp/lspatch-test/apple-music-${HOST_VERSION}-arm64-merged.apk}"
 LSPATCH_JAR="${AMHIFI_LSPATCH_JAR:-/tmp/lspatch-test/lspatch-v1.2-492-release.jar}"
 MODULE_APK="${AMHIFI_MODULE_APK:-dist/am-enhancer-${MODULE_VERSION}.apk}"

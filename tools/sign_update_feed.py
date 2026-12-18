@@ -82,9 +82,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", default=f"v{version}")
     parser.add_argument("--module-apk", type=Path, default=ROOT / "dist" / f"am-enhancer-{version}.apk")
-    parser.add_argument("--patched-apk", type=Path, default=ROOT / "dist" / f"AppleMusic-7.0.3-am-enhancer-{version}.apk")
-    parser.add_argument("--notes", default="AM Enhancer 0.1.0 正式发布（支持 LSPosed 模块版与免 Root Apple Music 7.0.3 便携版）。")
-    parser.add_argument("--patched-notes", default="Apple Music 7.0.3 免 Root 便携版（内嵌 AM Enhancer 0.1.0），更新将直接覆盖安装新版便携包。")
+    parser.add_argument("--patched-apk", type=Path, default=ROOT / "dist" / f"AppleMusic-7.1.0-am-enhancer-{version}.apk")
+    parser.add_argument("--notes", default=f"AM Enhancer {version}：适配 Apple Music 7.1.0（1635），新增 Apple Music 7.0 风格独立更新与简介启动界面。")
+    parser.add_argument("--patched-notes", default=f"Apple Music 7.1.0 免 Root 便携版（内嵌 AM Enhancer {version}），更新将直接覆盖安装新版便携包。")
     parser.add_argument("--out", type=Path, default=ROOT / "update.json")
     args = parser.parse_args()
 

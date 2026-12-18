@@ -46,10 +46,11 @@ final class ContentLanguage700RequestHooks {
         if (!build.getReturnType().getName().equals("com.apple.android.music.mediaapi.repository.cmd.MediaApiQueryCmd")
                 || withPath.getReturnType() != builder)
             throw new NoSuchMethodException("7.0 catalog command ABI mismatch");
+        boolean v710 = release.uses710Abi();
         boolean updated = release != AppleMusic7Release.V700;
-        Class<?> http = Class.forName("y9.k", false, loader);
-        Class<?> body = Class.forName(updated ? "jk.C" : "kk.C", false, loader);
-        Class<?> coroutine = Class.forName(updated ? "gi.c" : "hi.c", false, loader);
+        Class<?> http = Class.forName(v710 ? "luc" : "y9.k", false, loader);
+        Class<?> body = Class.forName(v710 ? "twh" : updated ? "jk.C" : "kk.C", false, loader);
+        Class<?> coroutine = Class.forName(v710 ? "dx4" : updated ? "gi.c" : "hi.c", false, loader);
         Method send = http.getDeclaredMethod("a", String.class, String.class, boolean.class, LinkedHashMap.class,
             Map.class, body, coroutine);
         Field origin = field(http, "a", String.class);

@@ -27,8 +27,14 @@ final class ContentLanguage700Entity {
     private final Map<Class<?>, String> kinds = new HashMap<>();
     private final WeakKeys<String> nativeCatalog = new WeakKeys<>();
     private final WeakKeys<ContentLanguage700Metadata.Key> collectionKeys = new WeakKeys<>();
+    private final AppleMusic7Release release;
 
     ContentLanguage700Entity(ClassLoader loader) throws Exception {
+        this(loader, null);
+    }
+
+    ContentLanguage700Entity(ClassLoader loader, AppleMusic7Release release) throws Exception {
+        this.release = release;
         entity = Class.forName(MODELS + "MediaEntity", false, loader);
         song = Class.forName(MODELS + "Song", false, loader);
         album = Class.forName(MODELS + "Album", false, loader);
@@ -104,7 +110,7 @@ final class ContentLanguage700Entity {
 
     void observeNativeRows(ClassLoader loader) throws Exception {
         // These converters copy store Adam IDs independently from persistent IDs.
-        Class<?> converter = Class.forName("C6.a", false, loader);
+        Class<?> converter = Class.forName(release != null && release.uses710Abi() ? "p9i" : "C6.a", false, loader);
         Class<?> reference = Class.forName("com.apple.android.medialibrary.javanative.medialibrary.svmodel."
             + "SVEntityNative$SVEntitySRef", false, loader);
         observeCollectionId(converter.getDeclaredMethod("b", reference), nativeAlbum, "albums");

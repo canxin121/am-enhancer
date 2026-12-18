@@ -76,9 +76,9 @@ final class AppleMusic700Abi {
             Class<?> view=Class.forName("com.apple.android.music.player.fragment.PlayerLyricsViewFragment",false,loader);
             fragment=lyrics&&validField(view,release.songPointer,ptr)&&validField(view,release.lyricViewModel,vm)
                 &&validField(view,release.lyricPopup,PopupWindow.class)
-                &&method(view,"F2",ptr).getReturnType()==void.class
-                &&method(view,"u2",ptr).getReturnType()==boolean.class
-                &&method(view,"t2",ptr).getReturnType()==boolean.class;
+                &&method(view,release.updateSongMethod(),ptr).getReturnType()==void.class
+                &&method(view,release.hasTranslationMethod(),ptr).getReturnType()==boolean.class
+                &&method(view,release.hasPronunciationMethod(),ptr).getReturnType()==boolean.class;
         }catch(Exception|LinkageError unsupported){}
         try{
             Class<?> setting=Class.forName("com.apple.android.music.settings2.fragment.SettingsFragment",false,loader);

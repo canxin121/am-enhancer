@@ -28,12 +28,15 @@ final class ContentLanguageLyricsLayoutHooks {
 
     static Method wordBinder(String version, long code, ClassLoader loader) throws ReflectiveOperationException {
         AppleMusic7Release release = AppleMusic7Release.match(version, code);
-        String owner = release == null ? Compatibility.legacyWordAdapter(version, code) : release.wordAdapter;
-        if (owner == null) return null;
-        Class<?> adapter = Class.forName("com.apple.android.music.player." + owner, false, loader);
+        String adapterClass = release == null
+            ? (Compatibility.legacyWordAdapter(version, code) == null ? null
+                : "com.apple.android.music.player." + Compatibility.legacyWordAdapter(version, code))
+            : release.wordAdapterClass();
+        if (adapterClass == null) return null;
+        Class<?> adapter = Class.forName(adapterClass, false, loader);
         Class<?> words = Class.forName("com.apple.android.music.ttml.javanative.model.LyricsWordVector", false, loader);
         Class<?> flex = Class.forName("com.apple.android.music.common.views.FullWidthAlphaGradientFlexboxLayout", false, loader);
-        Method bind = adapter.getDeclaredMethod(release == null ? "g0" : "c0",
+        Method bind = adapter.getDeclaredMethod(release == null ? "g0" : release.wordAdapterMethod(),
             words, ArrayMap.class, flex, int.class, int.class, boolean.class, boolean.class);
         if (bind.getReturnType() != ArrayMap.class || Modifier.isStatic(bind.getModifiers())
                 || !ViewGroup.class.isAssignableFrom(flex)) {

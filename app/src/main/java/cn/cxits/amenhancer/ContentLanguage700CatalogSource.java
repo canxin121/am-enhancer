@@ -36,25 +36,30 @@ final class ContentLanguage700CatalogSource {
     private final Class<?> continuation, backend;
     private final Method client, storefront, invoke, throwOnFailure;
     private final Constructor<?> rawGet;
+    private final boolean rawGetBackendFirst;
     private final Object emptyContext, suspended;
 
     ContentLanguage700CatalogSource(AppleMusic7Release release, ClassLoader loader) throws Exception {
         this.loader = loader;
+        boolean v710 = release.uses710Abi();
         boolean changed = release != AppleMusic7Release.V700;
         boolean patch = release.uses702Abi();
+        rawGetBackendFirst = v710;
         continuation = Class.forName("kotlin.coroutines.Continuation", false, loader);
-        backend = Class.forName("w9.Q", false, loader);
-        Class<?> api = Class.forName("w9.a", false, loader);
-        Class<?> factory = Class.forName(patch ? "E.a" : changed ? "G0.c" : "Se.L", false, loader);
-        client = factory.getDeclaredMethod(release == AppleMusic7Release.V701 ? "g" : "h");
-        storefront = backend.getDeclaredMethod("f0", continuation);
-        Class<?> raw = Class.forName("w9.H1", false, loader);
-        rawGet = raw.getDeclaredConstructor(String.class, continuation, backend);
+        backend = Class.forName(v710 ? "brc" : "w9.Q", false, loader);
+        Class<?> api = Class.forName(v710 ? "klc" : "w9.a", false, loader);
+        Class<?> factory = Class.forName(v710 ? "n3b" : patch ? "E.a" : changed ? "G0.c" : "Se.L", false, loader);
+        client = factory.getDeclaredMethod(v710 ? "b" : release == AppleMusic7Release.V701 ? "g" : "h");
+        storefront = backend.getDeclaredMethod(v710 ? "e0" : "f0", continuation);
+        Class<?> raw = Class.forName(v710 ? "htc" : "w9.H1", false, loader);
+        rawGet = v710
+            ? raw.getDeclaredConstructor(backend, String.class, continuation)
+            : raw.getDeclaredConstructor(String.class, continuation, backend);
         invoke = raw.getDeclaredMethod("invoke", Object.class);
-        throwOnFailure = Class.forName(changed ? "ai.r" : "bi.q", false, loader)
+        throwOnFailure = Class.forName(v710 ? "j0i" : changed ? "ai.r" : "bi.q", false, loader)
             .getDeclaredMethod("b", Object.class);
-        Class<?> context = Class.forName(changed ? "ei.f" : "fi.g", false, loader);
-        Class<?> suspension = Class.forName(changed ? "fi.a" : "gi.a", false, loader);
+        Class<?> context = Class.forName(v710 ? "vz6" : changed ? "ei.f" : "fi.g", false, loader);
+        Class<?> suspension = Class.forName(v710 ? "v15" : changed ? "fi.a" : "gi.a", false, loader);
         Method getContext = continuation.getMethod("getContext");
         if (!continuation.isInterface() || !getContext.getReturnType().isAssignableFrom(context)
                 || continuation.getMethod("resumeWith", Object.class).getReturnType() != void.class
@@ -376,7 +381,7 @@ final class ContentLanguage700CatalogSource {
             // Construct the path from a verified storefront, catalog ID or the
             // current account's visible library ID. Never follow a response URL.
             String url = ContentLanguageSourcePolicy.rawReadUrl(path);
-            Object raw = rawGet.newInstance(url, null, api);
+            Object raw = rawGetBackendFirst ? rawGet.newInstance(api, url, null) : rawGet.newInstance(url, null, api);
             Object value = await(raw, invoke, current);
             if (!(value instanceof String) || ((String) value).length() > MAX_JSON)
                 throw new IOException("Catalog response unavailable");

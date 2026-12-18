@@ -27,7 +27,7 @@ public final class SettingsBridgeActivity extends Activity {
             new Thread(()->{try{UsbManager manager=(UsbManager)getSystemService(USB_SERVICE);UsbDevice d=manager.getDeviceList().get(device);if(d==null)throw new IllegalStateException("USB 设备已断开");ConnectionActions.request(getApplicationContext(),d,true);runOnUiThread(this::finish);}catch(Throwable e){fail(e);}},"AMEnhancer-host-consent").start();
         }else if("export".equals(action)){
             String time=new java.text.SimpleDateFormat("yyyyMMdd-HHmmss",Locale.ROOT).format(new Date());
-            Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"AM-Enhancer-0.1.0-"+time+".zip");
+            Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"AM-Enhancer-"+Compatibility.VERSION+"-"+time+".zip");
             try{startActivityForResult(save,SAVE);}catch(Exception e){fail(e);}
         }else finish();
     }

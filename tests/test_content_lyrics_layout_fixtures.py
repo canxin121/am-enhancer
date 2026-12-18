@@ -312,6 +312,16 @@ import com.apple.android.music.ttml.javanative.model.LyricsWordVector;
 public class {owner} {{ {methods} }}
 """
 
+stubs["kka.java"] = (
+    "import android.util.ArrayMap;\n"
+    "import com.apple.android.music.common.views.FullWidthAlphaGradientFlexboxLayout;\n"
+    "import com.apple.android.music.ttml.javanative.model.LyricsWordVector;\n"
+    "public class kka {\n"
+    " public ArrayMap Z(LyricsWordVector words, ArrayMap readings, FullWidthAlphaGradientFlexboxLayout row,\n"
+    "     int layoutId, int lineId, boolean rtl, boolean readingRtl) { return new ArrayMap(); }\n"
+    "}\n"
+)
+
 with tempfile.TemporaryDirectory(prefix="lyrics-layout-") as work:
     directory = Path(work)
     for name, source in stubs.items():
@@ -328,7 +338,8 @@ with tempfile.TemporaryDirectory(prefix="lyrics-layout-") as work:
                                          ("7.0.0", "1614", "c0", "x"),
                                          ("7.0.1", "1622", "c0", "A"),
                                          ("7.0.2", "1624", "c0", "A"),
-                                         ("7.0.3", "1626", "c0", "A")):
+                                         ("7.0.3", "1626", "c0", "A"),
+                                         ("7.1.0", "1635", "Z", "kka")):
         subprocess.run(["java", "-cp", work, "cn.cxits.amenhancer.KaraokeLayoutFixture",
                         version, code, binder, owner], check=True)
 print("Karaoke word layout callbacks passed for 6.5.3 and all four audited 7.0 builds")

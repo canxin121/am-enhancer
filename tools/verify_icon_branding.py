@@ -14,7 +14,7 @@ for path in ('docs/assets/am-enhancer-icon.png','docs/assets/am-enhancer-icon-la
 assert 'docs/assets/am-enhancer-icon.png' in (root/'README.md').read_text()
 bt=Path(os.environ.get('ANDROID_SDK_ROOT','/home/canxin/Programs/Android'))/'build-tools'/os.environ.get('AMHIFI_BUILD_TOOLS_VERSION','34.0.0')
 badge=subprocess.check_output([str(bt/'aapt'),'dump','badging',str(apk)],text=True)
-assert "name='cn.cxits.amenhancer'" in badge and "versionName='0.1.0'" in badge and "versionCode='4008'" in badge
+assert "name='cn.cxits.amenhancer'" in badge and "versionName='0.1.1'" in badge and "versionCode='4009'" in badge
 assert "application: label='AM Enhancer' icon='res/mipmap-anydpi-v26/ic_launcher.xml'" in badge
 expected_paths=[]
 for density,dimension in [('ldpi',36),('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhdpi',192)]:

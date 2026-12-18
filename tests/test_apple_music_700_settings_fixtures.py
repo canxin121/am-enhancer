@@ -144,6 +144,7 @@ public class Bundle {
  public Bundle(Bundle source){map.putAll(source.map);}
  public boolean getBoolean(String key,boolean defaultValue){Object v=map.get(key);return v instanceof Boolean?(Boolean)v:defaultValue;}
  public String getString(String key,String defaultValue){Object v=map.get(key);return v instanceof String?(String)v:defaultValue;}
+ public String getString(String key){return getString(key,null);}
  public void putBoolean(String key,boolean val){map.put(key,val);}
  public void putString(String key,String val){map.put(key,val);}
  public boolean containsKey(String key){return map.containsKey(key);}
@@ -313,6 +314,8 @@ package cn.cxits.amenhancer;final class HostApp {static final String PACKAGE="co
 package cn.cxits.amenhancer;
 import android.os.Bundle;import java.util.*;
 final class HostRuntime {
+ static volatile boolean runtimeMismatch, runtimeMismatchPatchedHost;
+ static volatile String runtimeMismatchInstalledBuild="";
  static Bundle config=new Bundle();
  static List<String> events=new ArrayList<>();
  static void log(String key,String value){events.add(key);}
@@ -408,12 +411,15 @@ final class ModuleAccess {static int connected;static void connect(Activity a){c
  'cn/cxits/amenhancer/EnhancerUpdateChannel.java': '''
 package cn.cxits.amenhancer;
 final class EnhancerUpdateChannel {
- static final String PUBLIC_REPO="https://github.com/canxin121/am-enhancer",
+ static final String TARGET_MODULE="module",TARGET_PATCHED_HOST="patched_host",
+ PUBLIC_REPO="https://github.com/canxin121/am-enhancer",
  RELEASES_PAGE=PUBLIC_REPO+"/releases",
  AUTHOR="https://github.com/author",BLOG="https://blog.invalid";
 }''',
  'cn/cxits/amenhancer/BuildStamp.java': '''
 package cn.cxits.amenhancer;final class BuildStamp {static final String ID="0123456789abcdef";}''',
+ 'cn/cxits/amenhancer/Compatibility.java': '''
+package cn.cxits.amenhancer;final class Compatibility {static final String VERSION="0.1.1";static final int MODULE_VERSION_CODE=4009;}''',
  'cn/cxits/amenhancer/Apple700SettingsFixtures.java': r'''
 package cn.cxits.amenhancer;
 import android.app.Activity;

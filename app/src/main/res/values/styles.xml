@@ -1,4 +1,12 @@
 <resources>
 <style name="MinimalLight" parent="android:style/Theme.Material.Light.NoActionBar"><item name="android:colorAccent">#1B1B1B</item><item name="android:windowBackground">#FFFFFF</item><item name="android:fontFamily">sans</item><item name="android:windowLightStatusBar">true</item></style>
 <style name="MinimalDark" parent="android:style/Theme.Material.NoActionBar"><item name="android:colorAccent">#F3F3F3</item><item name="android:windowBackground">#121212</item><item name="android:fontFamily">sans</item><item name="android:windowLightStatusBar">false</item></style>
+<style name="AmEnhancerApp" parent="android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:colorAccent">#FA233B</item>
+    <item name="android:windowBackground">#F2F2F7</item>
+    <item name="android:statusBarColor">#F2F2F7</item>
+    <item name="android:navigationBarColor">#F2F2F7</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
+</style>
 </resources>

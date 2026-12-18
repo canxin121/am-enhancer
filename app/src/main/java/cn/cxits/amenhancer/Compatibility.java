@@ -4,8 +4,8 @@ import java.util.regex.Pattern;
 
 /** Host version scope and the availability of an audited build profile. */
 final class Compatibility {
-    static final String VERSION="0.1.0";
-    static final int MODULE_VERSION_CODE=4008;
+    static final String VERSION="0.1.1";
+    static final int MODULE_VERSION_CODE=4009;
     static final String LAST_SIX = "6.5.3";
     static final long LAST_SIX_CODE = 1599;
     static final String OUTSIDE_RANGE = "outside_maintenance_range";

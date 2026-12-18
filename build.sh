@@ -142,13 +142,14 @@ INNER
 "$BT/zipalign" -f 16384 build/unsigned.apk build/aligned.apk
 # Verify every launcher, round, adaptive and themed icon in the actual APK.
 python3 tools/verify_icon_branding.py build/aligned.apk
+MODULE_VERSION="$(tr -d '[:space:]' < VERSION)"
 if [[ "${AMHIFI_UNSIGNED_ONLY:-0}" == 1 ]]; then
- cp build/aligned.apk dist/am-enhancer-0.1.0-unsigned.apk
- "$BT/zipalign" -c 16384 dist/am-enhancer-0.1.0-unsigned.apk
- python3 tools/verify_sha256.py dist/am-enhancer-0.1.0-unsigned.apk
+ cp build/aligned.apk "dist/am-enhancer-${MODULE_VERSION}-unsigned.apk"
+ "$BT/zipalign" -c 16384 "dist/am-enhancer-${MODULE_VERSION}-unsigned.apk"
+ python3 tools/verify_sha256.py "dist/am-enhancer-${MODULE_VERSION}-unsigned.apk"
  printf '\nCompilation complete: unsigned APK only; no signing key accessed.\n'
  exit 0
 fi
-sign_module_apk build/aligned.apk dist/am-enhancer-0.1.0.apk
-python3 tools/verify_sha256.py dist/am-enhancer-0.1.0.apk
+sign_module_apk build/aligned.apk "dist/am-enhancer-${MODULE_VERSION}.apk"
+python3 tools/verify_sha256.py "dist/am-enhancer-${MODULE_VERSION}.apk"
 printf '\nBuilt the actual USB-backend module. USB hardware output still requires physical validation.\n'

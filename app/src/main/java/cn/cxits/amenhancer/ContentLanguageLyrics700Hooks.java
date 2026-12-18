@@ -606,14 +606,15 @@ final class ContentLanguageLyrics700Hooks {
             Class<?> fragment,Field vmField,Field ptrField){
         for(boolean translation:new boolean[]{false,true})try{
             Class<?> callback=Class.forName(translation
-                ?"com.apple.android.music.navigation.deeplink."+release.translationClick
-                :"com.apple.android.music.player.fragment."+release.pronunciationClick,false,loader);
+                ?release.translationClickClass()
+                :release.pronunciationClickClass(),false,loader);
             callback.getDeclaredConstructor(fragment,PopupWindow.class);
             Method invoke=callback.getDeclaredMethod("invoke",Object.class);
             if(invoke.getReturnType()!=Object.class)throw new NoSuchMethodException("Lyric toggle callback ABI");
-            Field owner=field(callback,translation?"c":"b");
-            Field popup=field(callback,translation?"b":"a");
-            Field selector=translation?field(callback,"a",int.class):null;
+            boolean flatToggle=release.uses710Abi();
+            Field owner=field(callback,translation&&!flatToggle?"c":"b");
+            Field popup=field(callback,translation&&!flatToggle?"b":"a");
+            Field selector=translation&&!flatToggle?field(callback,"a",int.class):null;
             XposedBridge.hookMethod(invoke,new XC_MethodHook(){
                 private final ThreadLocal<ArrayDeque<Object>> calls=new ThreadLocal<>();
                 protected void beforeHookedMethod(MethodHookParam p){
@@ -683,7 +684,7 @@ final class ContentLanguageLyrics700Hooks {
             Class<?> appleAccount=Class.forName("com.apple.android.music.storeapi.model.Account",false,loader);
             Method load=vm.getDeclaredMethod("loadLyrics",item);
             Method parse=parser.getDeclaredMethod("songInfoFromTTML",String.class);
-            Method bind=frag.getDeclaredMethod("F2",nativePtr);
+            Method bind=frag.getDeclaredMethod(release.updateSongMethod(),nativePtr);
             Method getter=vm.getDeclaredMethod("getCurrentSystemLyricsLanguage");
             Class<?> locale=Class.forName("com.apple.android.music.playback.util.LocaleUtil",false,loader);
             Class<?> vector=Class.forName("com.apple.android.mediaservices.javanative.common.StringVector$StringVectorNative",false,loader);

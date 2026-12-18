@@ -61,26 +61,63 @@ public final class EnhancerUpdateInstaller extends Activity {
   candidatePatchedHost=state!=null&&state.getBoolean("candidatePatchedHost",EnhancerUpdateChannel.TARGET_PATCHED_HOST.equals(target));
   String build=state==null?getIntent().getStringExtra("buildId"):state.getString("requestedBuild");
   requestedBuild=build==null?"":build;
-  UiStyle style=new UiStyle(this);LinearLayout root=style.column();root.setBackgroundColor(style.background);
-  root.setPadding(style.dp(23),style.dp(38),style.dp(23),style.dp(20));
-  TextView heading=style.text("AM Enhancer",23,true);root.addView(heading);
+  UiStyle style=new UiStyle(this);
+  boolean dark=style.dark;
+  int pageBg=dark?0xFF000000:0xFFF2F2F7;
+  int cardBg=dark?0xFF1C1C1E:0xFFFFFFFF;
+  int accent=dark?0xFFFA2D48:0xFFFA233B;
+  int accentSoft=dark?0x29FA2D48:0x18FA233B;
+  int press=dark?0x22FFFFFF:0x16000000;
+  LinearLayout root=style.column();root.setBackgroundColor(pageBg);
+  int hPad=style.dp(16),baseTop=style.dp(28),baseBottom=style.dp(24);
+  root.setPadding(hPad,baseTop,hPad,baseBottom);
+  root.setOnApplyWindowInsetsListener((v,insets)->{
+   int top=insets.getInsets(WindowInsets.Type.statusBars()).top;
+   int bottom=insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+   v.setPadding(hPad,baseTop+top,hPad,baseBottom+bottom);
+   return insets;
+  });
+  TextView heading=style.text("AM Enhancer",26,true);
+  heading.setLetterSpacing(-0.02f);
+  heading.setPadding(style.dp(4),0,style.dp(4),0);
+  root.addView(heading);
   boolean targetPatched=EnhancerUpdateChannel.TARGET_PATCHED_HOST.equals(target);
   String captionText=targetPatched
    ?(hostInfo!=null?"Apple Music 便携版更新 · "+hostInfo.hostVersionName+" / AM Enhancer "+hostInfo.moduleVersionName:"Apple Music 便携版更新 · 版本 "+Compatibility.VERSION)
    :"模块更新 · 版本 "+Compatibility.VERSION;
-  TextView caption=style.text(captionText,14,false);caption.setTextColor(style.secondary);LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(-1,-2);a.topMargin=style.dp(8);root.addView(caption,a);
+  TextView caption=style.text(captionText,14,false);caption.setTextColor(style.secondary);
+  caption.setPadding(style.dp(4),0,style.dp(4),0);
+  LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(-1,-2);a.topMargin=style.dp(6);root.addView(caption,a);
+  LinearLayout card=style.column();
+  card.setBackground(style.shape(cardBg,16));
+  card.setPadding(style.dp(16),style.dp(18),style.dp(16),style.dp(16));
+  LinearLayout.LayoutParams cardLp=new LinearLayout.LayoutParams(-1,-2);cardLp.topMargin=style.dp(20);
+  root.addView(card,cardLp);
   String initialStatus=remote
    ?(targetPatched?"准备从 GitHub 下载 Apple Music 便携版 APK。":"准备从 GitHub 下载 AM Enhancer 模块 APK。")
    :(patchedHost?"请选取已下载的 Apple Music 便携版或模块 APK。签名不匹配的安装包将被拒绝。":"请选取已下载的 APK。签名不匹配的安装包将被拒绝。");
-  status=style.text(initialStatus,14,false);status.setTextColor(style.secondary);status.setLineSpacing(style.dp(4),1f);
-  LinearLayout.LayoutParams b=new LinearLayout.LayoutParams(-1,-2);b.topMargin=style.dp(27);root.addView(status,b);
+  status=style.text(initialStatus,14.5f,false);status.setTextColor(style.text);status.setLineSpacing(style.dp(4),1f);
+  card.addView(status,new LinearLayout.LayoutParams(-1,-2));
   progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
   progress.setMax(1000);progress.setVisibility(View.GONE);
-  LinearLayout.LayoutParams meter=new LinearLayout.LayoutParams(-1,-2);meter.topMargin=style.dp(12);root.addView(progress,meter);
-  choose=style.action(remote?"重新下载":"选择本地 APK",remote?this::download:this::chooseDocument);
-  LinearLayout.LayoutParams c=new LinearLayout.LayoutParams(-1,style.dp(50));c.topMargin=style.dp(24);root.addView(choose,c);
-  install=style.action("安装已验证的更新",this::install);install.setEnabled(false);root.addView(install,new LinearLayout.LayoutParams(-1,style.dp(50)));
-  close=style.action("关闭",this::finish);close.setTextColor(style.secondary);LinearLayout.LayoutParams d=new LinearLayout.LayoutParams(-1,style.dp(50));d.topMargin=style.dp(10);root.addView(close,d);
+  progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+  progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));
+  LinearLayout.LayoutParams meter=new LinearLayout.LayoutParams(-1,-2);meter.topMargin=style.dp(14);card.addView(progress,meter);
+  choose=style.text(remote?"重新下载":"选择本地 APK",15.5f,true);
+  choose.setGravity(Gravity.CENTER);choose.setTextColor(android.graphics.Color.WHITE);
+  choose.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(press),style.shape(accent,12),null));
+  choose.setOnClickListener(x->{if(remote)download();else chooseDocument();});
+  LinearLayout.LayoutParams c=new LinearLayout.LayoutParams(-1,style.dp(48));c.topMargin=style.dp(18);card.addView(choose,c);
+  install=style.text("安装已验证的更新",15.5f,true);
+  install.setGravity(Gravity.CENTER);install.setTextColor(android.graphics.Color.WHITE);
+  install.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(press),style.shape(accent,12),null));
+  install.setOnClickListener(x->install());install.setEnabled(false);
+  LinearLayout.LayoutParams instLp=new LinearLayout.LayoutParams(-1,style.dp(48));instLp.topMargin=style.dp(10);card.addView(install,instLp);
+  close=style.text("关闭",15,true);
+  close.setGravity(Gravity.CENTER);close.setTextColor(accent);
+  close.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(press),style.shape(accentSoft,12),null));
+  close.setOnClickListener(x->finish());
+  LinearLayout.LayoutParams d=new LinearLayout.LayoutParams(-1,style.dp(46));d.topMargin=style.dp(12);root.addView(close,d);
   setContentView(root);
   busy(false);
   // Android may recreate this Activity for the PackageInstaller status callback.
@@ -135,7 +172,9 @@ public final class EnhancerUpdateInstaller extends Activity {
  private void busy(boolean value){
   working=value;
   install.setEnabled(!value&&candidate!=null);
+  install.setAlpha(install.isEnabled()?1f:0.45f);
   choose.setEnabled(!value);
+  choose.setAlpha(choose.isEnabled()?1f:0.45f);
   if(remote){
    choose.setVisibility(!value&&candidate==null?View.VISIBLE:View.GONE);
    install.setVisibility(candidate!=null?View.VISIBLE:View.GONE);

@@ -68,7 +68,7 @@ final class ModuleAccess {
         if(activity==null||activity.isFinishing()||activity.isDestroyed())throw new IllegalStateException("请返回 Apple Music 设置页后再连接模块。");
         Intent launch=new Intent(HostBootstrapActivity.ACTION).setComponent(new ComponentName(MODULE,MODULE+".HostBootstrapActivity"));
         try{activity.startActivityForResult(launch,CONNECT_REQUEST);retryGrant();}
-        catch(ActivityNotFoundException error){throw new IllegalStateException("未找到模块服务连接入口。请覆盖安装当前 0.1.0 修复版，并确认它和 Apple Music 安装在同一用户或工作资料中。",error);}
+        catch(ActivityNotFoundException error){throw new IllegalStateException("未找到模块服务连接入口。请覆盖安装当前 0.1.1 修复版，并确认它和 Apple Music 安装在同一用户或工作资料中。",error);}
         catch(SecurityException error){throw new IllegalStateException("系统阻止了模块服务连接；请检查工作资料或应用隔离限制，不要修改系统音频权限。",error);}
     }
     private static boolean hasPersistedRead(ContentResolver resolver){

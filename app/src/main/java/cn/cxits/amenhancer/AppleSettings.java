@@ -111,7 +111,7 @@ final class AppleSettings {
       if(Boolean.FALSE.equals(api.add.invoke(section,row)))
        throw new ScreenNotReady("native_screen_refused_row");
     api.summary(device,"自动接管 DAC · 默认启动由 Android USB 弹窗决定");api.summary(output,"查看已连接的 DAC");api.summary(quality,"点击查看音源与输出");api.summary(logs,"查看与导出");api.summary(contentLanguages,ContentLanguagePanel.summary(state));
-   api.summary(checkUpdate,"当前 0.1.0 · 检查签名发布通道");
+   api.summary(checkUpdate,"当前 "+Compatibility.VERSION+" · 检查签名发布通道");
    api.summary(projectGithub,"查看 APK 发布记录");api.summary(authorGithub,"github.com/canxin121");api.summary(blog,"blog.cxits.cn");
    Bundle prefs=state.getBundle("outputPreferences");api.summary(formats,prefs==null?"自动 · 原采样率":OutputPreferences.from(prefs).summary());
    }catch(Exception failure){
